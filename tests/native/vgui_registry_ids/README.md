@@ -7,8 +7,8 @@ From the repository root:
 python3 tests/native/vgui_registry_ids/run_checks.py --phase green --output /tmp/cse-vgui-registry-ids
 ```
 
-The runner uses C++14 and tests Release, Debug and ASan/UBSan configurations. It compiles both independent
-`ILocalize` declarations and the CS forwarding header with both public include-directory orders. It checks
+The runner uses C++14, and C++17 for the HUD header, and tests Release, Debug and ASan/UBSan configurations.
+It compiles both independent `ILocalize` declarations and the CS forwarding header with both public include-directory orders. It checks
 the actual method signatures, unsigned 32-bit representation and invalid sentinels. The actual HUD header
 is compiled independently; eight font-ID patterns pass through its field type and the actual engine callback type.
 
@@ -21,8 +21,8 @@ the real containers; the historical adapter receives controlled modern-table res
 unrelated filesystem/surface services. The complete production class and its virtual dispatch are not exercised.
 
 The checks cover boundary ID patterns, the `0xffffffff` invalid ID, name-byte and wchar-element offsets, real
-tree insertion/search/traversal and native allocations above 4 GiB. Extracted methods preserve null-name,
-case-insensitive `#` lookup, invalid-value and traversal behavior. The legacy adapter still truncates returned
+tree insertion/search/traversal and native allocations above 4 GiB. Extracted methods reject a null name and
+preserve case-insensitive `#` lookup, invalid-value and traversal behavior. The legacy adapter still truncates returned
 IDs to 16 bits and forwards incoming `0xffff` as `65535` without silently changing it to the modern invalid ID.
 Large boundary IDs are checked as stored values; the fixture does not attempt billion-element allocations.
 

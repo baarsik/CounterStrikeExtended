@@ -502,6 +502,10 @@ void SV_ExecuteClientMessage( client_t* client )
 			Con_Printf( "SV_ReadClientMessage: badread\n" );
 			return;
 		}
+        // A message can drop the client, who has no entity after that. The rest of the packet must not use it.
+        if ( !client->connected && !client->active && !client->spawned ) {
+            return;
+        }
 		int command = MSG_ReadByte();
 		if ( command == -1 )
 			return;

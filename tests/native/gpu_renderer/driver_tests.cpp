@@ -963,8 +963,8 @@ void UnpresentedSubmissions() {
     }
     CHECK(presentationProbe.swapchainCalls == 0 && presentationProbe.nonblockingCalls == 0);
     CHECK(presentationProbe.submissions >= static_cast<unsigned>(kFrames));
-    // The frames ask for no VSync, but the present mode must wait for a window that can show it: a swapchain that
-    // Direct3D 12 creates for a minimized window has the size of its empty client area, and nothing resizes it later.
+    // The frames ask for no VSync, but the present mode must wait for a window that can show it: a new mode replaces
+    // the swapchain, and Vulkan cannot create one for a minimized window.
     CHECK(swapchainParameterChanges == 0);
     presentationProbe.active = false;
     const auto end = ResidentBytes();

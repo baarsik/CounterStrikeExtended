@@ -20,12 +20,14 @@ The two history bound repairs intentionally also apply on Windows; the public cl
 only checks placeholder files and returns an opaque controlled handle. Clock/sleep failures use typed
 controlled functions; signal-lifetime checks also install/restore real handlers inside fixture processes.
 
-Run from the repository root with the pinned command inventory from the evidence packet:
+Run from the repository root. The first two read the compile options of the built game; the others need the
+evidence packet:
 
 ```sh
 ART=<artifact-dir>/hltv-console-v1
-python3 tests/native/hltv_console/run_backend.py --commands "$ART/actual-tu-red.json" --output "$ART/backend-recheck"
-python3 tests/native/hltv_console/run_helpers.py --commands "$ART/actual-tu-red.json" --output "$ART/helper-recheck"
+DATABASE=build/runtime-macos-arm64-release/compile_commands.json
+python3 tests/native/hltv_console/run_backend.py --database "$DATABASE" --output build/hltv-console/backend
+python3 tests/native/hltv_console/run_helpers.py --database "$DATABASE" --output build/hltv-console/helpers
 python3 tests/native/hltv_console/compile_tus.py --pinned-recipes "$ART/actual-tu-red.json" --output "$ART/tus-recheck"
 python3 tests/native/hltv_console/verify_source.py --before "$ART/before" --output "$ART/boundary-recheck.json"
 ```

@@ -3,6 +3,10 @@ EXPORTS
     SDL_free
     SDL_InitSubSystem
     SDL_QuitSubSystem
+    SDL_WasInit
+    SDL_GetAudioRecordingDevices
+    SDL_GetAudioPlaybackDevices
+    SDL_GetAudioDeviceName
     SDL_OpenAudioDeviceStream
     SDL_GetAudioStreamFormat
     SDL_ResumeAudioStreamDevice

@@ -1,10 +1,10 @@
 # SDL3 source provider
 
-Pinned SDL 3.4.20 release source:
-https://github.com/libsdl-org/SDL/releases/tag/release-3.4.20
+Pinned SDL 3.4.22 release source:
+https://github.com/libsdl-org/SDL/releases/tag/release-3.4.22
 
-Archive: https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20.tar.gz
-SHA-256: `f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f`
+Archive: https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz
+SHA-256: `60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427`
 
 The archive digest matches the official release asset digest. All 86 bundled
 `external/SDL3/include/SDL3/*.h` files match this source archive byte for byte.
@@ -17,7 +17,9 @@ window supply its own drawables: when the window properties
 `cse.metal.drawable_source` and `cse.metal.drawable_source.userdata` are set,
 the backend takes a retained drawable, or null, from that function instead of
 calling `nextDrawable` itself. The engine uses it to take prefetched drawables
-without blocking when VSync is off.
+without blocking when VSync is off. The swapchain size that an acquire reports comes
+from the returned texture, because the main thread can resize the layer while another
+thread waits for a drawable.
 
 Windows provider builds apply the equally checked `D3D12DescriptorHeapPatch.cmake`
 change to SDL's extracted Direct3D 12 backend. Before a draw writes its descriptor
@@ -26,6 +28,15 @@ heaps it writes every table again. Upstream could write a sampler table past the
 of its heap and leave tables pointing into heaps that were no longer bound. Compute
 passes keep the upstream behavior. In the same patch, a failed swapchain creation no
 longer leaves released objects behind, which releasing the window would free again.
+A resize that the main thread reports while another thread acquires is no longer lost.
+A submission or wait that the driver fails releases the submission lock before it returns.
+Upstream kept it, and the next submission or wait on another thread never returned.
+
+They also apply `VulkanSwapchainPatch.cmake` to the Vulkan backend. The resize request
+and the new size are atomic and are taken before the swapchain is recreated, so a resize
+from the main thread is not lost there either. The request is set again when recreating
+fails or must be retried, because the old swapchain's data is already freed. Both backends
+remove their window event watch before they free the data that it uses.
 
 Each patch stops the configuration when the pinned code no longer matches it. The
 archive and headers remain byte-for-byte upstream. Shared provider builds use the target
@@ -45,7 +56,7 @@ from another thread, with a mismatched contract or through foreign SDL dispatch.
 The extension uses private SDL interfaces and is deliberately restricted to this
 pinned version; an SDL update requires separate qualification. Upstream archive
 bytes, headers, dynapi and feature defaults remain unchanged. The resulting native
-shared library is SDL 3.4.20 with the platform patch described above, if any, plus
+shared library is SDL 3.4.22 with the platform patch described above, if any, plus
 this CSE extension.
 
 Native 64-bit macOS builds also compile the owned

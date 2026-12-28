@@ -30,6 +30,7 @@ def main():
          'Sys_Error("Invalid -heapsize: expected nonnegative KiB within signed32 bytes\\n");\n            return;',
          'Sys_Error("Invalid -heapsize: expected nonnegative KiB within signed32 bytes\\n");')
     ]
+    reference = (args.stage / "golden.inc").is_file()
     results = []
     for name, fixture, target, before, after in mutations:
         work = args.art / name
@@ -48,6 +49,8 @@ def main():
         command = ["/usr/bin/clang++", "-std=c++14", "-O0", "-fexceptions", "-I" + str(work),
             "-I" + str(repo / "src/common"), "-I" + str(repo / "src/engine"),
             "-I" + str(repo / "src/public"), "-I" + str(tests), str(tests / (fixture + ".cpp")), "-o", str(exe)]
+        if not reference:
+            command.append("-DCSE_WITHOUT_HEAP_REFERENCE")
         compiled = subprocess.run(command, capture_output=True, timeout=120)
         (work / "compile.log").write_bytes(compiled.stdout + compiled.stderr)
         assert compiled.returncode == 0, (name, compiled.stderr.decode())

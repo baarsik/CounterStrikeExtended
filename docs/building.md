@@ -1,7 +1,7 @@
 # Build reference
 
 See the [README](../README.md#building) for the one-command build, `python3 tools/build.py`,
-and the equivalent preset commands. Run commands from the repository root with CMake 3.25+,
+and the equivalent preset commands. Run commands from the repository root with CMake 3.27+,
 Ninja and Python 3.9+.
 
 ## Platforms and dependencies
@@ -89,7 +89,29 @@ shader tools belong to the hardware engine, not dedicated-server or HLTV targets
 
 The renderer covers fixed-function world/studio drawing, palettes, screenshots, startup
 video, advanced radar, night vision and Original/Smoked UI. Default scene sampling is 4x MSAA;
-`-nomsaa` selects one sample. A client library that calls OpenGL directly instead of through
+`-nomsaa` selects one sample.
+
+GPU work runs on a render thread. The main thread runs the game, records what each frame draws
+and owns the window. The render thread uploads the data, encodes and submits the GPU commands,
+including those of the radar, night vision and Smoked UI effects, and presents the frame. The
+game is at most one frame ahead: after recording a frame, it waits until the one before is
+presented. With VSync or `gl_lowlatency` it waits for the frame it has just recorded.
+`-norenderthread` does all of this work on the main thread, and so does a game whose render
+thread cannot be started. OpenGL has no render thread. The startup line names the mode:
+
+```text
+Renderer: Metal (SDL_GPU metal) on Apple M5 Max, with a render thread; no OpenGL context
+Renderer: Metal (SDL_GPU metal) on Apple M5 Max, without a render thread; no OpenGL context
+```
+
+With Metal and VSync off, the game shows no more frames than the refresh rate of the window's
+display, whatever `fps_max` allows. Every frame is still simulated, drawn and counted in the frame
+rate, and screenshots use the latest one. When a window presents far more frames than its display
+shows, macOS delivers input to it late: mouse wheel events took tens of milliseconds. The limit
+follows the window to another display. It does not apply to loading images, which are always shown,
+to a display whose refresh rate is unknown, or to the other renderers.
+
+A client library that calls OpenGL directly instead of through
 the engine draws nothing with the SDL_GPU renderer and needs `-gl`. See the
 [renderer qualification fixtures](../tests/native/gpu_renderer/README.md) for reproducible
 checks, pixel tolerances and measured limits. These checks do not establish an FPS
@@ -222,6 +244,8 @@ The manual **Build release** action builds the game for macOS and Windows and th
 `amxx modules` report it; other builds report `devbuild`, or `0.0` in the Mac app's `Info.plist`.
 To set a version in a local build, configure with `-DCSE_VERSION=202612.2`.
 
+The action does not run the [tests](testing.md); run them before you start it.
+
 When every build succeeds, the action drafts a GitHub release with that version as its title and
 tag, and these files:
 
@@ -296,8 +320,9 @@ previously enabled options.
 The default build includes [all 19 production targets](project-scope.md#default-runtime)
 and their dependencies. `cse_runtime` explicitly selects the complete runtime;
 `cse_client` selects the 14 client and listen-server targets plus their dependencies.
-Stock and CSE interface translations and ZBot resources are bundled. Other game
-assets are supplied separately. Builds do not launch games or run tests.
+Stock and CSE interface translations and ZBot resources are bundled, the latter because
+Counter-Strike 1.6 does not ship with ZBot. Other game assets are supplied separately.
+Builds do not launch games or run tests.
 
 ## Experimental features
 
@@ -484,7 +509,8 @@ set the variable and keep writing beside the runtime.
 
 ### Game data
 
-The apps hold no Valve maps, models or sounds. They are imported from the
+The apps hold no Valve maps or models, and no game sounds except the ZBot radio
+recordings, which Counter-Strike 1.6 does not ship with. The rest is imported from the
 player's own Steam copy into `GameData/`, which is in the user data directory on
 macOS and in the app's folder on Windows, and `CSE_GAME_DATA_DIR` names that directory. The engine mounts its game folders
 read-only behind the matching runtime folders, so a file is looked up in user data,
@@ -517,13 +543,13 @@ redistributed; other components retain their own requirements.
 
 ## Bundled media dependencies
 
-SDL3 3.4.20 headers are bundled and hash-checked. Runtime builds compile the
+SDL3 3.4.22 headers are bundled and hash-checked. Runtime builds compile the
 pinned SDL3 source and stage the shared library in the runtime root. See [SDL3 provenance](../src/external/SDL3/UPSTREAM.md).
 
 ### Source-built MP3 decoder
 
 The build verifies and extracts the bundled
-[mpg123 1.33.7 source archive](../src/external/mpg123/UPSTREAM.md), then
+[mpg123 1.34.1 source archive](../src/external/mpg123/UPSTREAM.md), then
 builds its shared decoder without downloading dependencies. MSVC without yasm
 uses upstream's generic C decoder. The shared library is staged beside the
 engines. Music uses mpg123 and SDL3 streams; Windows sound effects use
@@ -556,8 +582,9 @@ sources, exports and per-file policies, retaining game-relative runtime paths.
 Linux x64 uses Clang; on another host CPU, pass a toolchain file that targets
 `x86_64-linux-gnu` with `--toolchain`.
 
+`python3 tools/test.py` runs every test; see [testing](testing.md).
 [Native fixture READMEs](../tests/native/README.md) provide component commands,
-provider inputs and coverage. For decoder, player and worker tests:
+provider inputs and coverage. For decoder, player and worker tests alone:
 
 ```sh
 cmake -S tests/music -B build/music-tests-release -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -643,12 +670,16 @@ Live style changes reload schemes children-before-parent, including hidden desce
 parent-owned icons and child transparency without replacing panels or clearing input. Explicit VGUI1
 RGB colors retain player/team, killer and mute-hover meaning. Other semantic colors remain producer-owned.
 
-The existing `CSEVGuiBackgroundEffects001` API and `vgui2::BackdropPanel` remain available for independent
-gradient backgrounds. The hardware engine captures the world before HUD drawing, resolves MSAA,
-downsamples to quarter dimensions and applies a separable Gaussian filter. All panels share this GPU image;
-they do not capture or reblur foreground UI. Capture is demand-driven: a newly visible panel uses its
-fallback on the first frame. Original and frames without requests perform no blur filtering. Resize
-recreates the targets and context shutdown releases them.
+The existing `CSEVGuiBackgroundEffects001` API and `vgui2::BackdropPanel` remain available for
+independent gradient backgrounds. The hardware engine captures the world before HUD drawing, resolves
+MSAA, downsamples to quarter dimensions and applies a separable Gaussian filter. All panels share this
+GPU image. Two later captures in a frame update it for the panels that follow. `CaptureBackdrop` of
+`CSEVGuiStyle001` takes the main menu's picture, because there is no world behind it.
+`BeginFloatingSurface`, called for windows and popup menus, copies the windows that lie beneath the new
+one into the unblurred image and blurs it again, so they show through; it also draws the window's shadow.
+HUD drawing never enters the image. Capture is demand-driven: a newly visible panel uses its fallback on
+the first frame. Original and frames without requests perform no blur filtering. Resize recreates the
+targets and context shutdown releases them.
 
 The standalone real-OpenGL fixture covers pixels, clipping, matching gradients, foreground ordering,
 read/draw framebuffer restoration, MSAA, demand and resize:

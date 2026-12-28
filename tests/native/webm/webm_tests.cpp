@@ -258,17 +258,17 @@ void TestInvalidContainer(const std::filesystem::path& path) {
 
 // One Vorbis packet of a large block decodes to more frames than the scratch buffer holds for this channel count.
 void TestLargeBlocks(const std::filesystem::path& directory) {
-    constexpr short guard = 23100;
-    for (int channels : {1, 2, 6}) {
+    static constexpr short guard = 23100;
+    for (int channelCount : {1, 2, 6}) {
         for (int blockSize : {2048, 4096, 8192}) {
-            const std::string name = "blocks-" + std::to_string(channels) + "-" + std::to_string(blockSize) + ".webm";
+            const std::string name = "blocks-" + std::to_string(channelCount) + "-" + std::to_string(blockSize) + ".webm";
             mkvparser::MkvReader reader;
             Require(reader.Open((directory / name).string().c_str()) == 0, "open a generated large-block file");
             WebMDemuxer demuxer(&reader, 0, 0);
             AudioVorbisDecoder audio(demuxer);
             Require(audio.IsOpen() && audio.m_nSamples > 0, "a large-block stream still opens");
             // Without the guards this is the production allocation, so a sanitizer sees the first sample past it.
-            std::vector<short> samples(static_cast<std::size_t>(audio.m_nSamples) * channels, guard);
+            std::vector<short> samples(static_cast<std::size_t>(audio.m_nSamples) * channelCount, guard);
             WebMFrame video;
             WebMFrame packet;
             int total = 0;
@@ -280,7 +280,7 @@ void TestLargeBlocks(const std::filesystem::path& directory) {
                 std::fill(samples.begin(), samples.end(), guard);
                 Require(audio.GetPCMS16(packet, samples.data(), frames), "a large block decodes");
                 Require(frames >= 0 && frames <= audio.m_nSamples, "decoded frames fit the scratch buffer");
-                const auto end = samples.begin() + static_cast<std::ptrdiff_t>(frames) * channels;
+                const auto end = samples.begin() + static_cast<std::ptrdiff_t>(frames) * channelCount;
                 Require(std::all_of(samples.begin(), end, [](short sample) { return sample == 0; }),
                     "every reported sample of every channel is written");
                 Require(std::all_of(end, samples.end(), [](short sample) { return sample == guard; }),

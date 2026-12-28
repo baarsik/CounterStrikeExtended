@@ -48,13 +48,17 @@ for name, signal, base, cleanup in [
     rows.append({'source': str(vgui / name), 'sha256': hashlib.sha256((vgui / name).read_bytes()).hexdigest(),
                  'change': 'append cleanup only; all actual normalized method source is exact prefix'})
 text = (vgui / 'Panel.cpp').read_text()
-start, end, original = method(text, 'Panel* Panel::createPropertyPanel()')
-replacement = 'Panel* Panel::createPropertyPanel()\n{\n    std::fputs("unqualified property UI path\\n", stderr);\n    std::abort();\n}'
-(output / 'Panel-controlled-unreachable-property.cpp').write_text(
-    '#include <cstdio>\n#include <cstdlib>\n' + text[:start] + replacement + text[end:])
+originals = []
+# Painting names widgets that this fixture does not link, and no deadline method paints.
+for marker, reason in [('Panel* Panel::createPropertyPanel()', 'property UI'), ('void Panel::paintBackground()', 'paint')]:
+    start, end, original = method(text, marker)
+    originals.append(original)
+    text = (text[:start] + marker + '\n{\n    std::fputs("unqualified ' + reason
+            + ' path\\n", stderr);\n    std::abort();\n}' + text[end:])
+(output / 'Panel-controlled-unreachable-property.cpp').write_text('#include <cstdio>\n#include <cstdlib>\n' + text)
 rows.append({'source': str(vgui / 'Panel.cpp'), 'sha256': hashlib.sha256((vgui / 'Panel.cpp').read_bytes()).hexdigest(),
-             'change': 'replace only unrelated/unexecuted property factory by fatal controlled binding',
-             'original_method_sha256': hashlib.sha256(original.encode()).hexdigest()})
+             'change': 'replace only unrelated/unexecuted property factory and background paint by fatal controlled bindings',
+             'original_method_sha256': [hashlib.sha256(original.encode()).hexdigest() for original in originals]})
 text = (vgui / 'posix/App.cpp').read_text()
 start, end, native = method(text, 'long App::getTimeMillis()')
 _, _, windows = method((vgui / 'win32/App.cpp').read_text(), 'long App::getTimeMillis()')

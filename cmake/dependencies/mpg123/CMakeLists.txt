@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.27)
 cmake_policy(SET CMP0091 NEW)
 project(CseMpg123 LANGUAGES C)
 include("${CMAKE_CURRENT_LIST_DIR}/../../RuntimeTargets.cmake")
@@ -6,14 +6,14 @@ include("${CMAKE_CURRENT_LIST_DIR}/../../RuntimeTargets.cmake")
 if(NOT DEFINED CSE_SDK_DIR)
   get_filename_component(CSE_SDK_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../src" ABSOLUTE)
 endif()
-set(archive "${CSE_SDK_DIR}/external/mpg123/mpg123-1.33.7.tar.bz2")
+set(archive "${CSE_SDK_DIR}/external/mpg123/mpg123-1.34.1.tar.bz2")
 file(SHA256 "${archive}" archive_hash)
-if(NOT archive_hash STREQUAL "31d0e35a4ca567ec9b5ebda6c3062bb4435d6d3eacd6ef0d95cadd7854dc03ee")
+if(NOT archive_hash STREQUAL "e96ff1978a60511fa2e23c06bcd056d81f57e2a11de7d3dcbbaca71975fcb0ad")
   message(FATAL_ERROR "mpg123 source archive hash mismatch")
 endif()
 set(source_root "${CMAKE_CURRENT_BINARY_DIR}/source")
 file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${source_root}")
-set(CSE_MPG123_SOURCE "${source_root}/mpg123-1.33.7" CACHE INTERNAL "Pinned mpg123 source")
+set(CSE_MPG123_SOURCE "${source_root}/mpg123-1.34.1" CACHE INTERNAL "Pinned mpg123 source")
 
 # Scope upstream options and include settings to this directory and its children.
 set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
@@ -25,6 +25,11 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 # The runtime intentionally clears CMake defaults; upstream DLL exports require WIN32.
 add_compile_definitions("$<$<BOOL:${WIN32}>:WIN32>")
 add_subdirectory("${CSE_MPG123_SOURCE}/ports/cmake" upstream EXCLUDE_FROM_ALL)
+# Upstream versions the file name since 1.34 (libmpg123-0.dll, libmpg123.0.dylib, libmpg123.so.0).
+# Unset that: the engines, installers and existing copies of the game use the plain name.
+foreach(property IN ITEMS PREFIX VERSION SOVERSION DLL_NAME_WITH_SOVERSION)
+  set_property(TARGET libmpg123 PROPERTY ${property})
+endforeach()
 set_target_properties(libmpg123 PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CSE_OUTPUT_DIRECTORY}$<0:>"
   LIBRARY_OUTPUT_DIRECTORY "${CSE_OUTPUT_DIRECTORY}$<0:>"

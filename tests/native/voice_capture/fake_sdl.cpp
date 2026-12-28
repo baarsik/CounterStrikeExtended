@@ -300,6 +300,25 @@ extern "C" void SDLCALL SDL_free(void* memory) {
     std::free(memory);
 }
 
+SDL_InitFlags SDLCALL SDL_WasInit(SDL_InitFlags flags) {
+    return references.load() != 0 ? flags & SDL_INIT_AUDIO : 0;
+}
+
+// No device is connected by name, so the recorder opens SDL's default device.
+SDL_AudioDeviceID* SDLCALL SDL_GetAudioRecordingDevices(int* count) {
+    *count = 0;
+    return nullptr;
+}
+
+SDL_AudioDeviceID* SDLCALL SDL_GetAudioPlaybackDevices(int* count) {
+    *count = 0;
+    return nullptr;
+}
+
+const char* SDLCALL SDL_GetAudioDeviceName(SDL_AudioDeviceID) {
+    return nullptr;
+}
+
 extern "C" bool SDLCALL SDL_InitSubSystem(SDL_InitFlags flags) {
     OwnerOperation();
     Require(flags == SDL_INIT_AUDIO, "component acquires only the audio subsystem");

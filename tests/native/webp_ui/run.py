@@ -8,6 +8,7 @@ import tempfile
 parser = argparse.ArgumentParser()
 parser.add_argument('--codec-library', type=Path, help='Built cse_image_codec static library (optional)')
 parser.add_argument('--webp-library', type=Path, help='Pinned static libwebp library (optional)')
+parser.add_argument('--webp-build', type=Path, help='Debug build of tests/native/webp_codec (default: build/webp-codec-debug)')
 parser.add_argument('--banner-only', action='store_true')
 parser.add_argument('--font-only', action='store_true')
 parser.add_argument('--baseline-sdl', action='store_true', help='Demonstrate the SDL regression against HEAD')
@@ -41,10 +42,11 @@ with tempfile.TemporaryDirectory(prefix='cse-webp-ui-') as temporary:
     if args.codec_library:
         codec = [str(args.codec_library), str(args.webp_library)]
     elif (root / 'src/common/image_codec.cpp').exists():
-        library = args.webp_library or root / 'build/webp-codec-debug/lib/Debug/webp/md/libcse_webp_md.a'
-        webp_source = root / 'build/webp-codec-debug/dependencies/WebP/source/libwebp-1.6.0/src'
+        webp_build = args.webp_build or root / 'build/webp-codec-debug'
+        library = args.webp_library or webp_build / 'lib/Debug/webp/md/libcse_webp_md.a'
+        webp_source = webp_build / 'dependencies/WebP/source/libwebp-1.6.0/src'
         if not library.is_file() or not webp_source.is_dir():
-            parser.error('Build tests/native/webp_codec in build/webp-codec-debug first; see README.md')
+            parser.error(f'Build tests/native/webp_codec in {webp_build} first; see README.md')
         codec = [str(root / 'src/common/image_codec.cpp'), '-I' + str(webp_source), str(library)]
     output = Path(temporary) / 'loader_tests'
     if not args.banner_only and not args.font_only:

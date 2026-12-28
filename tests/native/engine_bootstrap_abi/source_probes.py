@@ -59,6 +59,9 @@ extern "C" void BootstrapProbeFilesystem(IFileSystem* filesystem) {
 }
 '''
 
+# The Windows host and the host of the other platforms are separate sources.
+DEDICATED_HOST = '/dedicated/sys_ded.cpp' if os.name == 'nt' else '/dedicated/native/DedicatedSession.cpp'
+
 
 def windows_args(command):
     shell = ctypes.windll.shell32
@@ -100,8 +103,7 @@ def main():
         suffix = entry['file'].replace('\\', '/')
         if target not in (options.target or ['hw_engine', 'swds', 'launcher', 'hlds']):
             continue
-        if not any(suffix.endswith(name) for name in ['/engine/sys_dll2.cpp', '/launcher/launcher.cpp',
-                                                       '/dedicated/sys_ded.cpp']):
+        if not suffix.endswith(('/engine/sys_dll2.cpp', '/launcher/launcher.cpp', DEDICATED_HOST)):
             continue
         source = options.output / (target + '.cpp')
         text = '#include "' + suffix + '"\n'

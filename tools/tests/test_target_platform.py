@@ -12,7 +12,7 @@ class TargetPlatformTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             script = root / 'defaults.cmake'
-            script.write_text(f'''include("{ROOT}/cmake/PlatformDefaults.cmake")
+            script.write_text(f'''include("{ROOT.as_posix()}/cmake/PlatformDefaults.cmake")
 file(WRITE "${{RESULT}}" "${{CMAKE_OSX_DEPLOYMENT_TARGET}}")
 ''')
             for target, version, expected in [('Darwin', None, '14.0'), ('Darwin', '14.5', '14.5'),
@@ -37,7 +37,7 @@ file(WRITE "${{RESULT}}" "${{CMAKE_OSX_DEPLOYMENT_TARGET}}")
             (root / 'CMakeLists.txt').write_text(f'''cmake_minimum_required(VERSION 3.25)
 project(TargetIdentity CXX)
 set(CMAKE_HOST_SYSTEM_PROCESSOR intentionally-incorrect-host)
-include("{module}")
+include("{module.as_posix()}")
 file(WRITE "${{CMAKE_BINARY_DIR}}/target.txt" "${{CSE_TARGET_OS}};${{CSE_TARGET_ARCH}};${{CSE_COMPILER_ABI}};${{CMAKE_SIZEOF_VOID_P}}")
 ''')
             command = ['cmake', '-S', str(root), '-G', 'Ninja']

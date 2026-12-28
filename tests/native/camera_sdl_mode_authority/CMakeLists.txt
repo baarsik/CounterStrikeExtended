@@ -6,10 +6,12 @@ if(CMAKE_HOST_APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
 endif()
 project(CseCameraSdlModeAuthority LANGUAGES C CXX)
 find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
-set(CSE_SDL_SOURCE_DIR "" CACHE PATH "Pinned unmodified SDL3-3.4.20 source tree; reused read-only")
+set(CSE_SDL_SOURCE_DIR "" CACHE PATH "Pinned unmodified SDL3-3.4.22 source tree; reused read-only")
 if(NOT EXISTS "${CSE_SDL_SOURCE_DIR}/src/events/SDL_mouse.c")
     message(FATAL_ERROR "Set CSE_SDL_SOURCE_DIR to the pinned source tree; no provider is built or linked")
 endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS extract_sources.py
+    "${CSE_ROOT}/src/engine/vgui2/BaseUISurface.cpp" "${CSE_ROOT}/src/engine/VGUI_EngineSurfaceWrap.cpp")
 set(CSE_MODE_MUTANT "none" CACHE STRING "Deliberate fixture-only negative variant")
 option(CSE_MODE_SANITIZERS "Sanitize fake SDL/camera source bodies" OFF)
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/extract_sources.py"
@@ -28,7 +30,8 @@ foreach(game cs hl)
     endif()
 endforeach()
 foreach(target fake_sdk mode_cs mode_hl)
-    target_compile_definitions(${target} PRIVATE SDL_STATIC_LIB=1 SDL_MAIN_HANDLED=1 SDL_ASSERT_LEVEL=0)
+    target_compile_definitions(${target} PRIVATE SDL_STATIC_LIB=1 SDL_MAIN_HANDLED=1 SDL_ASSERT_LEVEL=0
+        CSE_SDL_NATIVE_MOUSE_BRIDGE_BUILD=1)
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/config"
         "${CMAKE_CURRENT_BINARY_DIR}/imported" "${CSE_SDL_SOURCE_DIR}/include"
         "${CSE_SDL_SOURCE_DIR}/src" "${CSE_SDL_SOURCE_DIR}/src/video"

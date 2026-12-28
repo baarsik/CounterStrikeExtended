@@ -27,9 +27,9 @@ class RuntimeBuildTests(unittest.TestCase):
             (source / 'stub.c').write_text('int probe(void) { return 0; }\n')
             (source / 'CMakeLists.txt').write_text(f'''cmake_minimum_required(VERSION 3.25)
 project(RuntimeLayout C)
-set(CSE_SDK_DIR "{ROOT}/src")
-set(CSE_OUTPUT_DIRECTORY "{output}")
-include("{ROOT}/cmake/RuntimeTargets.cmake")
+set(CSE_SDK_DIR "{ROOT.as_posix()}/src")
+set(CSE_OUTPUT_DIRECTORY "{output.as_posix()}")
+include("{ROOT.as_posix()}/cmake/RuntimeTargets.cmake")
 foreach(game cstrike valve)
   cse_add_runtime(${{game}} SHARED client)
   target_sources(${{game}} PRIVATE stub.c)
@@ -74,7 +74,7 @@ file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/outputs.txt" CONTENT
         for record in records:
             runtime = record['runtime']
             suffix = '.exe' if runtime['kind'] == 'EXECUTABLE' else '.dll'
-            paths.append(str(Path(runtime['directory']) / (runtime['name'] + suffix)))
+            paths.append((Path(runtime['directory']) / (runtime['name'] + suffix)).as_posix())
         self.assertEqual(len(set(paths)), len(paths))
         self.assertIn('cstrike/cl_dlls/client.dll', paths)
         self.assertIn('valve/cl_dlls/client.dll', paths)
@@ -100,10 +100,10 @@ file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/outputs.txt" CONTENT
             (source / 'stub.c').write_text('int probe(void) { return 0; }\n')
             (source / 'CMakeLists.txt').write_text(f'''cmake_minimum_required(VERSION 3.25)
 project(DecoderStaging C)
-set(CSE_ROOT "{ROOT}")
-set(CSE_SDK_DIR "{ROOT}/src")
-set(CSE_OUTPUT_DIRECTORY "{output}")
-include("{ROOT}/cmake/Mpg123Dependency.cmake")
+set(CSE_ROOT "{ROOT.as_posix()}")
+set(CSE_SDK_DIR "{ROOT.as_posix()}/src")
+set(CSE_OUTPUT_DIRECTORY "{output.as_posix()}")
+include("{ROOT.as_posix()}/cmake/Mpg123Dependency.cmake")
 add_library(consumer STATIC stub.c)
 cse_link_mpg123(consumer Release)
 file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/decoder.txt" CONTENT "$<TARGET_FILE:libmpg123>")
@@ -113,6 +113,10 @@ file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/decoder.txt" CONTENT "$<TARGET_FILE:
             self.run_cmake('--build', build, '--target', 'consumer', '--parallel', '2')
             decoder = Path((build / 'decoder.txt').read_text())
             self.assertEqual(decoder.parent, output)
+            # The installers list this name, and an update must replace the previous file.
+            name = {'win32': 'mpg123.dll', 'darwin': 'libmpg123.dylib'}.get(sys.platform, 'libmpg123.so')
+            self.assertEqual(decoder.name, name)
+            self.assertFalse(decoder.is_symlink())
             self.assertTrue(decoder.is_file())
             self.assertFalse((output / 'licenses').exists())
             self.assertFalse(list(output.rglob('*.bz2')))
@@ -121,7 +125,7 @@ file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/decoder.txt" CONTENT "$<TARGET_FILE:
             self.assertTrue(decoder.is_file())
             self.run_cmake('-S', source, '-B', build, '-DCSE_STAGE_DISTRIBUTION_MATERIALS=ON')
             self.run_cmake('--build', build, '--target', 'consumer', '--parallel', '2')
-            for name in ['COPYING', 'AUTHORS', 'UPSTREAM.md', 'mpg123-1.33.7.tar.bz2']:
+            for name in ['COPYING', 'AUTHORS', 'UPSTREAM.md', 'mpg123-1.34.1.tar.bz2']:
                 self.assertEqual((output / 'licenses/mpg123' / name).read_bytes(),
                                  (ROOT / 'src/external/mpg123' / name).read_bytes())
 

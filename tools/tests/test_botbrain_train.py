@@ -1,9 +1,11 @@
 """Check the bot brain trainer's gradients, file formats and learning on synthetic data."""
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+import gc
 import io
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import sys
 import tempfile
@@ -98,6 +100,13 @@ def write_maps(directory, maps):
 
 @unittest.skipIf(np is None, 'numpy is not installed')
 class TrainerTest(unittest.TestCase):
+    def folder(self):
+        """A folder that is removed after the test, because Windows keeps files that are still mapped."""
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory)
+        self.addCleanup(gc.collect)
+        return nullcontext(directory)
+
     def test_gradients_match_finite_differences(self):
         rng = np.random.default_rng(1)
         network = trainer.Network([trainer.FEATURE_COUNT, 5, trainer.OUTPUT_COUNT], rng)
@@ -186,7 +195,7 @@ class TrainerTest(unittest.TestCase):
 
     def test_samples_are_read_without_mapping_the_file(self):
         samples = numbered_samples(1, 50)
-        with tempfile.TemporaryDirectory() as directory:
+        with self.folder() as directory:
             path = Path(directory, 'a.bbtrain')
             path.write_bytes(training_bytes(samples))
             file = trainer.TrainingFile(path)
@@ -198,7 +207,7 @@ class TrainerTest(unittest.TestCase):
 
     def test_learns_rule_and_round_trips_model(self):
         rng = np.random.default_rng(2)
-        with tempfile.TemporaryDirectory() as directory:
+        with self.folder() as directory:
             for index in range(8):
                 Path(directory, f'{index}.bbtrain').write_bytes(training_bytes(rule_samples(rng, 600)))
             # An exact copy must not count twice.
@@ -235,7 +244,7 @@ class TrainerTest(unittest.TestCase):
 
     def test_constant_features_are_ignored_and_progress_is_saved(self):
         rng = np.random.default_rng(7)
-        with tempfile.TemporaryDirectory() as directory:
+        with self.folder() as directory:
             for index in range(6):
                 samples = rule_samples(rng, 300)
                 samples['features'][:, 300] = 0
@@ -254,7 +263,7 @@ class TrainerTest(unittest.TestCase):
 
     def fit(self, counts, **options):
         """The scale of a flag set in counts[i] rows of file i, and what the fit prints."""
-        with tempfile.TemporaryDirectory() as directory:
+        with self.folder() as directory:
             files = flag_files(directory, counts, **options)
             messages = []
             standardize = trainer.Standardizer.fit(files, trainer.file_blocks(files, range(len(files))),
@@ -283,7 +292,7 @@ class TrainerTest(unittest.TestCase):
             self.assertGreater(self.fit([599, 599, 1, 0])[0], 0.0)
 
     def test_only_training_recordings_count_for_flags(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with self.folder() as directory:
             files = flag_files(directory, [500, 500, 500])
             fitted = trainer.Standardizer.fit(files, trainer.file_blocks(files, [0, 1]), lambda message: None)
             self.assertEqual(fitted.scale[300], 0.0)
@@ -296,7 +305,7 @@ class TrainerTest(unittest.TestCase):
 
     def test_rare_numbers_are_not_flags(self):
         for value in (0.5, 2.0, -1.0):
-            with tempfile.TemporaryDirectory() as directory:
+            with self.folder() as directory:
                 files = flag_files(directory, [2, 0, 0, 0])
                 samples = np.array(files[0].samples)
                 samples['features'][1, 300] = value
@@ -320,7 +329,7 @@ class TrainerTest(unittest.TestCase):
         rng = np.random.default_rng(13)
         # Often, too rarely for any flag, and never: they are named once, and in one place.
         for count in (500, 5, 0):
-            with tempfile.TemporaryDirectory() as directory:
+            with self.folder() as directory:
                 for index in range(4):
                     samples = rule_samples(rng, 600)
                     for name in unknown:
@@ -339,7 +348,7 @@ class TrainerTest(unittest.TestCase):
             self.assertIn(', '.join(f'{name} {4 * count}' for name in unknown), messages[0])
 
     def test_exported_model_ignores_rare_flags(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with self.folder() as directory:
             flag_files(directory, [0, 40, 40, 40, 0, 0])
             output = Path(directory, 'policy.bbmodel')
             messages = io.StringIO()
@@ -371,7 +380,7 @@ class TrainerTest(unittest.TestCase):
 
     def test_learning_rate_halves_only_after_checks_keep_failing(self):
         rng = np.random.default_rng(11)
-        with tempfile.TemporaryDirectory() as directory:
+        with self.folder() as directory:
             for index in range(4):
                 Path(directory, f'{index}.bbtrain').write_bytes(training_bytes(rule_samples(rng, 200)))
             files = trainer.open_files([directory], log=lambda message: None)
@@ -390,7 +399,7 @@ class TrainerTest(unittest.TestCase):
 
     def test_refuses_other_feature_versions(self):
         rng = np.random.default_rng(3)
-        with tempfile.TemporaryDirectory() as directory:
+        with self.folder() as directory:
             path = Path(directory, 'old.bbtrain')
             path.write_bytes(training_bytes(rule_samples(rng, 4), feature_version=trainer.FEATURE_VERSION + 1))
             with self.assertRaisesRegex(ValueError, 'feature version'):
@@ -409,7 +418,7 @@ class TrainerTest(unittest.TestCase):
 
     def test_few_files_split_by_episode(self):
         rng = np.random.default_rng(4)
-        with tempfile.TemporaryDirectory() as directory:
+        with self.folder() as directory:
             samples = np.concatenate([rule_samples(rng, 10, episode) for episode in range(40)])
             Path(directory, 'one.bbtrain').write_bytes(training_bytes(samples))
             messages = []
@@ -423,7 +432,7 @@ class TrainerTest(unittest.TestCase):
 
     def test_split_always_validates_and_trains(self):
         rng = np.random.default_rng(5)
-        with tempfile.TemporaryDirectory() as directory:
+        with self.folder() as directory:
             for index in range(5):
                 Path(directory, f'{index}.bbtrain').write_bytes(training_bytes(rule_samples(rng, 3)))
             files = trainer.open_files([directory], log=lambda message: None)
@@ -435,7 +444,7 @@ class TrainerTest(unittest.TestCase):
 
     def test_validation_inputs_validate_exactly_those_files(self):
         rng = np.random.default_rng(7)
-        with tempfile.TemporaryDirectory() as directory:
+        with self.folder() as directory:
             train_folder = Path(directory, 'train')
             valid_folder = Path(directory, 'valid')
             train_folder.mkdir()
@@ -461,20 +470,26 @@ class TrainerTest(unittest.TestCase):
             self.assertTrue(output.exists())
             self.assertIn('150 training and 40 validation samples', messages.getvalue())
 
-            # A validation link to a training file is a duplicate, and the training file stays.
-            Path(valid_folder, 'copy.bbtrain').unlink()
-            Path(valid_folder, 'link.bbtrain').symlink_to(Path(train_folder, '1.bbtrain'))
-            messages = io.StringIO()
-            with redirect_stdout(messages):
-                self.assertEqual(trainer.main(argv), 0)
-            self.assertIn('150 training and 40 validation samples', messages.getvalue())
             with self.assertRaises(SystemExit), open(os.devnull, 'w') as quiet, redirect_stderr(quiet), redirect_stdout(quiet):
                 trainer.main(['--output', str(output), '--validation-inputs', str(train_folder), '--',
                               str(train_folder)])
 
+            # A validation link to a training file is a duplicate, and the training file stays.
+            Path(valid_folder, 'copy.bbtrain').unlink()
+            try:
+                Path(valid_folder, 'link.bbtrain').symlink_to(Path(train_folder, '1.bbtrain'))
+            except OSError as error:
+                if os.name != 'nt':
+                    raise
+                self.skipTest(f'Windows allows links only with an extra right: {error}')
+            messages = io.StringIO()
+            with redirect_stdout(messages):
+                self.assertEqual(trainer.main(argv), 0)
+            self.assertIn('150 training and 40 validation samples', messages.getvalue())
+
     def test_batches_cover_every_sample_once(self):
         rng = np.random.default_rng(6)
-        with tempfile.TemporaryDirectory() as directory:
+        with self.folder() as directory:
             count = 3 * trainer.BLOCK_ROWS + 17
             samples = rule_samples(rng, count)
             samples['time'] = np.arange(count)
@@ -491,7 +506,7 @@ class TrainerTest(unittest.TestCase):
 
     def test_batches_without_draws_keep_their_order(self):
         """The order and the use of the generator before maps could be balanced."""
-        with tempfile.TemporaryDirectory() as directory, mock.patch.object(trainer, 'BLOCK_ROWS', 16), \
+        with self.folder() as directory, mock.patch.object(trainer, 'BLOCK_ROWS', 16), \
                 mock.patch.object(trainer, 'SHUFFLE_BLOCKS', 4):
             files = write_maps(directory, [('a', 200), ('b', 70)])
             blocks = trainer.file_blocks(files, [0, 1])
@@ -510,7 +525,7 @@ class TrainerTest(unittest.TestCase):
 
     def test_training_without_balance_leaves_the_generator_alone(self):
         original = trainer.batches
-        with tempfile.TemporaryDirectory() as directory:
+        with self.folder() as directory:
             for index in range(5):
                 Path(directory, f'{index}.bbtrain').write_bytes(
                     training_bytes(rule_samples(np.random.default_rng(index), 60)))
@@ -536,7 +551,7 @@ class TrainerTest(unittest.TestCase):
                 self.assertEqual(states, [reference.bit_generator.state])
 
     def test_balanced_maps_get_their_shares(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with self.folder() as directory:
             # A quarter of the largest map's time doubles the rate; a 64th would
             # make it eight times as high, and four is the limit.
             counts = [6400, 1600, 100]
@@ -579,7 +594,7 @@ class TrainerTest(unittest.TestCase):
             '  small     1.00 h, share   1.2 % ->   4.0 %, each sample 3.24 times an epoch'])
 
     def test_balanced_buffers_mix_the_files(self):
-        with tempfile.TemporaryDirectory() as directory, mock.patch.object(trainer, 'BLOCK_ROWS', 16), \
+        with self.folder() as directory, mock.patch.object(trainer, 'BLOCK_ROWS', 16), \
                 mock.patch.object(trainer, 'SHUFFLE_BLOCKS', 20):
             files = write_maps(directory, [('large', 640)] * 10 + [('small', 160)])
             blocks = trainer.file_blocks(files, range(11))
@@ -620,7 +635,7 @@ class TrainerTest(unittest.TestCase):
                              trainer.block_rows(blocks))
 
     def test_balanced_copies_lie_in_different_buffers(self):
-        with tempfile.TemporaryDirectory() as directory, mock.patch.object(trainer, 'BLOCK_ROWS', 16), \
+        with self.folder() as directory, mock.patch.object(trainer, 'BLOCK_ROWS', 16), \
                 mock.patch.object(trainer, 'SHUFFLE_BLOCKS', 4):
             files = write_maps(directory, [('large', 3200), ('small', 150), ('other', 40)])
             blocks = trainer.file_blocks(files, range(3))
@@ -634,7 +649,7 @@ class TrainerTest(unittest.TestCase):
                     self.assertEqual(len(np.unique(rows, axis=0)), len(rows))
 
     def test_names_of_one_map_count_together(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with self.folder() as directory:
             files = write_maps(directory, [('de_big', 1600), ('DE_big', 1600), ('mill_a', 100), ('mill_b', 100),
                                            ('Mill_C', 200), ('yard', 400)])
             blocks = trainer.file_blocks(files, range(6))
@@ -649,7 +664,7 @@ class TrainerTest(unittest.TestCase):
 
     def test_balance_option_changes_training_only(self):
         rng = np.random.default_rng(12)
-        with tempfile.TemporaryDirectory() as directory:
+        with self.folder() as directory:
             train_folder = Path(directory, 'train')
             valid_folder = Path(directory, 'valid')
             train_folder.mkdir()

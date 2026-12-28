@@ -10,11 +10,12 @@ import subprocess
 root = Path(__file__).resolve().parents[3]
 parser = argparse.ArgumentParser()
 parser.add_argument('build', type=Path)
+parser.add_argument('--output', type=Path, help='Folder for the generated files (default: surface-limits-tests in the build).')
 parser.add_argument('--source-revision', help='Run each case on the functions of a Git revision and list the failures.')
 parser.add_argument('--compare-revision', help='Require the same vertices as a Git revision for valid polygons.')
 options = parser.parse_args()
-output = options.build.resolve() / 'surface-limits-tests'
-output.mkdir(exist_ok=True)
+output = (options.output or options.build / 'surface-limits-tests').resolve()
+output.mkdir(parents=True, exist_ok=True)
 
 
 def production(name, revision=None):

@@ -13,7 +13,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--root', type=Path, default=Path('.'))
 parser.add_argument('--evidence', type=Path, required=True)
 parser.add_argument('--runtime', type=Path, required=True)
-parser.add_argument('--resources', type=Path, required=True, help='Retained valve directory containing resource/TrackerScheme.res')
+parser.add_argument('--resources', type=Path, default=Path(__file__).resolve().parent / 'resources',
+                    help='Folder with resource/TrackerScheme.res, such as the valve folder of the game')
 parser.add_argument('--sanitize', action='store_true')
 parser.add_argument('--source', type=Path, help='Explicit pinned message.cpp for behavioral RED comparison')
 parser.add_argument('--cases', nargs='+', choices=CASES, default=CASES)
@@ -49,7 +50,7 @@ if args.font_mode in ('legacy', 'both'):
     source = (resources / 'resource/TrackerScheme.res').read_text()
     changed, count = re.subn(r'("UseScaledCreditsFont"\s*)"1"', r'\g<1>"0"', source)
     if count != 1:
-        raise SystemExit('Expected one actual retained UseScaledCreditsFont=1 setting')
+        raise SystemExit('Expected one UseScaledCreditsFont=1 setting')
     (legacy / 'resource/TrackerScheme.res').write_text(changed)
     resource_modes.append(('legacy', legacy))
 results = []

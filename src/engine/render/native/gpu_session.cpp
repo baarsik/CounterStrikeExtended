@@ -1,6 +1,5 @@
 #include "gpu_session.h"
 #include "../../headless.h"
-#include "../../native_frame_timings.h"
 #include "surface_mesh.h"
 #include "gpu_effect_access.h"
 #include "radar_renderer_gpu.h"
@@ -8,7 +7,9 @@
 #include "gpu_blit.h"
 #include "gpu_shader_catalog.h"
 #include "memory_pressure.h"
+#include "present_rate_limit.h"
 #include "presentation_surface.h"
+#include "render_thread.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cmath>
@@ -30,6 +31,8 @@ namespace {
 // thousands of allocations as out of memory, and every later submission then fails as well, so a frame
 // that streams thousands of small uploads splits them across submissions.
 constexpr std::size_t kMaximumStreamsPerSubmission = 1024;
+constexpr char kPresentationNeedsScene[] = "GPU presentation needs a window and rendered scene";
+
 struct CacheBudget {
     std::size_t textureBytes;
     std::size_t textureEntries;
@@ -374,6 +377,7 @@ struct GpuSession::Impl {
 
     std::vector<Draw> preparedDraws;
     std::unique_ptr<RadarRendererGpu> effects;
+    RenderThread* effectThread = nullptr;
     std::uint64_t effectsEpoch = 0;
     const GpuBackendTraits* traits = &GpuTraits(Backend::OpenGL);
     SDL_GPUDevice* device = nullptr;
@@ -407,6 +411,7 @@ struct GpuSession::Impl {
     bool requestedVsync = true;
     SDL_GPUPresentMode presentMode = SDL_GPU_PRESENTMODE_VSYNC;
     std::unique_ptr<PresentationSurface> surface;
+    PresentRateLimit presentRateLimit;
     // Helper-thread drawable misses already added to the cumulative drawable miss counter.
     std::uint64_t countedHelperMisses = 0;
     PresentationStatus presentation;
@@ -1361,7 +1366,11 @@ struct GpuSession::Impl {
 RadarRendererGpu& GpuSession::RadarEffects(std::uint64_t epoch) {
     auto& state = *impl_;
     if (!state.effects || state.effectsEpoch != epoch) {
-        state.effects.reset(new RadarRendererGpu(*this, epoch));
+        if (state.effectThread) {
+            // Queued work may still use the effects that this replaces.
+            state.effectThread->Drain();
+        }
+        state.effects.reset(new RadarRendererGpu(*this, epoch, state.effectThread));
         state.effectsEpoch = epoch;
     }
     return *state.effects;
@@ -1561,6 +1570,16 @@ void GpuSession::CountCopyPass(std::size_t bytes) {
 GpuEffectAccess GpuSession::EffectAccess() const {
     const auto& state = *impl_;
     return {state.device, state.color, state.multisample, state.width, state.height, state.samples};
+}
+
+SceneExtent GpuSession::Extent() const {
+    return {impl_->width, impl_->height};
+}
+
+void GpuSession::SetEffectThread(RenderThread* thread) {
+    auto& state = *impl_;
+    state.effects.reset();
+    state.effectThread = thread;
 }
 
 GpuSession::GpuSession() : impl_(new Impl) {
@@ -2491,46 +2510,82 @@ bool GpuSession::RenderBatch(const FrameSnapshot& frame, std::size_t firstEvent,
 }
 
 bool GpuSession::Present(bool vsync, bool preserveAspect, std::string& error) {
-    auto& state = *impl_;
-    if (!state.device || !state.window || !state.color || !state.initializedTarget) {
-        return Fail(error, "GPU presentation needs a window and rendered scene");
-    }
-    if (!ResolveScene(error)) {
-        return false;
+    PresentationRequest request;
+    return DescribePresentation(vsync, preserveAspect, request, error) && SelectPresentMode(request, error) &&
+        Present(request, error);
+}
+
+bool GpuSession::DescribePresentation(bool vsync, bool preserveAspect, PresentationRequest& request,
+    std::string& error) const {
+    const auto& state = *impl_;
+    if (!state.device || !state.window) {
+        return Fail(error, kPresentationNeedsScene);
     }
     constexpr SDL_WindowFlags kNonpresentingWindowFlags =
         SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED;
-    auto& presentation = state.presentation;
-    presentation.attempted = false;
-    presentation.zeroSizedDrawable = false;
-    presentation.sdlNonpresenting = (SDL_GetWindowFlags(state.window) & kNonpresentingWindowFlags) != 0;
+    request = {};
+    request.vsync = vsync;
+    request.preserveAspect = preserveAspect;
+    request.sdlNonpresenting = (SDL_GetWindowFlags(state.window) & kNonpresentingWindowFlags) != 0;
     const auto visibility = state.surface->QueryVisibility();
-    presentation.nativeKnown = visibility.known;
-    presentation.nativeVisible = visibility.visible;
-    presentation.nativeMinimized = visibility.minimized;
-    presentation.nativeUnoccluded = visibility.unoccluded;
+    request.nativeKnown = visibility.known;
+    request.nativeVisible = visibility.visible;
+    request.nativeMinimized = visibility.minimized;
+    request.nativeUnoccluded = visibility.unoccluded;
     // SDL changes these flags only from window notifications, so one missed notification leaves a
     // visible window marked hidden, minimized or occluded and stops presentation for good. A window
     // the system currently reports as visible and unoccluded presents regardless of the cached flags.
     // Decide before acquiring: SDL's Vulkan driver can lose its swapchain when a minimized window acquires.
     const bool nativeCanPresent = visibility.known && visibility.visible && !visibility.minimized &&
         visibility.unoccluded;
-    const bool windowCanPresent = !presentation.sdlNonpresenting || nativeCanPresent;
-    // A minimized window has an empty client area. Direct3D 12 would size a new swapchain for that area, and SDL
-    // reports no size change on restore that would replace it.
-    if (windowCanPresent && !state.SelectPresentMode(vsync, error)) {
-        return false;
-    }
-    // Preparing lets the helper thread fetch drawables, which a hidden window never supplies.
-    if (windowCanPresent || !headless::Enabled()) {
-        state.surface->Prepare(state.device, state.presentMode == SDL_GPU_PRESENTMODE_VSYNC);
-    }
-    const bool acquireWaits = state.surface->AcquireWaits();
-    int drawableWidth = 0;
-    int drawableHeight = 0;
-    if (!SDL_GetWindowSizeInPixels(state.window, &drawableWidth, &drawableHeight)) {
+    request.windowCanPresent = !request.sdlNonpresenting || nativeCanPresent;
+    request.refreshRate = state.surface->RefreshRateLimit();
+    if (!SDL_GetWindowSizeInPixels(state.window, &request.drawableWidth, &request.drawableHeight)) {
         return DeviceFailure(error, "Query GPU drawable size");
     }
+    return true;
+}
+
+bool GpuSession::NeedsPresentMode(const PresentationRequest& request) const {
+    // A new mode replaces the swapchain. Vulkan cannot create one for a minimized window, whose surface is empty.
+    return request.windowCanPresent && impl_->requestedVsync != request.vsync;
+}
+
+bool GpuSession::SelectPresentMode(const PresentationRequest& request, std::string& error) {
+    return !NeedsPresentMode(request) || impl_->SelectPresentMode(request.vsync, error);
+}
+
+bool GpuSession::PacedByDisplay(const PresentationRequest& request) const {
+    return request.vsync || (request.windowCanPresent && impl_->presentMode == SDL_GPU_PRESENTMODE_VSYNC);
+}
+
+bool GpuSession::Present(const PresentationRequest& request, std::string& error) {
+    auto& state = *impl_;
+    if (!state.device || !state.window || !state.color || !state.initializedTarget) {
+        return Fail(error, kPresentationNeedsScene);
+    }
+    if (!ResolveScene(error)) {
+        return false;
+    }
+    auto& presentation = state.presentation;
+    presentation.attempted = false;
+    presentation.zeroSizedDrawable = false;
+    presentation.rateLimited = false;
+    presentation.drawableWaitMs = 0;
+    presentation.sdlNonpresenting = request.sdlNonpresenting;
+    presentation.nativeKnown = request.nativeKnown;
+    presentation.nativeVisible = request.nativeVisible;
+    presentation.nativeMinimized = request.nativeMinimized;
+    presentation.nativeUnoccluded = request.nativeUnoccluded;
+    const bool windowCanPresent = request.windowCanPresent;
+    const bool preserveAspect = request.preserveAspect;
+    // Preparing lets the helper thread fetch drawables, which a hidden window never supplies.
+    if (windowCanPresent || !headless::Enabled()) {
+        state.surface->Prepare(state.presentMode == SDL_GPU_PRESENTMODE_VSYNC);
+    }
+    const bool acquireWaits = state.surface->AcquireWaits();
+    const int drawableWidth = request.drawableWidth;
+    const int drawableHeight = request.drawableHeight;
     if (drawableWidth <= 0 || drawableHeight <= 0) {
         presentation.zeroSizedDrawable = true;
         if (!state.Submit(error)) {
@@ -2637,7 +2692,10 @@ bool GpuSession::Present(bool vsync, bool preserveAspect, std::string& error) {
         return false;
     }
     const auto previousDrawableWait = state.counters.drawableWaitMs;
-    if (windowCanPresent) {
+    const bool limitRate = windowCanPresent && request.limitToRefreshRate && !PacedByDisplay(request);
+    const double presentSeconds = std::chrono::duration<double>(Impl::Clock::now().time_since_epoch()).count();
+    presentation.rateLimited = limitRate && !state.presentRateLimit.IsDue(presentSeconds, request.refreshRate);
+    if (windowCanPresent && !presentation.rateLimited) {
         // This short command buffer owns only drawable work. It uses no stream slot or fence,
         // and queue order runs it after the scene submitted above.
         auto* command = SDL_AcquireGPUCommandBuffer(state.device);
@@ -2698,6 +2756,9 @@ bool GpuSession::Present(bool vsync, bool preserveAspect, std::string& error) {
             }
         }
         if (swapchain) {
+            if (limitRate) {
+                state.presentRateLimit.CountShown(presentSeconds, request.refreshRate);
+            }
             SDL_GPUBlitInfo info{};
             info.source.texture = presentResolve ? state.color : state.presented;
             info.source.w = width;
@@ -2724,9 +2785,9 @@ bool GpuSession::Present(bool vsync, bool preserveAspect, std::string& error) {
     if (state.diagnosticsEnabled) {
         state.counters.presentMs += std::chrono::duration<double, std::milli>(Impl::Clock::now() - presentStart).count();
     }
+    presentation.drawableWaitMs = state.counters.drawableWaitMs - previousDrawableWait;
     if (state.diagnosticsFile) {
         const auto& c = state.counters;
-        cse_diagnostics::NativeFrameTimings().RecordDrawableWait(c.drawableWaitMs - previousDrawableWait);
         std::fprintf(state.diagnosticsFile,
             "%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,"
             "%.6f,%.6f,%.6f,%.6f,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,"

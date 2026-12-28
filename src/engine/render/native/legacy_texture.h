@@ -1,6 +1,7 @@
 #pragma once
 
 #include "legacy_state.h"
+#include <atomic>
 #include <map>
 #include <unordered_map>
 #include <memory>
@@ -141,7 +142,9 @@ private:
     const std::shared_ptr<const TextureObject>& CaptureBinding(const TextureUnitState& binding,
         TextureTarget target, TextureCapture capture) const;
     struct Storage {
-        std::size_t used = 0;
+        // Any thread that drops the last snapshot of an image subtracts from this. Only the recording thread adds, so
+        // the sum cannot grow between its limit check and its charge.
+        std::atomic<std::size_t> used{0};
         std::size_t limit = 0;
     };
     void Commit(const LegacyState& state, TextureTarget target, std::shared_ptr<const TextureObject> object);

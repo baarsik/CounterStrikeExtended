@@ -490,6 +490,7 @@ void		CL_ReallocateDynamicData( int maxClients );
 void		CL_DeallocateDynamicData();
 void		CL_Disconnect();
 void		CL_Disconnect_f();
+void		CL_RestartJoinWatchdog();
 void		CL_Restore( const char* filename );
 void		CL_ProcessFile( qboolean success, const char* filename );
 void		CL_HudMessage( const char* message );
@@ -548,6 +549,8 @@ void		CL_MarkMapAsUsingHTTPDownload();
 int			CL_CanUseHTTPDownload();
 void		CL_QueueHTTPDownload( const char* filename, int advertisedSize );
 void		CL_BeginHTTPDownloads();
+int			CL_HasReservedHTTPDownload( const char* filename );
+int			CL_UseReservedHTTPDownload( const char* filename );
 void		CL_SetHTTPDownloadLocation( const char* location );
 void		CL_InitHTTPDownloads();
 void		CL_HTTPShutdown();
@@ -564,6 +567,23 @@ void		CL_LinkPacketEntities();
 qboolean	CL_EntityTeleported( cl_entity_t* entity );
 void		CL_PlayerFlashlight();
 void		CL_EmitEntities();
+
+//
+// cl_clock.cpp
+//
+void CL_InitClock();
+void CL_ResetClock();
+void CL_AdvanceClock();
+bool CL_SmoothClockActive();
+void CL_SmoothClockPacket();
+void CL_FinishClockFrame();
+void CL_DropClockHistory();
+void CL_NoteClockResync();
+
+//
+// cl_parsefn.cpp
+//
+void CL_ClearClockDelta();
 
 //
 // cl_pred.c

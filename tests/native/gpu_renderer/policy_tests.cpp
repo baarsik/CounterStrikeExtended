@@ -1,9 +1,11 @@
-// Backend policy that needs no GPU device: traits, sampler and depth-bias rules, and upload row layouts, and the rule
-// that decides how strictly the OpenGL parity fixtures compare.
+// Backend policy that needs no GPU device: traits, sampler and depth-bias rules, upload row layouts, the limit of
+// presented frames, and the rule that decides how strictly the OpenGL parity fixtures compare.
 #include "gl_parity.h"
 #include "gpu_device.h"
+#include "present_rate_limit.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -171,6 +173,74 @@ void ParityOracles() {
     Check(!SameGpu("Apple M5 Max", "SwiftShader Device (LLVM 10.0.0)"), "software driver");
     Check(!SameGpu("Apple M5 Max", ""), "unnamed device");
 }
+
+// Counts the frames shown of those drawn at drawnRate for the given time, starting at start.
+int CountShown(PresentRateLimit& limit, double start, double seconds, double drawnRate, float refreshRate,
+    double jitterSeconds = 0.0) {
+    const int frames = static_cast<int>(seconds * drawnRate);
+    int shown = 0;
+    for (int frame = 0; frame < frames; ++frame) {
+        const double jitter = frame % 2 == 0 ? jitterSeconds : -jitterSeconds;
+        const double now = start + frame / drawnRate + jitter;
+        if (limit.IsDue(now, refreshRate)) {
+            limit.CountShown(now, refreshRate);
+            ++shown;
+        }
+    }
+    return shown;
+}
+
+void PresentRate() {
+    constexpr double kSeconds = 2.0;
+    constexpr double kUncappedRate = 650.0;
+    constexpr float kRefreshRate = 180.0f;
+    const auto isClose = [](int shown, double expected) {
+        constexpr double kTolerance = 2.0;
+        return std::abs(shown - expected) <= kTolerance;
+    };
+    {
+        PresentRateLimit limit;
+        Check(isClose(CountShown(limit, 0.0, kSeconds, kUncappedRate, kRefreshRate), kSeconds * kRefreshRate),
+            "a faster game shows as many frames as the display");
+    }
+    {
+        PresentRateLimit limit;
+        // Frames come 2.9 and 10.9 ms apart in turn, and the display shows one each 5.6 ms.
+        constexpr double kSlowerRate = 144.0;
+        constexpr double kJitterSeconds = 0.002;
+        Check(CountShown(limit, 1.0, kSeconds, kSlowerRate, kRefreshRate, kJitterSeconds) ==
+            static_cast<int>(kSeconds * kSlowerRate), "a slower game shows every frame");
+    }
+    {
+        // fps_max 180 draws slightly more than 180 frames a second. Uneven frame times must not drop more than that.
+        PresentRateLimit limit;
+        constexpr double kCappedRate = 180.5;
+        constexpr double kJitterSeconds = 0.0005;
+        Check(isClose(CountShown(limit, 1.0, kSeconds, kCappedRate, kRefreshRate, kJitterSeconds),
+            kSeconds * kRefreshRate), "a game at the display's rate keeps its frames");
+    }
+    {
+        PresentRateLimit limit;
+        CountShown(limit, 0.0, kSeconds, kUncappedRate, kRefreshRate);
+        constexpr double kAfterStall = 10.0;
+        constexpr double kShortSeconds = 0.1;
+        Check(isClose(CountShown(limit, kAfterStall, kShortSeconds, kUncappedRate, kRefreshRate),
+            kShortSeconds * kRefreshRate), "a stall is not made up with a burst of frames");
+    }
+    {
+        PresentRateLimit limit;
+        CountShown(limit, 0.0, kSeconds, kUncappedRate, kRefreshRate);
+        constexpr float kOtherRefreshRate = 60.0f;
+        Check(isClose(CountShown(limit, kSeconds, kSeconds, kUncappedRate, kOtherRefreshRate),
+            kSeconds * kOtherRefreshRate), "the limit follows a display with another rate");
+    }
+    {
+        PresentRateLimit limit;
+        Check(CountShown(limit, 0.0, kSeconds, kUncappedRate, 0.0f) == static_cast<int>(kSeconds * kUncappedRate),
+            "an unknown refresh rate sets no limit");
+    }
+}
+
 }
 
 int main() {
@@ -180,5 +250,6 @@ int main() {
     Samplers();
     DepthBias();
     ParityOracles();
+    PresentRate();
     std::cout << "GPU backend policy passed\n";
 }

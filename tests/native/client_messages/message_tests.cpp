@@ -393,6 +393,30 @@ void Sounds() {
     Require( fixture::sounds
             == std::vector<std::string>{ "!HG_ALERT0", "!", "!", "!#3", "!", "!HG_ALERT0", "!", "!#3" },
         "sentence numbers" );
+
+    // The server leaves out coordinates that are zero.
+    ChannelSound( 0, 5 );
+    Require( fixture::soundOrigin[0] == 0 && fixture::soundOrigin[1] == 0 && fixture::soundOrigin[2] == 0,
+        "left out sound coordinates" );
+}
+
+// A text that did not change replaces a longer one in a reused frame.
+void KeptText() {
+    delta_description_t field = Field( DT_STRING, "physinfo", offsetof( clientdata_t, physinfo ), 1 );
+    delta_t description{};
+    description.fieldCount = 1;
+    description.pdd = &field;
+    clientdata_t from{};
+    std::strcpy( from.physinfo, "new" );
+    clientdata_t to{};
+    std::strcpy( to.physinfo, "older text" );
+    Begin();
+    Bits( 0, 3 ); // no changed fields
+    Finish();
+    MSG_StartBitReading( &net_message );
+    DELTA_ParseDelta(
+        reinterpret_cast<byte*>( &from ), reinterpret_cast<byte*>( &to ), &description, sizeof( clientdata_t ) );
+    Require( !std::strcmp( to.physinfo, "new" ), "kept text" );
 }
 
 void Userinfo() {
@@ -553,6 +577,122 @@ void ResourceBatch() {
     NeedResources( 0, "" );
     CL_BatchResourceRequest();
     Require( fixture::registrations == 1, "registration without missing files" );
+}
+
+void AddMissing( const char* name, resourcetype_t type ) {
+    resource_t* resource = NeedResources( 1, "" )[0];
+    std::strcpy( resource->szFileName, name );
+    resource->type = type;
+}
+
+resource_t* OnHand() {
+    resource_t* resource = cl.resourcesonhand.pNext;
+    Require( resource != &cl.resourcesonhand && cl.resourcesneeded.pNext == &cl.resourcesneeded, "file is on hand" );
+    return resource;
+}
+
+template <typename Action>
+bool EndsConnection( Action action ) {
+    try {
+        action();
+    } catch ( const fixture::HostError& ) {
+        return true;
+    }
+    return false;
+}
+
+// A file of another size that came over HTTP is used when the client would otherwise go on without the file.
+void ReservedDownload() {
+    cls.state = ca_connected;
+    AddMissing( "gfx/a.tga", t_generic );
+    CL_ProcessFile( false, "gfx/a.tga" );
+    Require( ( OnHand()->ucFlags & RES_WASMISSING ) != 0, "a refused file stays missing" );
+    Require( fixture::registrations == 1, "the client goes on without it" );
+
+    fixture::reservedFiles["sound/a.wav"] = { 1 };
+    AddMissing( "a.wav", t_sound );
+    CL_ProcessFile( false, "sound/a.wav" );
+    Require( ( OnHand()->ucFlags & RES_WASMISSING ) == 0, "the reserve stands in for a refused file" );
+    Require( fixture::files.count( "sound/a.wav" ) == 1 && fixture::registrations == 2, "it is in place" );
+
+    fixture::files["b.txt"] = { 2 };
+    fixture::reservedFiles["b.txt"] = { 1 };
+    AddMissing( "b.txt", t_generic );
+    CL_ProcessFile( true, "b.txt" );
+    Require( fixture::files["b.txt"][0] == 2 && fixture::reservedFiles.empty(), "a delivered file ends the reserve" );
+
+    // The copy is gone when it is needed, although the engine counted the file as received.
+    fixture::reservedFiles["d.txt"] = {};
+    AddMissing( "d.txt", t_generic );
+    CL_ProcessFile( true, "d.txt" );
+    Require( ( OnHand()->ucFlags & RES_WASMISSING ) != 0, "a damaged reserve leaves the file missing" );
+
+    // The client's own setting refuses the request.
+    fixture::reservedFiles["c.txt"] = { 1 };
+    AddMissing( "c.txt", t_generic );
+    cl_allow_download.value = 0.0f;
+    CL_BatchResourceRequest();
+    cl_allow_download.value = 1.0f;
+    OnHand();
+    Require( fixture::files.count( "c.txt" ) == 1 && fixture::requests.empty(), "no request, but the file" );
+}
+
+// A map from the reserve is checked before it gets its final name, where it would never be requested again.
+void ReservedMap() {
+    constexpr CRC32_t SERVER_CHECKSUM = 77;
+    char map[] = "maps/a.bsp";
+    cls.state = ca_connected;
+    std::strcpy( cl.levelname, map );
+    cl.serverCRC = SERVER_CHECKSUM;
+    CL_CheckCRCs( cl.levelname );
+    Require( cl.mapCRC == SERVER_CHECKSUM, "a missing map can be downloaded" );
+
+    // The server may write the name differently.
+    for ( const char* name : { "maps/a.bsp", "maps\\A.BSP", "maps//a.bsp" } ) {
+        fixture::files.clear();
+        fixture::registrations = 0;
+        fixture::mapChecksum = SERVER_CHECKSUM;
+        fixture::reservedFiles[name] = { 1 };
+        AddMissing( name, t_model );
+        CL_ProcessFile( false, name );
+        Require( fixture::registrations == 1 && fixture::files.count( name ) == 1, "the server's map is used" );
+        Require( cl.mapCRC == SERVER_CHECKSUM, "its checksum is known" );
+
+        fixture::files.clear();
+        fixture::unmarkedMaps.clear();
+        fixture::mapChecksum = SERVER_CHECKSUM + 1;
+        fixture::reservedFiles[name] = { 1 };
+        AddMissing( name, t_model );
+        Require( EndsConnection( [name] { CL_ProcessFile( false, name ); } ), "another map ends the connection" );
+        Require( fixture::registrations == 1 && fixture::files.empty(), "it never gets the final name" );
+        Require( fixture::unmarkedMaps == std::vector<std::string>{ map }, "the next attempt may download it again" );
+    }
+
+    // Other files have no checksum.
+    fixture::reservedFiles["maps/b.bsp"] = { 1 };
+    AddMissing( "maps/b.bsp", t_model );
+    CL_ProcessFile( false, "maps/b.bsp" );
+    Require( fixture::files.count( "maps/b.bsp" ) == 1, "only the server's map is checked" );
+
+    // The player does not allow downloads any more.
+    fixture::files.clear();
+    fixture::reservedFiles[map] = { 1 };
+    cl_allow_download.value = 0.0f;
+    Require( EndsConnection( [] { CL_CheckCRCs( cl.levelname ); } ), "another map without downloads" );
+    Require( fixture::files.empty(), "it is dropped, too" );
+    fixture::mapChecksum = SERVER_CHECKSUM;
+    fixture::reservedFiles[map] = { 1 };
+    CL_CheckCRCs( cl.levelname );
+    cl_allow_download.value = 1.0f;
+    Require( fixture::files.count( map ) == 1, "the server's map without downloads" );
+
+    // A map that was there before is never removed.
+    fixture::mapChecksum = SERVER_CHECKSUM + 1;
+    fixture::reservedFiles[map] = { 1 };
+    CL_ProcessFile( true, map );
+    Require( fixture::reservedFiles.empty() && fixture::files.count( map ) == 1, "the reserve ends" );
+    Require( EndsConnection( [] { CL_CheckCRCs( cl.levelname ); } ), "a wrong map of the player" );
+    Require( fixture::files.count( map ) == 1, "it stays" );
 }
 
 void StartupSequence() {
@@ -800,9 +940,12 @@ int main( int argc, char** argv ) {
     } tests[] = { { "entity-count", EntityCount }, { "entity-numbers", EntityNumbers },
         { "entity-offset", EntityOffset }, { "entity-truncated", EntityTruncated },
         { "missing-descriptions", MissingDescriptions }, { "usercmd-description", UsercmdDescription },
-        { "cs-delta-table", CounterStrikeDeltaTable }, { "sounds", Sounds }, { "userinfo", Userinfo }, { "pings", Pings }, { "director", Director },
+        { "cs-delta-table", CounterStrikeDeltaTable }, { "sounds", Sounds }, { "kept-text", KeptText },
+        { "userinfo", Userinfo }, { "pings", Pings }, { "director", Director },
         { "light-style", LightStyle }, { "server-info", ServerInfo }, { "extra-info", ExtraInfo },
-        { "events", Events }, { "resource-batch", ResourceBatch }, { "startup-sequence", StartupSequence },
+        { "events", Events }, { "resource-batch", ResourceBatch },
+        { "reserved-download", ReservedDownload }, { "reserved-map", ReservedMap },
+        { "startup-sequence", StartupSequence },
         { "consistency", Consistency }, { "player-hulls", PlayerHulls }, { "player-index", PlayerIndex },
         { "entity-hulls", EntityHulls },
         { "text-message", TextMessage }, { "demo-title", DemoTitle }, { "demo-copy", DemoCopy },

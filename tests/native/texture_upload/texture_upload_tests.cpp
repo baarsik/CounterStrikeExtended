@@ -6,6 +6,9 @@
 #include "ivideomode.h"
 #include "engine_apiproxy.h"
 #include "protocol.h"
+#include "decals.h"
+#include "bspfile.h"
+#include "decal_lumps.h"
 
 #ifndef TRUE
 #define TRUE 1
@@ -235,6 +238,94 @@ void Q_strncpy(char* destination, const char* source, int count) {
 }
 
 #include "texture_cache.inc"
+
+qboolean gfCustomBuild;
+char szCustName[10];
+cachewad_t ad_wad;
+static int tested;
+static int ad_enabled;
+static char filename[MAX_OSPATH];
+static std::vector<byte> wadFile;
+static std::size_t wadPosition;
+static std::vector<std::vector<byte>> cacheBlocks;
+static char* arguments[] = {const_cast<char*>("hl"), const_cast<char*>("-ad"), const_cast<char*>("ad.wad")};
+char** com_argv = arguments;
+
+int COM_CheckParm(const char* parameter) {
+    return std::strcmp(parameter, arguments[1]) ? 0 : 1;
+}
+
+char* COM_FileBase_s(const char* filename, char* base, int maxBytes) {
+    std::snprintf(base, maxBytes, "%s", filename);
+    return base;
+}
+
+static int SameByteOrder(int value) {
+    return value;
+}
+
+int (*LittleLong)(int value) = SameByteOrder;
+
+FileHandle_t FS_Open(const char*, const char*) {
+    wadPosition = 0;
+    return static_cast<FileHandle_t>(&wadFile);
+}
+
+FileHandle_t FS_OpenPathID(const char* name, const char* options, const char*) {
+    return FS_Open(name, options);
+}
+
+unsigned int FS_Size(FileHandle_t) {
+    return static_cast<unsigned int>(wadFile.size());
+}
+
+unsigned int FS_FileSize(const char*) {
+    return static_cast<unsigned int>(wadFile.size());
+}
+
+int FS_Read(void* output, int size, int count, FileHandle_t) {
+    std::memcpy(output, wadFile.data() + wadPosition, static_cast<std::size_t>(size) * count);
+    wadPosition += static_cast<std::size_t>(size) * count;
+    return size * count;
+}
+
+void FS_Seek(FileHandle_t, int position, FileSystemSeek_t) {
+    wadPosition = position;
+}
+
+void FS_Close(FileHandle_t) {}
+
+void* Cache_Alloc(cache_user_t* user, int size, const char*) {
+    cacheBlocks.emplace_back(size);
+    user->data = cacheBlocks.back().data();
+    return user->data;
+}
+
+void* Cache_Check(cache_user_t* user) {
+    return user->data;
+}
+
+void Cache_Free(cache_user_t* user) {
+    user->data = nullptr;
+}
+
+void* Hunk_TempAlloc(int) {
+    throw std::runtime_error("Hunk_TempAlloc");
+}
+
+static void* Allocate(std::size_t size) {
+    cacheBlocks.emplace_back(size);
+    return cacheBlocks.back().data();
+}
+
+#undef Mem_Malloc
+#undef Mem_ZeroMalloc
+#undef Mem_Strdup
+#define Mem_Malloc Allocate
+#define Mem_ZeroMalloc Allocate
+#define Mem_Strdup(text) (text)
+
+#include "cached_texture.inc"
 
 static void Reset() {
     uploads.clear();
@@ -596,6 +687,97 @@ static void RenamedTextures() {
     }
 }
 
+// The table for the default gamma of 2.2 and texgamma of 2.0.
+static void DefaultGamma() {
+    constexpr double kExponent = 2.0 / 2.2;
+    constexpr double kMaximum = 255.0;
+    for (int i = 0; i < 256; ++i) {
+        texgammatable[i] = static_cast<byte>(kMaximum * std::pow(i / kMaximum, kExponent));
+    }
+}
+
+static void RepeatedUpload() {
+    constexpr byte kColor = 128;
+    constexpr byte kCorrectedColor = 136;
+    constexpr byte kDitheredColor = 138; // The two highest bits of the corrected color are copied to the lowest.
+    byte source = 7;
+    std::array<byte, 768> palette{};
+    palette.fill(kColor);
+    const auto original = palette;
+    DefaultGamma();
+    assert(texgammatable[kColor] == kCorrectedColor);
+    for (float dither : {0.0f, 1.0f}) {
+        gl_dither.value = dither;
+        const byte expected = dither ? kDitheredColor : kCorrectedColor;
+        for (int upload = 0; upload < 3; ++upload) {
+            uploads.clear();
+            GL_Upload16(&source, 1, 1, FALSE, TEX_TYPE_NONE, palette.data(), GL_LINEAR);
+            std::printf("  dither %g, upload %d: %d\n", dither, upload + 1, uploads[0].pixels[0]);
+            assert(uploads[0].pixels == std::vector<byte>({expected, expected, expected, 255}));
+        }
+    }
+    assert(palette == original);
+}
+
+// "-ad <file>" replaces the map texture "DEFAULT" with a picture that stays in memory. Reading the file uploads it as a
+// decal, and each map with that texture can upload the same bytes again.
+static void CachedAdvertisement() {
+    constexpr int kSize = 16;
+    constexpr int kPixels = kSize * kSize;
+    constexpr int kMipBytes = kPixels / 64 * 85;
+    constexpr byte kColor = 128;
+    constexpr short kColors = 256;
+    miptex_t picture{};
+    std::strcpy(picture.name, "img");
+    picture.width = kSize;
+    picture.height = kSize;
+    int offset = sizeof(picture);
+    for (int level = 0; level < MIPLEVELS; ++level) {
+        picture.offsets[level] = offset;
+        offset += kPixels >> (2 * level);
+    }
+    wadinfo_t header{};
+    std::memcpy(header.identification, "WAD3", sizeof(header.identification));
+    header.numlumps = 1;
+    lumpinfo_t lump{};
+    std::strcpy(lump.name, "img");
+    lump.filepos = sizeof(header);
+    lump.size = lump.disksize = static_cast<int>(sizeof(picture) + kMipBytes + sizeof(kColors) + kColors * 3);
+    header.infotableofs = lump.filepos + lump.size;
+    const auto append = [](const auto& record) {
+        const auto* bytes = reinterpret_cast<const byte*>(&record);
+        wadFile.insert(wadFile.end(), bytes, bytes + sizeof(record));
+    };
+    wadFile.clear();
+    append(header);
+    append(picture);
+    wadFile.insert(wadFile.end(), kMipBytes, 7);
+    append(kColors);
+    wadFile.insert(wadFile.end(), kColors * 3, kColor);
+    append(lump);
+
+    DefaultGamma();
+    Mod_AdInit();
+    assert(ad_enabled);
+    const byte expected = texgammatable[kColor];
+    for (int map = 1; map <= 3; ++map) {
+        gHostSpawnCount = map;
+        GL_UnloadTextures(); // A map without the texture was played in between.
+        byte* pixels = nullptr;
+        byte* palette = nullptr;
+        uploads.clear();
+        Mod_AdSwap(nullptr, kMipBytes, &pixels, &palette, kColors * 3);
+        assert(pixels && palette[0] != 0);
+        uploads.clear();
+        char name[] = "DEFAULT";
+        assert(GL_LoadTexture(name, GLT_WORLD, kSize, kSize, pixels, TRUE, TEX_TYPE_NONE, palette) != 0);
+        std::printf("  map %d: %d, expected %d\n", map, uploads[0].pixels[0], expected);
+        std::fflush(stdout);
+        assert(uploads[0].pixels[0] == expected && uploads[0].pixels[3] == 255);
+    }
+    gHostSpawnCount = 1;
+}
+
 int main(int argc, char** argv) {
     const std::string selected = argc > 1 ? argv[1] : "all";
     for (const auto& test : {std::pair{"ordinary", Ordinary}, {"large-indexed", LargeIndexed},
@@ -603,7 +785,8 @@ int main(int argc, char** argv) {
         {"invalid", Invalid}, {"cache", Cache},
         {"sampling", Sampling}, {"anisotropy", Anisotropy}, {"palette-modes", PaletteModes}, {"unaligned", Unaligned},
         {"bounded-views", BoundedViews}, {"recycled-binding", RecycledBinding}, {"reload-player-palette", ReloadPlayerPalette},
-        {"renamed", RenamedTextures}}) {
+        {"renamed", RenamedTextures}, {"repeated-upload", RepeatedUpload},
+        {"cached-advertisement", CachedAdvertisement}}) {
         if (selected == "all" || selected == test.first) {
             Reset();
             test.second();

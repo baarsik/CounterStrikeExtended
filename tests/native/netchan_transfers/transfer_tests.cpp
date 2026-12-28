@@ -67,6 +67,7 @@ void Reset() {
     Netchan_Setup(NS_CLIENT, &cls.netchan, ServerAddress, 0, nullptr, ChunkSize);
     gameFiles.clear();
     downloadedFiles.clear();
+    reservedFiles.clear();
     received.clear();
     sentPackets.clear();
     consoleText.clear();
@@ -411,6 +412,23 @@ void TestVanishedFiles() {
     CHECK(received[1].name == "b.txt" && received[1].failed);
 }
 
+// The client goes on after a file it cannot store only if it has an HTTP copy in reserve.
+void TestReservedFiles() {
+    for (bool reserved : {false, true}) {
+        Reset();
+        gameFiles["a.txt"].bytes = Noise(3000);
+        if (reserved) {
+            reservedFiles.insert("a.txt");
+        }
+        cl_allow_download.value = 0.0f;
+        CHECK(Request("a.txt"));
+        Finish();
+        cl_allow_download.value = 1.0f;
+        CHECK(received.size() == (reserved ? 1u : 0u));
+        CHECK(!reserved || received[0].name == "a.txt");
+    }
+}
+
 // Files are read when each fragment is sent, so a change can stop a transfer that has begun.
 void TestStoppedTransfers() {
     const std::string next = Noise(2500, 9);
@@ -584,6 +602,7 @@ constexpr Test Tests[] = {
     {"refused-files", TestRefusedFiles},
     {"compressed-copies", TestCompressedCopies},
     {"vanished-files", TestVanishedFiles},
+    {"reserved-files", TestReservedFiles},
     {"stopped-transfers", TestStoppedTransfers},
     {"shared-message", TestSharedMessage},
 };

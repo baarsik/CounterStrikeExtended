@@ -552,7 +552,7 @@ void GL_BeginRendering( int* x, int* y, int* width, int* height )
 #endif
 	}
 
-	// Windows keeps the previous frame, with every renderer: without a map, menu panels blur it as their backdrop.
+	// Windows keeps the previous frame, with every renderer.
 #if !defined( _WIN32 )
 	qglDisable( GL_SCISSOR_TEST );
 	qglClearColor( 0.0f, 0.0f, 0.0f, 1.0f );
@@ -568,7 +568,7 @@ void GL_BeginRendering( int* x, int* y, int* width, int* height )
 	GLimp_LogNewFrame();
 }
 
-void GL_EndRendering()
+void GL_EndRendering( bool limitToRefreshRate )
 {
 	double preFlipMs, postFlipMs, frameTime;
 
@@ -713,6 +713,11 @@ void GL_EndRendering()
 		qglBindFramebufferEXT( GL_READ_FRAMEBUFFER, 0 );
 	}
 
+    if (gl_lowlatency.value > 0) {
+        // The flip time below must not include drawing that the frame flushed earlier.
+        cse::render::WaitForBackend();
+    }
+
 	preFlipMs = Sys_FloatTime() * 1000.0;
 	if ( preFlipMs <= gGLLowLatencyPrevPostFlipTimeMs )
 		frameTime = 0.0;
@@ -734,7 +739,9 @@ void GL_EndRendering()
                 s_fYMouseAspectAdjustment = static_cast<float>(sourceAspect / windowAspect);
             }
         }
-        cse::render::PresentBackendFrame(gl_vsync.value > 0 && !cse::headless::Enabled(), EnforceAspect());
+        // gl_lowlatency measures how long presentation takes.
+        cse::render::PresentBackendFrame(gl_vsync.value > 0 && !cse::headless::Enabled(), EnforceAspect(),
+            gl_lowlatency.value > 0, limitToRefreshRate);
     } else {
         VID_FlipScreen();
     }

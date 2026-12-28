@@ -101,7 +101,7 @@ int GL_LoadTexture(char*, GL_TEXTURETYPE, int width, int height, byte* pixels, i
     }
     uploadedPixels.assign(pixels, pixels + width * height);
     uploadedPalette.assign(palette, palette + RgbPaletteBytes);
-    // GL_LoadTexture2 invokes the allocation-capable hook before GL_Upload16 mutates the palette.
+    // GL_LoadTexture2 can allocate before the upload, which may move or free the cached model.
     if (uploads == 1 && uploadCacheAction != UploadCacheAction::None) {
         previousCache = static_cast<byte*>(loadmodel->cache.data);
         if (uploadCacheAction == UploadCacheAction::Relocate) {
@@ -378,7 +378,7 @@ static void StudioUploadInteractions(bool overlappingPalette, UploadCacheAction 
         const auto texture = Read<mstudiotexture_t>(bytes, header.textureindex + i * sizeof(mstudiotexture_t));
         expectedStudioPixels.push_back(bytes.data() + texture.index);
     }
-    // Preserve zero bytes while exercising GL_Upload16's real in-place gamma-table contract.
+    // The stand-in upload changes the palette, so the loader must not depend on it afterwards.
     constexpr double GammaExponent = 0.5;
     constexpr int MaximumPaletteChannel = PaletteEntries - 1;
     for (int i = 0; i < PaletteEntries; ++i) {

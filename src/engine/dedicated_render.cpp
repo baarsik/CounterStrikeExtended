@@ -193,6 +193,10 @@ void SCR_UpdateScreen() {
     V_UpdatePalette();
 }
 
+void SCR_UpdateGameFrame() {
+    V_UpdatePalette();
+}
+
 // Equivalent: the original stopped all sounds and returned unless the client was connecting or active.
 void SCR_BeginLoadingPlaque( qboolean ) {
     S_StopAllSounds( TRUE );

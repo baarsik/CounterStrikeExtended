@@ -106,7 +106,7 @@ void R_DecalInit();
 void V_InitLevel();
 void GL_UnloadTextures();
 void GL_BeginRendering( int* x, int* y, int* width, int* height );
-void GL_EndRendering();
+void GL_EndRendering( bool limitToRefreshRate = false );
 void R_RenderView();
 void VID_TakeSnapshotRect( char* name, int x, int y, int width, int height );
 
@@ -488,7 +488,7 @@ void R_TimeRefresh_f()
 		r_refdef.viewangles[YAW] = (float)( i / 128.0 * 360.0 );
         R_RenderView();
         if (cse::render::UsingGpu()) {
-            cse::render::FlushBackend();
+            cse::render::FlushBackendView();
         }
     }
 

@@ -8,8 +8,10 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[3]
 parser = argparse.ArgumentParser()
 parser.add_argument('--baseline', action='store_true', help='Run the task stale-cache regression against the pre-localization commit')
+parser.add_argument('--evidence', type=Path, default=ROOT / 'build/live-localization/gameui-owner-tests',
+                    help='folder for generated sources, programs and logs')
 args = parser.parse_args()
-OUT = ROOT / 'build/live-localization/gameui-owner-tests'
+OUT = args.evidence.resolve()
 OUT.mkdir(parents=True, exist_ok=True)
 
 

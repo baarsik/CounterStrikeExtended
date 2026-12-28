@@ -2,7 +2,7 @@
 # CSE_ROOT is the source tree, OUTPUT the header and VERSION the release version.
 # The header keeps its time stamp while its contents stay the same, so it does not
 # cause needless rebuilds.
-cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.27)
 set(commit "")
 # A source archive has no .git; do not report the commit of an enclosing repository.
 if(EXISTS "${CSE_ROOT}/.git")

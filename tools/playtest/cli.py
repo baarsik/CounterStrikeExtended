@@ -29,6 +29,7 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 DEFAULT_SESSION = 'default'
 MAX_SESSIONS = 4
 DEFAULT_SIZE = '1280x720'
+OPTION_EXAMPLE = '--option=-norenderthread'
 SIZE_PATTERN = re.compile(r'([1-9][0-9]{0,4})x([1-9][0-9]{0,4})')
 # A game that no command reaches for this long quits by itself.
 IDLE_SECONDS = 1800.0
@@ -221,7 +222,8 @@ def _launch_command(session, runtime, data, arguments, size, record_audio):
     command = [str(runtime / PROGRAM_NAME), '-game', 'cstrike', '-headless', '-automation', str(session.client),
                # -forceres keeps a size that no display mode has.
                '-w', width, '-h', height, '-forceres', '-windowed', '-novid',
-               '-automation-idle', f'{arguments.idle_timeout:g}', '+developer', '1', '+fps_max', str(FRAME_LIMIT)]
+               '-automation-idle', f'{arguments.idle_timeout:g}', '+developer', '1', '+fps_max', str(FRAME_LIMIT),
+               *arguments.option]
     # The preferences folder is apart from the user data, and would otherwise be the player's.
     environment = {'CSE_USER_DATA_DIR': str(session.user), 'CSE_PREFERENCES_DIR': str(session.user / 'preferences'),
                    DATA_VARIABLE: str(data), 'SteamAppId': STEAM_APP, 'SteamGameId': STEAM_APP,
@@ -319,6 +321,10 @@ def _start(arguments):
     size = _parse_size(arguments.size)
     if not (math.isfinite(arguments.idle_timeout) and arguments.idle_timeout >= 0):
         raise PlaytestError(f'--idle-timeout takes a number of seconds, not {arguments.idle_timeout:g}')
+    # A value without its option would belong to the tool's own last option.
+    if arguments.option and not arguments.option[0].startswith(('-', '+')):
+        raise PlaytestError(f'--option takes an option of the game, such as {OPTION_EXAMPLE}, before any value, not '
+                            f'{arguments.option[0]!r}')
     config = None
     if arguments.config:
         try:
@@ -726,6 +732,8 @@ def _parser():
     start.add_argument('--idle-timeout', type=float, default=IDLE_SECONDS,
                        help=f'seconds without a command after which the game quits, 0 for never '
                             f'(default: {IDLE_SECONDS:g})')
+    start.add_argument('--option', action='append', default=[], metavar='ARGUMENT',
+                       help=f'also give the game this argument, as in {OPTION_EXAMPLE}; repeat it for more')
     start.add_argument('--force', action='store_true', help=f'run more than {MAX_SESSIONS} sessions')
     for name, description in (('run', 'Run a console command and print its output.'),
                               ('menu', 'Run a vgui_ command.')):

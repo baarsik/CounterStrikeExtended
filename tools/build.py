@@ -183,7 +183,7 @@ def ensure_metal_toolchain():
 def find_tool(name, environment):
     location = shutil.which(name, path=environment.get("PATH") or environment.get("Path"))
     if location is None:
-        hint = {"cmake": "https://cmake.org/download/ (3.25 or newer)",
+        hint = {"cmake": "https://cmake.org/download/ (3.27 or newer)",
                 "ninja": "https://ninja-build.org/"}[name]
         if platform.system() == "Darwin":
             hint = f"'brew install {name}' or {hint}"

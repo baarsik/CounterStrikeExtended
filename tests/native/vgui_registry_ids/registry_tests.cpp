@@ -5,6 +5,7 @@
 #include <cstring>
 #include <cwchar>
 #include <new>
+#include <set>
 #include <type_traits>
 #include <utility>
 
@@ -63,7 +64,17 @@ public:
     Lookup m_Lookup;
     Names m_Names;
     Values m_Values;
+    std::set<Index> m_ActiveIndices;
 };
+
+// The production methods keep the entries of the current language in a state beside the table.
+struct ControlledState {
+    std::set<Index>& active;
+};
+
+ControlledState State(ControlledTable* table) {
+    return {table->m_ActiveIndices};
+}
 
 struct LessContext {
     ControlledTable* m_pTable;
@@ -171,10 +182,10 @@ int main() {
     const int namesStart = table.m_Names.AddMultipleToTail(sizeof(NamePool));
     const int valuesStart = table.m_Values.AddMultipleToTail(sizeof(ValuePool) / sizeof(ValuePool[0]));
     Require(namesStart == 0 && valuesStart == 0, "initial pool offsets are zero");
-    std::memcpy(table.m_Names.Base(), NamePool, sizeof(NamePool));
-    std::memcpy(table.m_Values.Base(), ValuePool, sizeof(ValuePool));
-    RequireNativeAllocation(table.m_Names.Base());
-    RequireNativeAllocation(table.m_Values.Base());
+    std::memcpy(&table.m_Names[namesStart], NamePool, sizeof(NamePool));
+    std::memcpy(&table.m_Values[valuesStart], ValuePool, sizeof(ValuePool));
+    RequireNativeAllocation(&table.m_Names[namesStart]);
+    RequireNativeAllocation(&table.m_Values[valuesStart]);
     constexpr Index NameOffsets[] = {0, 6, 12};
     constexpr Index ValueOffsets[] = {0, 6, 10};
     Index inserted[3] = {};
@@ -185,9 +196,10 @@ int main() {
         record.valueIndex = ValueOffsets[position];
         inserted[position] = table.m_Lookup.Insert(record);
         Require(inserted[position] != INVALID_LOCALIZE_STRING_INDEX, "real tree insertion returns a valid slot");
+        table.m_ActiveIndices.insert(inserted[position]);
     }
     RequireNativeAllocation(&table.m_Lookup[inserted[0]]);
-    Require(table.FindIndex(nullptr) == 0, "retained null-name behavior remains zero");
+    Require(table.FindIndex(nullptr) == INVALID_LOCALIZE_STRING_INDEX, "a null name has no index");
     Require(table.FindIndex("#ALPHA") == inserted[1], "retained lookup strips # and ignores ASCII case");
     Require(table.FindIndex("missing") == INVALID_LOCALIZE_STRING_INDEX, "real tree missing result is 0xffffffff");
     Require(table.GetValueByIndex(INVALID_LOCALIZE_STRING_INDEX) == nullptr, "retained invalid-value check remains");

@@ -20,7 +20,7 @@ constexpr auto TooMany = Describe({
     {13, 0, 1}, {14, 0, 1}, {15, 0, 1}, {16, 0, 1}, {17, 0, 1}
 });
 
-static_assert(cse::abi::RuntimeVersion == 9, "Inventory is pinned to runtime9");
+static_assert(cse::abi::RuntimeVersion == 10, "Inventory is pinned to runtime10");
 static_assert(cse::abi::MaxTables == 16, "Group proposal must fit the existing bound");
 static_assert(sizeof(cse::abi::Descriptor) == 288, "No descriptor envelope change is proposed");
 static_assert(cse::abi::CheckRequired(Required, &Additional) == Compatibility::Compatible,

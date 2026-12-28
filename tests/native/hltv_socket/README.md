@@ -17,7 +17,8 @@ From repository root:
 
 ```sh
 ART=<artifact-dir>/hltv-socket-v1
-python3 tests/native/hltv_socket/run_mac.py --recipes "$ART/actual-tu-red.json" --output "$ART/recheck"
+python3 tests/native/hltv_socket/run_mac.py \
+  --database build/runtime-macos-arm64-release/compile_commands.json --output build/hltv-socket
 python3 tests/native/hltv_socket/compile_tus.py --recipes "$ART/actual-tu-red.json" --output "$ART/tus-recheck"
 python3 tests/native/hltv_socket/verify_windows.py --before "$ART/before/src/HLTV/Core/NetSocket.cpp" \
   --output "$ART/selection-recheck.json"

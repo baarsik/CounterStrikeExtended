@@ -48,6 +48,7 @@ Every command takes `--session <name>` and `--json`. For `run` and `menu` they g
 | `--size <width>x<height>` | Image size, `1280x720` by default |
 | `--record-audio <file>` | Writes the sound to the file. Without it there is no sound |
 | `--idle-timeout <seconds>` | The game quits after this long with no command to run: 30 minutes by default, `0` for never |
+| `--option=<argument>` | Also gives the game this command-line argument, such as `--option=-norenderthread`. Repeat it for more arguments or for a value: `--option=-port --option=27049`. The `=` is needed before a `-` |
 | `--force` | Starts a session although four already run |
 
 The `--config` file runs when the main menu appears, after the game's own `config.cfg`, so its settings take effect. `start` fails when the game cannot run it. It does not check the commands inside the file.

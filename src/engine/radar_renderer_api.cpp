@@ -10,7 +10,6 @@
 
 #if defined(CSE_ENABLE_GPU_RENDERER)
 #include "render/native/gpu_session.h"
-#include "render/native/gpu_effect_access.h"
 #include "render/native/radar_renderer_gpu.h"
 #include "render/native/frame_stream.h"
 #endif
@@ -90,7 +89,7 @@ CseRadarResult CSE_ABI_CALL GetState(CseRadarState* output, std::uint32_t bytes)
     output->backend = cse::render::UsingGpu() ? CSE_RADAR_BACKEND_GPU : CSE_RADAR_BACKEND_OPENGL;
 #if defined(CSE_ENABLE_GPU_RENDERER)
     auto* session = cse::render::BackendGpuSession();
-    if (cse::render::UsingGpu() && session && session->EffectAccess().device) {
+    if (cse::render::UsingGpu() && session && session->Extent().width) {
         output->rendererEpoch = cse::radar::GraphicsGeneration();
         output->capabilities = CSE_RADAR_CAP_ALL;
         output->flags = CSE_RADAR_STATE_READY;

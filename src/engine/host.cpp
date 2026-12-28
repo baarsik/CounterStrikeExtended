@@ -159,6 +159,7 @@ void R_Init();
 void R_InitTextures();
 void SCR_EndLoadingPlaque();
 void SCR_Init();
+void SCR_UpdateGameFrame();
 void SCR_UpdateScreen();
 void V_Init();
 void VID_WriteBuffer( const char* filename );
@@ -645,7 +646,7 @@ void _Host_Frame( float time )
 #endif
 	if ( !gfBackground )
 	{
-		SCR_UpdateScreen();
+		SCR_UpdateGameFrame();
 		if ( cl_inmovie && scr_con_current == 0.0f )
 			VID_WriteBuffer( nullptr );
 	}

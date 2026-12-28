@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.27)
 cmake_policy(SET CMP0091 NEW)
 set(CSE_ROOT "${CMAKE_CURRENT_LIST_DIR}")
 set(CSE_SDK_DIR "${CSE_ROOT}/src")

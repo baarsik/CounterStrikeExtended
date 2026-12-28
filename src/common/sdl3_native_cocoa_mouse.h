@@ -21,7 +21,7 @@ enum CseSdlCocoaMouseResultV1 {
 extern "C" {
 #endif
 
-// Apple native64 SDL3.4.20+CSE extension. Only Ready succeeds. nativeWindow is
+// Apple native64 SDL3.4.22+CSE extension. Only Ready succeeds. nativeWindow is
 // borrowed from the current owned SDL window's Cocoa property, never an arbitrary
 // pointer. It remains valid through the synchronous call. Serialize SDL/window
 // teardown; invalidate the engine binding before destroying the SDL window.

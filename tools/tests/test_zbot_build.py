@@ -1,6 +1,7 @@
 """ZBot availability follows the build option and stages its complete runtime data."""
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,18 +28,20 @@ class ZBotBuildTests(unittest.TestCase):
         return result
 
     def compile_probe(self, source, enabled):
-        with tempfile.TemporaryDirectory(prefix='cse-zbot-probe-') as directory:
-            path = Path(directory)
-            (path / 'probe.cpp').write_text(source)
-            if sys.platform == 'win32':
-                executable = path / 'probe.exe'
-                self.run_command('cl', '/nologo', '/EHsc', '/std:c++17', '/DCSE_ENABLE_ZBOT=' + str(enabled),
-                                 str(path / 'probe.cpp'), '/Fe:' + str(executable), '/Fo:' + str(path / 'probe.obj'))
-            else:
-                executable = path / 'probe'
-                self.run_command('c++', '-std=c++17', '-DCSE_ENABLE_ZBOT=' + str(enabled),
-                                 str(path / 'probe.cpp'), '-o', str(executable))
-            self.run_command(str(executable))
+        directory = tempfile.mkdtemp(prefix='cse-zbot-probe-')
+        # Windows can hold on to a program for a moment after it ended.
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=sys.platform == 'win32')
+        path = Path(directory)
+        (path / 'probe.cpp').write_text(source)
+        if sys.platform == 'win32':
+            executable = path / 'probe.exe'
+            self.run_command('cl', '/nologo', '/EHsc', '/std:c++17', '/DCSE_ENABLE_ZBOT=' + str(enabled),
+                             str(path / 'probe.cpp'), '/Fe:' + str(executable), '/Fo:' + str(path / 'probe.obj'))
+        else:
+            executable = path / 'probe'
+            self.run_command('c++', '-std=c++17', '-DCSE_ENABLE_ZBOT=' + str(enabled),
+                             str(path / 'probe.cpp'), '-o', str(executable))
+        self.run_command(str(executable))
 
     def test_ui_availability_keeps_half_life_without_bot_controls(self):
         source = (ROOT / 'src/GameUI/ModInfo.cpp').read_bytes().decode('latin-1')

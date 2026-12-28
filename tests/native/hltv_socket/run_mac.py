@@ -25,20 +25,25 @@ BEFORE_PASSES = set(SHARED + ['count-zero', 'count-max', 'count-error'])
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--source', type=Path, default=ROOT / 'src/HLTV/Core/NetSocket.cpp')
-    parser.add_argument('--recipes', type=Path, required=True)
+    parser.add_argument('--database', type=Path, required=True, help='compile_commands.json of the built game')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--before', action='store_true')
     parser.add_argument('--pilot', action='store_true')
     options = parser.parse_args()
     options.output.mkdir(parents=True, exist_ok=True)
-    entry = next(row for row in json.loads(options.recipes.read_text()) if row['label'] == 'NetSocket-release')
-    prefix = entry['args'][:entry['args'].index('-o')]
+    entry = next(row for row in json.loads(options.database.read_text())
+                 if row['file'].endswith('/HLTV/Core/NetSocket.cpp') and '/targets/hltv_core/' in row['output'])
+    command = shlex.split(entry['command'])
+    prefix = command[:command.index('-o')]
     profiles = [('arm64-release', 'arm64', ['-O2', '-DNDEBUG']),
                 ('arm64-debug', 'arm64', ['-O0', '-g', '-D_DEBUG']),
                 ('arm64-sanitizers', 'arm64', ['-O1', '-g', '-fsanitize=address,undefined',
                   '-fno-sanitize-recover=all', '-fno-omit-frame-pointer']),
                 ('x86_64-release', 'x86_64', ['-O2', '-DNDEBUG']),
                 ('x86_64-debug', 'x86_64', ['-O0', '-g', '-D_DEBUG'])]
+    if subprocess.run(['/usr/bin/arch', '-x86_64', '/usr/bin/true'], capture_output=True).returncode != 0:
+        print('SKIPPED the x86_64 profiles: Rosetta is not installed')
+        profiles = [profile for profile in profiles if profile[1] != 'x86_64']
     receipt = {'compiles': [], 'cases': [], 'network': 'all socket/DNS entry points are typed controlled functions; no real endpoints'}
     sources = [('socket', options.source), ('network', ROOT / 'src/HLTV/Core/Network.cpp'),
                ('base', ROOT / 'src/common/native/BaseSystemModule.cpp'),
@@ -51,7 +56,8 @@ def main():
     for name, architecture, flags in profiles[:1] if options.pilot else profiles:
         output = options.output / name
         output.mkdir(exist_ok=True)
-        common = [value for value in prefix if not value.startswith('-std=') and value not in ['-O2', '-O0']]
+        common = [value for value in prefix if not value.startswith('-std=')
+                  and value not in ['-O2', '-O0', '-Os', '-DNDEBUG']]
         common[common.index('-arch') + 1] = architecture
         if options.before:
             common = [value for value in common if not value.startswith('-Werror')]

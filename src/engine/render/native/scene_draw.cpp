@@ -168,14 +168,15 @@ bool ConvertImage(const std::shared_ptr<const TextureImage>& image,
 void Incomplete(SceneTextureData& output) {
     output.incomplete = true;
     output.components = {{1, 1, 0, 0}};
-    static const auto black = [] {
+    // Never destroyed: a fatal error can end the process while the render thread draws.
+    static const auto& black = *new std::shared_ptr<const TextureImage>([] {
         auto image = std::make_shared<TextureImage>();
         image->defined = true;
         image->width = 1;
         image->height = 1;
         image->pixels = {0, 0, 0, 255};
         return image;
-    }();
+    }());
     output.levels = {black};
 }
 }

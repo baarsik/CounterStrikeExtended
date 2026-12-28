@@ -5,7 +5,10 @@ The `cstrike/` tree contains the English ZBot profiles, chatter database and its
 imported from the local `CS 1.6 GoldClient/cstrike` installation. The databases
 retain their Michael S. Booth / Turtle Rock Studios attribution. Original input
 hashes are recorded in `provenance.json`; these are existing game resources,
-not newly authored CSE content.
+not newly authored CSE content, and the repository's MIT license does not cover them.
+
+They are bundled because Counter-Strike 1.6 does not ship with ZBot: a player's
+Steam copy lacks them, so the apps cannot import them like other game files.
 
 `resource/CseZBotServerPage.res` adapts Steam Counter-Strike's create-server page:
 its existing bot controls are visible, a CSE row chooses the bot type (ZBot or

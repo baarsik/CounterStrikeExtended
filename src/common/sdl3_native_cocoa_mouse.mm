@@ -1,4 +1,4 @@
-// Owned SDL3.4.20+CSE Cocoa mouse service. No upstream source/dynapi changes.
+// Owned SDL3.4.22+CSE Cocoa mouse service. No upstream source/dynapi changes.
 #define CSE_SDL_NATIVE_MOUSE_BRIDGE_BUILD 1
 #include "sdl3_native_cocoa_mouse_private.h"
 #include "SDL_build_config.h"
@@ -14,7 +14,7 @@
 + (NSCursor*)invisibleCursor;
 @end
 
-#if SDL_MAJOR_VERSION != 3 || SDL_MINOR_VERSION != 4 || SDL_MICRO_VERSION != 20
+#if SDL_MAJOR_VERSION != 3 || SDL_MINOR_VERSION != 4 || SDL_MICRO_VERSION != 22
 #error Requalify the Cocoa mouse service for the selected SDK
 #endif
 #if !defined(SDL_PLATFORM_MACOS) || !SDL_VIDEO_DRIVER_COCOA

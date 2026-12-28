@@ -1,6 +1,7 @@
 #include "HLTV/common/common.h"
 
 #include "HLTV/common/mem.h"
+#include "common/legacy_float_to_int.h"
 
 #include <ctype.h>
 #include <stdarg.h>
@@ -334,17 +335,17 @@ char* COM_FormatTime( float seconds )
 
 	if ( seconds < 3600.0f )
 	{
-		whole = (int)seconds;
-		minutes = (int)( seconds / 60.0f );
+		whole = CseLegacyTruncateFloatToInt( seconds );
+		minutes = CseLegacyTruncateFloatToInt( seconds / 60.0f );
 		secs = whole % 60;
 		snprintf( time, sizeof( time ), "%02i:%02i", minutes, secs );
 	}
 	else
 	{
-		hours = (int)seconds / 3600;
+		hours = CseLegacyTruncateFloatToInt( seconds ) / 3600;
 		remain = seconds - (float)( hours * 3600 );
-		whole = (int)remain;
-		minutes = (int)( remain / 60.0f );
+		whole = CseLegacyTruncateFloatToInt( remain );
+		minutes = CseLegacyTruncateFloatToInt( remain / 60.0f );
 		secs = whole % 60;
 		snprintf( time, sizeof( time ), "%02i:%2i:%02i", hours, minutes, secs );
 	}

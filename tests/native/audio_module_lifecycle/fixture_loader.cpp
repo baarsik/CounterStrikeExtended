@@ -4,8 +4,19 @@
 #include <cstdlib>
 #include <cstring>
 
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
 int main(int argc, char** argv) {
-    if (argc != 8 || !SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy") || SDL_GetVersion() != SDL_VERSION) {
+#if defined(_WIN32)
+    // Some cases end this program on purpose. Reporting each of them to Windows can take longer than a case may.
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
+    // The override also holds where the environment already names an audio driver; a plain hint is refused there.
+    if (argc != 8 || !SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, "dummy", SDL_HINT_OVERRIDE)
+        || SDL_GetVersion() != SDL_VERSION) {
         return 2;
     }
     const bool externalReference = std::strcmp(argv[7], "external") == 0;

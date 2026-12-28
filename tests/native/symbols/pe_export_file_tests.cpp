@@ -50,6 +50,9 @@ bool WriteImage(const char *path, const std::vector<unsigned char> &image) {
 }
 
 bool CheckFileBoundary(const char *path) {
+    allocations = 0;
+    localCopies = 0;
+    diagnostics = 0;
     const char expected[] = "?Think@OwnedEntity@@QEAAXXZ";
     for (const bool pe64 : {false, true}) {
         if (!WriteImage(path, fixture::MakeImage(pe64))) {
@@ -113,13 +116,15 @@ int main(int argc, char **argv) {
     if (!GetTempPathA(sizeof(directory), directory) || !GetTempFileNameA(directory, "cse", 0, path)) {
         return 1;
     }
+    // Windows keeps some handles of its own from the first use of files, so only the second run is measured.
+    const bool firstValid = CheckFileBoundary(path);
     DWORD handlesBefore = 0;
     DWORD handlesAfter = 0;
     if (!GetProcessHandleCount(GetCurrentProcess(), &handlesBefore)) {
         DeleteFileA(path);
         return 1;
     }
-    const bool valid = CheckFileBoundary(path);
+    const bool valid = CheckFileBoundary(path) && firstValid;
     DeleteFileA(path);
     if (!GetProcessHandleCount(GetCurrentProcess(), &handlesAfter) || handlesAfter != handlesBefore || !valid) {
         std::fprintf(stderr, "Export file boundary failed (allocations %u, copies %u, diagnostics %u)\n",

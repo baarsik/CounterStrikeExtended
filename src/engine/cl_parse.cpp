@@ -973,11 +973,13 @@ qboolean CL_CheckFile( sizebuf_t* message, char* source, int advertisedSize )
 	filename[sizeof( filename ) - 1] = 0;
 	if ( cl_allow_download.value == 0.0f )
 	{
+        CL_UseReservedHTTPDownload(filename);
 		Con_DPrintf( "Download refused, cl_allow_download is 0\n" );
 		return true;
 	}
 	if ( cls.state == ca_active && cl_download_ingame.value == 0.0f )
 	{
+        CL_UseReservedHTTPDownload(filename);
 		Con_DPrintf( "In-game download refused...\n" );
 		return true;
 	}
@@ -1109,6 +1111,9 @@ qboolean CL_CheckCRCs( char* map )
 		AddStartupTiming( "begin CL_CheckCRCs()" );
 	ContinueLoadingProgressBar( "ClientConnect", CHECK_CRC_PROGRESS, 0.0f );
 	SetLoadingProgressBarStatusText( "#GameUI_CheckCRCs" );
+    if (cl_allow_download.value == 0.0f) {
+        CL_UseReservedHTTPDownload(map);
+    }
 	if ( !Host_IsServerActive() )
 	{
 		CRC32_Init( &cl.mapCRC );
@@ -1658,7 +1663,8 @@ void CL_Parse_Sound()
 	int entity = static_cast<int>( MSG_ReadBits( SOUND_ENTITY_BITS ) );
 	int soundIndex = static_cast<int>(
 		MSG_ReadBits( ( flags & SOUND_FLAG_LARGE_INDEX ) ? SOUND_LARGE_INDEX_BITS : SOUND_BYTE_BITS ) );
-	vec3_t origin;
+	// The server leaves out coordinates that are zero.
+	vec3_t origin = {};
 	MSG_ReadBitVec3Coord( origin );
 	int pitch = PITCH_NORM;
 	if ( flags & SOUND_FLAG_PITCH )

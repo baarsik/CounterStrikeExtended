@@ -162,24 +162,29 @@ def output_failure_case(binary, blocked):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--commands", required=True, type=Path, help="Frozen actual TU RED recipe inventory")
+    parser.add_argument("--database", type=Path, required=True, help="compile_commands.json of the built game")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    entry = next(item for item in json.loads(args.commands.read_text()) if item["label"] == "TextConsole-release")
-    original = entry["args"]
+    entry = next(item for item in json.loads(args.database.read_text())
+                 if item["file"].endswith("/HLTV/Console/TextConsole.cpp") and "/targets/hltv/" in item["output"])
+    original = shlex.split(entry["command"])
     prefix = original[:original.index("-o")]
     profiles = [("arm64-release", "arm64", ["-O2", "-DNDEBUG"]), ("arm64-debug", "arm64", ["-O0", "-g"]),
                 ("arm64-sanitizers", "arm64", ["-O1", "-g", "-fsanitize=address,undefined",
                                                "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]),
                 ("x86_64-release", "x86_64", ["-O2", "-DNDEBUG"]),
                 ("x86_64-debug", "x86_64", ["-O0", "-g"])]
+    if subprocess.run(["/usr/bin/arch", "-x86_64", "/usr/bin/true"], capture_output=True).returncode != 0:
+        print("SKIPPED the x86_64 profiles: Rosetta is not installed")
+        profiles = [profile for profile in profiles if profile[1] != "x86_64"]
     receipts = []
     for name, architecture, flags in profiles:
         directory = output / name
         directory.mkdir(exist_ok=True)
-        common = [value for value in prefix if not value.startswith("-std=") and value not in ["-O2", "-O0"]]
+        common = [value for value in prefix if not value.startswith("-std=")
+                  and value not in ["-O2", "-O0", "-Os", "-DNDEBUG"]]
         common[common.index("-arch") + 1] = architecture
         common += ["-std=c++14"] + flags
         objects = []
@@ -256,8 +261,8 @@ def main():
             (directory / (label + ".protocol")).write_bytes(protocol)
             receipts.append({"profile": name, "case": label, "passed": True})
         print(name, "20 backend + 5 actual-base history cases passed", flush=True)
-    (output / "receipt.json").write_text(json.dumps({"cases": receipts, "command_inventory_sha256":
-        hashlib.sha256(args.commands.read_bytes()).hexdigest()}, indent=2) + "\n")
+    (output / "receipt.json").write_text(json.dumps({"cases": receipts, "database_sha256":
+        hashlib.sha256(args.database.read_bytes()).hexdigest()}, indent=2) + "\n")
 
 
 if __name__ == "__main__":

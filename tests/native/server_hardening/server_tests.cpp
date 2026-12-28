@@ -181,6 +181,21 @@ void TestReplyOverflow()
     Require( fixture::newCommands == COMMANDS_THAT_FIT, "commands ran after the client's channel overflowed" );
 }
 
+// A game server ends when the entity of a player who has left is looked up.
+void TestMessagesAfterDrop()
+{
+    constexpr int INVALID_VOICE_BYTES = 5000;
+    std::string command( 1, static_cast<char>( clc_stringcmd ) );
+    command += "new";
+    command.push_back( '\0' );
+    std::string invalidVoice( 1, static_cast<char>( clc_voicedata ) );
+    AppendNumber( &invalidVoice, INVALID_VOICE_BYTES, 2 );
+    Receive( command + invalidVoice + command );
+    SV_ExecuteClientMessage( &clients[0] );
+    Require( fixture::drops == 1, "a voice packet with an invalid length did not drop the client" );
+    Require( fixture::newCommands == 1, "a command ran after the client had been dropped" );
+}
+
 void TestEmptyMove()
 {
     std::string message( 1, static_cast<char>( clc_move ) );
@@ -1094,8 +1109,8 @@ int main( int argumentCount, char** arguments )
     const std::string name = arguments[1];
     SetUp();
     const std::pair<const char*, void ( * )()> cases[] = { { "voice", TestVoice },
-        { "reply-overflow", TestReplyOverflow }, { "empty-move", TestEmptyMove }, { "rcon", TestRcon },
-        { "rcon-failures", TestRconFailures },
+        { "reply-overflow", TestReplyOverflow }, { "messages-after-drop", TestMessagesAfterDrop },
+        { "empty-move", TestEmptyMove }, { "rcon", TestRcon }, { "rcon-failures", TestRconFailures },
         { "challenge", TestChallenge }, { "spawn", TestSpawn }, { "player-hash", TestPlayerHash },
         { "names", TestNames },
         { "resource-lists", TestResourceLists }, { "generic-resources", TestGenericResources },

@@ -27,7 +27,7 @@ The receipt files retain the complete commands, compiler/database identity,
 exit status, generated source, LLVM output, AST output and compiler layout dumps.
 Earlier probe directories preserve an initial probe-harness include error.
 
-- `capacity_probe.cpp` checks the real runtime9, 288-byte descriptor's 16-entry
+- `capacity_probe.cpp` checks the real runtime10, 288-byte descriptor's 16-entry
   bound, compatible family additions, exact-check behavior, and rejection of
   missing/duplicate/oversized catalogs. Test-only family IDs are not ABI IDs.
 - `signature_probe.cpp` uses the actual 14 lifecycle method declarations in a

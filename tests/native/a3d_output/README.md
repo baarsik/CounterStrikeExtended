@@ -7,7 +7,7 @@ production manifest. Task 4 must implement the actual mixer before module linkin
 can complete. No test in this directory qualifies a real audio device, OEM backend,
 complete module or game consumer.
 
-Configure with the **existing** SDL3 3.4.20 build's package directory:
+Configure with the **existing** SDL3 3.4.22 build's package directory:
 
 ```sh
 cmake -S tests/native/a3d_output -B build/a3d-native-20261111/output-release -G Ninja \

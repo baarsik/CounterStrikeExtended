@@ -22,7 +22,8 @@ Example Mac commands, from repository root:
 
 ```sh
 ART=<artifact-dir>/hltv-object-reset-v1
-python3 tests/native/hltv_object_reset/run_mac.py --recipes "$ART/actual-tu-red.json" --output "$ART/recheck"
+python3 tests/native/hltv_object_reset/run_mac.py \
+  --database build/runtime-macos-arm64-release/compile_commands.json --output build/hltv-object-reset
 python3 tests/native/hltv_object_reset/verify_source.py --before "$ART/before" --output "$ART/source-recheck.json"
 python3 tests/native/hltv_object_reset/compile_tus.py \
   --release-database <artifact-dir>/macos-runtime-policy-release/compile_commands.json \

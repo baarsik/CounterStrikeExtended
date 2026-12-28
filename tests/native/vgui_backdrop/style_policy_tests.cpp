@@ -42,6 +42,131 @@ double Contrast(cse::ui::Rgba text, const double surface[3]) {
 }
 } // namespace
 
+int shadowCalls = 0;
+void CSE_ABI_CALL Shadow(const cse::ui::BackdropRect*, float) {
+    ++shadowCalls;
+}
+
+void TestShadowService() {
+    using namespace cse::ui;
+    // Panels outside an engine and engines that predate the shadow draw none.
+    StyleApi service{};
+    service.BeginFloatingSurface = Shadow;
+    const BackdropRect window{0, 0, 1, 1};
+    BeginStyleFloatingSurface(nullptr, window, SurfaceRadius);
+    service.size = MinimumStyleApiSize;
+    BeginStyleFloatingSurface(&service, window, SurfaceRadius);
+    service.size = CaptureBackdropStyleApiSize;
+    BeginStyleFloatingSurface(&service, window, SurfaceRadius);
+    assert(shadowCalls == 0);
+    service.size = sizeof(service);
+    BeginStyleFloatingSurface(&service, window, SurfaceRadius);
+    assert(shadowCalls == 1);
+    service.BeginFloatingSurface = nullptr;
+    BeginStyleFloatingSurface(&service, window, SurfaceRadius);
+    assert(shadowCalls == 1);
+}
+
+void TestShadowFalloff() {
+    using namespace cse::ui;
+    static_assert(ShadowOffset < ShadowSpread, "The shadow shows above the window, too");
+    static_assert(ShadowOffset <= SurfaceRadius, "The window covers the middle of its shadow");
+    static_assert(ShadowOpacity > 0.0f && ShadowOpacity < 1.0f, "The shadow keeps what lies beneath visible");
+    static_assert(FloatingEdge.a > Edge.a, "Floating windows have a stronger hairline than embedded surfaces");
+    constexpr float Inside = -5.0f;
+    assert(ShadowFalloff(Inside, ShadowSpread) == 1.0f && ShadowFalloff(0.0f, ShadowSpread) == 1.0f);
+    assert(ShadowFalloff(ShadowSpread, ShadowSpread) == 0.0f);
+    assert(ShadowFalloff(ShadowSpread + 1.0f, ShadowSpread) == 0.0f);
+    assert(ShadowFalloff(1.0f, 0.0f) == 0.0f);
+    constexpr int Steps = 64;
+    for (int step = 1; step <= Steps; ++step) {
+        const float before = static_cast<float>(step - 1) / Steps;
+        const float after = static_cast<float>(step) / Steps;
+        assert(ShadowFalloff(after * ShadowSpread, ShadowSpread) < ShadowFalloff(before * ShadowSpread, ShadowSpread));
+        // Along an edge, along the outer border and on the diagonal the corner image never gets lighter inwards.
+        assert(ShadowCornerCoverage(after, 1.0f) >= ShadowCornerCoverage(before, 1.0f));
+        assert(ShadowCornerCoverage(after, after) >= ShadowCornerCoverage(before, before));
+        assert(ShadowCornerCoverage(after, before) == ShadowCornerCoverage(before, after));
+        assert(ShadowCornerCoverage(after, 0.0f) == 0.0f && ShadowCornerCoverage(0.0f, after) == 0.0f);
+    }
+    assert(ShadowCornerCoverage(0.0f, 0.0f) == 0.0f && ShadowCornerCoverage(1.0f, 1.0f) == 1.0f);
+    constexpr int CompactHeight = 480;
+    constexpr int ReferenceHeight = 1080;
+    const ShadowMetrics full = ShadowMetricsFor(ReferenceHeight);
+    const ShadowMetrics compact = ShadowMetricsFor(CompactHeight);
+    assert(full.spread == ShadowSpread && full.offset == ShadowOffset);
+    assert(compact.spread < full.spread && compact.offset < full.offset && compact.offset > 0);
+}
+
+// Every pixel of the shadow's rectangle is painted once, except where the window covers the middle.
+void TestShadowSlices(int width, int height, float radius, const cse::ui::ShadowMetrics& metrics) {
+    using namespace cse::ui;
+    constexpr int WindowX = -7; // Windows can hang over the screen's edge.
+    constexpr int WindowY = 40;
+    const BackdropRect window{WindowX, WindowY, width, height};
+    const int left = WindowX - metrics.spread;
+    const int top = WindowY - metrics.spread + metrics.offset;
+    const int wide = width + metrics.spread * 2;
+    const int tall = height + metrics.spread * 2;
+    std::vector<int> painted(static_cast<std::size_t>(wide * tall));
+    int slices = 0;
+    VisitWindowShadow(window, radius, metrics, [&](const ShadowSlice& slice) {
+        ++slices;
+        const BackdropRect& rect = slice.rect;
+        assert(rect.width > 0 && rect.height > 0);
+        assert(rect.x >= left && rect.x + rect.width <= left + wide);
+        assert(rect.y >= top && rect.y + rect.height <= top + tall);
+        // The shadow ends at its outer border.
+        assert((slice.s0 == 0.0f) == (rect.x == left) && (slice.s1 == 0.0f) == (rect.x + rect.width == left + wide));
+        assert((slice.t0 == 0.0f) == (rect.y == top) && (slice.t1 == 0.0f) == (rect.y + rect.height == top + tall));
+        for (int y = rect.y; y < rect.y + rect.height; ++y) {
+            for (int x = rect.x; x < rect.x + rect.width; ++x) {
+                ++painted[static_cast<std::size_t>((y - top) * wide + x - left)];
+            }
+        }
+    });
+    constexpr int MaximumSlices = 9;
+    assert(slices >= 4 && slices <= MaximumSlices);
+    for (int y = top; y < top + tall; ++y) {
+        for (int x = left; x < left + wide; ++x) {
+            const int count = painted[static_cast<std::size_t>((y - top) * wide + x - left)];
+            const bool covered = x >= WindowX && x < WindowX + width && y >= WindowY && y < WindowY + height;
+            assert(count == 1 || (count == 0 && covered));
+        }
+    }
+}
+
+void TestShadowGeometry() {
+    using namespace cse::ui;
+    constexpr int ReferenceHeight = 1080;
+    constexpr int CompactHeight = 480;
+    constexpr int Sizes[][2]{{800, 494}, {266, 173}, {120, 40}, {29, 28}, {28, 28}, {13, 200}, {200, 9}, {2, 2},
+        {1, 1}};
+    for (const int screenHeight : {CompactHeight, ReferenceHeight}) {
+        const ShadowMetrics metrics = ShadowMetricsFor(screenHeight);
+        for (const auto& size : Sizes) {
+            for (const float radius : {0.0f, ControlRadius, SurfaceRadius, 1000.0f, -1.0f,
+                     std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+                TestShadowSlices(size[0], size[1], radius, metrics);
+            }
+        }
+    }
+    const auto refuse = [](const ShadowSlice&) {
+        assert(false);
+    };
+    const ShadowMetrics metrics = ShadowMetricsFor(ReferenceHeight);
+    VisitWindowShadow({0, 0, 0, 100}, SurfaceRadius, metrics, refuse);
+    VisitWindowShadow({0, 0, 100, -1}, SurfaceRadius, metrics, refuse);
+    VisitWindowShadow({0, 0, 100, 100}, SurfaceRadius, {0, 0}, refuse);
+    // An ordinary window hides the middle of its shadow, so only the eight slices around it are drawn.
+    int slices = 0;
+    VisitWindowShadow({0, 0, 800, 494}, SurfaceRadius, metrics, [&](const ShadowSlice&) {
+        ++slices;
+    });
+    constexpr int SurroundingSlices = 8;
+    assert(slices == SurroundingSlices);
+}
+
 int CSE_ABI_CALL Style() { return cse::ui::SmokedTacticalGlassVGuiStyle; }
 bool CSE_ABI_CALL Draw(const cse::ui::BackdropRect*, const cse::ui::BackdropRect*,
     const cse::ui::BackdropStyle*, float) { return true; }
@@ -53,6 +178,9 @@ void* Factory(const char* name, int*) {
 
 int main() {
     using namespace cse::ui;
+    TestShadowService();
+    TestShadowFalloff();
+    TestShadowGeometry();
     static_assert(OriginalVGuiStyle == 0 && SmokedTacticalGlassVGuiStyle == 1, "Saved values stay compatible");
     assert(QueryStyle(Factory) == &api && !QueryStyle(nullptr));
     api.size = 0;

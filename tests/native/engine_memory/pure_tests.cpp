@@ -19,10 +19,13 @@ void Check(bool condition, const char* message) {
     }
 }
 
+#if !defined(CSE_WITHOUT_HEAP_REFERENCE)
 #include "cases.inc"
 #include "golden.inc"
+#endif
 #include "heap_budgets.h"
 
+#if !defined(CSE_WITHOUT_HEAP_REFERENCE)
 void ReferenceCases() {
     for (const Case& item : Cases) {
         int bytes = item.initial;
@@ -54,6 +57,7 @@ void ReferenceCases() {
             "unknown fallback is distinguished from successful large-RAM query");
     }
 }
+#endif
 
 void InvalidArguments() {
     const char* rejected[]{nullptr, "-1", "-2097152", "2097152", "2147483647", "999999999999999999999999"};
@@ -116,7 +120,10 @@ void PhysicalFailures() {
 
 int main() {
     static_assert(sizeof(int) == 4 && INT_MAX == 2147483647, "actual host heap field domain");
+#if !defined(CSE_WITHOUT_HEAP_REFERENCE)
     ReferenceCases();
+    std::puts("PASS pure: 116 measured Windows cases");
+#endif
     InvalidArguments();
     PhysicalFailures();
     Check(memory::AllocateHeap(0) == nullptr && memory::AllocateHeap(NativeBudgets.maximum + 1) == nullptr,
@@ -129,7 +136,7 @@ int main() {
     int bytes = 14680064;
     memory::ReleaseHeap(empty, bytes);
     Check(empty == nullptr && bytes == 0, "partial-init release clears record");
-    std::printf("PASS pure: 116 measured Windows cases (automatic %d, dedicated %d, ceiling %d); bounded CLI; "
+    std::printf("PASS pure: budgets (automatic %d, dedicated %d, ceiling %d); bounded CLI; "
         "full-width query and explicit unknown statuses\n", NativeBudgets.automatic, NativeBudgets.dedicated,
         NativeBudgets.maximum);
 }

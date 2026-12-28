@@ -1604,7 +1604,8 @@ void S_MixChannelsToPaintbuffer( int end, int fPaintHiresSounds, int voiceOnly )
 			int count = waveEnd < end ? waveEnd - time : end - time;
 			if ( callbackSound && ( cache->width != PCM_16BIT_BYTES || cache->stereo != 0 ) )
 				break;
-			count <<= hiresShift;
+            // Negative when a trimmed or short sound already ended, so this multiplies instead of shifting.
+            count *= 1 << hiresShift;
 			int offset = ( time - paintedtime ) << hiresShift;
 			int pitchEnded = 0;
 			if ( count > 0 )

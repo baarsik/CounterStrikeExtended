@@ -4,10 +4,12 @@
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <new>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "bot.h"
@@ -519,8 +521,14 @@ void bb_looks_destroy(bb_looks *looks) {
 }
 
 bb_result bb_bot_create(bb_world *world, const bb_bot_desc *desc, bb_bot **out_bot) {
-    if (world == nullptr || desc == nullptr || out_bot == nullptr
-        || !cse::botbrain::IsSupportedPolicy(desc->policy) || !std::isfinite(desc->temperature)
+    if (world == nullptr || desc == nullptr || out_bot == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    // A caller can pass any number here, and reading one that bb_policy does not name as bb_policy is undefined.
+    std::underlying_type_t<bb_policy> policy = 0;
+    std::memcpy(&policy, &desc->policy, sizeof(policy));
+    if (!cse::botbrain::IsSupportedPolicy(policy) || !std::isfinite(desc->temperature)
         || desc->temperature < 0.0f || !std::isfinite(desc->onset) || desc->onset < 0.0f
         || desc->onset > cse::botbrain::ModelOnset || !cse::botbrain::IsValidSkill(desc->skill)
         || (desc->odds_off & ~static_cast<std::uint32_t>(BB_ODDS_ALL)) != 0 || desc->looks_mode > BB_LOOKS_STEER

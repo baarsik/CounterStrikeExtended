@@ -20,6 +20,9 @@ using independent::Enumerator;
 using independent::DeviceInfo;
 constexpr DWORD kRecordBytes = 32;
 constexpr DWORD kDirectFeature = 0x08;
+constexpr DWORD kOcclusionsFeature = 0x40;
+// The software path renders the direct path and occlusions, whatever subset the caller requests.
+constexpr DWORD kSupportedFeatures = kDirectFeature | kOcclusionsFeature;
 constexpr unsigned kAudio = 0x10;
 constexpr DWORD kPcmBytes = 4096;
 constexpr DWORD kSampleRate = 22050;
@@ -424,7 +427,7 @@ IDirectSound* Provider(Module& module, const GUID& token, HRESULT expected = S_O
     CHECK(api->QueryInterface(independent::DeviceIid, reinterpret_cast<void**>(&device)) == S_OK);
     DWORD supported = UINT32_MAX;
     CHECK(device->InitializeDevice(&token, kDirectFeature, 1, &supported) == expected);
-    CHECK(supported == (expected == S_OK ? kDirectFeature : 0));
+    CHECK(supported == (expected == S_OK ? kSupportedFeatures : 0));
     device->Release();
     return api;
 }

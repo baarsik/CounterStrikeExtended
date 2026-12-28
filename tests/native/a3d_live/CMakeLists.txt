@@ -13,7 +13,7 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/pre
     "${ROOT}" "${CMAKE_CURRENT_BINARY_DIR}" "${A3D_GRAPH}/compile_commands.json"
     COMMAND_ERROR_IS_FATAL ANY)
 set(runtime "${A3D_GRAPH}/runtime/${CMAKE_BUILD_TYPE}")
-set(decoder "${A3D_GRAPH}/dependencies/mpg123/source/mpg123-1.33.7/src/include")
+set(decoder "${A3D_GRAPH}/dependencies/mpg123/source/mpg123-1.34.1/src/include")
 add_library(a3d_live_capture SHARED capture.cpp)
 target_compile_features(a3d_live_capture PRIVATE cxx_std_17)
 target_compile_options(a3d_live_capture PRIVATE -Wall -Wextra -Werror)

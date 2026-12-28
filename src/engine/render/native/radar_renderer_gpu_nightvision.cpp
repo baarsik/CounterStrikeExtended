@@ -144,28 +144,42 @@ bool RadarRendererGpu::Impl::AllocateNightVision(unsigned width, unsigned height
 }
 
 bool RadarRendererGpu::DrawNightVision(const nightvision::Frame& frame, int x, int y, int width, int height) {
-    using Texture = Impl::Texture;
-    auto& impl = *impl_;
-    const auto scene = impl.session.EffectAccess();
-    if (!scene.color || x < 0 || y < 0 || width <= 0 || height <= 0 ||
-        std::uint64_t(x) + static_cast<unsigned>(width) > scene.width ||
-        std::uint64_t(y) + static_cast<unsigned>(height) > scene.height) {
+    auto& front = *front_;
+    if (!front.InsideScene(x, y, width, height)) {
         return false;
     }
-    const unsigned rectangleWidth = static_cast<unsigned>(width);
-    const unsigned rectangleHeight = static_cast<unsigned>(height);
-    if (!impl.AllocateNightVision(rectangleWidth, rectangleHeight, scene.width, scene.height)) {
+    const auto draw = [&gpu = *impl_, frame, x, y, width, height]() {
+        return gpu.DrawNightVision(frame, x, y, static_cast<unsigned>(width), static_cast<unsigned>(height));
+    };
+    if (!front.Threaded()) {
+        return draw();
+    }
+    if (front.nightVisionFailed.exchange(false)) {
         return false;
     }
-    auto& state = impl.nightVision;
+    front.thread->Post([&front, draw]() {
+        if (!draw()) {
+            front.nightVisionFailed = true;
+        }
+    });
+    return true;
+}
+
+bool RadarRendererGpu::Impl::DrawNightVision(const nightvision::Frame& frame, int x, int y, unsigned rectangleWidth,
+    unsigned rectangleHeight) {
+    const auto scene = session.EffectAccess();
+    if (!AllocateNightVision(rectangleWidth, rectangleHeight, scene.width, scene.height)) {
+        return false;
+    }
+    auto& state = nightVision;
     std::string error;
-    if (!impl.session.ResolveScene(error)) {
+    if (!session.ResolveScene(error)) {
         return false;
     }
     // Copy the rectangle exactly; the scene texture's rows run top-down, so flip y as CaptureBlur does.
     SDL_GPUBlitInfo capture{};
     // ResolveScene may select a different texture to preserve the previous presentation.
-    capture.source.texture = impl.session.EffectAccess().color;
+    capture.source.texture = session.EffectAccess().color;
     capture.source.x = static_cast<Uint32>(x);
     capture.source.y = scene.height - static_cast<Uint32>(y) - rectangleHeight;
     capture.source.w = rectangleWidth;
@@ -175,12 +189,12 @@ bool RadarRendererGpu::DrawNightVision(const nightvision::Frame& frame, int x, i
     capture.destination.h = rectangleHeight;
     capture.load_op = SDL_GPU_LOADOP_DONT_CARE;
     capture.filter = SDL_GPU_FILTER_NEAREST;
-    if (!impl.session.Blit(capture, scene.width, scene.height, kEffectColorFormat, error)) {
+    if (!session.Blit(capture, scene.width, scene.height, kEffectColorFormat, error)) {
         return false;
     }
     const unsigned quarterWidth = Reduced(rectangleWidth, kDownsample);
     const unsigned quarterHeight = Reduced(rectangleHeight, kDownsample);
-    if (!Reduce(impl.session, state.scene.gpu, rectangleWidth, rectangleHeight, state.quarter.gpu, quarterWidth,
+    if (!Reduce(session, state.scene.gpu, rectangleWidth, rectangleHeight, state.quarter.gpu, quarterWidth,
         quarterHeight, error)) {
         return false;
     }
@@ -190,7 +204,7 @@ bool RadarRendererGpu::DrawNightVision(const nightvision::Frame& frame, int x, i
     for (auto& level : state.measureChain) {
         const unsigned levelWidth = Reduced(measureWidth, kMeasureReduction);
         const unsigned levelHeight = Reduced(measureHeight, kMeasureReduction);
-        if (!Reduce(impl.session, measure->gpu, measureWidth, measureHeight, level.gpu, levelWidth, levelHeight,
+        if (!Reduce(session, measure->gpu, measureWidth, measureHeight, level.gpu, levelWidth, levelHeight,
             error)) {
             return false;
         }
@@ -198,18 +212,19 @@ bool RadarRendererGpu::DrawNightVision(const nightvision::Frame& frame, int x, i
         measureWidth = levelWidth;
         measureHeight = levelHeight;
     }
-    static const auto quad = Quad(0, 0, 1, 1);
-    if (!impl.filterVertices) {
+    // Never destroyed: a fatal error can end the process while the render thread draws.
+    static const auto& quad = *new auto(Quad(0, 0, 1, 1));
+    if (!filterVertices) {
         // Draw can still stream the quad if allocating the small retained buffer fails.
-        impl.filterVertices = impl.session.CreateEffectMesh(quad.data(), quad.size() * sizeof(quad[0]), error);
+        filterVertices = session.CreateEffectMesh(quad.data(), quad.size() * sizeof(quad[0]), error);
     }
     const auto drawPrivate = [&](Texture& target, unsigned targetWidth, unsigned targetHeight, unsigned effect,
         const Uniforms& uniforms, Texture* first, Texture* second) {
-        GpuEffectAccess access{impl.device, target.gpu, nullptr, targetWidth, targetHeight, SDL_GPU_SAMPLECOUNT_1};
+        GpuEffectAccess access{device, target.gpu, nullptr, targetWidth, targetHeight, SDL_GPU_SAMPLECOUNT_1};
         RasterState raster;
         raster.viewport = {{0, 0, static_cast<int>(targetWidth), static_cast<int>(targetHeight)}};
-        return impl.Draw(quad, {1, 1}, uniforms, 0, raster, first, effect, &access, second, nullptr, true, false,
-            false, impl.filterVertices) == CSE_RADAR_OK;
+        return Draw(quad, {1, 1}, uniforms, 0, raster, first, effect, &access, second, nullptr, true, false,
+            false, filterVertices) == CSE_RADAR_OK;
     };
     const Uniforms base = NightVisionUniforms(frame);
     Uniforms adapt = base;
@@ -245,9 +260,9 @@ bool RadarRendererGpu::DrawNightVision(const nightvision::Frame& frame, int x, i
     composite.effectMode[0] = kNightVisionCompositeEffect;
     composite.effectMode[1] = nv::FadeGlow({frame.fadeLuminance, frame.fadeOpacity});
     RasterState raster;
-    raster.viewport = {{x, y, width, height}};
-    return impl.Draw(quad, {1, 1}, composite, 0, raster, &state.scene, kNightVisionCompositeEffect, nullptr,
-        &state.haloA, nullptr, false, false, false, impl.filterVertices, adapted) == CSE_RADAR_OK;
+    raster.viewport = {{x, y, static_cast<int>(rectangleWidth), static_cast<int>(rectangleHeight)}};
+    return Draw(quad, {1, 1}, composite, 0, raster, &state.scene, kNightVisionCompositeEffect, nullptr,
+        &state.haloA, nullptr, false, false, false, filterVertices, adapted) == CSE_RADAR_OK;
 }
 
 } // namespace render

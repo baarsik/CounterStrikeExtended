@@ -29,7 +29,7 @@ target_compile_features(control_tests PRIVATE cxx_std_17)
 target_compile_options(control_tests PRIVATE -include "${CSE_ROOT}/src/public/cse_posix_crt.h")
 target_include_directories(control_tests PRIVATE "${CSE_ROOT}/src/engine"
   "${CSE_ROOT}/src/public" "${CSE_ROOT}/src/vgui2/src/public"
-  "${CSE_OWNER_BUILD}/dependencies/SDL3/source/SDL3-3.4.20/include")
+  "${CSE_OWNER_BUILD}/dependencies/SDL3/source/SDL3-3.4.22/include")
 target_link_libraries(control_tests PRIVATE "${CSE_OWNER_BUILD}/dependencies/SDL3/lib/${CMAKE_BUILD_TYPE}/libSDL3.0.dylib" objc)
 foreach(case IN ITEMS mid_batch_resize_intent mid_batch_resize_intent_alternate command_edit_accelerators command_modifier_order callback_resize_retirement callback_scheme_retirement callback_think_retirement mouse_button_retirement shift_click_event_order popup_event_generation fractional_wheel_controls focus_capture_and_text disabled_toggle_keys resize_hidpi_clip indexed_bitmap_fallback glyph_texture_pixels surface_partial_failure_reopen)
   add_test(NAME ${case} COMMAND control_tests "${CSE_OWNER_BUILD}/runtime/${CMAKE_BUILD_TYPE}"
@@ -41,7 +41,7 @@ add_executable(lifetime_tests lifetime_tests.cpp
   "${CSE_ROOT}/src/vgui2/src/native/StandaloneRaster.cpp")
 target_compile_features(lifetime_tests PRIVATE cxx_std_17)
 target_include_directories(lifetime_tests PRIVATE "${CSE_ROOT}/src/public"
-  "${CSE_OWNER_BUILD}/dependencies/SDL3/source/SDL3-3.4.20/include")
+  "${CSE_OWNER_BUILD}/dependencies/SDL3/source/SDL3-3.4.22/include")
 target_compile_options(lifetime_tests PRIVATE -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer)
 target_link_options(lifetime_tests PRIVATE -fsanitize=address,undefined)
 target_link_libraries(lifetime_tests PRIVATE "${CSE_OWNER_BUILD}/dependencies/SDL3/lib/${CMAKE_BUILD_TYPE}/libSDL3.0.dylib")
@@ -50,7 +50,7 @@ set_tests_properties(renderer_lifetime_sanitizers PROPERTIES
   ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;SDL_RENDER_DRIVER=software")
 add_library(sdl_failures SHARED sdl_failures.cpp)
 target_compile_features(sdl_failures PRIVATE cxx_std_17)
-target_include_directories(sdl_failures PRIVATE "${CSE_OWNER_BUILD}/dependencies/SDL3/source/SDL3-3.4.20/include")
+target_include_directories(sdl_failures PRIVATE "${CSE_OWNER_BUILD}/dependencies/SDL3/source/SDL3-3.4.22/include")
 target_link_libraries(sdl_failures PRIVATE "${CSE_OWNER_BUILD}/dependencies/SDL3/lib/${CMAKE_BUILD_TYPE}/libSDL3.0.dylib")
 set_tests_properties(surface_partial_failure_reopen PROPERTIES ENVIRONMENT
   "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;SDL_RENDER_DRIVER=software;DYLD_INSERT_LIBRARIES=$<TARGET_FILE:sdl_failures>")
@@ -79,7 +79,7 @@ foreach(target IN ITEMS admission_tests wrong_role wrong_contract)
   target_compile_features(${target} PRIVATE cxx_std_17)
   target_include_directories(${target} PRIVATE "${CSE_ROOT}/src/vgui2/src/public"
     "${CSE_ROOT}/src/vgui2/src" "${CSE_ROOT}/src/public"
-    "${CSE_OWNER_BUILD}/dependencies/SDL3/source/SDL3-3.4.20/include")
+    "${CSE_OWNER_BUILD}/dependencies/SDL3/source/SDL3-3.4.22/include")
 endforeach()
 target_link_libraries(admission_tests PRIVATE "${CSE_OWNER_BUILD}/dependencies/SDL3/lib/${CMAKE_BUILD_TYPE}/libSDL3.0.dylib")
 add_test(NAME complete_factory_admission COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/run_admission.py"
@@ -87,7 +87,7 @@ add_test(NAME complete_factory_admission COMMAND "${Python3_EXECUTABLE}" "${CMAK
 add_library(glyph_reference SHARED glyph_reference.cpp)
 target_compile_features(glyph_reference PRIVATE cxx_std_17)
 target_include_directories(glyph_reference PRIVATE "${CSE_ROOT}/src/vgui2/src/public"
-  "${CSE_ROOT}/src/public" "${CSE_OWNER_BUILD}/dependencies/SDL3/source/SDL3-3.4.20/include")
+  "${CSE_ROOT}/src/public" "${CSE_OWNER_BUILD}/dependencies/SDL3/source/SDL3-3.4.22/include")
 target_link_libraries(glyph_reference PRIVATE "${CSE_OWNER_BUILD}/runtime/${CMAKE_BUILD_TYPE}/vgui2.dylib"
   "${CSE_OWNER_BUILD}/dependencies/SDL3/lib/${CMAKE_BUILD_TYPE}/libSDL3.0.dylib")
 
@@ -107,7 +107,7 @@ set_tests_properties(native_help_handoff PROPERTIES ENVIRONMENT
 
 add_library(present_observer SHARED present_observer.cpp)
 target_compile_features(present_observer PRIVATE cxx_std_17)
-target_include_directories(present_observer PRIVATE "${CSE_OWNER_BUILD}/dependencies/SDL3/source/SDL3-3.4.20/include")
+target_include_directories(present_observer PRIVATE "${CSE_OWNER_BUILD}/dependencies/SDL3/source/SDL3-3.4.22/include")
 target_link_libraries(present_observer PRIVATE "${CSE_OWNER_BUILD}/dependencies/SDL3/lib/${CMAKE_BUILD_TYPE}/libSDL3.0.dylib")
 add_test(NAME focused_control_presentation COMMAND control_tests "${CSE_OWNER_BUILD}/runtime/${CMAKE_BUILD_TYPE}"
   "${CSE_RESOURCE_ROOT}" focused_control_presentation)
@@ -116,7 +116,7 @@ set_tests_properties(focused_control_presentation PROPERTIES ENVIRONMENT
 
 add_library(cursor_observer SHARED cursor_observer.cpp)
 target_compile_features(cursor_observer PRIVATE cxx_std_17)
-target_include_directories(cursor_observer PRIVATE "${CSE_OWNER_BUILD}/dependencies/SDL3/source/SDL3-3.4.20/include")
+target_include_directories(cursor_observer PRIVATE "${CSE_OWNER_BUILD}/dependencies/SDL3/source/SDL3-3.4.22/include")
 target_link_libraries(cursor_observer PRIVATE "${CSE_OWNER_BUILD}/dependencies/SDL3/lib/${CMAKE_BUILD_TYPE}/libSDL3.0.dylib")
 add_test(NAME cursor_ownership COMMAND control_tests "${CSE_OWNER_BUILD}/runtime/${CMAKE_BUILD_TYPE}"
   "${CSE_RESOURCE_ROOT}" cursor_ownership)

@@ -2,8 +2,9 @@
 """Run the production team and buy layout owners against a minimal VGUI geometry surface."""
 from pathlib import Path
 import subprocess
+import sys
 root=Path(__file__).resolve().parents[3]
-out=root/'build/smoked-game-layouts-20261115/native'
+out=Path(sys.argv[1]) if len(sys.argv)>1 else root/'build/cs-game-layout'
 out.mkdir(parents=True,exist_ok=True)
 def function(source,signature):
     start=source.index(signature); brace=source.index('{',start); depth,end=1,brace+1
@@ -16,6 +17,8 @@ harness=r'''
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
+#include <cwchar>
+#include <cwctype>
 #include <map>
 #include <string>
 #include <vector>
@@ -23,21 +26,23 @@ harness=r'''
 #define stricmp strcasecmp
 #define strnicmp strncasecmp
 namespace cse::ui {
-constexpr int WindowInset=16, WindowHeaderHeight=48, ControlHeight=32;
+constexpr int WindowInset=16, WindowHeaderHeight=48, FormTextHeight=20, SmallTextHeight=14;
+constexpr int SecondaryText=0;
 bool glass=false, styleChanged=false;
 bool ControlsStyleChanged(const void*) {return styleChanged;}
 bool ControlsSmokedGlass() { return glass; }
-struct Geometry { std::string x,y; int width=0,height=0; };
+struct Geometry { std::string x,y; int width=0,height=0,offsetX=0,offsetY=0; };
 std::map<const void*,Geometry> geometry;
 auto& ControlsResourceGeometry() { return geometry; }
 }
 namespace vgui2 {
 using HFont=int;
-struct IScheme {};
+struct IScheme { HFont GetFont(const char*,bool) {return 1;} };
 struct Scheme { IScheme value; IScheme* GetIScheme(int) { return &value; } } manager;
 Scheme* scheme() { return &manager; }
 struct Surface { int w=2560,h=1440;void GetScreenSize(int& x,int& y) {x=w;y=h;}
     void GetProportionalBase(int& x,int& y) {x=640;y=480;}
+    void GetTextSize(HFont,const wchar_t* text,int& x,int& y) {x=static_cast<int>(std::wcslen(text))*7;y=16;}
 } screen;
 Surface* surface() { return &screen; }
 struct Panel {
@@ -60,13 +65,28 @@ struct Panel {
     void GetPos(int& a,int& b) {a=x;b=y;}
     void SetPos(int a,int b) {x=a;y=b;}
     int GetWide() { return w; } int GetTall() { return h; } int GetScheme() { return 0; }
+    bool IsProportional() { return true; }
     void SetBounds(int a,int b,int c,int d) { x=a;y=b;w=c;h=d; }
     bool IsVisible() { return visible; }void SetVisible(bool v) { visible=v; }
     void InvalidateLayout(bool,bool) {}
     void SetMouseInputEnabled(bool state) {mouse=state;}
     bool mouse=false;
 };
-struct Label:Panel {using Panel::Panel; int font=1;int GetFont(){return font;}void SetFont(int n){font=n;} };
+struct Label:Panel {
+    using Panel::Panel;
+    enum Alignment { a_west, a_southwest };
+    int font=1;
+    int contentWidth=0;
+    int contentHeight=0;
+    Alignment alignment=a_west;
+    std::wstring text;
+    int GetFont() {return font;}
+    void SetFont(int n) {font=n;}
+    void SetFgColor(int) {}
+    void SetContentAlignment(Alignment value) {alignment=value;}
+    void GetContentSize(int& width,int& height) {width=contentWidth;height=contentHeight;}
+    void GetText(wchar_t* output,int capacity) {std::swprintf(output,capacity,L"%ls",text.c_str());}
+};
 struct Button:Label {using Label::Label;};
 struct List:Panel {
     int contentHeight=0;bool scroll=false;
@@ -74,6 +94,7 @@ struct List:Panel {
     void SetVerticalScrollbar(bool state) {scroll=state;}
 };
 struct EditablePanel:Panel {using Panel::Panel;};
+struct Frame:Panel {using Panel::Panel;};
 struct WizardSubPanel:EditablePanel {using EditablePanel::EditablePanel;};
 struct WizardPanel:EditablePanel { Panel* page=nullptr;Panel* GetCurrentSubPanel(){return page;}
     virtual void GetClientArea(int& x,int&,int& width,int& height) {x=5;width=w-10;height=h;}
@@ -81,6 +102,7 @@ struct WizardPanel:EditablePanel { Panel* page=nullptr;Panel* GetCurrentSubPanel
 namespace smoked {
 float scale=1;
 int Pixels(float n) {return std::lround(n*scale);}
+int ColorOf(int color) {return color;}
 HFont TextFont(Panel*,IScheme*,HFont n,bool,int=0) {return n;}
 bool DocumentLayout(Panel*) {return false;}
 void Decorations(std::initializer_list<Panel*> panels) {for(auto* panel:panels) assert(panel);}
@@ -88,19 +110,26 @@ void RefreshResourceBounds(Panel* panel) {
     const auto found=cse::ui::geometry.find(panel);
     if(found!=cse::ui::geometry.end()) {
         const auto& source=found->second;
-        panel->SetBounds(std::atoi(source.x.c_str()),std::atoi(source.y.c_str()),source.width,source.height);
+        panel->SetBounds(std::atoi(source.x.c_str())+source.offsetX,
+            std::atoi(source.y.c_str())+source.offsetY,source.width,source.height);
     }
 }
 }
 }
-struct CTeamMenu:vgui2::Panel {virtual void ApplySchemeSettings(vgui2::IScheme*) {}};
+struct CTeamMenu:vgui2::Frame {};
 struct CCSTeamMenu:CTeamMenu {
-    void ApplySchemeSettings(vgui2::IScheme*) override;
     void PerformLayout() override;
 };
-struct CClassMenu:vgui2::Panel {virtual void ApplySchemeSettings(vgui2::IScheme*) {}};
+struct CClassMenu:vgui2::Frame {virtual void ApplySchemeSettings(vgui2::IScheme*) {}};
 struct CCSClassMenu:CClassMenu {
-    struct ClassHelperPanel:vgui2::EditablePanel {void PerformLayout() override;};
+    struct ClassHelperPanel:vgui2::EditablePanel {
+        vgui2::Panel* m_pAssociatedButton=nullptr;
+        std::wstring m_title;
+        vgui2::HFont m_titleFont=0;
+        int m_titleX=0;
+        int m_titleY=0;
+        void PerformLayout() override;
+    };
     vgui2::Panel info;
     vgui2::Panel* m_pPanel=&info;
     void ApplySchemeSettings(vgui2::IScheme*) override;
@@ -138,12 +167,12 @@ harness+='struct BackgroundPredicate:vgui2::Panel { bool Accept(vgui2::Panel* pa
 harness+=background[start:end]+'\nreturn resourcePanel(panel);\n}};\n'
 
 harness+=r'''
-struct Viewport {
-    bool centered=false;
-    bool IsSpectatorGUIVisible(){return false;}
-    bool HasCenteredPersistentWindows(){return centered;}
+struct CounterStrikeViewport {
+    vgui2::Panel background;
+    vgui2::Panel* m_pCSBackGround=&background;
+    bool IsSpectatorGUIVisible() {return false;}
+    void CenterWindow(vgui2::Frame* window);
 } viewport;
-using CounterStrikeViewport=Viewport;
 auto* gViewPortInterface=&viewport;
 struct CClientScoreBoardDialog:vgui2::Panel {
     int legacySizeCalls=0;
@@ -164,8 +193,8 @@ struct CCSClientScoreBoardDialog:CClientScoreBoardDialog {
 '''
 harness+=function((root/'src/cstrike/cl_dll/VGUI/backgroundpanel.cpp').read_text(encoding='latin1'),
                   'int GetAlternateProportionalValueFromNormal(')
-harness+=function((root/'src/cstrike/cl_dll/VGUI/cstriketeammenu.cpp').read_text(encoding='latin1'),
-                  'void CCSTeamMenu::ApplySchemeSettings(')
+harness+=function((root/'src/cstrike/cl_dll/VGUI/counterstrikeviewport.cpp').read_text(encoding='latin1'),
+                  'void CounterStrikeViewport::CenterWindow(')
 harness+=function((root/'src/cstrike/cl_dll/VGUI/cstrikeclientscoreboard.cpp').read_text(encoding='latin1'),
                   'void CCSClientScoreBoardDialog::PerformLayout()')
 harness+=function((root/'src/cstrike/cl_dll/VGUI/cstrikeclientscoreboard.cpp').read_text(encoding='latin1'),
@@ -180,6 +209,18 @@ for filename,signature in [('cstriketeammenu.cpp','void CCSTeamMenu::PerformLayo
 harness+=r'''
 void contained(vgui2::Panel& parent,vgui2::Panel& child) {
     assert(child.x>=0 && child.y>=0 && child.x+child.w<=parent.w && child.y+child.h<=parent.h);
+}
+// The viewport centres a menu once. Every later resource replay must keep that letterbox offset.
+void centredOnce(vgui2::Frame& menu) {
+    const int offsetX=(vgui2::screen.w-GetAlternateProportionalValueFromNormal(640))/2;
+    const int offsetY=static_cast<int>((vgui2::screen.h-GetAlternateProportionalValueFromNormal(480))/2*0.67f);
+    cse::ui::geometry[&menu]={"76","0",552,448};
+    menu.SetBounds(76,0,552,448);
+    viewport.CenterWindow(&menu);
+    assert(menu.x==76+offsetX && menu.y==offsetY);
+    menu.SetPos(0,0);
+    vgui2::smoked::RefreshResourceBounds(&menu);
+    assert(menu.x==76+offsetX && menu.y==offsetY);
 }
 int main() {
     for (auto size : {std::pair{640,480},std::pair{2560,1440}}) {
@@ -244,6 +285,8 @@ int main() {
         vgui2::Button urban("urban"),gign("gign"),automaticClass("autoselect_ct"),classCancel("CancelButton");
         CCSClassMenu::ClassHelperPanel classPage;
         classPage.children={&portrait,&description};
+        description.contentWidth=200;description.contentHeight=60;
+        urban.text=L"&1 URBAN";classPage.m_pAssociatedButton=&urban;
         selector.children={&classTitle,&urban,&gign,&automaticClass,&classCancel,&classPage};
         cse::ui::geometry[&urban]={"0","116",148,20};
         cse::ui::geometry[&gign]={"0","212",148,20};
@@ -257,22 +300,21 @@ int main() {
         contained(classPage,portrait);contained(classPage,description);
         assert(urban.x>0 && urban.y+urban.h<gign.y && automaticClass.y+automaticClass.h<classCancel.y);
         assert(description.y>portrait.y+portrait.h);
+        assert(classPage.m_title==L"URBAN" && classPage.m_titleY>=portrait.y+portrait.h);
+        assert(classPage.m_titleY<description.y);
         assert(std::abs(portrait.w*196-portrait.h*256)<=256);
         cse::ui::glass=false;cse::ui::styleChanged=true;
-        selector.SetPos(76,0);selector.info.SetBounds(168,116,400,380);
+        selector.info.SetBounds(168,116,400,380);
         selector.ApplySchemeSettings(nullptr);
         assert(classPage.x==168 && classPage.y==116 && classPage.w==400 && classPage.h==380);
-        assert(selector.x==76+(size.first-GetAlternateProportionalValueFromNormal(640))/2);
+        centredOnce(selector);
         // VGUI delivers the shell resize after scheme replay; fixed resource anchors must survive it.
         cse::ui::geometry[&selector.info]={"168","116",400,380};
         selector.info.SetBounds(207,48,333,388);
         classPage.SetBounds(207,48,333,388);
         selector.PerformLayout();
         assert(classPage.x==168 && classPage.y==116 && classPage.w==400 && classPage.h==380);
-        cse::ui::styleChanged=true;
-        team.SetPos(76,0);viewport.centered=false;team.ApplySchemeSettings(nullptr);assert(team.x==76);
-        team.SetPos(76,0);viewport.centered=true;team.ApplySchemeSettings(nullptr);
-        assert(team.x==76+(size.first-GetAlternateProportionalValueFromNormal(640))/2);
+        centredOnce(team);
         cse::ui::styleChanged=false;
         BackgroundPredicate background;
         vgui2::Label decoration("caption");decoration.parent=&background;

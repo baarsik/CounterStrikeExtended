@@ -79,11 +79,14 @@ def main():
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     prepare_methods(output)
-    common = [args.compiler, "-std=c++14", "-Wall", "-Wextra", "-Werror", "-Wno-unknown-pragmas",
+    common = [args.compiler, "-Wall", "-Wextra", "-Werror", "-Wno-unknown-pragmas",
               "-Werror=shorten-64-to-32", "-Werror=pointer-to-int-cast", "-I" + str(SDK), "-I" + str(output)]
     results = []
     for mode, flags in [("release", ["-O2", "-DNDEBUG"]), ("debug", ["-O0", "-g", "-D_DEBUG"]),
                         ("sanitizers", ["-O1", "-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer"])]:
+        # The interface and table headers must stay usable from C++14; the CS HUD header needs C++17.
+        interface_flags = common + ["-std=c++14"] + flags
+        hud_flags = common + ["-std=c++17"] + flags
         for order in ["canonical-first", "cs-first"]:
             directories = [SDK / "vgui2/src/public", SDK / "cstrike/public"]
             if order == "cs-first":
@@ -92,12 +95,12 @@ def main():
             for entry in ["canonical", "engine", "cs"]:
                 name = f"{mode}-{order}-{entry}"
                 defines = [] if entry == "canonical" else [f"-DCSE_LOCALIZE_{entry.upper()}=1"]
-                command = common + flags + includes + defines + [str(HERE / "localize_probe.cpp"), "-o", str(output / name)]
+                command = interface_flags + includes + defines + [str(HERE / "localize_probe.cpp"), "-o", str(output / name)]
                 compiled = execute(command, output / f"{name}-{args.phase}-compile.log")
                 run = None if compiled.returncode else execute([str(output / name)], output / f"{name}-{args.phase}-run.log")
                 results.append({"name": name, "compile": compiled.returncode, "run": None if run is None else run.returncode})
         name = f"{mode}-registry"
-        command = common + flags + ["-I" + str(SDK / "vgui2/src/public"), "-I" + str(SDK / "public"),
+        command = interface_flags + ["-I" + str(SDK / "vgui2/src/public"), "-I" + str(SDK / "public"),
                                    str(HERE / "registry_tests.cpp"), "-o", str(output / name)]
         compiled = execute(command, output / f"{name}-{args.phase}-compile.log")
         run = None if compiled.returncode else execute([str(output / name)], output / f"{name}-{args.phase}-run.log")
@@ -105,7 +108,7 @@ def main():
         name = f"{mode}-hud"
         directories = ["cstrike/cl_dll", "cstrike/dlls", "cstrike/common", "cstrike/public", "common", "engine",
                        "pm_shared", "game_shared", "public", "vgui2/src/public"]
-        command = common + flags + ["-I" + str(SDK / path) for path in directories]
+        command = hud_flags + ["-I" + str(SDK / path) for path in directories]
         command += [str(HERE / "hud_probe.cpp"), "-o", str(output / name)]
         compiled = execute(command, output / f"{name}-{args.phase}-compile.log")
         run = None if compiled.returncode else execute([str(output / name)], output / f"{name}-{args.phase}-run.log")

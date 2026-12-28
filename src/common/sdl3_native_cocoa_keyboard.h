@@ -18,7 +18,7 @@ extern "C" {
 // A disable inside a live callback invalidates filtering but returns Rejected;
 // retry after dispatch unwinds. Failed removal retains cleanup ownership. Never
 // retire the window or image after a failed disable, even if filtering has stopped.
-// SDL key delivery precedes the AppKit filter in the pinned SDL3.4.20 dispatcher.
+// SDL key delivery precedes the AppKit filter in the pinned SDL3.4.22 dispatcher.
 CSE_SDL_NATIVE_MOUSE_API uint32_t CSE_SDL_NATIVE_MOUSE_CALL
 CseSdl_SetCocoaGameplayShortcutsV1(uint32_t version, void *nativeWindow, uint32_t enabled);
 

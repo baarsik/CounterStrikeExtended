@@ -34,7 +34,7 @@ production module-cleanup helper/destructor, native `SNDDMA_Shutdown`, and hardw
 CD-controller callbacks are controlled. The test DMA object contains only the
 members used by the extracted close body; it is not an ABI-layout fixture.
 
-Actual pinned SDL3 3.4.20 and mpg123 1.33.7 images come from frozen provider/runtime
+Actual pinned SDL3 3.4.22 and mpg123 1.34.1 images come from frozen provider/runtime
 receipts. SDL's dummy output requires no physical playback device or microphone.
 Windows retains `/EHa` and precise FP for the actual Run boundary body, `/EHsc`
 for the CD cleanup/music/decoder bodies, and the worker's absent EH flag with

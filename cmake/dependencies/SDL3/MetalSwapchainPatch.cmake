@@ -1,13 +1,17 @@
-# The pinned SDL 3.4.20 Metal backend exposes a non-null swapchain wrapper even
+# The pinned SDL 3.4.22 Metal backend exposes a non-null swapchain wrapper even
 # when CAMetalLayer returns no drawable. Its submit path then presents nil.
 # Release the previous drawable texture before waiting for another one, and
 # leave the SDL output null when the layer cannot supply a drawable.
+#
+# The backend reads the swapchain size from the layer before it waits for a fence
+# and a drawable. The main thread can resize the layer during those waits, while
+# another thread acquires. Report the size of the texture that was returned.
 #
 # A window can also supply its own drawables through two window properties:
 # "cse.metal.drawable_source", a function that takes the userdata in
 # "cse.metal.drawable_source.userdata" and the window's CAMetalLayer and returns
 # a retained CAMetalDrawable or null, without SDL calling nextDrawable itself.
-set(metal_backend "${source_root}/SDL3-3.4.20/src/gpu/metal/SDL_gpu_metal.m")
+set(metal_backend "${source_root}/SDL3-3.4.22/src/gpu/metal/SDL_gpu_metal.m")
 file(READ "${metal_backend}" metal_source)
 
 set(acquire_before [=[
@@ -25,6 +29,16 @@ set(acquire_after [=[
             return true;
         }
         windowData->texture.handle = [windowData->drawable texture];
+
+        // CSE: the main thread can resize the layer during the waits above, so report this texture's own size.
+        windowData->textureContainer.header.info.width = (Uint32)windowData->texture.handle.width;
+        windowData->textureContainer.header.info.height = (Uint32)windowData->texture.handle.height;
+        if (swapchainTextureWidth) {
+            *swapchainTextureWidth = windowData->textureContainer.header.info.width;
+        }
+        if (swapchainTextureHeight) {
+            *swapchainTextureHeight = windowData->textureContainer.header.info.height;
+        }
 
         // Set up presentation
 ]=])

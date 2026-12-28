@@ -29,43 +29,50 @@ static_assert(sizeof(void*) != 4 || sizeof(net_api_query_t) == 56);
 
 constexpr int NETAPI_RESPONSE_SIZE = 2048;
 
+// A response callback may send and cancel requests. Copy a query and update these lists before its callback runs,
+// and keep no pointer into them across the call.
 static net_api_query_t* g_queries;
+static net_api_query_t* g_expired; // timed out, callback still to run
 static net_adrlist_t* g_addresses;
 
-static void Net_APIClearQueries()
-{
-	net_api_query_t* p = g_queries;
-	while ( p )
-	{
-		net_api_query_t* next = p->next;
-		Mem_Free( p );
-		p = next;
-	}
-	g_queries = nullptr;
+static void Net_APIClearList(net_api_query_t*& list) {
+    net_api_query_t* p = list;
+    while (p) {
+        net_api_query_t* next = p->next;
+        Mem_Free(p);
+        p = next;
+    }
+    list = nullptr;
 }
 
-static void Net_KillServerList()
-{
-	net_adrlist_t* p = g_addresses;
-	while ( p )
-	{
-		net_adrlist_t* next = p->next;
-		Mem_Free( p );
-		p = next;
-	}
-	g_addresses = nullptr;
+static void Net_APIClearQueries() {
+    Net_APIClearList(g_queries);
+    Net_APIClearList(g_expired);
 }
 
-void Net_APIShutDown()
-{
-	Net_APIClearQueries();
-	Net_KillServerList();
+static void Net_FreeServerList(net_adrlist_t* list) {
+    net_adrlist_t* p = list;
+    while (p) {
+        net_adrlist_t* next = p->next;
+        Mem_Free(p);
+        p = next;
+    }
 }
 
-void Net_APIInit()
-{
-	g_queries = nullptr;
-	g_addresses = nullptr;
+static void Net_KillServerList() {
+    Net_FreeServerList(g_addresses);
+    g_addresses = nullptr;
+}
+
+void Net_APIShutDown() {
+    Net_APIClearQueries();
+    Net_KillServerList();
+}
+
+void Net_APIInit() {
+    g_queries = nullptr;
+    g_expired = nullptr;
+    g_addresses = nullptr;
 }
 
 static net_api_query_t* Net_APIFind( int type, netadr_t* remote )
@@ -85,43 +92,42 @@ static net_api_query_t* Net_APIFind( int type, netadr_t* remote )
 	return nullptr;
 }
 
-static net_api_query_t* Net_APIFindContext( int context )
-{
-	for ( net_api_query_t* p = g_queries; p; p = p->next )
-	{
-		if ( p->context == context )
-			return p;
-	}
-	return nullptr;
+static net_api_query_t* Net_APIFindContext(net_api_query_t* list, int context) {
+    for (net_api_query_t* p = list; p; p = p->next) {
+        if (p->context == context) {
+            return p;
+        }
+    }
+    return nullptr;
 }
 
-static void Net_APIKill( net_api_query_t* kill )
-{
-	if ( !kill )
-		return;
+static void Net_APIKill(net_api_query_t*& list, net_api_query_t* kill) {
+    if (!kill) {
+        return;
+    }
 
-	net_api_query_t* newlist = nullptr;
-	net_api_query_t* p = g_queries;
-	while ( p )
-	{
-		net_api_query_t* next = p->next;
-		if ( p == kill )
-			Mem_Free( p );
-		else
-		{
-			p->next = newlist;
-			newlist = p;
-		}
-		p = next;
-	}
-	g_queries = newlist;
+    net_api_query_t* newlist = nullptr;
+    net_api_query_t* p = list;
+    while (p) {
+        net_api_query_t* next = p->next;
+        if (p == kill) {
+            Mem_Free(p);
+        } else {
+            p->next = newlist;
+            newlist = p;
+        }
+        p = next;
+    }
+    list = newlist;
 }
 
-static void Net_CancelRequest( int context )
-{
-	net_api_query_t* p = Net_APIFindContext( context );
-	if ( p )
-		Net_APIKill( p );
+static void Net_CancelRequest(int context) {
+    if (net_api_query_t* pending = Net_APIFindContext(g_queries, context)) {
+        Net_APIKill(g_queries, pending);
+        return;
+    }
+
+    Net_APIKill(g_expired, Net_APIFindContext(g_expired, context));
 }
 
 static void Net_CancelAllRequests()
@@ -129,41 +135,49 @@ static void Net_CancelAllRequests()
 	Net_APIClearQueries();
 }
 
-static void Net_APIFailed( net_api_query_t* p )
-{
-	if ( p->callback )
-	{
-		net_response_t response;
-		response.error = NET_ERROR_TIMEOUT;
-		response.context = p->context;
-		response.type = p->type;
-		response.remote_address = p->request;
-		response.ping = realtime - p->requesttime;
-		response.response = nullptr;
-		p->callback( &response );
-	}
+static void Net_APIFailed(const net_api_query_t& query) {
+    if (query.callback) {
+        net_response_t response;
+        response.error = NET_ERROR_TIMEOUT;
+        response.context = query.context;
+        response.type = query.type;
+        response.remote_address = query.request;
+        response.ping = realtime - query.requesttime;
+        response.response = nullptr;
+        query.callback(&response);
+    }
 }
 
-void Net_APICheckTimeouts()
-{
-	net_api_query_t* newlist = nullptr;
-	net_api_query_t* p = g_queries;
-	while ( p )
-	{
-		net_api_query_t* next = p->next;
-		if ( realtime > p->requesttime + p->timeout )
-		{
-			Net_APIFailed( p );
-			Mem_Free( p );
-		}
-		else
-		{
-			p->next = newlist;
-			newlist = p;
-		}
-		p = next;
-	}
-	g_queries = newlist;
+void Net_APICheckTimeouts() {
+    net_api_query_t** expiredTail = &g_expired;
+    while (*expiredTail) {
+        expiredTail = &(*expiredTail)->next;
+    }
+
+    net_api_query_t* newlist = nullptr;
+    net_api_query_t* p = g_queries;
+    while (p) {
+        net_api_query_t* next = p->next;
+        if (realtime > p->requesttime + p->timeout) {
+            p->next = nullptr;
+            *expiredTail = p;
+            expiredTail = &p->next;
+        } else {
+            p->next = newlist;
+            newlist = p;
+        }
+        p = next;
+    }
+    g_queries = newlist;
+
+    // Requests that the callbacks send join g_queries, so the next call is the first to check them.
+    while (g_expired) {
+        net_api_query_t* expired = g_expired;
+        const net_api_query_t query = *expired;
+        g_expired = expired->next;
+        Mem_Free(expired);
+        Net_APIFailed(query);
+    }
 }
 
 static void Net_GetBatchServerList( sizebuf_t* msg, int batch )
@@ -447,82 +461,87 @@ static int NET_ParseServerList()
 	return 1;
 }
 
-static int Net_APIRespond( int type, char* returninfo, void ( *parse )( char* ) )
-{
-	net_api_query_t* query = Net_APIFind( type, &net_from );
-	if ( !query )
-		return 0;
-
-	if ( query->callback )
-	{
-		if ( parse )
-			parse( returninfo );
-		net_response_t response;
-		response.error = NET_SUCCESS;
-		response.context = query->context;
-		response.type = query->type;
-		response.remote_address = net_from;
-		response.ping = realtime - query->requesttime;
-		response.response = returninfo;
-		query->callback( &response );
-	}
-	if ( query->flags & FNETAPI_MULTIPLE_RESPONSE )
-		return 1;
-	Net_APIKill( query );
-	return 1;
+// Copies an answered query for its callback, and removes it unless it takes more responses.
+static net_api_query_t Net_APITakeAnswered(net_api_query_t* answered) {
+    const net_api_query_t query = *answered;
+    if ((query.flags & FNETAPI_MULTIPLE_RESPONSE) == 0) {
+        Net_APIKill(g_queries, answered);
+    }
+    return query;
 }
 
-int Net_APIProcess()
-{
-	char returninfo[NETAPI_RESPONSE_SIZE];
-	returninfo[0] = 0;
+static int Net_APIRespond(int type, char* returninfo, void (*parse)(char*)) {
+    net_api_query_t* answered = Net_APIFind(type, &net_from);
+    if (!answered) {
+        return 0;
+    }
 
-	MSG_BeginReading();
-	MSG_ReadLong();
-	char messageType = static_cast<char>( MSG_ReadByte() );
-	switch ( messageType )
-	{
-	case 'D':
-		return Net_APIRespond( NETAPI_REQUEST_PLAYERS, returninfo, NET_ParsePlayersResponse );
-	case 'E':
-		return Net_APIRespond( NETAPI_REQUEST_RULES, returninfo, NET_ParseRulesResponse );
-	case 'f':
-	{
-		if ( !NET_ParseServerList() )
-			return 0;
+    const net_api_query_t query = Net_APITakeAnswered(answered);
+    if (query.callback) {
+        if (parse) {
+            parse(returninfo);
+        }
+        net_response_t response;
+        response.error = NET_SUCCESS;
+        response.context = query.context;
+        response.type = query.type;
+        response.remote_address = net_from;
+        response.ping = realtime - query.requesttime;
+        response.response = returninfo;
+        query.callback(&response);
+    }
+    return 1;
+}
 
-		net_api_query_t* query = Net_APIFind( NETAPI_REQUEST_SERVERLIST, &net_from );
-		int handled = 0;
-		if ( query )
-		{
-			if ( query->callback )
-			{
-				net_response_t response;
-				Q_memset( &response, 0, offsetof( net_response_t, response ) + sizeof( response.response ) );
-				response.error = NET_SUCCESS;
-				response.context = query->context;
-				response.type = query->type;
-				response.ping = realtime - query->requesttime;
-				response.response = g_addresses;
-				query->callback( &response );
-			}
+int Net_APIProcess() {
+    char returninfo[NETAPI_RESPONSE_SIZE];
+    returninfo[0] = 0;
 
-			if ( ( query->flags & FNETAPI_MULTIPLE_RESPONSE ) == 0 )
-				Net_APIKill( query );
-			handled = 1;
-		}
+    MSG_BeginReading();
+    MSG_ReadLong();
+    char messageType = static_cast<char>(MSG_ReadByte());
+    switch (messageType) {
+    case 'D':
+        return Net_APIRespond(NETAPI_REQUEST_PLAYERS, returninfo, NET_ParsePlayersResponse);
+    case 'E':
+        return Net_APIRespond(NETAPI_REQUEST_RULES, returninfo, NET_ParseRulesResponse);
+    case 'f': {
+        if (!NET_ParseServerList()) {
+            return 0;
+        }
 
-		Net_KillServerList();
-		return handled;
-	}
-	case 'j':
-		return Net_APIRespond( NETAPI_REQUEST_PING, returninfo, nullptr );
-	case 'm':
-		return Net_APIRespond( NETAPI_REQUEST_DETAILS, returninfo, NET_ParseServerInfoResponse );
-	default:
-		Con_Printf( "Net_APIProcess: Unknown message type %i\n", static_cast<int>( messageType ) );
-		return 0;
-	}
+        // A callback that requests another list clears g_addresses, so the response owns its addresses.
+        net_adrlist_t* addresses = g_addresses;
+        g_addresses = nullptr;
+
+        net_api_query_t* answered = Net_APIFind(NETAPI_REQUEST_SERVERLIST, &net_from);
+        int handled = 0;
+        if (answered) {
+            const net_api_query_t query = Net_APITakeAnswered(answered);
+            if (query.callback) {
+                net_response_t response;
+                Q_memset(&response, 0, offsetof(net_response_t, response) + sizeof(response.response));
+                response.error = NET_SUCCESS;
+                response.context = query.context;
+                response.type = query.type;
+                response.ping = realtime - query.requesttime;
+                response.response = addresses;
+                query.callback(&response);
+            }
+            handled = 1;
+        }
+
+        Net_FreeServerList(addresses);
+        return handled;
+    }
+    case 'j':
+        return Net_APIRespond(NETAPI_REQUEST_PING, returninfo, nullptr);
+    case 'm':
+        return Net_APIRespond(NETAPI_REQUEST_DETAILS, returninfo, NET_ParseServerInfoResponse);
+    default:
+        Con_Printf("Net_APIProcess: Unknown message type %i\n", static_cast<int>(messageType));
+        return 0;
+    }
 }
 
 net_api_t netapi = { Net_InitNetworking, Net_Status, Net_SendRequest, Net_CancelRequest, Net_CancelAllRequests,

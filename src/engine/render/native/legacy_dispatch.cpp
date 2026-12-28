@@ -511,8 +511,15 @@ void CaptureUpload(GLenum target, GLint level, GLint internalFormat, GLint x, GL
             return;
         }
         if (recorder->AtFrameBoundary()) {
-            const auto result = recorder->SubmitTextureUpload(static_cast<cse::render::TextureTarget>(mappedTarget),
-                upload, subimage, static_cast<const std::uint8_t*>(pixels), bytes);
+            const auto submit = [&]() {
+                return recorder->SubmitTextureUpload(static_cast<cse::render::TextureTarget>(mappedTarget), upload,
+                    subimage, static_cast<const std::uint8_t*>(pixels), bytes);
+            };
+            auto result = submit();
+            if (result == Status::LimitExceeded && Native() && nativeBridge.reclaimTextures &&
+                nativeBridge.reclaimTextures(nativeBridge.user)) {
+                result = submit();
+            }
             if (result != Status::Ok) {
                 Refuse(result);
             }

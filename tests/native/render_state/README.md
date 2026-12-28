@@ -12,7 +12,7 @@ The raster profile includes enables, depth write/comparison/range, alpha referen
 
 Triangle lists/strips/fans and lines/line loops can be lowered with preserved winding and flat provoking color. Original quads/quad strips/polygons remain owned packets; lowering returns UnsupportedTopology. This deliberately does not establish a diagonal, interpolation or edge rule for those modes. Incomplete triangle/line tails are omitted during supported lowering.
 
-The real oracle creates its own hidden SDL compatibility-GL context using pinned SDL3 3.4.20. It records actual provider strings, flushes each initialization stage, and on Windows records the loaded SDL DLL path. Run the Windows graphics oracle in the logged-in desktop session (Interactive Limited scheduled task); a direct noninteractive VM-exec session may expose a different legacy context/profile. Missing features remain an explicit failed probe. Matrix/current-state/raster queries and known representable transforms compare exactly. Feedback compares primitive attributes with oriented cyclic triangle alignment (never reversed winding): Apple GL feedback uses a different starting vertex. Feedback reports per-vertex colors before flat-color raster selection, so that mode alone does not qualify provoking-color behavior. Ten additional cases render original primitives and CPU-lowered/re-emitted primitives through the SAME actual GL context and compare nonzero RGB readbacks exactly, including flat colors. These are selected GL-versus-GL lowering tests, not SDL_GPU pixels or cross-driver image parity.
+The real oracle creates its own hidden SDL compatibility-GL context using pinned SDL3 3.4.22. It records actual provider strings, flushes each initialization stage, and on Windows records the loaded SDL DLL path. Run the Windows graphics oracle in the logged-in desktop session (Interactive Limited scheduled task); a direct noninteractive VM-exec session may expose a different legacy context/profile. Missing features remain an explicit failed probe. Matrix/current-state/raster queries and known representable transforms compare exactly. Feedback compares primitive attributes with oriented cyclic triangle alignment (never reversed winding): Apple GL feedback uses a different starting vertex. Feedback reports per-vertex colors before flat-color raster selection, so that mode alone does not qualify provoking-color behavior. Ten additional cases render original primitives and CPU-lowered/re-emitted primitives through the SAME actual GL context and compare nonzero RGB readbacks exactly, including flat colors. These are selected GL-versus-GL lowering tests, not SDL_GPU pixels or cross-driver image parity.
 
 The selected 37-degree normalized-axis rotation/frustum trace measures each differing float component. A local arithmetic-test bound of 2^-18 absolute is used only for this fixed bounded trace. Actual measured errors are logged separately. This is not a gameplay, pixel, arbitrary-matrix or across-platform tolerance. The inherited VGUI sequence is characterized exactly: it pushes modelview twice, rewrites projection and pops modelview twice; projection remains rewritten.
 
@@ -79,6 +79,9 @@ Readback uses the separate query component mapping from
 [OpenGL 2.1 table 6.1](https://registry.khronos.org/OpenGL/specs/gl/glspec21.pdf#page=267);
 it does not replace the sampling expansion. The initial incorrect query
 expectation is retained as a RED receipt.
+
+`render-texture-threads` frees texture snapshots on a second thread while the
+first keeps uploading, then expects the exact number of stored bytes.
 
 ## Resource count comparison
 

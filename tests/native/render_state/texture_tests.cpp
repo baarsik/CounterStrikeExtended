@@ -1,8 +1,13 @@
 #include "legacy_commands.h"
 #include "legacy_texture.h"
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <utility>
+#include <vector>
 
 using namespace cse::render;
 
@@ -460,6 +465,94 @@ void Lifetime() {
     Send(recorder, remove);
     Check(recorder.Textures().StorageBytes() == 0, "unretained deleted storage released");
 }
+
+// Frees the snapshots it receives on a thread of its own, as the render thread does with frames.
+class SnapshotReleaser {
+public:
+    using Snapshots = std::vector<std::shared_ptr<const TextureObject>>;
+
+    SnapshotReleaser() : thread_([this]() {
+        Loop();
+    }) {}
+
+    ~SnapshotReleaser() {
+        Finish();
+    }
+
+    SnapshotReleaser(const SnapshotReleaser&) = delete;
+    SnapshotReleaser& operator=(const SnapshotReleaser&) = delete;
+
+    void Release(Snapshots& snapshots) {
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            for (auto& snapshot : snapshots) {
+                pending_.push_back(std::move(snapshot));
+            }
+        }
+        snapshots.clear();
+        changed_.notify_one();
+    }
+
+    // Returns after the last snapshot is freed.
+    void Finish() {
+        if (!thread_.joinable()) {
+            return;
+        }
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            finished_ = true;
+        }
+        changed_.notify_one();
+        thread_.join();
+    }
+
+private:
+    void Loop() {
+        for (;;) {
+            Snapshots released;
+            {
+                std::unique_lock<std::mutex> lock(mutex_);
+                changed_.wait(lock, [this]() {
+                    return finished_ || !pending_.empty();
+                });
+                if (pending_.empty()) {
+                    return;
+                }
+                released.swap(pending_);
+            }
+        }
+    }
+
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    Snapshots pending_;
+    bool finished_ = false;
+    // Last, because the thread uses the members above.
+    std::thread thread_;
+};
+
+void ReleaseOnAnotherThread() {
+    constexpr std::uint32_t kTextures = 4;
+    constexpr int kUploads = 100000;
+    constexpr std::size_t kSnapshotsPerFrame = 64;
+    constexpr std::size_t kImageBytes = 8;
+    Recorder recorder;
+    SnapshotReleaser releaser;
+    SnapshotReleaser::Snapshots snapshots;
+    for (int upload = 0; upload < kUploads; ++upload) {
+        const std::uint32_t name = 1 + static_cast<std::uint32_t>(upload) % kTextures;
+        Send(recorder, Bind(name));
+        Send(recorder, Image());
+        snapshots.push_back(recorder.Textures().Find(name));
+        if (snapshots.size() == kSnapshotsPerFrame) {
+            releaser.Release(snapshots);
+        }
+    }
+    releaser.Release(snapshots);
+    releaser.Finish();
+    Check(recorder.Textures().StorageBytes() == kTextures * kImageBytes,
+        "storage released on another thread is counted exactly");
+}
 }
 
 int main(int argc, char** argv) {
@@ -482,6 +575,8 @@ int main(int argc, char** argv) {
         RasterAndSampler();
     } else if (test == "lifetime") {
         Lifetime();
+    } else if (test == "threads") {
+        ReleaseOnAnotherThread();
     } else {
         Check(false, "unknown case");
     }

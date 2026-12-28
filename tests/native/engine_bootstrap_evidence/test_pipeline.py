@@ -29,14 +29,14 @@ def fixture(directory):
     edge = directory / 'edge.h'
     edge.write_text('#pragma once\n#define PIPELINE_EXTRA_SLOT\n')
     engine = sdk / 'engine/sys_dll2.cpp'
-    definitions = '\n'.join(exact_declaration(engine, name)
-                            for name in ['IEngineAPI', 'IDedicatedServerAPI', 'IDedicatedExports'])
-    definitions = definitions.replace('public:\n\tvirtual bool Init', 'public:\n    PIPELINE_EXTRA_SLOT\n\tvirtual bool Init')
+    dedicated = exact_declaration(sdk / 'public/dedicated_api.h', 'IDedicatedServerAPI')
+    server = dedicated.replace('public:\n', 'public:\n    PIPELINE_EXTRA_SLOT\n')
+    definitions = '\n'.join([exact_declaration(engine, 'IEngineAPI'), server,
+                             exact_declaration(engine, 'IDedicatedExports')])
     common = '#include "' + (sdk / 'public/FileSystem.h').as_posix() + '"\n#include "edge.h"\n'
     (directory / 'engine.cpp').write_text(common + definitions + '\n')
     (directory / 'launcher.cpp').write_text(common + '#include "'
         + (sdk / 'launcher/public/engine_launcher_api.h').as_posix() + '"\n')
-    dedicated = exact_declaration(sdk / 'dedicated/sys_ded.cpp', 'IDedicatedServerAPI')
     (directory / 'dedicated.cpp').write_text(common + dedicated + '\n#include "'
         + (sdk / 'public/idedicatedexports.h').as_posix() + '"\n')
     compiler = shutil.which('c++')
@@ -183,10 +183,10 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(self.generate().returncode, 0)
         source = self.manifest.parent / 'engine.cpp'
         text = source.read_text()
-        original = '\tvirtual int Shutdown() = 0;\n\tvirtual bool RunFrame() = 0;'
+        original = '    virtual int Shutdown() = 0;\n    virtual bool RunFrame() = 0;'
         self.assertIn(original, text)
         source.write_text(text.replace(original,
-            '\tvirtual bool RunFrame() = 0;\n\tvirtual int Shutdown() = 0;'))
+            '    virtual bool RunFrame() = 0;\n    virtual int Shutdown() = 0;'))
         self.assertNotEqual(self.generate().returncode, 0)
         self.assertFalse((self.output / 'accepted.stamp').exists())
         data = json.loads(self.manifest.read_text())
@@ -198,8 +198,8 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(self.generate().returncode, 0)
         source = self.manifest.parent / 'engine.cpp'
         source.write_text(source.read_text().replace(
-            '\tvirtual int Shutdown() = 0;\n\tvirtual bool RunFrame() = 0;',
-            '\tvirtual bool RunFrame() = 0;\n\tvirtual int Shutdown() = 0;'))
+            '    virtual int Shutdown() = 0;\n    virtual bool RunFrame() = 0;',
+            '    virtual bool RunFrame() = 0;\n    virtual int Shutdown() = 0;'))
         data = json.loads(SCHEMA.read_text())
         data['interfaces']['IDedicatedServerAPI']['methods'][1:3] = ['RunFrame', 'Shutdown']
         for mapping in data['header_method_mapping']:

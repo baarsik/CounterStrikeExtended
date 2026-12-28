@@ -236,6 +236,7 @@ class ObservationTests(unittest.TestCase):
                             observed(*good, end=104.5)):
             self.assertEqual(self.statuses(observation), ['fail', 'fail', 'fail'], observation)
 
+    @unittest.skipIf(sys.platform == 'win32', 'reads the process list of macOS')
     def test_the_processes_of_the_game(self):
         root = '/r/build/playtest-selftest/1'
         build = '/Users/x/CounterStrikeExtended/build/runtime-macos-arm64-release/runtime/Release'

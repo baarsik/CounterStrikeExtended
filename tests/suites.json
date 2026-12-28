@@ -1,0 +1,2005 @@
+{
+  "devtools": {
+    "commands": [
+      [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-v",
+        "-s",
+        "{suite}"
+      ]
+    ]
+  },
+  "fuzz/demo_player": {
+    "windows": {
+      "define": {
+        "CMAKE_PREFIX_PATH": "{third_party}"
+      }
+    }
+  },
+  "fuzz/hltv_streams": {
+    "windows": {
+      "define": {
+        "CMAKE_PREFIX_PATH": "{third_party}"
+      }
+    }
+  },
+  "fuzz/net_fragments": {
+    "windows": {
+      "define": {
+        "CMAKE_PREFIX_PATH": "{third_party}"
+      }
+    }
+  },
+  "localization": {
+    "macos": {
+      "exclude": "Tests Windows code and builds only with MSVC."
+    },
+    "windows": {
+      "exclude": "Needs the 32-bit Microsoft compiler; the game is 64-bit."
+    }
+  },
+  "music": {
+    "env": {
+      "SDL_AUDIO_DRIVER": null,
+      "SDL_AUDIODRIVER": null
+    }
+  },
+  "native": {
+    "macos": {
+      "exclude": "Tests Windows code and builds only with MSVC."
+    }
+  },
+  "native/a3d_buffers": {
+    "define": {
+      "SDL3_DIR": "{build}/dependencies/SDL3/upstream"
+    },
+    "windows": {
+      "exclude": "Builds with the compile settings of the Mac build, which MSVC does not accept."
+    }
+  },
+  "native/a3d_live": {
+    "exclude": "Plays sound through a real output device."
+  },
+  "native/a3d_module": {
+    "define": {
+      "A3D_MODULE": "{runtime}/a3dapi.dylib"
+    },
+    "windows": {
+      "exclude": "Builds with the compile settings of the Mac build, which MSVC does not accept."
+    }
+  },
+  "native/a3d_notifications": {
+    "define": {
+      "SDL3_DIR": "{build}/dependencies/SDL3/upstream"
+    },
+    "windows": {
+      "exclude": "Builds with the compile settings of the Mac build, which MSVC does not accept."
+    }
+  },
+  "native/a3d_output": {
+    "define": {
+      "SDL3_DIR": "{build}/dependencies/SDL3/upstream"
+    },
+    "windows": {
+      "exclude": "Builds with the compile settings of the Mac build, which MSVC does not accept."
+    }
+  },
+  "native/a3d_resources": {
+    "define": {
+      "SDL3_DIR": "{build}/dependencies/SDL3/upstream"
+    },
+    "windows": {
+      "exclude": "Builds with the compile settings of the Mac build, which MSVC does not accept."
+    }
+  },
+  "native/a3d_spatial": {
+    "define": {
+      "SDL3_DIR": "{build}/dependencies/SDL3/upstream"
+    },
+    "windows": {
+      "exclude": "Builds with the compile settings of the Mac build, which MSVC does not accept."
+    }
+  },
+  "native/audio_module_lifecycle": {
+    "define": {
+      "CSE_LIFECYCLE_PROVIDER_DIRECTORY": "{runtime}"
+    },
+    "windows": {
+      "define": {
+        "CSE_LIFECYCLE_IMPORT_DIRECTORY": "{build}/lib/Release"
+      }
+    }
+  },
+  "native/botbrain": {
+    "sanitize": {
+      "define": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    }
+  },
+  "native/browser_factory": {
+    "define": {
+      "CSE_BROWSER_SDL_PROVIDER": "{sdl_library}"
+    },
+    "windows": {
+      "define": {
+        "CSE_BROWSER_SDL_PROVIDER": "{sdl_runtime}",
+        "CSE_BROWSER_SDL_IMPORT_ARCHIVE": "{sdl_library}"
+      }
+    }
+  },
+  "native/browser_wire": {
+    "define": {
+      "CSE_BROWSER_SDL_PROVIDER": "{sdl_runtime}"
+    },
+    "windows": {
+      "define": {
+        "CSE_BROWSER_SDL_IMPORT_ARCHIVE": "{sdl_library}"
+      }
+    }
+  },
+  "native/bsp_loading": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_tests.py",
+        "{build}",
+        "--output",
+        "{work}/programs"
+      ]
+    ],
+    "windows": {
+      "exclude": "Uses the macOS compile commands of the built game."
+    }
+  },
+  "native/camera_sdl_mode_authority": {
+    "define": {
+      "CSE_SDL_SOURCE_DIR": "{sdl_source}"
+    }
+  },
+  "native/cef_early_close": {
+    "exclude": "Runs only by hand: it starts the real browser host, which adds an item to the login keychain."
+  },
+  "native/cef_host": {
+    "exclude": "Only builds the browser host, which the game build already does."
+  },
+  "native/cef_provider": {
+    "exclude": "Runs only by hand: it opens browser windows."
+  },
+  "native/clipboard_owner": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_mac.py",
+        "--output",
+        "{work}/components"
+      ],
+      [
+        "{python}",
+        "{suite}/run_mutants.py",
+        "--output",
+        "{work}/controls"
+      ]
+    ],
+    "windows": {
+      "exclude": "Tests the macOS clipboard code."
+    }
+  },
+  "native/common_commandline": {
+    "windows": {
+      "exclude": "Tests an overload that Windows builds do not contain."
+    }
+  },
+  "native/cs_game_layout": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run.py",
+        "{work}/run"
+      ],
+      [
+        "{python}",
+        "{suite}/menus.py",
+        "{work}/menus"
+      ],
+      [
+        "{python}",
+        "{suite}/motd_tests.py",
+        "{work}/motd_tests"
+      ],
+      [
+        "{python}",
+        "{suite}/optional_columns_tests.py",
+        "{work}/optional_columns_tests"
+      ]
+    ],
+    "windows": {
+      "exclude": "Compiles its fixture with Clang or GCC options."
+    }
+  },
+  "native/cs_studio_models": {
+    "windows": {
+      "exclude": "Compiles the client with the settings of the Mac build."
+    }
+  },
+  "native/dedicated_admin": {
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/dedicated_engine": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_tests.py",
+        "{build}",
+        "{work}/programs"
+      ]
+    ],
+    "windows": {
+      "exclude": "Uses the macOS compile commands of the built game."
+    }
+  },
+  "native/dedicated_host": {
+    "reloads_modules": true,
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/dedicated_host/actual_runtime": {
+    "exclude": "Runs one accepted build of the dedicated server by its recorded hash."
+  },
+  "native/dedicated_host/windows": {
+    "macos": {
+      "exclude": "Tests Windows code and builds only with MSVC."
+    }
+  },
+  "native/dependency_policy": {
+    "build_only": "Checks at compile time."
+  },
+  "native/engine_bootstrap_abi": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/prepare_bindings.py",
+        "--root",
+        "{root}",
+        "--output",
+        "{work}/bindings"
+      ],
+      [
+        "{python}",
+        "{suite}/declaration_probes.py",
+        "--root",
+        "{root}",
+        "--database",
+        "{database}",
+        "--bindings",
+        "{work}/bindings/actual_declarations.h",
+        "--output",
+        "{work}/declarations"
+      ],
+      [
+        "{python}",
+        "{suite}/check_slots.py",
+        "--directory",
+        "{work}/declarations",
+        "--profile",
+        "itanium"
+      ],
+      [
+        "{python}",
+        "{suite}/declaration_probes.py",
+        "--root",
+        "{root}",
+        "--database",
+        "{database}",
+        "--bindings",
+        "{work}/bindings/actual_declarations.h",
+        "--output",
+        "{work}/reorder",
+        "--fault",
+        "reorder"
+      ],
+      [
+        "{python}",
+        "{suite}/check_slots.py",
+        "--directory",
+        "{work}/reorder",
+        "--profile",
+        "itanium",
+        "--expect-reject"
+      ],
+      [
+        "{python}",
+        "{suite}/declaration_probes.py",
+        "--root",
+        "{root}",
+        "--database",
+        "{database}",
+        "--bindings",
+        "{work}/bindings/actual_declarations.h",
+        "--output",
+        "{work}/insert",
+        "--fault",
+        "insert"
+      ],
+      [
+        "{python}",
+        "{suite}/check_slots.py",
+        "--directory",
+        "{work}/insert",
+        "--profile",
+        "itanium",
+        "--expect-reject"
+      ],
+      [
+        "{python}",
+        "{suite}/source_probes.py",
+        "--database",
+        "{database}",
+        "--output",
+        "{work}/sources",
+        "--contract-header",
+        "{root}/src/public/cse_engine_bootstrap_abi.h"
+      ],
+      [
+        "{python}",
+        "{suite}/check_slots.py",
+        "--directory",
+        "{work}/sources",
+        "--profile",
+        "itanium"
+      ],
+      [
+        "{python}",
+        "{suite}/run_component.py",
+        "--root",
+        "{root}",
+        "--header",
+        "{root}/src/public/cse_engine_bootstrap_abi.h",
+        "--source",
+        "{suite}/contract_test.cpp",
+        "--bindings",
+        "{work}/bindings",
+        "--output",
+        "{work}/release",
+        "--profile",
+        "release"
+      ],
+      [
+        "{python}",
+        "{suite}/run_component.py",
+        "--root",
+        "{root}",
+        "--header",
+        "{root}/src/public/cse_engine_bootstrap_abi.h",
+        "--source",
+        "{suite}/contract_test.cpp",
+        "--bindings",
+        "{work}/bindings",
+        "--output",
+        "{work}/debug",
+        "--profile",
+        "debug"
+      ],
+      [
+        "{python}",
+        "{suite}/run_component.py",
+        "--root",
+        "{root}",
+        "--header",
+        "{root}/src/public/cse_engine_bootstrap_abi.h",
+        "--source",
+        "{suite}/contract_test.cpp",
+        "--bindings",
+        "{work}/bindings",
+        "--output",
+        "{work}/sanitized",
+        "--profile",
+        "sanitized"
+      ]
+    ],
+    "windows": {
+      "exclude": "Uses the macOS compile commands of the built game."
+    }
+  },
+  "native/engine_bootstrap_evidence": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/test_pipeline.py"
+      ]
+    ],
+    "windows": {
+      "exclude": "Compiles its fixture with Clang or GCC options."
+    }
+  },
+  "native/engine_images": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run.py",
+        "--root",
+        "{root}",
+        "--evidence",
+        "{work}/evidence",
+        "--webp-library",
+        "{build}/lib/Release/webp/md/libcse_webp_md.a",
+        "--webp-include",
+        "{build}/dependencies/WebP/source/libwebp-1.6.0/src"
+      ]
+    ],
+    "windows": {
+      "exclude": "Compiles its fixture with Clang or GCC options."
+    }
+  },
+  "native/engine_memory": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_mac_matrix.py",
+        "--art",
+        "{work}/matrix"
+      ],
+      [
+        "{python}",
+        "{suite}/run_mutations.py",
+        "--art",
+        "{work}/mutations",
+        "--stage",
+        "{work}/matrix/source"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with the macOS compiler and SDK."
+    }
+  },
+  "native/filesystem": {
+    "define": {
+      "CSE_FILESYSTEM_CASE_ROOT": "{case_sensitive}"
+    },
+    "reloads_modules": true,
+    "macos": {
+      "define": {
+        "CSE_FILESYSTEM_LEAK_CHECKS": "ON"
+      }
+    },
+    "sanitize": {
+      "define": {
+        "CSE_FILESYSTEM_LEAK_CHECKS": "OFF"
+      }
+    }
+  },
+  "native/filesystem_abi": {
+    "macos": {
+      "define": {
+        "CSE_FS_ACTUAL_MODULE": "{runtime}/filesystem_stdio.dylib"
+      }
+    },
+    "windows": {
+      "define": {
+        "CSE_FS_ACTUAL_MODULE": "{runtime}/FileSystem_Stdio.dll"
+      }
+    }
+  },
+  "native/filesystem_platform": {
+    "define": {
+      "CSE_FS_PLATFORM_DATABASE": "{database}",
+      "CSE_FS_REFERENCE_LOG": "{recorded}/windows.log",
+      "CSE_FILESYSTEM_CASE_ROOT": "{case_sensitive}/filesystem_platform"
+    },
+    "reloads_modules": true,
+    "windows": {
+      "exclude": "On Windows it only writes the recorded results that the Mac compares with."
+    }
+  },
+  "native/font_discovery": {
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/font_registration": {
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/game_app": {
+    "part_of": "native/macos_app",
+    "windows": {
+      "part_of": "native/windows_app"
+    }
+  },
+  "native/game_window": {
+    "build_only": "Checks at compile time."
+  },
+  "native/gameplay_shortcuts": {
+    "define": {
+      "CSE_SDL_CONFIG": "{sdl_config}"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/gameplay_shortcuts/engine": {
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/gpu_device": {
+    "define": {
+      "CSE_GPU_SDL_LIBRARY": "{sdl_library}",
+      "CSE_GPU_SDL_RUNTIME": "{sdl_runtime}"
+    },
+    "env": {
+      "SDL_VIDEO_DRIVER": null,
+      "SDL_VIDEODRIVER": null
+    },
+    "windows": {
+      "exclude_tests": {
+        "gpu-device-capabilities": "Asks for Direct3D 12 features that the game does not need and virtual machines lack.",
+        "gpu-device-fewer-resource-slots": "Asks for Direct3D 12 features that the game does not need and virtual machines lack."
+      }
+    }
+  },
+  "native/gpu_renderer": {
+    "define": {
+      "CSE_GPU_SDL_LIBRARY": "{sdl_library}"
+    },
+    "env": {
+      "SDL_VIDEO_DRIVER": null,
+      "SDL_VIDEODRIVER": null
+    },
+    "macos": {
+      "exclude_tests": {
+        "metal-session-presentation": "Opens a window on the screen and takes the keyboard.",
+        "metal-session-layer-presentation": "Opens a window on the screen and takes the keyboard.",
+        "metal-swapchain-missing-drawable": "Opens a window on the screen and takes the keyboard.",
+        "renderer-window-startup": "Opens a window on the screen and takes the keyboard."
+      },
+      "define": {
+        "CSE_METAL_COMPILER": "{metal_compiler}",
+        "CSE_METAL_LINKER": "{metal_linker}"
+      }
+    },
+    "sanitize": {
+      "define": {
+        "CSE_GPU_SANITIZERS": "ON"
+      },
+      "exclude_tests": {
+        "metal-driver-masked-coverage": "Its pixel limits hold for optimized shaders."
+      }
+    },
+    "windows": {
+      "define": {
+        "CSE_GPU_SDL_RUNTIME": "{sdl_runtime}",
+        "CSE_GPU_TEST_DRIVERS": "warp"
+      }
+    }
+  },
+  "native/hl_banner": {
+    "windows": {
+      "exclude": "Links a part of VGUI, which only the Mac linker accepts."
+    }
+  },
+  "native/hl_menu_localization": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run.py",
+        "--root",
+        "{root}",
+        "--evidence",
+        "{work}/evidence"
+      ],
+      [
+        "cmake",
+        "-S",
+        "{root}/tests/native/vgui1_utf8",
+        "-B",
+        "{work}/provider",
+        "-G",
+        "Ninja",
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DCSE_TARGET_ARCH=arm64",
+        "-DCMAKE_OSX_ARCHITECTURES=arm64",
+        "-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0",
+        "-DCSE_NATIVE_THIRD_PARTY_PREFIX={third_party}",
+        "-DCSE_FREETYPE_PREFIX={third_party}"
+      ],
+      [
+        "cmake",
+        "--build",
+        "{work}/provider",
+        "--target",
+        "vgui1_utf8_text",
+        "--parallel",
+        "2"
+      ],
+      [
+        "{python}",
+        "{suite}/font_fit.py",
+        "--root",
+        "{root}",
+        "--evidence",
+        "{work}/evidence",
+        "--provider-build",
+        "{work}/provider"
+      ]
+    ],
+    "windows": {
+      "exclude": "Compiles its fixture with Clang or GCC options."
+    }
+  },
+  "native/hl_message_utf8": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run.py",
+        "--root",
+        "{root}",
+        "--evidence",
+        "{work}/evidence",
+        "--runtime",
+        "{runtime}",
+        "--sanitize",
+        "--font-mode",
+        "both"
+      ]
+    ],
+    "windows": {
+      "exclude": "Loads the macOS engine library."
+    }
+  },
+  "native/hltv_console": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_backend.py",
+        "--database",
+        "{database}",
+        "--output",
+        "{work}/backend"
+      ],
+      [
+        "{python}",
+        "{suite}/run_helpers.py",
+        "--database",
+        "{database}",
+        "--output",
+        "{work}/helpers"
+      ]
+    ],
+    "windows": {
+      "exclude": "Tests the macOS console with terminals of its own."
+    }
+  },
+  "native/hltv_console_lifecycle": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run.py",
+        "--runtime-build",
+        "{build}",
+        "--filesystem",
+        "{runtime}/filesystem_stdio.dylib",
+        "--output",
+        "{work}/console",
+        "--sanitize-console"
+      ],
+      [
+        "{python}",
+        "{suite}/run_vgui.py",
+        "--runtime-build",
+        "{build}",
+        "--filesystem",
+        "{runtime}/filesystem_stdio.dylib",
+        "--output",
+        "{work}/vgui",
+        "--sanitize-console"
+      ],
+      [
+        "{python}",
+        "{suite}/surface_provider/run.py",
+        "--output",
+        "{work}/surface",
+        "--profile",
+        "sanitize"
+      ]
+    ],
+    "windows": {
+      "exclude": "Uses the macOS compile commands of the built game."
+    }
+  },
+  "native/hltv_object_reset": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_mac.py",
+        "--database",
+        "{database}",
+        "--output",
+        "{work}/programs"
+      ]
+    ],
+    "windows": {
+      "exclude": "Uses the macOS compile commands of the built game."
+    }
+  },
+  "native/hltv_socket": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_mac.py",
+        "--database",
+        "{database}",
+        "--output",
+        "{work}/programs"
+      ]
+    ],
+    "windows": {
+      "exclude": "Uses the macOS compile commands of the built game."
+    }
+  },
+  "native/hltv_streams": {
+    "windows": {
+      "define": {
+        "CMAKE_PREFIX_PATH": "{third_party}"
+      }
+    }
+  },
+  "native/hltv_timestamp": {
+    "macos": {
+      "exclude": "Tests Windows code and builds only with MSVC."
+    },
+    "windows": {
+      "exclude": "Compares with sources of a former HLTV version, which the repository does not have."
+    }
+  },
+  "native/image_consistency": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run.py",
+        "--evidence",
+        "{work}/evidence",
+        "--webp-library",
+        "{build}/lib/Release/webp/md/libcse_webp_md.a",
+        "--webp-include",
+        "{build}/dependencies/WebP/source/libwebp-1.6.0/src"
+      ]
+    ],
+    "windows": {
+      "exclude": "Compiles its fixture with Clang or GCC options."
+    }
+  },
+  "native/interface_language": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run.py",
+        "--root",
+        "{root}",
+        "--evidence",
+        "{work}/evidence"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with Clang's sanitizers and POSIX headers."
+    }
+  },
+  "native/interface_preferences": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run.py",
+        "--root",
+        "{root}",
+        "--evidence",
+        "{work}/evidence"
+      ]
+    ],
+    "windows": {
+      "exclude": "Tests the macOS preferences backend; needs CoreFoundation."
+    }
+  },
+  "native/keyvalues_values": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_tests.py",
+        "{build}",
+        "--output",
+        "{work}/output"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with the macOS compile commands."
+    }
+  },
+  "native/labeled_combo": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/test_selection.py",
+        "--root",
+        "{root}",
+        "--evidence",
+        "{work}/evidence"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with Clang's sanitizers and POSIX headers."
+    }
+  },
+  "native/lan_identity": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/test_identity.py",
+        "--source",
+        "{root}/src/engine/sys_dll2.cpp",
+        "--evidence",
+        "{work}/evidence"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with Clang's sanitizers and POSIX headers."
+    }
+  },
+  "native/launcher_bootstrap": {
+    "define": {
+      "CSE_BOOTSTRAP_FILESYSTEM": "{runtime}/filesystem_stdio.dylib"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/launcher_entry": {
+    "windows": {
+      "exclude": "Tests the launcher entry point of the Mac and Linux builds."
+    }
+  },
+  "native/live_localization_cs": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run.py",
+        "--evidence",
+        "{work}/evidence"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with Clang's sanitizers and POSIX headers."
+    }
+  },
+  "native/live_localization_engine": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run.py",
+        "--evidence",
+        "{work}/evidence"
+      ],
+      [
+        "{python}",
+        "{suite}/compile_owners.py",
+        "{database}",
+        "{work}/owners"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with the macOS compile commands."
+    }
+  },
+  "native/live_localization_gameui": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/owner_tests.py",
+        "--evidence",
+        "{work}/evidence"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with Clang's sanitizers and POSIX headers."
+    }
+  },
+  "native/live_localization_hl": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run.py",
+        "--root",
+        "{root}",
+        "--evidence",
+        "{work}/evidence"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with Clang's sanitizers and POSIX headers."
+    }
+  },
+  "native/live_localization_vgui": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_scrollbar.py",
+        "--evidence",
+        "{work}/scrollbar"
+      ],
+      [
+        "{python}",
+        "{suite}/run_font_failure.py",
+        "--database",
+        "{database}",
+        "--evidence",
+        "{work}/font-failure"
+      ],
+      [
+        "c++",
+        "-std=c++17",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-fsanitize=address,undefined",
+        "-I",
+        "{root}/src/vgui2/src",
+        "{suite}/catalogue_tests.cpp",
+        "-o",
+        "{work}/catalogue-tests"
+      ],
+      [
+        "{work}/catalogue-tests",
+        "{runtime}/platform/resource/cse_russian.txt",
+        "{runtime}/platform/resource/vgui_polish.txt",
+        "{runtime}/cstrike/resource/cstrike_schinese.txt"
+      ],
+      [
+        "{python}",
+        "{root}/tests/native/server_browser_ui/build_vgui_component.py",
+        "--repo",
+        "{root}",
+        "--profile",
+        "release",
+        "--recipe-cache",
+        "{build}",
+        "--sdl-library",
+        "{sdl_library}",
+        "--sanitizers",
+        "--packet",
+        "{work}/controls",
+        "--driver",
+        "live_localization"
+      ],
+      [
+        "{work}/controls/vgui_tests",
+        "{runtime}/vgui2.dylib",
+        "{runtime}/filesystem_stdio.dylib",
+        "{suite}/platform",
+        "{work}/controls-output"
+      ],
+      [
+        "{python}",
+        "{suite}/run_provider.py",
+        "--packet",
+        "{work}/controls",
+        "--evidence",
+        "{work}/provider",
+        "--vgui",
+        "{runtime}/vgui2.dylib",
+        "--filesystem",
+        "{runtime}/filesystem_stdio.dylib",
+        "--platform",
+        "{suite}/platform",
+        "--sanitizers"
+      ],
+      [
+        "{python}",
+        "{suite}/run_controls.py",
+        "--packet",
+        "{work}/controls",
+        "--evidence",
+        "{work}/widgets",
+        "--vgui",
+        "{runtime}/vgui2.dylib",
+        "--filesystem",
+        "{runtime}/filesystem_stdio.dylib",
+        "--platform",
+        "{suite}/platform",
+        "--sanitizers"
+      ],
+      [
+        "{python}",
+        "{root}/tests/native/server_browser_ui/build_vgui_component.py",
+        "--repo",
+        "{root}",
+        "--profile",
+        "release",
+        "--recipe-cache",
+        "{build}",
+        "--sdl-library",
+        "{sdl_library}",
+        "--sanitizers",
+        "--packet",
+        "{work}/label-shared",
+        "--driver",
+        "label_layout",
+        "--label-variant",
+        "shared"
+      ],
+      [
+        "{work}/label-shared/vgui_tests",
+        "{runtime}/vgui2.dylib",
+        "{runtime}/filesystem_stdio.dylib",
+        "{suite}/platform",
+        "{work}/label-shared-output"
+      ],
+      [
+        "{python}",
+        "{root}/tests/native/server_browser_ui/build_vgui_component.py",
+        "--repo",
+        "{root}",
+        "--profile",
+        "release",
+        "--recipe-cache",
+        "{build}",
+        "--sdl-library",
+        "{sdl_library}",
+        "--sanitizers",
+        "--packet",
+        "{work}/label-cs",
+        "--driver",
+        "label_layout",
+        "--label-variant",
+        "cs"
+      ],
+      [
+        "{work}/label-cs/vgui_tests",
+        "{runtime}/vgui2.dylib",
+        "{runtime}/filesystem_stdio.dylib",
+        "{suite}/platform",
+        "{work}/label-cs-output"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with the macOS compile commands."
+    }
+  },
+  "native/local_address": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/test_address.py",
+        "--source",
+        "{root}/src/engine/net_ws.cpp",
+        "--evidence",
+        "{work}/evidence"
+      ]
+    ],
+    "windows": {
+      "exclude": "Tests the POSIX network interface lookup."
+    }
+  },
+  "native/localization_text": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/test_messages.py",
+        "--root",
+        "{root}",
+        "--evidence",
+        "{work}/messages"
+      ],
+      [
+        "{python}",
+        "{suite}/test_command_menu.py",
+        "--root",
+        "{root}",
+        "--evidence",
+        "{work}/command-menu"
+      ],
+      [
+        "{python}",
+        "{suite}/test_engine_glyphs.py",
+        "--root",
+        "{root}",
+        "--evidence",
+        "{work}/glyphs"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with Clang's sanitizers and POSIX headers."
+    }
+  },
+  "native/mac_client": {
+    "define": {
+      "CSE_CLIENT_RUNTIME": "{runtime}"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/mac_cursor": {
+    "define": {
+      "CSE_CLIENT_RUNTIME": "{runtime}"
+    },
+    "exclude_tests": {
+      "mac-gameplay-cursor-policy": "Moves the real pointer over a real window.",
+      "mac-gameplay-cursor-image": "Moves the real pointer over a real window."
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/macos_app": {
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/main_image_publication": {
+    "commands": [
+      [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "{suite}",
+        "-v"
+      ]
+    ],
+    "windows": {
+      "exclude": "Tests the macOS linker's symbol publication."
+    }
+  },
+  "native/model_loading": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_tests.py",
+        "{build}",
+        "--output",
+        "{work}/output"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with the macOS compile commands."
+    }
+  },
+  "native/module_loading": {
+    "reloads_modules": true
+  },
+  "native/music_focus": {
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/native_mouse_window": {
+    "define": {
+      "CSE_SDL_CONFIG": "{sdl_config}",
+      "CSE_SDL_INCLUDE": "{sdl_source}/include"
+    }
+  },
+  "native/net_api_queries": {
+    "macos": {
+      "define": {
+        "CSE_NET_API_SANITIZERS": "ON"
+      }
+    }
+  },
+  "native/network_headers": {
+    "build_only": "Checks at compile time."
+  },
+  "native/options_voice": {
+    "commands": [
+      [
+        "{python}",
+        "{root}/tests/native/server_browser_ui/build_vgui_component.py",
+        "--repo",
+        "{root}",
+        "--profile",
+        "release",
+        "--recipe-cache",
+        "{build}",
+        "--sdl-library",
+        "{sdl_library}",
+        "--sanitizers",
+        "--packet",
+        "{work}/packet",
+        "--driver",
+        "options_voice"
+      ],
+      [
+        "{work}/packet/vgui_tests",
+        "{runtime}/vgui2.dylib",
+        "{runtime}/filesystem_stdio.dylib",
+        "{work}/packet/resources",
+        "{work}/output",
+        "english",
+        "{root}/tests/native/live_localization_vgui/platform",
+        "{suite}/valve"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with the macOS compile commands."
+    }
+  },
+  "native/owned_module_abi": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/inventory.py",
+        "--mac-database",
+        "{database}",
+        "--output",
+        "{work}/inventory"
+      ],
+      [
+        "{python}",
+        "{suite}/compile_probes.py",
+        "--database",
+        "{database}",
+        "--output",
+        "{work}/probes"
+      ],
+      [
+        "{python}",
+        "{suite}/interface_probes.py",
+        "--database",
+        "{database}",
+        "--output",
+        "{work}/interfaces"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with the macOS compile commands."
+    }
+  },
+  "native/particle_memory": {
+    "reloads_modules": true,
+    "macos": {
+      "define": {
+        "CSE_PARTICLE_MEMORY_LEAK_CHECKS": "ON"
+      }
+    },
+    "sanitize": {
+      "define": {
+        "CSE_PARTICLE_MEMORY_LEAK_CHECKS": "OFF"
+      }
+    }
+  },
+  "native/process_stats": {
+    "windows": {
+      "exclude": "Tests the Mac and Linux code; Windows has its own."
+    }
+  },
+  "native/pvs_decompression": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_tests.py",
+        "{build}",
+        "--output",
+        "{work}/output"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with the macOS compile commands."
+    }
+  },
+  "native/rect_clipping": {
+    "define": {
+      "RECT_GOLDEN": "{recorded}/windows.jsonl"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/render_gpu": {
+    "define": {
+      "CSE_RENDER_GPU_SDL_LIBRARY": "{sdl_library}",
+      "CSE_RENDER_GPU_SDL_RUNTIME": "{sdl_runtime}"
+    }
+  },
+  "native/render_state": {
+    "define": {
+      "CSE_RENDER_SDL_LIBRARY": "{sdl_library}",
+      "CSE_RENDER_SDL_RUNTIME": "{sdl_runtime}"
+    },
+    "env": {
+      "SDL_VIDEO_DRIVER": null,
+      "SDL_VIDEODRIVER": null
+    },
+    "windows": {
+      "exclude_tests": {
+        "render-real-gl-lowering": "Compares exact pixels and object rules with the display driver, and virtual machines have different ones.",
+        "render-real-gl-textures": "Compares exact pixels and object rules with the display driver, and virtual machines have different ones."
+      }
+    }
+  },
+  "native/sdl_cocoa_mouse": {
+    "exclude": "Needs a frozen source copy and a specially built SDL."
+  },
+  "native/sdl_mouse_bridge": {
+    "define": {
+      "CSE_SDL_SOURCE_DIR": "{sdl_source}"
+    },
+    "build_only": "Checks at compile time."
+  },
+  "native/sdl_mouse_bridge/provider": {
+    "build_only": "Checks at compile time."
+  },
+  "native/server_browser": {
+    "define": {
+      "CSE_SDL3_LIBRARY": "{sdl_library}"
+    }
+  },
+  "native/server_browser_ui": {
+    "define": {
+      "CSE_BROWSER_UI_CONNECTION_TESTS": "ON",
+      "CSE_BROWSER_UI_DETAILS_TESTS": "ON",
+      "CSE_BROWSER_UI_MODEL_RETIREMENT_TESTS": "ON",
+      "CSE_BROWSER_UI_PRESENTATION_TESTS": "ON",
+      "CSE_BROWSER_UI_SECONDARY_ACTION_TESTS": "ON"
+    }
+  },
+  "native/slowhacking_filter": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run.py",
+        "--output",
+        "{work}/out"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with Clang options for macOS."
+    }
+  },
+  "native/socket_lifetime": {
+    "reloads_modules": true,
+    "windows": {
+      "exclude": "Its CMake project has settings for Clang and GCC only."
+    }
+  },
+  "native/software_lifetime": {
+    "windows": {
+      "exclude": "Builds with the compile settings of the Mac build, which MSVC does not accept."
+    }
+  },
+  "native/steam_server": {
+    "exclude": "Starts real sessions with Steam."
+  },
+  "native/str_to_integer": {
+    "define": {
+      "CSE_STR_REFERENCE": "{recorded}",
+      "CSE_STR_BUILD_HELPER": "ON"
+    }
+  },
+  "native/surface_limits": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_tests.py",
+        "{build}",
+        "--output",
+        "{work}/out"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with the macOS compile commands."
+    }
+  },
+  "native/system_capture": {
+    "define": {
+      "CSE_SDL_CONFIG": "{sdl_config}"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/system_capture/engine": {
+    "define": {
+      "CSE_SDL_CONFIG": "{sdl_config}"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/system_modules": {
+    "reloads_modules": true,
+    "windows": {
+      "define": {
+        "CMAKE_PREFIX_PATH": "{third_party}"
+      }
+    }
+  },
+  "native/system_wrapper_logging": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/test_logging.py",
+        "--root",
+        "{root}",
+        "--evidence",
+        "{work}/out"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with Clang options for macOS."
+    }
+  },
+  "native/team_menu": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/test_map_page.py",
+        "--root",
+        "{root}",
+        "--evidence",
+        "{work}/out"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with Clang options for macOS."
+    }
+  },
+  "native/test_thread": {
+    "define": {
+      "CSE_TEST_THREAD_DATABASE": "{database}"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/text_to_integer": {
+    "define": {
+      "CSE_TEXT_REFERENCE": "{recorded}",
+      "CSE_TEXT_BUILD_HELPER": "ON"
+    }
+  },
+  "native/textentry_clipboard": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_mac.py",
+        "--repo",
+        "{root}",
+        "--out",
+        "{work}/common",
+        "--database",
+        "{database}",
+        "--owner",
+        "common",
+        "--test",
+        "all"
+      ],
+      [
+        "{python}",
+        "{suite}/run_mac.py",
+        "--repo",
+        "{root}",
+        "--out",
+        "{work}/common-sanitize",
+        "--database",
+        "{database}",
+        "--owner",
+        "common",
+        "--test",
+        "all",
+        "--sanitize"
+      ],
+      [
+        "{python}",
+        "{suite}/run_mac.py",
+        "--repo",
+        "{root}",
+        "--out",
+        "{work}/cs",
+        "--database",
+        "{database}",
+        "--owner",
+        "cs",
+        "--test",
+        "all"
+      ],
+      [
+        "{python}",
+        "{suite}/run_mac.py",
+        "--repo",
+        "{root}",
+        "--out",
+        "{work}/cs-sanitize",
+        "--database",
+        "{database}",
+        "--owner",
+        "cs",
+        "--test",
+        "all",
+        "--sanitize"
+      ],
+      [
+        "{python}",
+        "{suite}/run_mutations.py",
+        "--baseline",
+        "{work}/common",
+        "--out",
+        "{work}/mutations"
+      ],
+      [
+        "{python}",
+        "{suite}/run_frame_modules.py",
+        "--repo",
+        "{root}",
+        "--out",
+        "{work}/modules-release",
+        "--mode",
+        "Release"
+      ],
+      [
+        "{python}",
+        "{suite}/run_frame_modules.py",
+        "--repo",
+        "{root}",
+        "--out",
+        "{work}/modules-debug",
+        "--mode",
+        "Debug"
+      ],
+      [
+        "{python}",
+        "{suite}/run_frame_modules.py",
+        "--repo",
+        "{root}",
+        "--out",
+        "{work}/modules-sanitizers",
+        "--mode",
+        "Sanitizers"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with the macOS compile commands."
+    }
+  },
+  "native/textentry_thread_key": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_mac.py",
+        "--out",
+        "{work}/out",
+        "--database",
+        "{database}"
+      ],
+      [
+        "{python}",
+        "{suite}/run_controls.py",
+        "--out",
+        "{work}/controls"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with the macOS compile commands."
+    }
+  },
+  "native/texture_upload": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_tests.py",
+        "{build}",
+        "--output",
+        "{work}/out"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with the macOS compile commands."
+    }
+  },
+  "native/tier0_allocator": {
+    "macos": {
+      "exclude": "Tests Windows code and builds only with MSVC."
+    }
+  },
+  "native/tier0_posix_platform": {
+    "define": {
+      "CSE_POSIX_PLATFORM_DATABASE": "{database}"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/tier0_pthreads": {
+    "define": {
+      "CSE_TIER0_SPIKE_DATABASE": "{database}"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/tier0_thread_ids": {
+    "define": {
+      "CSE_THREAD_ID_DATABASE": "{database}"
+    },
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/vcr_posix": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_checks.py",
+        "--phase",
+        "green",
+        "--output",
+        "{work}/out"
+      ]
+    ],
+    "windows": {
+      "exclude": "Tests the POSIX code of the recorder."
+    }
+  },
+  "native/vgui1_app_cold_abi": {
+    "env": {
+      "CSE_VGUI1_COLD_DATABASE": "{database}"
+    },
+    "commands": [
+      [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-v",
+        "-s",
+        "{suite}",
+        "-p",
+        "test_*.py"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with the macOS compile commands."
+    }
+  },
+  "native/vgui1_app_cold_admission": {
+    "windows": {
+      "exclude": "Its CMake project has settings for Clang and GCC only."
+    }
+  },
+  "native/vgui1_app_cold_admission/helper": {
+    "exclude": "Reads compiler records of one accepted Windows build, which the repository does not have."
+  },
+  "native/vgui1_cjk": {
+    "commands": [
+      [
+        "cmake",
+        "-S",
+        "{root}/tests/native/vgui1_native_provider",
+        "-B",
+        "{work}/provider",
+        "-G",
+        "Ninja",
+        "-DCMAKE_BUILD_TYPE=Debug",
+        "-DCMAKE_OSX_ARCHITECTURES=arm64",
+        "-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0",
+        "-DCSE_TARGET_ARCH=arm64",
+        "-DCSE_FREETYPE_PREFIX={third_party}",
+        "-DPython3_EXECUTABLE={python}"
+      ],
+      [
+        "cmake",
+        "--build",
+        "{work}/provider",
+        "--parallel",
+        "2",
+        "--target",
+        "cse_mac_font_registration",
+        "cse_webp_md"
+      ],
+      [
+        "{python}",
+        "{suite}/run.py",
+        "--provider-build",
+        "{work}/provider",
+        "--evidence",
+        "{work}/out"
+      ]
+    ],
+    "windows": {
+      "exclude": "Uses the macOS font services."
+    }
+  },
+  "native/vgui1_debug": {
+    "windows": {
+      "exclude": "Its CMake project has settings for Clang and GCC only."
+    }
+  },
+  "native/vgui1_default_cursor": {
+    "windows": {
+      "exclude": "Links a part of VGUI, which only the Mac linker accepts."
+    }
+  },
+  "native/vgui1_fixedsys_owner": {
+    "reloads_modules": true,
+    "windows": {
+      "exclude": "Its CMake project has settings for Clang and GCC only."
+    }
+  },
+  "native/vgui1_fixedsys_readability": {
+    "build_only": "Checks at compile time.",
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/vgui1_fixedsys_reference": {
+    "exclude": "Records Windows font reference output by hand; checks nothing by itself."
+  },
+  "native/vgui1_fixedsys_source_probe": {
+    "exclude": "Records Windows font reference output by hand; checks nothing by itself."
+  },
+  "native/vgui1_fixedsys_symbols": {
+    "exclude": "Records Windows font reference output by hand; checks nothing by itself."
+  },
+  "native/vgui1_font_selection": {
+    "windows": {
+      "exclude": "Its CMake project has settings for Clang and GCC only."
+    }
+  },
+  "native/vgui1_host_image_owner": {
+    "windows": {
+      "exclude": "Its CMake project has settings for Clang and GCC only."
+    }
+  },
+  "native/vgui1_matched_program": {
+    "exclude": "Records Windows font reference output by hand; checks nothing by itself."
+  },
+  "native/vgui1_metric_matrix": {
+    "exclude": "Records Windows font reference output by hand; checks nothing by itself."
+  },
+  "native/vgui1_native_atlas": {
+    "windows": {
+      "exclude": "Its CMake project has settings for Clang and GCC only."
+    }
+  },
+  "native/vgui1_native_font_probe": {
+    "build_only": "Checks at compile time.",
+    "windows": {
+      "exclude": "Tests code that only the Mac build contains."
+    }
+  },
+  "native/vgui2_clipboard": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_mac.py",
+        "--repo",
+        "{root}",
+        "--art",
+        "{work}/out"
+      ],
+      [
+        "{python}",
+        "{suite}/run_mutations.py",
+        "--repo",
+        "{root}",
+        "--art",
+        "{work}/out"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with Clang options for macOS."
+    }
+  },
+  "native/vgui2_input": {
+    "define": {
+      "INPUT_GOLDEN": "{recorded}/windows.jsonl"
+    }
+  },
+  "native/vgui2_standalone": {
+    "define": {
+      "CSE_OWNER_BUILD": "{build}",
+      "CSE_RESOURCE_ROOT": "{root}/tests/native/live_localization_vgui/platform"
+    },
+    "exclude_tests": {
+      "glyph_texture_pixels": "Needs the Marlett font of an installed Half-Life, which the repository may not contain.",
+      "ui_sound_lifetime": "Needs the menu sounds of an installed Half-Life, which the repository may not contain.",
+      "native_help_handoff": "Needs the menu resources of an installed Half-Life, which the repository may not contain.",
+      "focused_control_presentation": "Needs the menu resources of an installed Half-Life, which the repository may not contain."
+    },
+    "sanitize": {
+      "define": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    "windows": {
+      "exclude": "Links object files of the Mac build."
+    }
+  },
+  "native/vgui2_system_clock": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_mac.py",
+        "--repo",
+        "{root}",
+        "--art",
+        "{work}/out",
+        "--database",
+        "{database}"
+      ],
+      [
+        "{python}",
+        "{suite}/run_mutations.py",
+        "--repo",
+        "{root}",
+        "--art",
+        "{work}/out"
+      ],
+      [
+        "{python}",
+        "{suite}/audit_contract.py",
+        "--repo",
+        "{root}",
+        "--art",
+        "{work}/out"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with the macOS compile commands."
+    }
+  },
+  "native/vgui2_system_millis": {
+    "exclude": "Compares System.cpp with a recorded package of Windows results that is not in the repository."
+  },
+  "native/vgui_backdrop": {
+    "define": {
+      "CSE_BACKDROP_SDL_LIBRARY": "{sdl_library}"
+    },
+    "env": {
+      "SDL_VIDEO_DRIVER": null,
+      "SDL_VIDEODRIVER": null
+    },
+    "windows": {
+      "exclude_tests": {
+        "vgui-backdrop-real-gl": "Compares exact pixels and object rules with the display driver, and virtual machines have different ones."
+      }
+    }
+  },
+  "native/vgui_font_services": {
+    "build_only": "Checks at compile time."
+  },
+  "native/vgui_font_services/component": {
+    "reloads_modules": true,
+    "windows": {
+      "exclude": "Its CMake project has settings for Clang and GCC only."
+    }
+  },
+  "native/vgui_font_services/real_gdi": {
+    "exclude": "Records Windows font reference output by hand; checks nothing by itself."
+  },
+  "native/vgui_registry_ids": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_checks.py",
+        "--phase",
+        "green",
+        "--output",
+        "{work}/out"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with Clang options for macOS."
+    }
+  },
+  "native/vgui_tick": {
+    "windows": {
+      "exclude": "Tests a 64-bit clock type that Windows does not have."
+    }
+  },
+  "native/webm": {
+    "windows": {
+      "define": {
+        "CSE_WEBM_SDL3_IMPLIB": "{sdl_library}",
+        "CSE_WEBM_SDL3_RUNTIME": "{sdl_runtime}"
+      }
+    },
+    "macos": {
+      "define": {
+        "CSE_WEBM_LEAK_CHECKS": "ON"
+      }
+    },
+    "sanitize": {
+      "define": {
+        "CSE_WEBM_LEAK_CHECKS": "OFF"
+      }
+    }
+  },
+  "native/webp_ui": {
+    "commands": [
+      [
+        "cmake",
+        "-S",
+        "{root}/tests/native/webp_codec",
+        "-B",
+        "{work}/webp",
+        "-G",
+        "Ninja",
+        "-DCMAKE_BUILD_TYPE=Debug"
+      ],
+      [
+        "cmake",
+        "--build",
+        "{work}/webp",
+        "--parallel",
+        "2"
+      ],
+      [
+        "{python}",
+        "{suite}/run.py",
+        "--webp-build",
+        "{work}/webp"
+      ],
+      [
+        "{python}",
+        "{suite}/run.py",
+        "--webp-build",
+        "{work}/webp",
+        "--sanitize"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with Clang options for macOS."
+    }
+  },
+  "native/wide_format": {
+    "define": {
+      "CSE_WIDE_BUILD_HELPER": "ON"
+    },
+    "build_only": "Checks at compile time."
+  },
+  "native/wide_format_callers": {
+    "windows": {
+      "exclude": "Tests only code for macOS and Linux."
+    }
+  },
+  "native/windows_app": {
+    "macos": {
+      "exclude": "Tests Windows code and builds only with MSVC."
+    }
+  },
+  "native/zbot_layout": {
+    "commands": [
+      [
+        "{python}",
+        "{suite}/radio_image_tests.py",
+        "--output",
+        "{work}/out"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with Clang options for macOS."
+    }
+  },
+  "native/zero_malloc": {
+    "windows": {
+      "exclude": "Tests the Mac and Linux code; Windows has its own."
+    }
+  },
+  "sdl3": {
+    "part_of": "native/dependency_policy"
+  },
+  "tools": {
+    "directory": "tools/tests",
+    "commands": [
+      [
+        "{python}",
+        "{suite}/run_all.py"
+      ]
+    ]
+  }
+}

@@ -37,7 +37,7 @@ def main():
     database = json.loads(options.database.read_text())
     rows = []
     core = owner(database, '/HLTV/Core/Network.cpp', 'hltv_core')
-    for label, filename in [('actual-runtime9-capacity', 'capacity_probe.cpp'),
+    for label, filename in [('actual-runtime10-capacity', 'capacity_probe.cpp'),
                             ('actual-typed-order-negative-controls', 'signature_probe.cpp')]:
         command = prefix(core) + ['-fsyntax-only', str(HERE / filename)]
         run = subprocess.run(command, cwd=core['directory'], capture_output=True, timeout=120)

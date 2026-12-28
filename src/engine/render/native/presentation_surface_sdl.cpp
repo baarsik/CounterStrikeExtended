@@ -23,7 +23,7 @@ class SdlPresentationSurface final : public PresentationSurface {
 public:
     explicit SdlPresentationSurface(SDL_Window* window) : window_(window) {}
 
-    void Prepare(SDL_GPUDevice*, bool) override {}
+    void Prepare(bool) override {}
 
     bool AcquireWaits() const override {
         return true;
@@ -43,6 +43,10 @@ public:
         }
 #endif
         return visibility;
+    }
+
+    float RefreshRateLimit() const override {
+        return 0.0f;
     }
 
     std::uint64_t ConsecutiveMisses() const override {

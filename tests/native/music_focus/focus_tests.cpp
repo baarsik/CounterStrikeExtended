@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <unistd.h>
 
@@ -57,7 +58,7 @@ struct Backend {
     bool Init() {
         return !failInit;
     }
-    bool Open(const char *, bool loop) {
+    bool Open(const char *, bool loop, const char *) {
         std::lock_guard<std::mutex> lock(mutex);
         ++opens;
         active = false;
@@ -102,6 +103,11 @@ struct Backend {
     }
 } musicPlayer;
 } // namespace
+
+// Production copies snd_device; the choice of an output device is outside this fixture.
+std::string MusicDevice() {
+    return {};
+}
 
 double realtime = 100.0;
 struct Cvar {
@@ -159,6 +165,10 @@ void CCDAudio::_GetAudioDiskInfo(int first, int) {
         barrier.store(first, std::memory_order_release);
     }
 }
+// Following a changed snd_device is outside this fixture, as is the device choice above.
+void CCDAudio::FollowOutputDevice() {
+}
+
 #include "actual_audio.inc"
 
 bool host_initialized = true;

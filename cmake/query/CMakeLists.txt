@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.27)
 # Metadata inspection only: use the host compiler to evaluate production CMake
 # selections. External providers are symbolic; this project is never built.
 set(CMAKE_USER_MAKE_RULES_OVERRIDE "${CMAKE_CURRENT_LIST_DIR}/../MSVCDefaults.cmake")
@@ -20,6 +20,10 @@ if(CSE_TARGET_OS STREQUAL windows)
   string(TOUPPER "${CSE_TARGET_ARCH}" CSE_MSVC_MACHINE)
 elseif(CSE_TARGET_OS STREQUAL macos)
   set(APPLE TRUE)
+  if(NOT CMAKE_CREATE_TEXT_STUBS)
+    # Other hosts have no rule for the stubs of Apple libraries, and Ninja insists on one. It never runs.
+    set(CMAKE_CREATE_TEXT_STUBS "<CMAKE_COMMAND> -E true")
+  endif()
 endif()
 if(NOT CSE_TARGET_ARCH MATCHES "^(x64|arm64)$")
   message(FATAL_ERROR "Runtime metadata selectors target x64 or arm64, not ${CSE_TARGET_ARCH}")

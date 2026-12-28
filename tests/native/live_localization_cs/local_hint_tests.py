@@ -1,9 +1,10 @@
 """Run the real VGUI hint producer, client bridge, message owner and glyph renderer."""
 from pathlib import Path
 import subprocess
+import sys
 
 root = Path(__file__).resolve().parents[3]
-output = root / 'build/live-localization/cs-local-hint-tests'
+output = Path(sys.argv[1] if len(sys.argv) > 1 else root / 'build/live-localization') / 'cs-local-hint-tests'
 output.mkdir(parents=True, exist_ok=True)
 
 

@@ -492,14 +492,14 @@ void Q_strncpy( char* destination, const char* source, int count )
 {
 	std::uint32_t remaining = static_cast<std::uint32_t>( count );
 	const volatile char* input = source;
-	while ( input )
+	// A source of exactly count characters has no terminator that could be read.
+	while ( input && remaining != 0 )
 	{
 		char character = *input;
 		if ( character == '\0' )
 			break;
-		if ( remaining-- == 0 )
-			break;
 
+		--remaining;
 		*destination++ = character;
 		++input;
 	}
@@ -1428,7 +1428,9 @@ std::uint32_t MSG_ReadBits( int numbits )
 		readCount += sizeof( word );
 		std::uint32_t nextWord;
 		std::memcpy( &nextWord, input, sizeof( nextWord ) );
-		value |= ( nextWord & ROWBITTABLE[remainingBits] ) << ( BITS_PER_WORD - bit );
+		// A field width above one word, which only a broken delta description has, can get here without a bit offset.
+		const std::uint32_t nextShift = ( BITS_PER_WORD - bit ) % BITS_PER_WORD;
+		value |= ( nextWord & ROWBITTABLE[remainingBits] ) << nextShift;
 		bytesRead += sizeof( word );
 		bfread.nCurInputBit = remainingBits;
 	}

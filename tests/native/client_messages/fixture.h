@@ -14,6 +14,7 @@
 #include "gl_model.h"
 #include "hashpak.h"
 #include "host.h"
+#include "http_download_steam.h"
 #include "info.h"
 #include "mem.h"
 #include "modinfo.h"
@@ -64,6 +65,21 @@ void CL_ResetFrameStats( frame_t* frame );
 void CL_ProcessPacket( frame_t* frame );
 qboolean CL_CheckGameDirectory( char* gameDirectory );
 qboolean CL_IsPlayerIndex( int index );
+void CL_RegisterCustomization( resource_t* resource );
+
+bool IsReservedFileUsable( const std::string& gamePath, const std::string& dataPath );
+std::string CurrentServerMapName();
+
+// Stands for the HTTP downloads of the engine.
+struct DownloadManagerFixture {
+    DownloadManagerFixture& Client() {
+        return *this;
+    }
+
+    http_download::ReserveResult SettleReserve( const std::string& gamePath );
+    void UnmarkMap( const std::string& serverMapName );
+};
+extern DownloadManagerFixture TheDownloadManager;
 
 // Observations and controls of the stand-ins in engine.cpp.
 namespace fixture {
@@ -76,12 +92,17 @@ struct HostEndGame : std::runtime_error {
 };
 
 extern std::vector<std::string> sounds;
+extern vec3_t soundOrigin;
 extern std::vector<std::string> requests;
 extern std::vector<int> fragments;
 extern std::vector<std::string> gameDirectories;
 extern std::map<std::string, std::vector<byte>> files;
 extern int directorBytes;
 extern int registrations;
+extern CRC32_t mapChecksum;
+// Files that an HTTP download holds in reserve. An empty one is damaged.
+extern std::map<std::string, std::vector<byte>> reservedFiles;
+extern std::vector<std::string> unmarkedMaps;
 extern int packets;
 extern int movePlayer;
 extern int moveHull;

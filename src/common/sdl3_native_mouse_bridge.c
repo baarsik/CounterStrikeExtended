@@ -1,4 +1,4 @@
-// Owned SDL3.4.20+CSE mouse-query V1 extension. Upstream source and dynapi are unchanged.
+// Owned SDL3.4.22+CSE mouse-query V1 extension. Upstream source and dynapi are unchanged.
 // Compile only inside the native64 SDL3-shared target with its generated configuration.
 #define CSE_SDL_NATIVE_MOUSE_BRIDGE_BUILD 1
 #include "sdl3_native_mouse_bridge.h"
@@ -6,7 +6,7 @@
 #include "events/SDL_mouse_c.h"
 #include "video/SDL_sysvideo.h"
 
-#if SDL_MAJOR_VERSION != 3 || SDL_MINOR_VERSION != 4 || SDL_MICRO_VERSION != 20
+#if SDL_MAJOR_VERSION != 3 || SDL_MINOR_VERSION != 4 || SDL_MICRO_VERSION != 22
 #error Requalify the CSE mouse bridge against the selected SDL version
 #endif
 #if !SDL_DYNAMIC_API

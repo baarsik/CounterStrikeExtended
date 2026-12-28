@@ -21,6 +21,8 @@ enum {
     FixtureAssertionFailureExit = 17
 };
 
+#define FixtureNativeWindowProperty "fixture.native.window"
+
 typedef struct FixtureCounts {
     int hintCallbacks;
     int hashCreates;

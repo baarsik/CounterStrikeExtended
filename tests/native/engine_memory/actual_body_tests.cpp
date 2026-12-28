@@ -22,8 +22,10 @@ void Check(bool condition, const char* message) {
     }
 }
 
+#if !defined(CSE_WITHOUT_HEAP_REFERENCE)
 #include "cases.inc"
 #include "golden.inc"
+#endif
 #include "heap_budgets.h"
 
 struct Services {
@@ -113,6 +115,7 @@ int Q_strcmp(const char* left, const char* right) {
 namespace {
 template<typename Owner>
 void RunOwner(const char* name) {
+#if !defined(CSE_WITHOUT_HEAP_REFERENCE)
     for (const Case& item : Cases) {
         services = {};
         services.physical = memory::ClassifyPhysicalMemory(static_cast<std::int64_t>(item.physical), 1);
@@ -142,6 +145,8 @@ void RunOwner(const char* name) {
         }
         Check(services.trace == (requested < 14680064 ? "HQMAF" : "HMAF"), "actual query/min/alloc/free order");
     }
+    std::printf("PASS actual %s: 116 Windows rows\n", name);
+#endif
     const char* invalid[]{"-1", "2097152", "999999999999999999999999"};
     for (const char* text : invalid) {
         services = {};
@@ -202,7 +207,7 @@ void RunOwner(const char* name) {
     Check(services.errorMebibytes == 64.0, "Win32 reference allocation-failure diagnostic value");
     Owner::Shutdown();
     Check(services.frees == 0 && Owner::Heap().memsize == 0, "partial allocation failure releases safely");
-    std::printf("PASS actual %s: 116 Windows rows; 24 low-RAM rows; invalid/unknown/high-page/alloc/cleanup gates\n",
+    std::printf("PASS actual %s: 24 low-RAM rows; invalid/unknown/high-page/alloc/cleanup gates\n",
         name);
 }
 }

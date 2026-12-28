@@ -3,12 +3,11 @@
 from pathlib import Path
 import hashlib
 import json
-import os
 import subprocess
+import sys
 
 root = Path(__file__).resolve().parents[3]
-out = Path(os.environ.get('CSE_OPTIONAL_COLUMNS_EVIDENCE',
-                          root / 'build/smoked-game-layouts-20261115/optional-columns'))
+out = Path(sys.argv[1]) if len(sys.argv) > 1 else root / 'build/cs-game-layout'
 out.mkdir(parents=True, exist_ok=True)
 source_path = root / 'src/cstrike/cl_dll/VGUI/cstrikeclientscoreboard.cpp'
 source = source_path.read_text(encoding='latin1')
@@ -69,6 +68,7 @@ struct extra_player_info_t {
     bool vip = false;
     bool has_defuse_kit = false;
 } g_PlayerExtraInfo[64];
+constexpr int MAX_PLAYERS = 64;
 struct PlayerInfo { const char* name = "dead CT"; int ping = 42; } g_PlayerInfoList[64];
 int g_iTeamNumber = 2;
 struct Entity { int index = 1; } localPlayer;
@@ -83,10 +83,10 @@ struct VGuiLibraryPlayer_t {
     bool thisplayer = false;
 };
 struct Client {
-    VGuiLibraryPlayer_t CallEnghudGetPlayerInfo(int index) {
+    VGuiLibraryPlayer_t CallEnghudGetPlayerInfo(int index) const {
         return index == 1 ? VGuiLibraryPlayer_t{"dead CT", 2, true} : VGuiLibraryPlayer_t{};
     }
-    int GetMaxPlayers() { return 2; }
+    int GetMaxPlayers() const { return 2; }
 } client;
 struct Viewport {
     Client* GetClientDllInterface() { return &client; }
@@ -185,6 +185,9 @@ struct CCSClientScoreBoardDialog {
 };
 '''
 signatures = [
+    'static bool IsBotPlayer(',
+    'static bool HasVisibleScoreboardHealth(',
+    'static bool HasVisibleScoreboardAccount(',
     'void CCSClientScoreBoardDialog::UpdateColumnInAllSections(',
     'void CCSClientScoreBoardDialog::UpdateOptionalColumns()',
     'bool CCSClientScoreBoardDialog::GetPlayerScoreInfo(',
@@ -223,13 +226,13 @@ int main() {
                         "money preference controls account row content");
                     Require((row.strings.count("health") != 0) == (enabled && !dead),
                         "health preference and life state control health content");
-                    Require(Width(board.list, "account") == (glass && enabled ? 57 : 0),
-                        "first Smoked account value must have a nonzero column before paint");
-                    Require(Width(board.list, "health") == (glass && enabled && !dead ? 41 : 0),
-                        "first Smoked health value must have a nonzero column before paint");
+                    Require(Width(board.list, "account") == (enabled ? 57 : 0),
+                        "first account value must have a nonzero column before paint");
+                    Require(Width(board.list, "health") == (enabled && !dead ? 41 : 0),
+                        "first health value must have a nonzero column before paint");
                     board.UpdatePlayerInfo();
                     Require(Width(board.list, "account") == (enabled ? 57 : 0),
-                        "Original keeps its existing second-update discovery; Smoked remains stable");
+                        "account width remains stable on subsequent population");
                     Require(Width(board.list, "health") == (enabled && !dead ? 41 : 0),
                         "health width remains stable on subsequent population");
                 }

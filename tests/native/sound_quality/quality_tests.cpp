@@ -368,6 +368,10 @@ void TestLoopRestart() {
         time = next;
     }
 
+    // A loop of the last sample alone is half a tick long, and still moves time forward.
+    const int shortestEnd = snd::ChannelEndFor(Time, HiresLength - 1, HiresLength, HiresRate, MixRate);
+    REQUIRE(lastTick(shortestEnd, HiresRate, HiresLength) == Time + 1);
+
     // At the paint rate the end is unchanged from the original.
     constexpr int PaintLength = 1000;
     constexpr int PaintLoop = 600;

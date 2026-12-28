@@ -45,8 +45,15 @@ servers and clients.
 
 The Windows x86 runtime has been removed; 32-bit builds produce only the AMX Mod X
 module. The software client renderer has been removed. `swds` is a dedicated-server
-engine only. Game assets are not included; Half-Life and Counter-Strike content
-must come from a legitimate installation.
+engine only.
+
+**Game assets.** Maps, models and most other game assets are not included; Half-Life
+and Counter-Strike content must come from a legitimate installation. The exceptions
+are interface translations and the ZBot files: bot profiles, the chatter database and
+487 radio recordings. Counter-Strike 1.6 does not ship with ZBot, so these files cannot
+be imported from a player's copy and are bundled instead. They are existing game
+resources that the MIT license does not cover. See their
+[origin](src/deploy/zbot/README.md).
 
 **Compatibility.** Network protocol, demo and save formats match stock GoldSrc.
 Raised engine limits stay within what the protocol already carries, and 64-bit
@@ -97,15 +104,16 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | DNS SRV lookup (`_hlds._udp`) for `connect` and Add Server | Client | On | [Server addresses](docs/server-addresses.md) |
 | Favorites stored by host name, following server IP changes | Server browser | On | — |
 | Game Info with server rules and advertised ReHLDS/ReGameDLL versions | Server browser | On | — |
-| HTTP downloads with parallel requests, retries with backoff and progress, speed and ETA | Client | On | `http_max_active_requests`, `http_max_requests_retries` |
+| HTTP downloads that resume after an interruption, with parallel requests, size checks, retries with backoff and progress, speed and ETA | Client | On | `http_max_active_requests`, `http_max_requests_retries` |
 | Smoother movement of other players: curved paths between snapshots, coasting and blending through late or lost packets, with the same interpolation delay reported to lag compensation | Client | On | Options → Interface, `cl_smoothinterp` |
+| Even client clock: other players, animations and effects no longer step with the arrival of each packet. Demos and single player keep their timing | Client | On | `cl_smoothclock` |
 | Raised client limits for temporary entities, beams, visible entities, models, BSP leaves and studio model vertices | Client | Always | [Engine limits](docs/engine-limits.md) |
 
 ### Rendering and media
 
 | Feature | Scope | Default | Configuration |
 | --- | --- | --- | --- |
-| Native renderer through SDL_GPU with 4× MSAA: Metal on macOS, Direct3D 12 or Vulkan on Windows. OpenGL stays available for compatibility | Client | Metal on macOS, Direct3D 12 on Windows | Options → Video → Renderer, `-metal`, `-d3d12`, `-vulkan`, `-gl`, `-nomsaa` ([details](docs/building.md#graphics-renderers)) |
+| Native renderer through SDL_GPU with 4× MSAA: Metal on macOS, Direct3D 12 or Vulkan on Windows. OpenGL stays available for compatibility | Client | Metal on macOS, Direct3D 12 on Windows | Options → Video → Renderer, `-metal`, `-d3d12`, `-vulkan`, `-gl`, `-nomsaa`, `-norenderthread` ([details](docs/building.md#graphics-renderers)) |
 | Monitor choice for fullscreen and windowed play, remembered by the monitor's name; resolutions show their aspect ratio and the native size | Client | Primary monitor | Options → Video → Monitor |
 | Keep the aspect ratio of a fullscreen resolution with black bars, or stretch it over the monitor; switches live | Client | Keep | Options → Video → Scaling, `vid_stretch_aspect`, `-stretchaspect` |
 | Batched, indexed studio-model drawing | Client | On | `r_studio_batch` |
@@ -223,6 +231,14 @@ description.
   ([#150](https://github.com/baarsik/CounterStrikeExtended/pull/150)).
 - A missing model that a server requires no longer crashes the client
   ([#150](https://github.com/baarsik/CounterStrikeExtended/pull/150)).
+- Joining a server no longer waits forever when part of the server's data is lost.
+  The client asks for it again, then reconnects, and gives up after about two minutes
+  ([#162](https://github.com/baarsik/CounterStrikeExtended/pull/162)).
+- Damaged HTTP downloads are no longer saved. A file whose size differs from the
+  server's own is used only if the server does not send its copy
+  ([#162](https://github.com/baarsik/CounterStrikeExtended/pull/162)).
+- Network API callbacks can cancel and send requests without corrupting memory
+  ([#162](https://github.com/baarsik/CounterStrikeExtended/pull/162)).
 - HTTP downloads no longer leave the loading dialog stuck, leak failed requests,
   keep partial files or save HTML error pages as resources. Paths with spaces and
   paths longer than 128 bytes download correctly
@@ -295,6 +311,7 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | --- | --- | --- |
 | `cl_movcmd_rate_fixed` | `1` | With `fps_override 1`, send movement at a fixed 100 Hz; `0` sends one command per frame. Privileged. |
 | `cl_regamedll_pmove` | `1` | Negotiate ReGameDLL movement version 1.0 with servers that advertise it. Reconnect after changing. Privileged. |
+| `cl_smoothclock` | `1` | Run the client clock evenly in multiplayer and correct it slowly from the recent packets; `0` follows each packet, as before. While on, `cl_fixtimerate` and `cl_clockreset` only affect demos. Cannot be set by servers. |
 | `cl_smoothinterp` | `1` | Smooth other players between snapshots and through late or lost packets; `0` draws straight segments. Keeps the `ex_interp` delay that `lerp_msec` reports; between snapshots the drawn model can differ from the straight path lag compensation rewinds by a unit or two. Cannot be set by servers. |
 | `cl_verifyplayers` | `1` | Query server status to find bots and SteamIDs hidden by faked player info. |
 | `fps_sleep` | `1` | Sleep until the next capped frame instead of busy-waiting. Cannot be set by servers. |
@@ -414,11 +431,12 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | `toggle <cvar> [v1 v2 ...]` | Flip a cvar between `0` and `1`, or cycle it through the given values. Privileged. |
 | `+toggle <cvar> [held released]` | Set one value while the key is held and another on release. Privileged. |
 | `bindlist` | Print every key binding and the binding count. |
+| `cl_clockstats` | Print how evenly the client clock has run since the last use, and how far it was ahead of the server's time. |
 | `vgui_*` | Inspect and operate VGUI2 controls with `developer 1`. See [VGUI automation](docs/vgui-automation.md). |
 
 ## Building
 
-Runtime builds require CMake 3.25+, Ninja, Python 3.9+ and a platform toolchain:
+Runtime builds require CMake 3.27+, Ninja, Python 3.9+ and a platform toolchain:
 
 | Platform | Toolchain |
 | --- | --- |
@@ -441,8 +459,9 @@ missing, and configures and builds the matching preset. On Linux, use the
 
 On macOS, `python3 tools/package_macos.py --output build/app` then creates
 `Counter-Strike Extended.app`. On Windows, `py tools\package_windows.py --output build\app --installer`
-creates the app and its installer. The apps contain no Valve game files: on first launch they
-import them from your Steam copy of Counter-Strike, on whichever drive it is installed. They need
+creates the app and its installer. Apart from the [bundled exceptions](#platform-support), the apps
+contain no Valve game files: on first launch they import them from your Steam copy of
+Counter-Strike, on whichever drive it is installed. They need
 Steam to be running with an account that owns the game ([macOS](docs/building.md#macos-app),
 [Windows](docs/building.md#windows-app)).
 
@@ -463,7 +482,7 @@ On Windows, run CMake from the matching **Native Tools Command Prompt for VS**.
 | Linux x86-64 | `runtime-linux-x64-release` | `runtime-linux-x64-debug` | `build/runtime-linux-x64-release/runtime/Release/` |
 
 Debug builds use `build/<debug-preset>/runtime/Debug/`. Outputs keep the `cstrike/` and `valve/`
-game layout and include interface translations; other game assets are supplied
+game layout and include interface translations and ZBot files; other game assets are supplied
 separately. To pass configure options such as `-DCSE_ENABLE_GPU_RENDERER=OFF` or
 `-DCSE_ENABLE_EXPERIMENTAL=OFF` ([experimental features](#experimental)), run
 `cmake --preset <preset>` and `cmake --build --preset <preset>` separately.
@@ -496,6 +515,7 @@ messages.
 | Topic | Document |
 | --- | --- |
 | Build options, dependencies and output layout | [docs/building.md](docs/building.md) |
+| Running and adding tests | [docs/testing.md](docs/testing.md) |
 | Runtime targets and source scope | [docs/project-scope.md](docs/project-scope.md) |
 | Maintaining CMake targets and source inventories | [docs/build-system.md](docs/build-system.md) |
 | Raised engine limits and compatibility | [docs/engine-limits.md](docs/engine-limits.md) |

@@ -12,9 +12,9 @@ out.mkdir(parents=True, exist_ok=True)
 sha = lambda b: hashlib.sha256(b).hexdigest()
 mouse = sdl / 'src/events/SDL_mouse.c'
 video = sdl / 'src/video/SDL_video.c'
-expected = {'src/events/SDL_mouse.c':'29b8bc37daf766170aeef707116d752aa0edcd2bc9c3f687e66389c74c333f25',
- 'src/events/SDL_mouse_c.h':'9fa02f5ad1c4e33087e26b0556bfcb2b8f6a1c4e0ff3377890f78b19a7d6cdfc',
- 'src/video/SDL_video.c':'f6d7f1f4423ae9d9bb68169d4e1184fed2f1ebb746d14f896c99e8c64aa2d9d1'}
+expected = {'src/events/SDL_mouse.c':'ee8be75cb8366c2157f7202bf423a9292f9466904778c9e0cfd825f2ec65e28a',
+ 'src/events/SDL_mouse_c.h':'c501e50e2bcc6cfaefe0ee74e5825014e45379f5231371fa7c2ab5b3e1becfe1',
+ 'src/video/SDL_video.c':'479fb0baa7df088a96c5c35d17697d1120319c2d2dbe838d48abe45645235c1b'}
 for relative, value in expected.items():
     assert sha((sdl / relative).read_bytes()) == value, relative
 records = []
@@ -22,7 +22,7 @@ records = []
 def function(path, name):
     data = path.read_bytes()
     text = data.decode('utf-8')
-    match = re.search(r'^(?:(?:static|inline)\s+)*(?:bool|void|SDL_Mouse\s*\*|SDL_Window\s*\*|SDL_MouseButtonFlags|const SDL_Rect\s*\*)\s*(?:SDLCALL\s+)?' + name + r'\s*\([^;]*?\)\s*\{', text, re.M)
+    match = re.search(r'^(?:(?:static|inline)\s+)*(?:bool|void|SDL_Mouse\s*\*|SDL_Window\s*\*|SDL_MouseButtonFlags|const SDL_Rect\s*\*|SDL_WindowID|SDL_WindowFlags)\s*(?:SDLCALL\s+)?' + name + r'\s*\([^;]*?\)\s*\{', text, re.M)
     assert match, (path, name)
     end = text.index('{', match.start()) + 1
     depth = 1
@@ -55,7 +55,8 @@ for name in ['SDL_GetMouse','SDL_GetMouseFocus','SDL_GetMouseButtonState','SDL_M
              'SDL_PenMouseEventsChanged','SDL_MouseAutoCaptureChanged','SDL_MouseRelativeWarpMotionChanged',
              'SDL_MouseRelativeCursorVisibleChanged','SDL_MouseIntegerModeChanged','SDL_PreInitMouse']:
     blocks.append(function(mouse,name))
-for name in ['SDL_SetWindowRelativeMouseMode','SDL_GetWindowRelativeMouseMode','SDL_GetWindowMouseRect','SDL_SetWindowMouseGrab','SDL_GetWindowSize']:
+for name in ['SDL_SetWindowRelativeMouseMode','SDL_GetWindowRelativeMouseMode','SDL_GetWindowMouseRect','SDL_SetWindowMouseGrab',
+             'SDL_GetWindowMouseGrab','SDL_GetWindowSize','SDL_GetWindowID','SDL_GetWindowFlags']:
     blocks.append(function(video,name))
 (out/'sdk_bodies.inc').write_text('\n\n'.join(blocks)+'\n')
 # Camera extractor imports complete current bodies with existing scaffolding; no source body replacement.
@@ -83,13 +84,19 @@ scaffold = scaffold.replace(old, new)
     production_camera_bodies_changed=False, abi_claim=False), indent=2)+'\n')
 
 callers=[]
-for name,relative in [('base','src/engine/vgui2/BaseUISurface.cpp'),('wrap','src/engine/VGUI_EngineSurfaceWrap.cpp')]:
+for name,relative,method in [('base','src/engine/vgui2/BaseUISurface.cpp','void BaseUISurface::SetCursor('),
+                             ('wrap','src/engine/VGUI_EngineSurfaceWrap.cpp','void EngineSurfaceWrap::setCursor(')]:
     path=repo/relative
     data=path.read_bytes()
     text=data.decode('latin1')
-    begin=text.index('    const bool useRawInput =')
-    marker='    s_bUsedRawInputLast = useRawInput;'
-    end=text.index(marker,begin)+len(marker)
+    opening=text.index('{',text.index(method))
+    end=opening+1
+    depth=1
+    while depth:
+        depth += (text[end] == '{') - (text[end] == '}')
+        end += 1
+    end-=1
+    begin=text.index('    const bool useRawInput =',opening,end)
     block=text[begin:end]
     (out/(name+'_caller.inc')).write_text(block+'\n')
     callers.append(dict(name=name,path=str(path),source_sha256=sha(data),block_sha256=sha(block.encode('latin1'))))
@@ -103,7 +110,7 @@ changes = {
  'warp-consumes-accumulator':('sdk_bodies.inc','            mouse->x = x;\n            mouse->y = y;\n            mouse->has_position = true;','            mouse->x = x;\n            mouse->y = y;\n            mouse->has_position = true;\n            mouse->x_accu = 0;\n            mouse->y_accu = 0;'),
  'nochange-updates-global':('sdk_bodies.inc','    if (enabled == SDL_GetWindowRelativeMouseMode(window)) {\n        return true;\n    }','    if (enabled == SDL_GetWindowRelativeMouseMode(window)) {\n        return SDL_UpdateRelativeMouseMode();\n    }'),
  'no-flag-rollback':('sdk_bodies.inc','        if (enabled) {\n            window->flags &= ~SDL_WINDOW_MOUSE_RELATIVE_MODE;\n        } else {\n            window->flags |= SDL_WINDOW_MOUSE_RELATIVE_MODE;\n        }','        /* Deliberate mutant: keep failed requested flag. */'),
- 'caller-failure-commit':('base_caller.inc','    s_bUsedRawInputLast = useRawInput;','    s_bUsedRawInputLast = !useRawInput;')
+ 'caller-failure-commit':('base_caller.inc','        cse::NativeCursorTransaction transaction;','        s_bUsedRawInputLast = useRawInput;\n        cse::NativeCursorTransaction transaction;')
 }
 if mutant != 'none':
     name, old, new = changes[mutant]

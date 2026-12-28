@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 root = Path(__file__).resolve().parents[3]
-out = root / 'build/live-localization/cs-owner-tests'
+out = Path(sys.argv[1] if len(sys.argv) > 1 else root / 'build/live-localization') / 'cs-owner-tests'
 out.mkdir(parents=True, exist_ok=True)
 def function(source, signature):
     start = source.index(signature)

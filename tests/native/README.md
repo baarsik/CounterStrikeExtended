@@ -1,5 +1,8 @@
 # Native component fixtures
 
+`python3 tools/test.py` runs all of these fixtures with their inputs; see
+[testing](../../docs/testing.md). The commands here run one of them by hand.
+
 Subdirectories are independent CMake projects. Where present, their README
 describes production bodies, controlled dependencies, covered inputs and
 coverage limits. The options below cover the simpler projects that have no
@@ -67,12 +70,12 @@ window and network probes are separate authorized actions, not implied by a buil
 | Steam and browser | [Steam](steam/), [service lifetime](steam_service/), [server](steam_server/README.md), [CEF](cef_host/README.md) |
 | Bots | [bot brain interface and demo reading](botbrain/README.md), [New Game bot settings](bot_settings/), [New Game bot layout](zbot_layout/README.md), [New Game dialog](new_game/README.md) |
 | Key bindings | [button commands of a binding](key_bindings/README.md) |
-| Networked movement | [smoothed player interpolation](entity_interpolation/README.md) |
+| Networked movement | [smoothed player interpolation](entity_interpolation/README.md), [client clock](client_clock/README.md) |
 | Text and UI | [text encoding](text_encoding/README.md), [localized resources](localization_text/README.md), [UI lengths](ui_lengths/README.md), [death notices](death_notice/README.md), [CS client messages](cs_client_messages/README.md), [VGUI1 Debug](vgui1_debug/README.md) |
 | Built Apple Silicon client | [actual-library UI, font and module-load checks](mac_client/README.md) |
 | Dedicated | [dedicated engine](dedicated_engine/README.md), [lifetime](software_lifetime/README.md), [dedicated host](dedicated_host/README.md), [admin](dedicated_admin/README.md), [standalone VGUI](vgui2_standalone/README.md) |
 | Browser | [model/provider](server_browser/README.md), [actual VGUI/lifetime/original-view cases](server_browser_ui/README.md) |
-| Input and bounded repairs | [gameplay shortcuts](gameplay_shortcuts/README.md), [system capture](system_capture/README.md), [timer](hud_timer/README.md), [notify](console_notify/README.md), [multisource](multisource/README.md), [network](network_platform/README.md), [fragment validation](netchan_fragments/README.md) |
+| Input and bounded repairs | [gameplay shortcuts](gameplay_shortcuts/README.md), [system capture](system_capture/README.md), [timer](hud_timer/README.md), [notify](console_notify/README.md), [multisource](multisource/README.md), [network](network_platform/README.md), [fragment validation](netchan_fragments/README.md), [server queries](net_api_queries/README.md) |
 | Native A3D contract | [buffers](a3d_buffers/README.md), [events/notifications](a3d_notifications/README.md), [resources](a3d_resources/README.md), [device](a3d_device/README.md), [spatial](a3d_spatial/README.md) |
 | Renderer | [state/texture/ordered frames](render_state/README.md), [offline GPU shaders and adapters](render_gpu/README.md) |
 | Studio models | [CS client renderer bounds](cs_studio_models/README.md) |
@@ -100,6 +103,7 @@ Use the common configure/build/CTest pattern above with the project directory.
 | `entity_tools` | Engine-free [entity tools](../../docs/entity-tools.md) policy: selectors, patterns, class names, the `ent_fire` action table, value parsing, engine state rules, access, edict headroom and output budget; no running server |
 | `hl_server_hardening`, `cs_server_hardening` | The complete Half-Life and Counter-Strike servers with a recording engine that enforces the real message limits: client commands, long texts, map, navigation, sentence, model and saved-game values; `CSE_ENABLE_SANITIZERS` adds ASan/UBSan. The CS project stages the ReGameDLL submodule with the production patch |
 | `demo`, `navigation` | Explicit legacy records, bounds and round trips; no full game replay or navigation gameplay acceptance |
+| `render_thread` | Actual render thread without SDL or a GPU: order, waits, the queue limit, failures, restarts, nested and inline work, object lifetime and, on Windows, window messages during waits; `CSE_RENDER_THREAD_SANITIZER=thread` adds TSan and `CSE_RENDER_THREAD_SOURCE` selects a changed copy |
 | `module_loading` | `CSE_MODULE_SOURCE_ROOT` selects current/pinned SDK loader sources; actual owning/borrowed loads, factories and repeated leaf reloads |
 
 For macOS ASan module-loading checks, set `CSE_MODULE_SANITIZE_LEAF=OFF` while

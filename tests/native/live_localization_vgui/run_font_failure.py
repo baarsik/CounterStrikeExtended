@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Compile actual font owners and exercise non-destructive failed replacement."""
+import argparse
 import json
 from pathlib import Path
 import shlex
 import subprocess
 
 root = Path(__file__).resolve().parents[3]
-out = root / 'build/live-localization/font-failure'
-out.mkdir(exist_ok=True)
-manifest = json.loads((root / 'build/runtime-macos-arm64-release/compile_commands.json').read_text())
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--database', type=Path, default=root / 'build/runtime-macos-arm64-release/compile_commands.json')
+parser.add_argument('--evidence', type=Path, default=root / 'build/live-localization/font-failure')
+args = parser.parse_args()
+out = args.evidence.resolve()
+out.mkdir(parents=True, exist_ok=True)
+manifest = json.loads(args.database.read_text())
 entry = next(item for item in manifest if '/vgui2.dir/' in item['output'] and item['file'].endswith('/FontManager.cpp'))
 command = shlex.split(entry['command'])
 index = command.index('-o')

@@ -9,16 +9,17 @@ import subprocess
 root = Path(__file__).resolve().parents[3]
 parser = argparse.ArgumentParser()
 parser.add_argument('build', type=Path)
+parser.add_argument('--output', type=Path, help='folder for the test programs (default: inside the build)')
 parser.add_argument('--baseline', action='store_true')
 parser.add_argument('--assets', type=Path)
 options = parser.parse_args()
-output = options.build.resolve() / 'bsp-loading-tests'
-output.mkdir(exist_ok=True)
+output = (options.output or options.build / 'bsp-loading-tests').resolve()
+output.mkdir(parents=True, exist_ok=True)
 entries = json.loads((options.build / 'compile_commands.json').read_text())
 
 
 def function(text, name):
-    match = re.search(r'(?m)^(?:\[\[noreturn\]\] )?(?:static )?(?:void|int|bool|byte\*|colorVec) ' + name +
+    match = re.search(r'(?m)^(?:\[\[noreturn\]\] )?(?:static )?(?:void|int|bool|qboolean|byte\*|colorVec) ' + name +
                       r'\([^)]*\)\s*\{', text)
     masked = re.sub(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
                     lambda item: ' ' * len(item.group()), text)
@@ -44,10 +45,13 @@ for mode, source in [('hardware', 'gl_model.cpp'), ('dedicated', 'model.cpp')]:
         (output / 'reject_textures.inc').write_text(function(owner, 'Mod_RejectTextures'))
         light_owner = (root / 'src/engine/gl_rlight.cpp').read_text()
         (output / 'light_trace.inc').write_text(function(light_owner, 'RecursiveLightPoint'))
+    movement = (root / 'src/engine/pmovetst.cpp').read_text()
+    trace_functions = ['PM_HullPointContents', 'PM_RecursiveHullCheck']
+    (output / 'player_trace.inc').write_text('\n\n'.join(function(movement, name) for name in trace_functions))
     server = (root / 'src/engine/sv_main.cpp').read_text()
     fat_functions = ['SV_FatPVS', 'SV_FatPAS']
     (output / 'fat_visibility.inc').write_text('\n\n'.join(function(server, name) for name in fat_functions))
-    entry = next(e for e in entries if e['file'].endswith('/' + source))
+    entry = next(e for e in entries if e['file'].endswith('/src/engine/' + source))
     command = shlex.split(entry['command'])
     command = command[:command.index('-o')]
     while '-include' in command:

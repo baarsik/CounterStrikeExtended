@@ -143,6 +143,16 @@ int main() {
         Check(Load() && !Has("picture"), "a picture larger than the file is skipped");
     }
 
+    // Loading rewrites the names in the directory, so a picture cannot keep its size there.
+    const int nameOffset = static_cast<int>(offsetof(lumpinfo_t, name));
+    const int secondRecord = start + PictureBytes + 2 + static_cast<int>(sizeof(lumpinfo_t));
+    const std::string sizeInName("\x01\0\0\0\x01\0\0\0", 8);
+    Author({{"first", start, PictureType}, {sizeInName, start, DataType},
+        {"overlap", secondRecord + nameOffset, PictureType}, {"last", start, PictureType}});
+    fileBytes.resize(fileBytes.size() + PictureBytes);
+    Check(Load() && warnings == 1 && !Has("overlap"), "a picture with its size in the directory is skipped");
+    Check(Has("first") && Has("last"), "the other lumps of that directory stay");
+
     Author({{"lambda", start, PictureType}});
     const int directory = static_cast<int>(fileBytes.size() - sizeof(lumpinfo_t));
     for (const int lumps : {2, 1000, INT32_MAX}) {

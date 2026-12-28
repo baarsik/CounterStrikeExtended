@@ -11,7 +11,8 @@ target_include_directories(fullscreen_refresh PRIVATE "${CMAKE_CURRENT_BINARY_DI
 target_compile_features(fullscreen_refresh PRIVATE cxx_std_17)
 if(MSVC)
     # The SDL stand-ins report failures by throwing through extern "C" declarations.
-    target_compile_options(fullscreen_refresh PRIVATE /W4 /WX /EHs /EHc-)
+    # The extracted function has locals with the names of the stand-ins.
+    target_compile_options(fullscreen_refresh PRIVATE /W4 /WX /EHs /EHc- /wd4459)
 else()
     target_compile_options(fullscreen_refresh PRIVATE -Wall -Wextra -Werror)
 endif()

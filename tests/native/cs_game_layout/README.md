@@ -9,13 +9,15 @@ python3 tests/native/cs_game_layout/motd_tests.py
 python3 tests/native/cs_game_layout/optional_columns_tests.py
 ```
 
+Each script takes an optional output folder; the default is `build/cs-game-layout`.
+
 The fixtures extract complete functions from their production owners and run with
 AddressSanitizer/UndefinedBehaviorSanitizer. The scoreboard checks column budgets
 with optional health/money, avatars and short headings at compact and reference
 densities, and preserves the Original scaling calculation. The menu fixture runs
 the team, fighter, buy and scoreboard layout owners, checking containment, action order,
-preview aspect ratio, auxiliary columns, repeated layout, deferred resize after
-Original replay, pre-Reset signon and overflow mouse input. The MOTD fixture checks
+preview aspect ratio, auxiliary columns, repeated layout, the viewport's centring and its
+replay, deferred resize after Original replay, pre-Reset signon and overflow mouse input. The MOTD fixture checks
 resource ownership, one title, ANSI/wide activation and reversible title decoration.
 The optional-column fixture exercises first-population money/health discovery,
 dead/live rows, preferences, missing stats and unchanged Original update timing.
