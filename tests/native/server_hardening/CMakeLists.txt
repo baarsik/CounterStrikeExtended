@@ -47,6 +47,7 @@ foreach(case voice reply-overflow messages-after-drop empty-move rcon rcon-failu
         broadcast-command filter reliable-datagram user-messages light-styles bot-queries multicast pause status
         server-say empty-hull config-values key-bindings logo-download command-flags full-datagram
         full-spectator-datagram ambient-sound set-view spawn-view
-        update-rate update-rate-stall lost-moves skipped-moves skipped-moves-with-backups long-gap single-player-moves)
+        update-rate update-rate-stall lost-moves skipped-moves skipped-moves-with-backups long-gap single-player-moves
+        serverinfo-size)
     add_test(NAME ${case} COMMAND server_hardening_tests ${case})
 endforeach()

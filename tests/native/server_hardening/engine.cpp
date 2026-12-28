@@ -210,6 +210,16 @@ void Cbuf_AddText( const char* text )
     fixture::commands += text;
 }
 
+cvar_t* Cvar_FindVar( const char* )
+{
+    return nullptr;
+}
+
+char* CopyString( char* text )
+{
+    return std::strcpy( static_cast<char*>( std::malloc( std::strlen( text ) + 1 ) ), text );
+}
+
 void Cmd_ForwardToServer()
 {
 }
@@ -409,6 +419,7 @@ int Q_stricmp( const char* first, const char* second ) { return _stricmp( first,
 char* Q_strstr( const char* text, const char* part ) { return const_cast<char*>( std::strstr( text, part ) ); }
 const char* Q_stristr( const char* text, const char* part ) { return std::strstr( text, part ); }
 int Q_atoi( const char* text ) { return std::atoi( text ); }
+float Q_atof( const char* text ) { return static_cast<float>( std::atof( text ) ); }
 
 // Not reached with this input, or without an effect that the tests look at.
 void COM_FixSlashes( char* ) {}
