@@ -7,6 +7,7 @@ import re
 import struct
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -126,6 +127,74 @@ class TrainerTest(unittest.TestCase):
                 below = total()
                 flat[index] = saved
                 self.assertAlmostEqual(grad.reshape(-1)[index], (above - below) / (2 * step), places=5)
+
+    def test_a_batch_in_parts_has_the_gradients_of_the_whole(self):
+        rng = np.random.default_rng(41)
+        for sizes, rows in (([7, 3], 1), ([20, 16, 5], 3), ([20, 16, 16, 5], 10), ([40, 32, 24, 1], 997)):
+            network = trainer.Network(sizes, rng)
+            network.biases = [rng.standard_normal(value.shape).astype(np.float32) for value in network.biases]
+            inputs = rng.standard_normal((rows, sizes[0])).astype(np.float32)
+            slope = rng.standard_normal((rows, sizes[-1])).astype(np.float32)
+            before = inputs.copy(), slope.copy()
+
+            # Written out: what goes back through a layer is what its positive outputs pass on.
+            layers, gradient = [inputs.astype(np.float64)], slope.astype(np.float64)
+            for weights, bias in zip(network.weights[:-1], network.biases):
+                layers.append(np.maximum(layers[-1] @ weights.T + bias, 0.0))
+            whole = []
+            for weights, layer in zip(network.weights[::-1], layers[::-1]):
+                whole.append((gradient.T @ layer, gradient.sum(axis=0)))
+                gradient = (gradient @ weights) * (layer > 0.0)
+            whole = [weights for weights, _ in whole[::-1]] + [bias for _, bias in whole[::-1]]
+
+            def learn(part):
+                return network.backward(network.forward(inputs[part]), slope[part]), float(len(part))
+
+            gradients, seen = trainer.add_parts(learn, np.arange(rows))
+            self.assertEqual(seen, rows)
+            for found, wanted in zip(gradients, whole, strict=True):
+                np.testing.assert_allclose(found, wanted, rtol=1e-4, atol=1e-4)
+            for given, kept in zip((inputs, slope), before):
+                np.testing.assert_array_equal(given, kept)
+
+    def test_parts_do_not_depend_on_threads_or_on_which_is_done_first(self):
+        # In 32 bits the sum of these depends on their order.
+        values = np.array([1e8, 1.0, -1e8, 1.0], np.float32)
+        self.assertNotEqual(sum(values), sum(values[::-1]))
+
+        def learn(pause):
+            def work(rows, others):
+                time.sleep(pause[rows[0]] if len(rows) else 0.0)
+                return [values[rows].sum(keepdims=True)], np.array([len(rows), len(others)])
+            return work
+
+        found = []
+        for threads in (1, 2, 8):
+            for pause in ([0.0, 0.01, 0.02, 0.03], [0.03, 0.02, 0.01, 0.0]):
+                with mock.patch.object(trainer, 'THREADS', threads):
+                    (total,), counts = trainer.add_parts(learn(pause), np.arange(4), np.arange(9))
+                    self.assertEqual(trainer.spread(lambda item: time.sleep(pause[item]) or item, range(4)),
+                                     [0, 1, 2, 3])
+                self.assertEqual(list(counts), [4, 9])
+                found.append(float(total[0]))
+        self.assertEqual(found, [float(sum(values))] * len(found))
+
+    def test_work_that_spreads_more_work_ends(self):
+        with mock.patch.object(trainer, 'THREADS', 2):
+            found = trainer.spread(lambda item: trainer.spread(lambda other: (item, other), range(3)), range(4))
+        self.assertEqual(found, [[(item, other) for other in range(3)] for item in range(4)])
+
+    def test_samples_are_read_without_mapping_the_file(self):
+        samples = numbered_samples(1, 50)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, 'a.bbtrain')
+            path.write_bytes(training_bytes(samples))
+            file = trainer.TrainingFile(path)
+            np.testing.assert_array_equal(file.read(np.array([3, 3, 49])), samples[[3, 3, 49]])
+            # A stretch that the file is too short for ends with it.
+            np.testing.assert_array_equal(file.read([5, 45], 10), samples[[*range(5, 15), *range(45, 50)]])
+            self.assertNotIn('samples', vars(file))
+            np.testing.assert_array_equal(file.samples, samples)
 
     def test_learns_rule_and_round_trips_model(self):
         rng = np.random.default_rng(2)

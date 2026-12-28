@@ -21,6 +21,7 @@ movement keys in and just after fights are held near another policy's.
         --state state.npz --output next.bbmodel rollouts/
 """
 import argparse
+import functools
 from pathlib import Path
 import struct
 import sys
@@ -236,8 +237,8 @@ def advantages(values, rewards, key, ends, gamma, lam):
 
 
 def log_softmax(values):
-    shifted = values - values.max(axis=1, keepdims=True)
-    return shifted - np.log(np.exp(shifted).sum(axis=1, keepdims=True))
+    shifted = values - values.max(axis=-1, keepdims=True)
+    return shifted - np.log(np.exp(shifted).sum(axis=-1, keepdims=True))
 
 
 def log_sigmoid(values):
@@ -251,7 +252,8 @@ def sigmoid(values):
 class Heads:
     """The distributions a batch of decisions drew from: the network's logits
     plus the recorded offsets, the view, key and walk logits divided by the
-    temperature, the buttons drawn as learned."""
+    temperature, the buttons drawn as learned. All heads and flags are computed
+    at once: many small calls of numpy keep threads waiting for each other."""
 
     CATEGORICAL = (('yaw_bin', bt.OUTPUT_YAW, bt.RATE_BIN_COUNT, 'view'),
                    ('pitch_bin', bt.OUTPUT_PITCH, bt.RATE_BIN_COUNT, 'view'),
@@ -263,30 +265,27 @@ class Heads:
         self.scale[:, :bt.OUTPUT_BUTTONS] = 1.0 / temperature[:, None]
         self.values = (logits + offsets) * self.scale
 
+    @functools.cached_property
+    def classes(self):
+        return class_logs(self.values)
+
     def log_probabilities(self, records, mask):
         """Per group, the log probability of what was drawn, over the parts
         that were the policy's, and its gradient with respect to the scaled
         logits for each group."""
-        count = len(records)
-        rows = np.arange(count)
-        log_prob = {group: np.zeros(count) for group in GROUPS}
-        gradient = {group: np.zeros_like(self.values) for group in GROUPS}
-        for name, start, size, group in self.CATEGORICAL:
-            part = log_softmax(self.values[:, start:start + size])
-            chosen = records[name].astype(np.int64)
-            weight = mask[group].astype(np.float64)
-            log_prob[group] += part[rows, chosen] * weight
-            grad = -np.exp(part)
-            grad[rows, chosen] += 1.0
-            gradient[group][:, start:start + size] = grad * weight[:, None]
-        flags = [(bt.OUTPUT_WALK, records['walk'].astype(np.float64), 'move')]
-        for button, group in BUTTON_GROUPS.items():
-            flags.append((bt.OUTPUT_BUTTONS + button, ((records['buttons'] >> button) & 1).astype(np.float64), group))
-        for column, drawn, group in flags:
-            value = self.values[:, column]
-            weight = mask[group].astype(np.float64)
-            log_prob[group] += (drawn * log_sigmoid(value) + (1.0 - drawn) * log_sigmoid(-value)) * weight
-            gradient[group][:, column] = (drawn - sigmoid(value)) * weight
+        rows = np.arange(len(records))[:, None]
+        chosen = np.stack([start + records[name].astype(np.int64) for name, start, _, _ in self.CATEGORICAL], axis=1)
+        drawn = np.stack([records['walk'], *((records['buttons'] >> button) & 1 for button in BUTTON_GROUPS)], axis=1)
+        flags = self.values[:, DRAWN_FLAGS]
+        logs = np.concatenate([self.classes[rows, chosen], log_sigmoid(np.where(drawn, flags, -flags))], axis=1)
+        slope = np.zeros_like(self.values)
+        slope[:, CLASSES] = -np.exp(self.classes)
+        slope[rows, chosen] += 1.0
+        slope[:, DRAWN_FLAGS] = drawn - sigmoid(flags)
+        log_prob, gradient = {}, {}
+        for number, group in enumerate(GROUPS):
+            log_prob[group] = logs[:, OUTPUT_GROUP[FIRST_OUTPUTS] == number].sum(axis=1) * mask[group]
+            gradient[group] = slope * (mask[group][:, None] & (OUTPUT_GROUP == number))
         return log_prob, gradient
 
     def kl_by_part(self, reference):
@@ -294,24 +293,17 @@ class Heads:
         decision for each head and flag by its first output, and its gradient
         with respect to the scaled logits. The second attack button is left
         out."""
-        parts = {}
         gradient = np.zeros_like(self.values)
-        for _, start, size, _ in self.CATEGORICAL:
-            own = log_softmax(self.values[:, start:start + size])
-            other = log_softmax(reference.values[:, start:start + size])
-            probability = np.exp(own)
-            part = (probability * (own - other)).sum(axis=1)
-            parts[start] = part
-            gradient[:, start:start + size] = probability * (own - other - part[:, None])
-        columns = [bt.OUTPUT_WALK] + [bt.OUTPUT_BUTTONS + button for button in BUTTON_GROUPS]
-        for column in columns:
-            own = self.values[:, column]
-            other = reference.values[:, column]
-            probability = sigmoid(own)
-            parts[column] = (probability * (log_sigmoid(own) - log_sigmoid(other))
-                             + (1.0 - probability) * (log_sigmoid(-own) - log_sigmoid(-other)))
-            gradient[:, column] = probability * (1.0 - probability) * (own - other)
-        return parts, gradient
+        difference = self.classes - reference.classes
+        probability = np.exp(self.classes)
+        heads = np.add.reduceat(probability * difference, HEAD_STARTS, axis=1)
+        gradient[:, CLASSES] = probability * (difference - heads[:, HEAD_OF_CLASS])
+        own, other = self.values[:, DRAWN_FLAGS], reference.values[:, DRAWN_FLAGS]
+        probability = sigmoid(own)
+        flags = (probability * (log_sigmoid(own) - log_sigmoid(other))
+                 + (1.0 - probability) * (log_sigmoid(-own) - log_sigmoid(-other)))
+        gradient[:, DRAWN_FLAGS] = probability * (1.0 - probability) * (own - other)
+        return dict(zip(FIRST_OUTPUTS.tolist(), np.concatenate([heads, flags], axis=1).T)), gradient
 
     def kl(self, reference):
         """The same summed over the parts."""
@@ -320,12 +312,9 @@ class Heads:
 
     def view_kl(self, reference):
         """The part of kl that is the view's."""
-        total = np.zeros(len(self.values))
-        for _, start, size, group in self.CATEGORICAL:
-            if group == 'view':
-                own = log_softmax(self.values[:, start:start + size])
-                total += (np.exp(own) * (own - log_softmax(reference.values[:, start:start + size]))).sum(axis=1)
-        return total
+        view = slice(bt.OUTPUT_YAW, bt.OUTPUT_FORWARD)
+        own = self.classes[:, view]
+        return (np.exp(own) * (own - reference.classes[:, view])).sum(axis=1)
 
     def penalty(self, reference, weight, held=None, key_weight=0.0):
         """The KL that the weight goes with, that of the movement keys of the
@@ -340,6 +329,28 @@ class Heads:
         weights = np.full(gradient.shape, weight)
         weights[np.ix_(held, KEY_COLUMNS)] = key_weight
         return total - keys, keys, weights * gradient
+
+
+# The heads' classes come first among the outputs, then the flags. Of those the policy draws all but the second attack.
+CLASSES = slice(bt.OUTPUT_YAW, bt.OUTPUT_WALK)
+if np is not None:
+    HEAD_STARTS = np.array([start for _, start, _, _ in Heads.CATEGORICAL])
+    HEAD_OF_CLASS = np.repeat(np.arange(len(HEAD_STARTS)), [size for _, _, size, _ in Heads.CATEGORICAL])
+    DRAWN_FLAGS = np.array([bt.OUTPUT_WALK, *(bt.OUTPUT_BUTTONS + button for button in BUTTON_GROUPS)])
+    FIRST_OUTPUTS = np.concatenate([HEAD_STARTS, DRAWN_FLAGS])
+    # The group of every output, the second attack among the buttons.
+    OUTPUT_GROUP = np.array([GROUPS.index(group) for group in (
+        *(group for _, _, size, group in Heads.CATEGORICAL for _ in range(size)), 'move',
+        *(BUTTON_GROUPS.get(button, 'buttons') for button in range(bt.BUTTON_COUNT)))])
+
+
+def class_logs(values):
+    """The log probabilities of all CLASSES by outputs, those of two heads of one size at a time."""
+    result = np.empty((len(values), bt.OUTPUT_WALK), values.dtype)
+    for _, start, size, _ in Heads.CATEGORICAL[::2]:
+        pair = slice(start, start + 2 * size)
+        result[:, pair] = log_softmax(values[:, pair].reshape(len(values), 2, size)).reshape(len(values), 2 * size)
+    return result
 
 
 class Adam:
@@ -371,8 +382,11 @@ def value_network(hidden, rng):
 
 def predict(network, standardize, features, batch=16384):
     out = np.zeros(len(features))
-    for start in range(0, len(features), batch):
+
+    def fill(start):
         out[start:start + batch] = network.forward(standardize(features[start:start + batch]))[-1][:, 0]
+
+    bt.spread(fill, range(0, len(features), batch))
     return out
 
 
@@ -383,10 +397,16 @@ def fit_values(network, standardize, features, targets, epochs, batch, rate, rng
         total = 0.0
         for start in range(0, len(order), batch):
             index = np.sort(order[start:start + batch])
-            activations = network.forward(standardize(features[index]))
-            error = activations[-1][:, 0] - targets[index]
-            total += float((error * error).sum())
-            optimizer.update(network.backward(activations, (error / len(index))[:, None].astype(np.float32)))
+
+            def learn(rows):
+                activations = network.forward(standardize(features[rows]))
+                error = activations[-1][:, 0] - targets[rows]
+                return (network.backward(activations, (error / len(index))[:, None].astype(np.float32)),
+                        float((error * error).sum()))
+
+            gradients, squares = bt.add_parts(learn, index)
+            total += squares
+            optimizer.update(gradients)
         log(f'value epoch {epoch + 1}: mean squared error {total / len(order):.4f}')
 
 
@@ -449,12 +469,18 @@ class Style:
             total = 0.0
             for start in range(0, len(order), batch):
                 index = np.sort(order[start:start + batch])
-                activations = self.network.forward(self.standardize(rows[index]))
-                logit = activations[-1][:, 0].astype(np.float64)
-                target = labels[index]
-                total += float((np.logaddexp(0.0, logit) - target * logit).sum())
-                gradient = (sigmoid(logit) - target) / len(index)
-                optimizer.update(self.network.backward(activations, gradient[:, None].astype(np.float32)))
+
+                def learn(part):
+                    activations = self.network.forward(self.standardize(rows[part]))
+                    logit = activations[-1][:, 0].astype(np.float64)
+                    target = labels[part]
+                    gradient = (sigmoid(logit) - target) / len(index)
+                    return (self.network.backward(activations, gradient[:, None].astype(np.float32)),
+                            float((np.logaddexp(0.0, logit) - target * logit).sum()))
+
+                gradients, entropy = bt.add_parts(learn, index)
+                total += entropy
+                optimizer.update(gradients)
             log(f'style epoch {epoch + 1}: cross entropy {total / len(order):.4f}')
 
 
@@ -619,25 +645,31 @@ def human_style_rows(paths, maps, count, rng, seconds=0.0, visible=False, weight
         shares.append(sizes * (weight / sizes.sum()))
     shares = np.concatenate(shares)
     draws = rng.multinomial(count, shares / shares.sum())
-    parts = []
+    # Drawn one file after another, then read side by side.
+    drawn_starts = []
     for file, drawn in zip(files, draws):
         if not drawn:
             continue
         if history <= 0.0:
-            index = np.sort(rng.integers(0, file.count, drawn))
-            parts.append(style_rows(file.samples['features'][index], None, None, 0.0, visible))
+            drawn_starts.append((file, np.sort(rng.integers(0, file.count, drawn))))
             continue
 
         # Stretches of chunk decisions; those at least a window after a
         # stretch's start are drawn, with the play before them as history.
         chunks = max(-(-drawn // (chunk // 2)), 1)
         starts = np.sort(rng.integers(0, max(file.count - chunk, 0) + 1, chunks))
-        for begin in starts:
-            samples = file.samples[begin:begin + chunk]
-            time = samples['time'].astype(np.float64)
-            rows = style_rows(samples['features'], samples['episode'], time, seconds, visible, counts)
-            parts.append(rows[time >= time[0] + history])
-    rows = np.concatenate(parts)
+        drawn_starts += [(file, [begin]) for begin in starts]
+
+    def read(drawn):
+        file, starts = drawn
+        if history <= 0.0:
+            return style_rows(file.read(starts)['features'], None, None, 0.0, visible)
+        samples = file.read(starts, chunk)
+        time = samples['time'].astype(np.float64)
+        rows = style_rows(samples['features'], samples['episode'], time, seconds, visible, counts)
+        return rows[time >= time[0] + history]
+
+    rows = np.concatenate(bt.spread(read, drawn_starts))
     if not len(rows):
         raise ValueError('no demo play long enough for the style history')
     return rows[rng.permutation(len(rows))[:count]] if history > 0.0 else rows
@@ -723,7 +755,6 @@ def train_iteration(records, key, policy, standardize, reference, reference_stan
     if rewards is None:
         rewards = records['reward'].astype(np.float64)
     features = records['features']
-    offsets = records['offsets'].astype(np.float32)
     temperature = records['temperature'].astype(np.float64)
     ends = (records['flags'] & FLAG_END) != 0
     mask = masks(records)
@@ -737,73 +768,82 @@ def train_iteration(records, key, policy, standardize, reference, reference_stan
     log(f'advantages: mean {advantage.mean():+.4f} std {advantage.std():.4f}; returns mean {returns.mean():+.4f}')
     normalized = (advantage - advantage.mean()) / (advantage.std() + 1e-8)
 
-    # What the playing policy gave each drawn part, before any update.
-    old = {group: np.zeros(len(records)) for group in GROUPS}
-    for start in range(0, len(records), args.batch):
+    # What the playing policy gave each drawn part, before any update, and what the reference says, which stays.
+    old = np.empty((len(records), len(GROUPS)))
+    referred = np.empty((len(records), bt.OUTPUT_COUNT), np.float32)
+
+    def look_up(start):
         part = slice(start, start + args.batch)
         logits = policy.forward(standardize(features[part]))[-1].astype(np.float64)
-        heads = Heads(logits, offsets[part], temperature[part])
+        heads = Heads(logits, records['offsets'][part], temperature[part])
         log_prob, _ = heads.log_probabilities(records[part], {name: value[part] for name, value in mask.items()})
-        for group in GROUPS:
-            old[group][part] = log_prob[group]
+        old[part] = np.stack(list(log_prob.values()), axis=1)
+        referred[part] = reference.forward(reference_standardize(features[part]))[-1]
+
+    bt.spread(look_up, range(0, len(records), args.batch))
+
+    def learn(index, size, last):
+        """The policy's gradients over these rows of a batch of so many, and what they add to its sums."""
+        batch = records[index]
+        batch_mask = {name: value[index] for name, value in mask.items()}
+        activations = policy.forward(standardize(batch['features']))
+        logits = activations[-1].astype(np.float64)
+        heads = Heads(logits, batch['offsets'], temperature[index])
+        reference_logits = referred[index].astype(np.float64)
+        held = None
+        if fights is not None:
+            held = fights[0][index]
+            if held.any():
+                reference_logits[np.ix_(held, KEY_COLUMNS)] = fights[1].columns(batch['features'][held])
+        reference_heads = Heads(reference_logits, batch['offsets'], temperature[index])
+        log_prob, gradients = heads.log_probabilities(batch, batch_mask)
+        adv = normalized[index, None]
+        ratio = np.exp(np.clip(np.stack(list(log_prob.values()), axis=1) - old[index], -20.0, 20.0))
+        clipped = np.clip(ratio, 1.0 - args.clip, 1.0 + args.clip)
+        unclipped = ratio * adv <= clipped * adv
+        # The loss is minus the surrogate; its gradient with respect to a
+        # group's log probability is -ratio * advantage where the unclipped
+        # term is the smaller.
+        weight = np.where(unclipped, -ratio * adv, 0.0)
+        gradient = sum(gradients[group] * weight[:, number, None] for number, group in enumerate(GROUPS))
+        kl, key_kl, kl_gradient = heads.penalty(reference_heads, kl_weight, held,
+                                                0.0 if fights is None else args.key_weight)
+        turned = others = 0.0
+        if last:
+            view_kl = heads.view_kl(reference_heads)
+            turned, others = view_kl[batch_mask['view']].sum(), view_kl[~batch_mask['view']].sum()
+        gradient += kl_gradient
+        gradient *= heads.scale / size
+        return (policy.backward(activations, gradient.astype(np.float32)),
+                np.array([np.minimum(ratio * adv, clipped * adv).sum(), kl.sum(), (~unclipped).sum() / len(GROUPS),
+                          key_kl.sum(), turned, others]))
 
     optimizer = Adam(policy.parameters(), args.policy_rate)
     for epoch in range(args.epochs):
         order = rng.permutation(len(records))
-        sums = {'surrogate': 0.0, 'kl': 0.0, 'clipped': 0.0, 'keys': 0.0}
-        views = np.zeros(2)  # The view's KL where the policy turned it, and where a rule or looks did.
+        # The surrogate, the KL, the share clipped, the KL of keys in fights, and the view's KL where the policy turned
+        # it and where a rule or looks did.
+        sums = np.zeros(6)
         for start in range(0, len(order), args.batch):
             index = np.sort(order[start:start + args.batch])
-            batch = records[index]
-            batch_mask = {name: value[index] for name, value in mask.items()}
-            activations = policy.forward(standardize(features[index]))
-            logits = activations[-1].astype(np.float64)
-            heads = Heads(logits, offsets[index], temperature[index])
-            reference_logits = reference.forward(reference_standardize(features[index]))[-1].astype(np.float64)
-            held = None
-            if fights is not None:
-                held = fights[0][index]
-                if held.any():
-                    reference_logits[np.ix_(held, KEY_COLUMNS)] = fights[1].columns(features[index[held]])
-            reference_heads = Heads(reference_logits, offsets[index], temperature[index])
-            log_prob, gradients = heads.log_probabilities(batch, batch_mask)
-            adv = normalized[index]
-            gradient = np.zeros_like(logits)
-            for group in GROUPS:
-                ratio = np.exp(np.clip(log_prob[group] - old[group][index], -20.0, 20.0))
-                clipped = np.clip(ratio, 1.0 - args.clip, 1.0 + args.clip)
-                unclipped = ratio * adv <= clipped * adv
-                sums['surrogate'] += float(np.minimum(ratio * adv, clipped * adv).sum())
-                sums['clipped'] += float((~unclipped).sum()) / len(GROUPS)
-                # The loss is minus the surrogate; its gradient with respect to
-                # the group's log probability is -ratio * advantage where the
-                # unclipped term is the smaller.
-                weight = np.where(unclipped, -ratio * adv, 0.0)
-                gradient += gradients[group] * weight[:, None]
-            kl, key_kl, kl_gradient = heads.penalty(reference_heads, kl_weight, held,
-                                                    0.0 if fights is None else args.key_weight)
-            sums['kl'] += float(kl.sum())
-            sums['keys'] += float(key_kl.sum())
-            if epoch == args.epochs - 1:
-                view_kl = heads.view_kl(reference_heads)
-                views += view_kl[batch_mask['view']].sum(), view_kl[~batch_mask['view']].sum()
-            gradient += kl_gradient
-            gradient *= heads.scale / len(index)
-            optimizer.update(policy.backward(activations, gradient.astype(np.float32)), args.max_norm)
+            gradients, numbers = bt.add_parts(lambda rows: learn(rows, len(index), epoch == args.epochs - 1), index)
+            sums += numbers
+            optimizer.update(gradients, args.max_norm)
+        surrogate, kl, clipped, key_kl, *views = sums
         count = len(order)
-        log(f'policy epoch {epoch + 1}: surrogate {sums["surrogate"] / count:+.4f} kl to reference '
-            f'{sums["kl"] / count:.4f} clipped {sums["clipped"] / count:.3f}')
+        log(f'policy epoch {epoch + 1}: surrogate {surrogate / count:+.4f} kl to reference '
+            f'{kl / count:.4f} clipped {clipped / count:.3f}')
         if fights is not None:
-            log(f'  keys in fights: kl to the key reference {sums["keys"] / max(fights[0].sum(), 1):.4f} in '
+            log(f'  keys in fights: kl to the key reference {key_kl / max(fights[0].sum(), 1):.4f} in '
                 f'{fights[0].mean():.3f} of decisions')
-        mean_kl = sums['kl'] / count
+        mean_kl = kl / count
         if epoch == args.epochs - 1:
             # What the weight goes by is all of it. Looks that steer keep the view from moving away, so the same KL then
             # stands for keys that moved farther.
             turned = mask['view'].sum()
-            own, others = views / np.maximum((turned, count - turned), 1)
+            own, others = np.array(views) / np.maximum((turned, count - turned), 1)
             log(f'  of it the view {own:.4f} where the policy turned it and {others:.4f} where it did not; keys and '
-                f'buttons {mean_kl - views.sum() / count:.4f}')
+                f'buttons {mean_kl - sum(views) / count:.4f}')
 
     fit_values(value, standardize, features, returns, args.value_epochs, args.batch, args.value_rate, rng, log)
 
@@ -884,10 +924,15 @@ def main(argv=None):
     parser.add_argument('--key-weight', type=float, default=1.0,
                         help='weight of the KL to the keys of --key-reference; unlike that to --reference it stays as '
                              'it is')
+    parser.add_argument('--threads', type=int, default=bt.THREADS,
+                        help='threads that share the work; what is learned does not depend on it')
     parser.add_argument('--seed', type=int, default=0)
     args = parser.parse_args(argv)
     if np is None:
         parser.error('numpy is required')
+    if args.threads < 1:
+        parser.error('--threads must be positive')
+    bt.THREADS = args.threads
     if args.human_weights and (len(args.human_weights) != len(args.humans or ())
                                or not all(0.0 < weight < float('inf') for weight in args.human_weights)):
         parser.error('--human-weights needs a positive number for each path of --humans')

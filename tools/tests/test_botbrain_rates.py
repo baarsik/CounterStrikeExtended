@@ -682,6 +682,28 @@ class CorrectionTest(unittest.TestCase):
                            - rates.distance_to(back, target, weights)[0]) / (2.0 * step)
                 self.assertAlmostEqual(gradient[2, column], numeric, places=5)
 
+    def test_every_part_counts_by_its_own_weight(self):
+        rng = np.random.default_rng(44)
+        values, target = rng.standard_normal((2, 5, trainer.OUTPUT_COUNT))
+        whole, plain = rates.distance_to(values, target, None)
+        buttons = trainer.OUTPUT_BUTTONS
+        # The second attack is held with the buttons.
+        outputs = {'view': range(trainer.OUTPUT_FORWARD),
+                   'move': [*range(trainer.OUTPUT_FORWARD, buttons), buttons + rl.BUTTON_JUMP,
+                            buttons + rl.BUTTON_DUCK],
+                   'fire': [buttons + rl.BUTTON_ATTACK],
+                   'buttons': [buttons + button for button in (rl.BUTTON_ATTACK2, rl.BUTTON_RELOAD, rl.BUTTON_USE)]}
+        total = 0.0
+        for part, columns in outputs.items():
+            alone = {name: rng.random(5) * (name == part) for name in rl.GROUPS}
+            _, gradient = rates.distance_to(values, target, alone)
+            wanted = np.zeros_like(plain)
+            wanted[:, columns] = plain[:, columns] * alone[part][:, None]
+            np.testing.assert_allclose(gradient, wanted, atol=1e-12)
+            only = {name: np.full(5, float(name == part)) for name in rl.GROUPS}
+            total += rates.distance_to(values, target, only)[0]
+        self.assertAlmostEqual(total, whole, places=9)
+
 
 @unittest.skipIf(np is None, 'numpy is not installed')
 class FitTest(unittest.TestCase):
@@ -759,6 +781,38 @@ class FitTest(unittest.TestCase):
         np.testing.assert_allclose(mean_chance('yaw', values, play, slice(0, None, 2)), self.TARGET, atol=0.01)
         alone = rates.forward_with(self.network, self.standardize)(self.features)
         self.assertGreater(mean_chance('yaw', alone, play, slice(0, None, 2))[1], self.TARGET[1] + 0.02)
+
+    def test_the_gradient_is_that_of_the_odds_drawn(self):
+        """Logits were divided by a temperature of each decision's own, and so is what goes back through them."""
+        records = bot_records(self.features[:60])
+        records['temperature'] = np.tile([0.5, 1.0, 2.0], 20)
+        play = rates.Play(records)
+        network = self.network
+        network.weights, network.biases = [[value.astype(np.float64) for value in values]
+                                           for values in (network.weights, network.biases)]
+        target = self.rng.standard_normal((60, trainer.OUTPUT_COUNT))
+        weights = rates.training_weights(play)
+
+        def distance():
+            logits = network.forward(self.standardize(play.features(slice(None))))[-1]
+            return rates.distance_to(play.scale_logits(logits, slice(None)), target, weights)[0] / len(play)
+
+        held = rates.People(self.held)
+        with mock.patch.object(rl.Adam, 'update') as update:
+            rates.train_toward(network, self.standardize, play, target, held,
+                               np.zeros((len(held), trainer.OUTPUT_COUNT)),
+                               self.training._replace(epochs=1, held_share=0.0), self.rng, log=lambda _: None)
+        (gradients, _), step = update.call_args.args, 1e-5
+        for values, gradient in zip(network.parameters(), gradients, strict=True):
+            flat = values.reshape(-1)
+            for index in self.rng.choice(len(flat), min(len(flat), 5), replace=False):
+                kept = flat[index]
+                flat[index] = kept + step
+                above = distance()
+                flat[index] = kept - step
+                below = distance()
+                flat[index] = kept
+                self.assertAlmostEqual(gradient.reshape(-1)[index], (above - below) / (2.0 * step), places=6)
 
     def test_rows_with_an_enemy_in_sight_come_first(self):
         records = bot_records(feature_rows(1000))

@@ -533,8 +533,7 @@ def read_stretches(file, rows, rng):
     blocks = max(file.count // STRETCH_ROWS, 1)
     chosen = np.sort(rng.choice(blocks, min(blocks, max(round(rows / STRETCH_ROWS), 1)), replace=False))
     shift = int(rng.integers(0, max(file.count - blocks * STRETCH_ROWS, 0) + 1))
-    return np.concatenate([np.array(file.samples[shift + block * STRETCH_ROWS:shift + (block + 1) * STRETCH_ROWS])
-                           for block in chosen])
+    return file.read(shift + chosen * STRETCH_ROWS, STRETCH_ROWS)
 
 
 def recording_number(path):
@@ -668,11 +667,8 @@ class Play:
 
     def values(self, logits_of):
         """What the bots drew from had logits_of(features) been their logits."""
-        result = np.empty((len(self), bt.OUTPUT_COUNT), np.float32)
-        for start in range(0, len(self), FORWARD_ROWS):
-            part = slice(start, start + FORWARD_ROWS)
-            result[part] = self.scale_logits(logits_of(self.features(part)), part)
-        return result
+        return np.concatenate(bt.spread(lambda part: self.scale_logits(logits_of(self.features(part)), part),
+                                        forward_parts(len(self))))
 
 
 class People:
@@ -691,20 +687,22 @@ class People:
         return self.rows[part]
 
     def values(self, logits_of):
-        return np.concatenate([logits_of(self.rows[start:start + FORWARD_ROWS])
-                               for start in range(0, len(self), FORWARD_ROWS)])
+        return np.concatenate(bt.spread(lambda part: logits_of(self.rows[part]), forward_parts(len(self))))
+
+
+def forward_parts(count):
+    return [slice(start, start + FORWARD_ROWS) for start in range(0, count, FORWARD_ROWS)]
 
 
 def find_all_cells(features_of, count, last=None):
     """The cells of count decisions, whose features features_of(slice) gives, a part at a time."""
-    parts = [slice(start, start + FORWARD_ROWS) for start in range(0, count, FORWARD_ROWS)]
-    return join_cells([find_cells(features_of(part), None if last is None else last[part]) for part in parts])
+    return join_cells(bt.spread(lambda part: find_cells(features_of(part), None if last is None else last[part]),
+                                forward_parts(count)))
 
 
 def fighting_rows(features):
     """in_fights of decisions that may be more than fit in memory as 32-bit numbers."""
-    return np.concatenate([in_fights(find_cells(features[start:start + FORWARD_ROWS]))
-                           for start in range(0, len(features), FORWARD_ROWS)])
+    return np.concatenate(bt.spread(lambda part: in_fights(find_cells(features[part])), forward_parts(len(features))))
 
 
 def join_cells(parts):
@@ -770,10 +768,10 @@ def corrections(values, play, rates, limit, log=print, parts=rl.GROUPS):
     parts of the command. Cells without people's chances or with few of the bots' own decisions get nothing."""
     result = np.zeros_like(values)
     bound = math.log(limit) - 10.0 * SOLVED
-    notes = []
-    for name, channel in CHANNELS.items():
-        if channel.part not in parts:
-            continue
+
+    def correct(name):
+        """Fills the channel's own columns of the result."""
+        channel = CHANNELS[name]
         masses = class_masses(name, values, play.cells.turns_right)
         index = np.where(play.mask[channel.part], play.cells.index[name], -1)
         keeps = cell_states(name)
@@ -795,7 +793,9 @@ def corrections(values, play, rates, limit, log=print, parts=rl.GROUPS):
             for number, columns in enumerate(channel.columns):
                 result[rows[~swapped], columns] = correction[number]
                 result[rows[swapped], columns] = correction[len(correction) - 1 - number]
-        notes.append(f'{name} {corrected} ({limited})')
+        return f'{name} {corrected} ({limited})'
+
+    notes = bt.spread(correct, [name for name, channel in CHANNELS.items() if channel.part in parts])
     log(f'cells corrected (at the limit of {limit:g}): ' + ', '.join(notes))
     return result
 
@@ -905,12 +905,13 @@ def report(columns, play, rates, log=print):
     people = table_chances(play, rates)
     usable = {name: play.mask[channel.part] & ~np.isnan(people[name][:, 0]) for name, channel in CHANNELS.items()}
 
-    def numbers(chances):
-        return *summarize(chances, play, usable), stands_left(chances, play, usable)
+    def numbers(column):
+        name, values = column
+        chances = people if values is None else {
+            channel: class_chances(channel, values, play.cells.turns_right) for channel in CHANNELS}
+        return name, (*summarize(chances, play, usable), stands_left(chances, play, usable))
 
-    results = [(name, numbers({channel: class_chances(channel, values, play.cells.turns_right)
-                               for channel in CHANNELS})) for name, values in columns]
-    results.append(('people', numbers(people)))
+    results = bt.spread(numbers, [*columns, ('people', None)])
 
     def cell(value):
         return f'{"-" if np.isnan(value) else format(value, ".2f"):>7}'
@@ -945,41 +946,26 @@ def report(columns, play, rates, log=print):
 
 # Training.
 
-HEADS = tuple((start, size, part) for _, start, size, part in rl.Heads.CATEGORICAL)
-FLAGS = ((bt.OUTPUT_WALK, 'move'), *((bt.OUTPUT_BUTTONS + button, part) for button, part in rl.BUTTON_GROUPS.items()),
-         # The host runs the second attack button; the output is held where it was.
-         (bt.OUTPUT_BUTTONS + rl.BUTTON_ATTACK2, 'buttons'))
-
-
 def distance_to(values, target, mask):
     """The KL divergence from the target's distributions to those of the values, summed over the batch, and its
     gradient by the values. mask holds a weight per decision and part of the command, None for all."""
-    gradient = np.zeros_like(values)
-    total = 0.0
-    for start, size, part in HEADS:
-        columns = slice(start, start + size)
-        own = rl.log_softmax(values[:, columns])
-        wanted = rl.log_softmax(target[:, columns])
-        chance = np.exp(wanted)
-        difference = np.exp(own) - chance
-        apart = (chance * (wanted - own)).sum(axis=1)
-        if mask is not None:
-            difference *= mask[part][:, None]
-            apart = apart * mask[part]
-        gradient[:, columns] = difference
-        total += float(apart.sum())
-    for column, part in FLAGS:
-        own, wanted = values[:, column], target[:, column]
-        chance = rl.sigmoid(wanted)
-        difference = rl.sigmoid(own) - chance
-        apart = (chance * (rl.log_sigmoid(wanted) - rl.log_sigmoid(own))
-                 + (1.0 - chance) * (rl.log_sigmoid(-wanted) - rl.log_sigmoid(-own)))
-        if mask is not None:
-            difference = difference * mask[part]
-            apart = apart * mask[part]
-        gradient[:, column] = difference
-        total += float(apart.sum())
-    return total, gradient
+    gradient, apart = np.empty_like(values), np.empty_like(values)
+    own, wanted = rl.class_logs(values), rl.class_logs(target)
+    chance = np.exp(wanted)
+    gradient[:, rl.CLASSES] = np.exp(own) - chance
+    apart[:, rl.CLASSES] = chance * (wanted - own)
+    # The host runs the second attack button; the output is held where it was.
+    flags = slice(bt.OUTPUT_WALK, bt.OUTPUT_COUNT)
+    own, wanted = values[:, flags], target[:, flags]
+    chance = rl.sigmoid(wanted)
+    gradient[:, flags] = rl.sigmoid(own) - chance
+    apart[:, flags] = (chance * (rl.log_sigmoid(wanted) - rl.log_sigmoid(own))
+                       + (1.0 - chance) * (rl.log_sigmoid(-wanted) - rl.log_sigmoid(-own)))
+    if mask is not None:
+        weights = np.stack([mask[part] for part in rl.GROUPS], axis=1)[:, rl.OUTPUT_GROUP]
+        gradient *= weights
+        apart *= weights
+    return float(apart.sum()), gradient
 
 
 # What a fit moves, by name: the rest is held to the odds it had.
@@ -1029,27 +1015,33 @@ def train_toward(network, standardize, play, target, held, held_target, training
     steps = training.epochs * -(-len(play) // BATCH)
     optimizer = rl.Adam(network.parameters(), training.rate)
     weights = training_weights(play)
+
+    def learn(part, people, size):
+        """The gradients over these rows of play and of people's in a batch of so many, and how far off they are."""
+        activations = network.forward(standardize(np.concatenate([play.features(part), held.features(people)])))
+        logits = activations[-1]
+        distance, gradient = distance_to(play.scale_logits(logits[:len(part)], part), target[part],
+                                         {name: weight[part] for name, weight in weights.items()})
+        gradient[:, :bt.OUTPUT_BUTTONS] *= play.scale[part][:, None]
+        held_distance, held_gradient = distance_to(logits[len(part):], held_target[people], None)
+        return (network.backward(activations, np.concatenate([gradient, held_gradient]) / size),
+                np.array([distance, held_distance]))
+
     for epoch in range(training.epochs):
         order = rng.permutation(len(play))
-        apart = held_apart = 0.0
+        apart = np.zeros(2)
         held_seen = 0
         for start in range(0, len(order), BATCH):
             part = np.sort(order[start:start + BATCH])
             people = np.sort(rng.integers(0, len(held), held_rows))
-            activations = network.forward(standardize(np.concatenate([play.features(part), held.features(people)])))
-            logits = activations[-1]
-            distance, gradient = distance_to(play.scale_logits(logits[:len(part)], part), target[part],
-                                             {name: weight[part] for name, weight in weights.items()})
-            gradient[:, :bt.OUTPUT_BUTTONS] *= play.scale[part][:, None]
-            held_distance, held_gradient = distance_to(logits[len(part):], held_target[people], None)
-            apart += distance
-            held_apart += held_distance
+            size = len(part) + len(people)
+            gradients, distances = bt.add_parts(lambda *rows: learn(*rows, size), part, people)
+            apart += distances
             held_seen += len(people)
             optimizer.rate = training.rate * (1.0 - optimizer.step / steps)
-            optimizer.update(network.backward(activations, np.concatenate([gradient, held_gradient]) / len(logits)),
-                             MAX_NORM)
-        log(f'rate epoch {epoch + 1}: KL to the odds wanted {apart / len(play):.4f}, in people\'s situations '
-            f'{held_apart / max(held_seen, 1):.4f}')
+            optimizer.update(gradients, MAX_NORM)
+        log(f'rate epoch {epoch + 1}: KL to the odds wanted {apart[0] / len(play):.4f}, in people\'s situations '
+            f'{apart[1] / max(held_seen, 1):.4f}')
 
 
 def within_a_decision(logits, held, seconds):

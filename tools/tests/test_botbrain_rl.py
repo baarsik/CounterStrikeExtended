@@ -117,6 +117,50 @@ class FineTunerTest(unittest.TestCase):
             numeric = (objective(plus)[0] - objective(minus)[0]) / (2.0 * step)
             self.assertAlmostEqual(analytic[row, column], numeric, places=5)
 
+    def test_all_heads_at_once_say_what_each_does_alone(self):
+        rng = np.random.default_rng(42)
+        records = random_records(rng, 40)
+        mask = rl.masks(records)
+        heads, reference = (rl.Heads(2.0 * rng.standard_normal((len(records), trainer.OUTPUT_COUNT)),
+                                     records['offsets'].astype(np.float64), records['temperature'].astype(np.float64))
+                            for _ in range(2))
+        drawn = {start: (start + np.arange(size), records[name], group)
+                 for name, start, size, group in rl.Heads.CATEGORICAL}
+        drawn[trainer.OUTPUT_WALK] = None, records['walk'], 'move'
+        for button, group in rl.BUTTON_GROUPS.items():
+            drawn[trainer.OUTPUT_BUTTONS + button] = None, (records['buttons'] >> button) & 1, group
+
+        def chances(values, first, columns):
+            """Of the classes of a head, or of a flag not set and set."""
+            odds = np.exp(values[:, columns] if columns is not None
+                          else np.stack([np.zeros(len(values)), values[:, first]], axis=1))
+            return odds / odds.sum(axis=1, keepdims=True)
+
+        log_prob, slopes = heads.log_probabilities(records, mask)
+        parts, kl_slope = heads.kl_by_part(reference)
+        self.assertEqual(set(parts), set(drawn))
+        wanted = {group: np.zeros(len(records)) for group in rl.GROUPS}
+        rows = np.arange(len(records))
+        view = np.zeros(len(records))
+        for first, (columns, chosen, group) in drawn.items():
+            own, other = (chances(each.values, first, columns) for each in (heads, reference))
+            wanted[group] += np.log(own[rows, chosen]) * mask[group]
+            kl = (own * np.log(own / other)).sum(axis=1)
+            np.testing.assert_allclose(parts[first], kl, atol=1e-12)
+            view += kl * (group == 'view')
+            slope = -own
+            slope[rows, chosen] += 1.0
+            apart = np.log(own / other) - kl[:, None]
+            taken = slice(None) if columns is not None else slice(1, None)
+            outputs = columns if columns is not None else [first]
+            np.testing.assert_allclose(slopes[group][:, outputs], (slope * mask[group][:, None])[:, taken], atol=1e-12)
+            np.testing.assert_allclose(kl_slope[:, outputs], (own * apart)[:, taken], atol=1e-12)
+            for others in set(rl.GROUPS) - {group}:
+                self.assertFalse(slopes[others][:, outputs].any())
+        for group in rl.GROUPS:
+            np.testing.assert_allclose(log_prob[group], wanted[group], atol=1e-12)
+        np.testing.assert_allclose(heads.view_kl(reference), view, atol=1e-12)
+
     def test_the_keys_of_fights_have_a_penalty_of_their_own(self):
         """The gradient is that of the ordinary KL without these heads in fights and of theirs, each with its weight."""
         rng = np.random.default_rng(31)
@@ -219,6 +263,28 @@ class FineTunerTest(unittest.TestCase):
                 self.assertAlmostEqual(rows[:, speed].mean(), share, delta=0.03)
             with self.assertRaises(ValueError):
                 rl.human_style_rows(paths, ['elsewhere'], 100, rng, weights=[1.0, 1.0])
+
+    def test_people_are_drawn_one_file_after_another_whatever_the_threads(self):
+        rng = np.random.default_rng(43)
+        with tempfile.TemporaryDirectory() as directory:
+            files = {}
+            for name, count in (('a', 700), ('b', 400), ('c', 900)):
+                files[name] = rule_samples_with_speed(rng, count, 1.0)
+                files[name]['time'] = np.arange(count) / 32.0
+                Path(directory, f'{name}.bbtrain').write_bytes(training_bytes(files[name]))
+            drawing = np.random.default_rng(5)
+            draws = drawing.multinomial(300, np.array([700, 400, 900]) / 2000)
+            rows = [samples['features'][np.sort(drawing.integers(0, len(samples), drawn))]
+                    for samples, drawn in zip(files.values(), draws)]
+            wanted = np.concatenate(rows)[:, rl.STYLE_FEATURES].astype(np.float32)
+            with_counts = []
+            for threads in (1, 8):
+                with mock.patch.object(trainer, 'THREADS', threads):
+                    np.testing.assert_array_equal(
+                        rl.human_style_rows([directory], ['room'], 300, np.random.default_rng(5)), wanted)
+                    with_counts.append(rl.human_style_rows([directory], ['room'], 300, np.random.default_rng(5),
+                                                           counts=True))
+            np.testing.assert_array_equal(*with_counts)
 
     def test_style_history_means_the_play_before_each_decision(self):
         features = np.zeros((6, trainer.FEATURE_COUNT), np.float16)
@@ -651,6 +717,54 @@ class FineTunerTest(unittest.TestCase):
                 self.assertEqual(sorted(first.files), sorted(direct.files))
                 for name in first.files:
                     np.testing.assert_array_equal(first[name], direct[name])
+
+    def test_an_iteration_does_not_depend_on_the_threads(self):
+        """The model, the state and what is printed, with the rates and the keys of fights."""
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            arguments = [*self.write_iteration(folder), '--rates', str(folder / 'rates.npz'), '--key-reference',
+                         str(folder / 'reference.bbmodel')]
+            found = []
+            with mock.patch.object(trainer, 'THREADS', trainer.THREADS):
+                for threads in ('1', '3', '8'):
+                    (folder / 's.npz').unlink(missing_ok=True)
+                    text = self.run_main([*arguments, '--threads', threads], folder / 'n.bbmodel')
+                    self.assertEqual(trainer.THREADS, int(threads))
+                    with np.load(folder / 's.npz') as state:
+                        found.append(((folder / 'n.bbmodel').read_bytes(),
+                                      {name: state[name].tobytes() for name in state.files},
+                                      re.sub(r'\d+ s\b', '', text)))
+                with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    self.run_main([*arguments, '--threads', '0'], folder / 'n.bbmodel')
+            self.assertIn('rate epoch 3', found[0][2])
+            self.assertEqual(found[0], found[1])
+            self.assertEqual(found[0], found[2])
+
+    def test_a_batch_in_parts_teaches_what_it_does_whole(self):
+        """Every gradient of an iteration: Adam would hide one that is too large by a factor."""
+        found = []
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            arguments = [*self.write_iteration(folder), '--rates', str(folder / 'rates.npz'), '--key-reference',
+                         str(folder / 'reference.bbmodel')]
+            update = rl.Adam.update
+            for parts in (1, 4):
+                gradients = []
+
+                def keep(optimizer, given, max_norm=None):
+                    gradients.append(np.concatenate([gradient.ravel() for gradient in given]))
+                    update(optimizer, given, max_norm)
+
+                (folder / 's.npz').unlink(missing_ok=True)
+                with mock.patch.object(trainer, 'BATCH_PARTS', parts), mock.patch.object(rl.Adam, 'update', keep):
+                    text = self.run_main(arguments, folder / 'n.bbmodel')
+                found.append((gradients, [float(number) for number in re.findall(r'[-+]?\d+\.\d+', text)]))
+        (whole, numbers), (parts, same_numbers) = found
+        # Discriminator, value network, policy and rates.
+        self.assertEqual(len({len(gradient) for gradient in whole}), 3)
+        for one, four in zip(whole, parts, strict=True):
+            np.testing.assert_allclose(four, one, rtol=0.0, atol=1e-3 * np.abs(one).max())
+        np.testing.assert_allclose(same_numbers, numbers, atol=2e-3)
 
     def test_an_iteration_with_counts_keeps_their_discriminator(self):
         with tempfile.TemporaryDirectory() as directory:

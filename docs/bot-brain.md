@@ -4072,6 +4072,12 @@ time each, rather than players' 10 ms; at 2 with `sys_ticrate 200` it kept
 M-series machine and recorded about 2.4 million decisions in 180 s; an
 iteration of training over them took about 75 s.
 
+The trainer shares its work among `--threads` (4) threads, about three of them
+busy on average, and takes a little under half as long as with one thread before.
+Eight threads were no faster. Every batch is cut into four parts whatever their number, and
+the parts are added up in order, so a policy comes out the same to the bit with
+one thread or many.
+
 #### Chances to start and stop
 
 A policy draws every decision anew, 32 times a second, so a small error in a chance

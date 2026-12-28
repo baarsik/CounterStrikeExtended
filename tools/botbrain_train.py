@@ -10,12 +10,15 @@ needs only numpy. docs/bot-brain.md describes both file formats.
     python3 tools/botbrain_train.py --evaluate policy.bbmodel held_out/*.bbtrain
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import functools
 import hashlib
 import math
 from pathlib import Path
 import re
 import struct
 import sys
+import threading
 import time
 
 try:
@@ -88,6 +91,37 @@ SHUFFLE_BLOCKS = 32
 MAX_MAP_RATE = 4.0
 SECONDS_PER_HOUR = 3600.0
 LOSS_PARTS = ('yaw', 'pitch', 'keys', 'flags')
+# numpy computes outside Python's lock, so threads can share its work. A batch is cut into BATCH_PARTS whatever their
+# number, and the parts are added up in order: what is learned depends neither on THREADS nor on which part is done
+# first. Another number of parts rounds differently. More of them are slower: threads queue for the lock between any two
+# calls of numpy, and all share the few units of the processor that multiply matrices. For that reason 8 threads were no
+# faster than 4 on an 18-core M-series machine, and took a sixth more of its time.
+THREADS = 4
+BATCH_PARTS = 4
+WORKER_NAME = 'botbrain-worker'
+
+
+@functools.cache
+def workers(threads):
+    return ThreadPoolExecutor(threads, thread_name_prefix=WORKER_NAME)
+
+
+def spread(work, items):
+    """work of every item, in their order, done by THREADS threads. What work itself spreads, its thread does alone:
+    waiting for others that wait as well, it would never end."""
+    alone = THREADS == 1 or threading.current_thread().name.startswith(WORKER_NAME)
+    return list(map(work, items) if alone else workers(THREADS).map(work, items))
+
+
+def add_parts(work, *rows):
+    """Cuts arrays of a batch's rows into BATCH_PARTS each. work(*parts) gives gradients and an array or number to sum;
+    returns the sums of both."""
+    parts = [part for part in zip(*(np.array_split(each, BATCH_PARTS) for each in rows)) if any(map(len, part))]
+    gradients, numbers = zip(*spread(lambda part: work(*part), parts))
+    for later in gradients[1:]:
+        for total, gradient in zip(gradients[0], later):
+            total += gradient
+    return gradients[0], sum(numbers)
 
 
 def feature_names():
@@ -133,7 +167,7 @@ def sample_dtype(feature_count):
 
 
 class TrainingFile:
-    """One .bbtrain file: its header and its samples, mapped from disk."""
+    """One .bbtrain file: its header and its samples, mapped from disk when first asked for."""
 
     def __init__(self, path):
         self.path = Path(path)
@@ -162,9 +196,23 @@ class TrainingFile:
         if size % sample_bytes != 0:
             raise ValueError(f'{path}: truncated training file')
         self.count = size // sample_bytes
-        self.samples = (np.memmap(self.path, dtype=sample_dtype(feature_count), mode='r',
-                                  offset=TRAINING_HEADER_BYTES, shape=(self.count,))
-                        if self.count else np.zeros(0, sample_dtype(feature_count)))
+
+    @functools.cached_property
+    def samples(self):
+        dtype = sample_dtype(FEATURE_COUNT)
+        return (np.memmap(self.path, dtype=dtype, mode='r', offset=TRAINING_HEADER_BYTES, shape=(self.count,))
+                if self.count else np.zeros(0, dtype))
+
+    def read(self, starts, count=1):
+        """A copy of count samples from each start on, fewer at the end of the file. For a few samples of many files:
+        on macOS Python has the disk write out its cache for every file it maps, which takes 4 ms."""
+        dtype = sample_dtype(FEATURE_COUNT)
+        data = bytearray()
+        with open(self.path, 'rb', buffering=0) as stream:
+            for start in starts:
+                stream.seek(TRAINING_HEADER_BYTES + int(start) * dtype.itemsize)
+                data += stream.read(count * dtype.itemsize)
+        return np.frombuffer(data, dtype)
 
     def digest(self):
         hasher = hashlib.sha256()
@@ -374,9 +422,10 @@ class Network:
         activations = [inputs]
         current = inputs
         for index, (weights, bias) in enumerate(zip(self.weights, self.biases)):
-            current = current @ weights.T + bias
+            current = current @ weights.T
+            current += bias
             if index + 1 < len(self.weights):
-                current = np.maximum(current, 0.0)
+                np.maximum(current, 0.0, out=current)
             activations.append(current)
         return activations
 
@@ -387,7 +436,8 @@ class Network:
             weight_gradients[index] = gradient.T @ activations[index]
             bias_gradients[index] = gradient.sum(axis=0)
             if index > 0:
-                gradient = (gradient @ self.weights[index]) * (activations[index] > 0.0)
+                gradient = gradient @ self.weights[index]
+                gradient *= activations[index] > 0.0
         return weight_gradients + bias_gradients
 
 
