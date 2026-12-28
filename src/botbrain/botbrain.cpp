@@ -20,6 +20,7 @@
 #include "play_record.h"
 #include "rollout.h"
 #include "team.h"
+#include "turn_network.h"
 #include "world.h"
 
 using cse::botbrain::Bot;
@@ -488,6 +489,24 @@ void bb_model_destroy(bb_model *model) {
 
     assert(model->liveBots == 0 && "destroy every bot that uses a model before the model");
     delete model;
+}
+
+uint32_t bb_model_version(const bb_model *model) {
+    if (model == nullptr) {
+        return 0;
+    }
+
+    return model->model.GetTurnNetwork() != nullptr ? cse::botbrain::TurnModelFileVersion
+                                                    : cse::botbrain::ModelFileVersion;
+}
+
+float bb_model_decision_seconds(const bb_model *model) {
+    if (model == nullptr) {
+        return 0.0f;
+    }
+
+    const cse::botbrain::TurnNetwork *network = model->model.GetTurnNetwork();
+    return network != nullptr ? network->Seconds() : cse::botbrain::DecisionSeconds;
 }
 
 bb_result bb_looks_create(const uint8_t *data, uint32_t size, bb_looks **out_looks) {

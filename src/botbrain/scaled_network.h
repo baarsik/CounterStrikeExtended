@@ -24,6 +24,11 @@ public:
         return !m_short && m_position == m_size;
     }
 
+    // What is still to be read.
+    const std::uint8_t *Next() const {
+        return m_data + m_position;
+    }
+
     // Whether more was read than there is.
     bool Short() const {
         return m_short;

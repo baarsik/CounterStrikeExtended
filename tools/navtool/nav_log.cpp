@@ -1119,14 +1119,23 @@ bool ReadNavLog(const std::string &path, const std::string &mapName, std::uint32
 
 NavSpeed SpeedOf(const NavGame &game) {
     // A bot of an unslowed game decides 31.9 times a second, one of the least slowed
-    // game measured 29.8 times.
-    constexpr double LeastDecisionRate = 30.0;
+    // game measured 29.8 times. The log tells the rate of models that have another than these 32.
+    constexpr double DecisionRate = 32.0;
+    constexpr double LeastShare = 30.0 / DecisionRate;
+    double rate = DecisionRate;
+    for (const auto &[key, value] : game.settings) {
+        if (key == "decision-rate") {
+            const double told = std::atof(value.c_str());
+            rate = told > 0.0 ? told : rate;
+        }
+    }
+
     // Without the rate: at full speed no stay is told of late, in slowed games at
     // least 8 per cent were.
     constexpr double SlowStayShare = 0.05;
     constexpr int LeastStays = 20;
     if (game.lived > 0.0) {
-        return game.decisions / game.lived < LeastDecisionRate ? NavSpeed::Slowed : NavSpeed::Full;
+        return game.decisions / game.lived < LeastShare * rate ? NavSpeed::Slowed : NavSpeed::Full;
     }
 
     if (game.stays < LeastStays) {

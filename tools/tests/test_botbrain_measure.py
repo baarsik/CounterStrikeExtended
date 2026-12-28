@@ -108,10 +108,15 @@ class LogTest(unittest.TestCase):
         expected = {
             'rounds': 4, 'planted': 2, 'defused': 1, 'touched': 2, 'rescued': 1, 'out_of_time': 2, 'kills_ct': 1,
             'kills_t': 1, 'won_ct': 2, 'won_t': 2, 'lived': 400.0, 'decisions': 12700, 'stuck': 13.5, 'full': False,
+            'decision_rate': 32.0,
             'bots': [10, 9], 'skills': {'ct': set(), 't': set()}, 'refused': [],
         }
         self.assertEqual(measure.read_log(EXAMPLE), expected)
         self.assertEqual(measure.read_log(EXAMPLE.replace('\n', '\r\n')), expected)
+
+    def test_a_model_with_a_pace_of_its_own(self):
+        settings = 'bot_brain: settings de_dust2 log 1 brain 2 model-version 2 model-t-version 0 decision-rate 25\n'
+        self.assertEqual(measure.read_log(settings + EXAMPLE)['decision_rate'], 25.0)
 
     def test_values_of_a_written_example(self):
         values = measure.log_values(measure.read_log(EXAMPLE), {'cpu_seconds': 6.0, 'game_seconds': 120.0})

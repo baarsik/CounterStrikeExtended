@@ -368,6 +368,14 @@ int bb_world_nade_places(const bb_world *world, int team, bb_vec3 origin, float 
 // uses a model before the model.
 bb_result bb_model_create(const uint8_t *data, uint32_t size, bb_model **out_model);
 void bb_model_destroy(bb_model *model);
+// The version of the model's file, 1 or 2; 0 for a null model. A model of version 2
+// plays as it was drawn: its bots decide at the model's own pace and turn evenly from one
+// decision to the next, and of bb_bot_desc only the seed and the skill's reaction
+// apply to them. A recorder gets nothing from them: a rollout has no room for what
+// they go by.
+uint32_t bb_model_version(const bb_model *model);
+// The seconds from one decision of the model's bots to the next; 0 for a null model.
+float bb_model_decision_seconds(const bb_model *model);
 
 // Reads a file of held looks (.bbintent, tools/botbrain_intent.py), which fits
 // every map. Destroy every bot that uses it first. It remembers what can be seen

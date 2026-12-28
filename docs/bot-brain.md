@@ -466,6 +466,10 @@ should pass over keys it does not know.
   game and `brain` how they play, which is always `2` for `bbot`, whatever `bot_brain`
   says. A new such cvar belongs in the table of `BrainSettings` in the adapter.
   `looks`, `looks-rein` and `looks-model` are there only with `bot_brain_looks` on.
+  `model-version`, `model-t-version` (`0` for no such model) and `decision-rate`, how often
+  a second the slower of the two decides, are there only when one is a [model that draws
+  turns](#models-that-draw-turns), whose bots leave out `looks`, `odds-off`, `pace`, `onset`,
+  `hurry`, `sidestep` and `lookout`.
 - `skill` is the [skill](#skill) of a learned bot, named by its entity index, as its brain
   is made and when it changes.
 - `failed` and `landed` give a move's takeoff and landing as feet positions, its
@@ -543,7 +547,7 @@ should pass over keys it does not know.
   the freeze period: the learned `bots`, how long they `lived` together, the `game`'s
   time, its server `frames`, whether or not a bot sent a command in them, and the
   `longest` of them, without the time in which the log or the brain was off, the policy's `decisions` (32 a second
-  while a bot lives, fewer when the server is too slow), planned `throws`, flashes that
+  while a bot lives, or the `decision-rate` of the settings, fewer when the server is too slow), planned `throws`, flashes that
   hit, bot-seconds with a destination and `noway` there, and `stays`. The `movers` are
   who moved the bots, for how long and how often each took over:
   - `policy`, also as it steps around a teammate; `hurry`, the keys set to run through a
@@ -661,8 +665,8 @@ little. `--map` takes one map only.
 
 Its warnings name what makes numbers doubtful: games or sets with other settings, another
 graph or other learned ways, damaged or full logs, and games whose server was too slow, in
-which bots react late and stand more. Those have fewer than 30 decisions a second, or in
-older logs over 5% of at least 20 stays told of after more than 5.0 s; with fewer stays
+which bots react late and stand more. Those have fewer than 30 decisions a second, or than the same share, 94 per cent, of the
+`decision-rate` in their settings, or in older logs over 5% of at least 20 stays told of after more than 5.0 s; with fewer stays
 the speed is unknown. `--no-slow` leaves slowed games out.
 
 An export holds the map's geometry, which belongs to the map's author. Keep
@@ -1241,6 +1245,8 @@ The adapter keeps some of ZBot's judgement over the policy:
   way: the 13 that got stuck in another run on de_prodigy pressed keys more than
   45 degrees off it for most of that time, so what stopped them was not on their
   route.
+  A bot with a [model that draws turns](#models-that-draw-turns) has
+  [another test](#blocked) instead of this one and of the rules for stalled bots below.
 - **Turning back.** A player lets go of forward for 0.1 to 0.3 s before pressing back.
   When a rule took a bot's keys, gave them back or changed its mind, forward could
   become back at once, so the bot then holds neither key for 0.2 s. The policy's own
@@ -3667,6 +3673,87 @@ Loading refuses models trained for another feature version, feature count,
 rate bins or decision interval, layers that do not chain, non-finite values,
 and trailing bytes.
 
+### Models that draw turns
+
+A model file of version 2 ([`turn_network.h`](../src/botbrain/turn_network.h)) holds a network
+that was trained to give whole turns, not only the next step of one. Its bots do what it draws:
+the rules above, which shift the odds of version 1, do not apply to them, and most of the
+adapter's do not either. Version 1 models play as before.
+
+Besides the observer's features the network is told two things as bins, one input for each,
+of which one is 1 and the others 0:
+
+- the yaw and pitch rate bins of its last three decisions, all 0 where there were none: at the
+  start of a life and after a gap or teleport;
+- how far the nearest visible enemy's head is off the crosshair, to the side and in height, in
+  25 bins each with edges at 0.25°, 0.5°, 1°, 1.5°, 2.5°, 4°, 6°, 10°, 16°, 30°, 60° and 120° on
+  both sides, all 0 with no enemy visible.
+
+With the 434 features those are 706 inputs. Three layers of 512 give the 87 logits of version 1.
+The yaw bin is drawn first; a small layer that is told it then corrects the pitch logits,
+since players turn both ways at once.
+
+The bot decides every 0.04 s (the file says how often) on a clock that runs on: at 60 frames a
+second single decisions come up to a frame late, but there are 25 a second at any frame rate from
+60 to 1000. Between decisions the view turns at the rates drawn, without the glide of version 1, and
+the keys stay as drawn. The choices are drawn at the odds the network gives, and the rate inside its bin as in
+version 1, near the last one if that was in the same bin. So `temperature`,
+`onset`, `odds_off` and `pace` change nothing, nor do [looks](#looks) and the [hand](#the-hand). Of
+a [skill](#skill) only `reaction` counts. The bots write no [rollout](#rollout-file), whose
+format has no place for the new inputs.
+
+What the adapter still does, since the network knows nothing of it or the game needs it:
+
+- buying, and which weapon is in the hand;
+- ZBot runs the bot while it plants, defuses or runs from the bomb;
+- the goals of the [coordinator](#coordinator), and the route's own moves: jumps, ladders, lifts and
+  what must be broken. After a ladder the view comes level again;
+- the runs to the bomb, to hostages and into the rescue zone, and waiting to retake, with the
+  keys only; the view stays the network's;
+- [grenades](#grenades): the planner picks the throw and has the view and the trigger while it
+  throws, and only then, because no grenade leaves the hand otherwise;
+- no shot or stab where a hostage is in the way, and no step over the edge of a pit on hostage maps.
+
+Left out are the run through quiet places, the step around teammates, the turns to the way
+and to angles to watch, the scope and trigger rules, and every rule that walks a standing bot on.
+
+#### Blocked
+
+What the network draws can lead into a corner or a teammate, and it cannot tell a wall it
+slides along from one that stops it. [`bot_brain_blocked.h`](../src/cstrike/regamedll/bot_brain_blocked.h)
+counts how long a bot has held movement keys within 16 units of one spot; letting go for up to 0.2 s
+does not stop the count. A bot that stands without keys is left alone, however long. After 1.5 s
+the bot gets other movement keys, for 0.5 s or until it is 32 units away: along its route, if it
+pressed more than 45° off that; then to the side nearer the route; then to the other side; then
+back. Its view and its other buttons stay its own. Then its own keys count again and the count
+starts anew. Nothing of this happens with an enemy in sight, in the freeze period, during a throw
+or while the route steers a jump or a ladder.
+
+People do hold keys on one spot: for more than 1.5 s about 10 times an hour (professionals) and
+6 times (public servers), for more than 1 s about 20 times. A shorter limit would step in where
+people simply stand and press.
+
+#### The file
+
+| Record | Bytes | Layout |
+| --- | --- | --- |
+| Header | 256 | As version 1 up to the rate edges at offset 48, with version 2, header size 256 and as layer count the layers up to the logits (4); at 120 u32 past turns (up to 16), u32 aim edge count (up to 32), f32 aim edges in degrees from 128; the rest is 0 |
+| Normalization | 8 × features | f32 mean, then f32 scale; a scaled feature is held within ±30 |
+| Layers | 8 + 4 × (in × out + out) each | As version 1: the ReLU layers and the one to the logits, then the two of the pitch: from the last ReLU layer's outputs and the 37 yaw bins to a ReLU layer (at most 512 wide), and from there to the 37 pitch logits |
+
+Loading refuses what version 1 refuses, and also a decision interval outside 0.01 to 0.125 s, aim edges that
+do not rise, layers of the wrong size and a header whose rest is not 0. Every size is checked
+before it is used.
+
+The trainers of these networks keep plain files of 32-bit floats.
+[`tools/botbrain_turns.py`](../tools/botbrain_turns.py) makes a model of them:
+
+```sh
+python3 tools/botbrain_turns.py weights.f32 std.f32 --output policy.bbmodel
+```
+
+It leaves out inputs that a trainer added after the 706 and never told the network anything with.
+
 ### Skill
 
 `bb_bot_desc::skill` (`bb_skill`) says how good a learned bot is. Zero in every field
@@ -5345,17 +5432,18 @@ through `botbrain/botbrain.h`, a C interface. To move it:
   `cmake/PlatformDefaults.cmake` and `cmake/MSVCDefaults.cmake`: copy those
   two as well. Copied this way into an empty folder, the fixture built and
   passed, `demo2snap` built, and the Python tests passed with NumPy. Since then
-  the fixture has ten tests of the game side, `grenade_rules_tests` (with `fake_game`, a
+  the fixture has eleven tests of the game side, `grenade_rules_tests` (with `fake_game`, a
   stand-in for the little of the game that `bot_brain_grenades.cpp` and
   `bot_brain_grenade_log.cpp` need), `weapon_choice_tests`,
-  `fire_line_tests`, `turn_limit_tests`, `beside_tests`, `command_clock_tests`, `bot_watch_tests`, `bot_type_tests`, `skill_tests` and
-  `sight_tests`, which compile `bot_brain_weapons.cpp`, `bot_brain_fire.cpp`, `bot_brain_turn.cpp`,
-  `bot_brain_beside.cpp`, `bot_brain_clock.cpp`, `bot_brain_watch.cpp`, `bbot_type.cpp`, `bbot_skill.cpp` and `bbot_sight.cpp` of
+  `fire_line_tests`, `turn_limit_tests`, `beside_tests`, `blocked_tests`, `command_clock_tests`, `bot_watch_tests`,
+  `bot_type_tests`, `skill_tests` and `sight_tests`, which compile `bot_brain_weapons.cpp`, `bot_brain_fire.cpp`, `bot_brain_turn.cpp`,
+  `bot_brain_beside.cpp`, `bot_brain_blocked.cpp`, `bot_brain_clock.cpp`, `bot_brain_watch.cpp`, `bbot_type.cpp`, `bbot_skill.cpp` and `bbot_sight.cpp` of
   `src/cstrike/regamedll`: leave them out with their lines in the fixture's `CMakeLists.txt`.
 - Leave the game side here: `src/cstrike/regamedll/bot_brain_adapter.*`,
   `bot_brain_grenades.*`, `bot_brain_grenade_log.*`, `bot_brain_nav.*`, `bot_brain_senses.*`,
   `bot_brain_watch.*`,
-  `bot_brain_weapons.*`, `bot_brain_fire.*`, `bot_brain_turn.*`, `bot_brain_beside.*`, `bot_brain_clock.*`,
+  `bot_brain_weapons.*`, `bot_brain_fire.*`, `bot_brain_turn.*`, `bot_brain_beside.*`, `bot_brain_blocked.*`,
+  `bot_brain_clock.*`,
   `bbot_type.*`, `bbot_skill.*`, `bbot_sight.*`, the tests `test_bot_type.py`, `test_bot_clock.py`,
   `test_bot_beside.py`,
   `test_bbot_silence.py`, `test_bbot_sight.py` and

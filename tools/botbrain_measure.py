@@ -106,8 +106,10 @@ CHECKSUM_DIGITS = 12
 # Before what is said of a game's rows "watched by".
 AS_SEEN = 'as a spectator sees it: '
 
-# A bot decides 32 times a second; bots of a slower server react late. As navtool summary has it.
-LEAST_DECISION_RATE = 30.0
+# A bot decides 32 times a second, or as often as the log says of its model; bots of a slower server react late. As
+# navtool summary has it.
+DECISION_RATE = 32.0
+LEAST_DECISION_SHARE = 30.0 / DECISION_RATE
 # A record must begin and end so near a game's beginning and end, and hold this
 # much of the time that the log says its bots lived; whole ones hold 0.96 to
 # 0.99. It has no rows while everybody is dead or in the freeze period.
@@ -226,6 +228,7 @@ NAV_LINE = f'(?:{TIME})?bot_brain: '
 NAV_ROUND = re.compile(NAV_LINE + r'round \S+ \d+ bots (\d+) lived ([\d.]+) s .*?\bdecisions (\d+)\b')
 NAV_STUCK = re.compile(NAV_LINE + r'stuck \S+ \([^)]*\) (?:standing|pushing) ([\d.]+) s .*?\bstay (\d+)\b')
 NAV_UNSTUCK = re.compile(NAV_LINE + r'unstuck \S+ \([^)]*\) stay (\d+) after ([\d.]+) s\b')
+NAV_RATE = re.compile(NAV_LINE + r'settings .*\bdecision-rate ([\d.]+)\b')
 NAV_FULL = re.compile(NAV_LINE + 'log full$')
 # The number of a bbot, its side and its skill, told when it joins and when it spawns with another, and a skill line
 # that the game did not take.
@@ -252,6 +255,7 @@ def read_log(text):
     counts = dict.fromkeys(['rounds', 'planted', 'defused', 'touched', 'rescued', 'out_of_time', 'kills_ct', 'kills_t',
                             'won_ct', 'won_t', 'lived', 'decisions', 'stuck'], 0)
     counts['full'] = False
+    counts['decision_rate'] = DECISION_RATE
     # How many bots played in each round that a line tells of.
     counts['bots'] = []
     # What bbots of each side played with: what they had at the lines that tell of rounds. As it joins, a bbot shows
@@ -279,6 +283,8 @@ def read_log(text):
         elif match := NAV_UNSTUCK.match(line):
             if match[1] in stays:
                 counts['stuck'] += max(float(match[2]) - stays.pop(match[1]), 0.0)
+        elif match := NAV_RATE.match(line):
+            counts['decision_rate'] = float(match[1])
         elif NAV_FULL.match(line):
             counts['full'] = True
         elif match := NAV_SKILL.match(line):
@@ -558,7 +564,7 @@ def read_game(folder, name, zbot):
         if not counts['lived']:
             raise ValueError('no learned bots in its log')
         rate = counts['decisions'] / counts['lived']
-        if rate < LEAST_DECISION_RATE:
+        if rate < LEAST_DECISION_SHARE * counts['decision_rate']:
             raise ValueError(f'the server was too slow, {rate:.1f} decisions a second')
         if counts['full']:
             raise ValueError('its log of navigation was full before the end')

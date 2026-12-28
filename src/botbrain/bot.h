@@ -11,6 +11,7 @@
 #include "intent.h"
 #include "model.h"
 #include "rollout.h"
+#include "turn_network.h"
 
 namespace cse::botbrain {
 
@@ -142,6 +143,12 @@ private:
     // The learned policy's command: a new decision every DecisionSeconds,
     // held in between.
     bb_command ThinkLearned(const bb_snapshot &snapshot, const std::vector<Callout> *callouts, float roundStart);
+    // The same for a model of version 2, whose network's draws are the bot's action as they
+    // stand: no odds are shifted, no key is held back and no look turns the view.
+    bb_command ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snapshot,
+        const std::vector<Callout> *callouts);
+    // What the decision the bot holds makes of the time since its last command.
+    bb_command CommandNow(const bb_snapshot &snapshot);
     // Where the known enemy standing at enemyFeet would come into sight,
     // kept for a moment while neither moves much.
     bool EnemyCorner(const bb_player_state &self, const Vec3 &enemyFeet, float time, Vec3 &point);
@@ -172,6 +179,10 @@ private:
     Outputs m_outputs {};
     Action m_action;
     TurnGlide m_glide;
+    // A version 2 model's clock, and the turns its network is told of.
+    DecisionClock m_clock;
+    PastTurns m_pastTurns;
+    TurnBins m_drawnTurn;
     bool m_hasDecision = false;
     float m_decisionTime = 0.0f;
     std::uint32_t m_decisions = 0;

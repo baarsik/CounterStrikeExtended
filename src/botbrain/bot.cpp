@@ -223,6 +223,8 @@ void Bot::Forget() {
     m_observer.Reset();
     m_action = Action();
     m_glide = TurnGlide();
+    m_clock.Reset();
+    m_pastTurns.Clear();
     m_hasDecision = false;
     m_decisionTime = 0.0f;
     m_turns.fill(0.0f);
@@ -397,7 +399,47 @@ bool Bot::EnemyCorner(const bb_player_state &self, const Vec3 &enemyFeet, float 
     return m_cornerFound;
 }
 
+bb_command Bot::ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snapshot,
+    const std::vector<Callout> *callouts) {
+    if ((snapshot.players[snapshot.self].flags & BB_PLAYER_ALIVE) == 0) {
+        Forget();
+        return snapshot.fallback;
+    }
+
+    if (m_clock.Due(snapshot.time, network.Seconds())) {
+        if (!m_observer.Observe(m_world, snapshot, m_action, m_hasDecision, m_features, callouts)) {
+            Forget();
+            return snapshot.fallback;
+        }
+
+        // The trainers knew of past turns only where the features have a previous decision: not at the
+        // start of a life, nor after a gap.
+        constexpr float FlagSet = 0.5f;
+        const bool goesOn = m_features[static_cast<std::size_t>(PreviousActionOffset)] > FlagSet;
+        if (goesOn) {
+            m_pastTurns.Add(m_drawnTurn);
+        } else {
+            m_pastTurns.Clear();
+        }
+
+        TurnNetwork::Thought thought;
+        network.Evaluate(m_features, m_pastTurns, thought);
+        const Action previous = m_action;
+        m_action = DrawAction(network, thought, m_random, goesOn ? &previous : nullptr, m_drawnTurn);
+        m_basis = SeesEnemy(m_features) ? BB_BASIS_ENEMY_IN_SIGHT : 0u;
+        m_glide.Start({ m_action.yawRate, m_action.pitchRate }, false);
+        m_hasDecision = true;
+        m_decisions++;
+    }
+
+    return CommandNow(snapshot);
+}
+
 bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Callout> *callouts, float roundStart) {
+    if (const TurnNetwork *network = m_model->GetTurnNetwork()) {
+        return ThinkByTurns(*network, snapshot, callouts);
+    }
+
     const bb_player_state &self = snapshot.players[snapshot.self];
     const bool due = !m_hasDecision || snapshot.time < m_decisionTime
         || snapshot.time - m_decisionTime >= DecisionSeconds;
@@ -828,6 +870,10 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         return snapshot.fallback;
     }
 
+    return CommandNow(snapshot);
+}
+
+bb_command Bot::CommandNow(const bb_snapshot &snapshot) {
     // The decision's rates turn the view over the time since the last
     // command, as labels measure them; a command's msec is whole
     // milliseconds and would turn the view a little short.
@@ -845,7 +891,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
     const TurnRates rates = m_glide.Advance(seconds);
     held.yawRate = rates.yaw;
     held.pitchRate = rates.pitch;
-    bb_command command = CommandFor(held, self.view_angles, seconds);
+    bb_command command = CommandFor(held, snapshot.players[snapshot.self].view_angles, seconds);
     command.msec = snapshot.fallback.msec;
     return command;
 }

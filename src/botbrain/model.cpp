@@ -6,6 +6,8 @@
 #include <cstring>
 #include <utility>
 
+#include "turn_network.h"
+
 namespace cse::botbrain {
 
 namespace {
@@ -80,62 +82,6 @@ private:
     std::size_t m_position = 0;
 };
 
-// Samples an index from logits[0..count) by softmax.
-int SampleSoftmax(const float *logits, int count, float temperature, Random &random) {
-    const float largest = *std::max_element(logits, logits + count);
-    float total = 0.0f;
-    for (int index = 0; index < count; index++) {
-        total += std::exp((logits[index] - largest) / temperature);
-    }
-
-    // Rounding can leave a little of the total unspent: the draw then falls
-    // to the last likely index, never to an unlikely one at the end.
-    float remaining = random.Uniform() * total;
-    int likely = 0;
-    for (int index = 0; index < count; index++) {
-        const float weight = std::exp((logits[index] - largest) / temperature);
-        remaining -= weight;
-        if (remaining < 0.0f) {
-            return index;
-        }
-
-        if (weight > 0.0f) {
-            likely = index;
-        }
-    }
-
-    return likely;
-}
-
-bool SampleLogistic(float logit, float temperature, Random &random) {
-    return random.Uniform() < 1.0f / (1.0f + std::exp(-logit / temperature));
-}
-
-// previous is the rate the last decision drew, 0 for none.
-float SampleRate(const float *logits, float temperature, Random &random, float previous, int &bin) {
-    // Players' turning speeds rise and fall smoothly through a turn. Drawn
-    // anywhere in its bin, a bot's speed went up, down and up again from one
-    // decision to the next a third more than players' did. A rate drawn in
-    // the bin of the last one stays this near it; one in another bin is
-    // drawn anywhere in it, as pulling it toward the last rate too slowed the
-    // bot's turns onto what it looked for.
-    constexpr float RateCarry = 0.7f;
-    bin = SampleSoftmax(logits, RateBinCount, temperature, random);
-    if (bin == RateZeroBin) {
-        return 0.0f;
-    }
-
-    float low = 0.0f;
-    float high = 0.0f;
-    RateBinRange(bin, low, high);
-    const float drawn = low + (high - low) * random.Uniform();
-    if (previous < low || previous >= high) {
-        return drawn;
-    }
-
-    return previous * RateCarry + drawn * (1.0f - RateCarry);
-}
-
 // Adds four inputs' weights times their values to every output's sum, in the
 // order of the inputs. Values and not references, so that a compiler can tell
 // that writing the sums does not change them.
@@ -201,6 +147,7 @@ bool Model::Load(const std::uint8_t *data, std::size_t size, std::string &error)
     m_mean.clear();
     m_scale.clear();
     m_layers.clear();
+    m_turnNetwork.reset();
     if (data == nullptr || size < ModelHeaderBytes || std::memcmp(data, ModelMagic, sizeof(ModelMagic)) != 0) {
         error = "not a bot brain model file";
         return false;
@@ -208,7 +155,18 @@ bool Model::Load(const std::uint8_t *data, std::size_t size, std::string &error)
 
     Cursor cursor(data, size);
     cursor.Seek(VersionOffset);
-    if (cursor.U32() != ModelFileVersion) {
+    const std::uint32_t version = cursor.U32();
+    if (version == TurnModelFileVersion) {
+        const auto network = std::make_shared<TurnNetwork>();
+        if (!network->Load(data, size, error)) {
+            return false;
+        }
+
+        m_turnNetwork = network;
+        return true;
+    }
+
+    if (version != ModelFileVersion) {
         error = "unsupported model file version";
         return false;
     }
@@ -355,6 +313,60 @@ float Random::Uniform() {
     constexpr int MantissaBits = 24;
     constexpr float Scale = 1.0f / static_cast<float>(1u << MantissaBits);
     return static_cast<float>(Next() >> (64 - MantissaBits)) * Scale;
+}
+
+int SampleSoftmax(const float *logits, int count, float temperature, Random &random) {
+    const float largest = *std::max_element(logits, logits + count);
+    float total = 0.0f;
+    for (int index = 0; index < count; index++) {
+        total += std::exp((logits[index] - largest) / temperature);
+    }
+
+    // Rounding can leave a little of the total unspent: the draw then falls
+    // to the last likely index, never to an unlikely one at the end.
+    float remaining = random.Uniform() * total;
+    int likely = 0;
+    for (int index = 0; index < count; index++) {
+        const float weight = std::exp((logits[index] - largest) / temperature);
+        remaining -= weight;
+        if (remaining < 0.0f) {
+            return index;
+        }
+
+        if (weight > 0.0f) {
+            likely = index;
+        }
+    }
+
+    return likely;
+}
+
+bool SampleLogistic(float logit, float temperature, Random &random) {
+    return random.Uniform() < 1.0f / (1.0f + std::exp(-logit / temperature));
+}
+
+float SampleRate(const float *logits, float temperature, Random &random, float previous, int &bin) {
+    // Players' turning speeds rise and fall smoothly through a turn. Drawn
+    // anywhere in its bin, a bot's speed went up, down and up again from one
+    // decision to the next a third more than players' did. A rate drawn in
+    // the bin of the last one stays this near it; one in another bin is
+    // drawn anywhere in it, as pulling it toward the last rate too slowed the
+    // bot's turns onto what it looked for.
+    constexpr float RateCarry = 0.7f;
+    bin = SampleSoftmax(logits, RateBinCount, temperature, random);
+    if (bin == RateZeroBin) {
+        return 0.0f;
+    }
+
+    float low = 0.0f;
+    float high = 0.0f;
+    RateBinRange(bin, low, high);
+    const float drawn = low + (high - low) * random.Uniform();
+    if (previous < low || previous >= high) {
+        return drawn;
+    }
+
+    return previous * RateCarry + drawn * (1.0f - RateCarry);
 }
 
 Action SampleAction(const Outputs &outputs, Random &random, float temperature, const Action *previous,

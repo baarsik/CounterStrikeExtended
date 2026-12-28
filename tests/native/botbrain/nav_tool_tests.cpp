@@ -1551,6 +1551,10 @@ void TestSpeed() {
     };
     CHECK(speedOf(RoundLine(100, 3190, "policy 100.0 s 1")) == NavSpeed::Full);
     CHECK(speedOf(RoundLine(100, 2980, "policy 100.0 s 1")) == NavSpeed::Slowed);
+    // A model with a pace of its own says so.
+    const std::string slower = "bot_brain: settings de_test log 2 model-version 2 decision-rate 25\n";
+    CHECK(speedOf(slower + RoundLine(100, 2490, "policy 100.0 s 1")) == NavSpeed::Full);
+    CHECK(speedOf(slower + RoundLine(100, 2300, "policy 100.0 s 1")) == NavSpeed::Slowed);
     // The rate counts, whatever the stays say.
     CHECK(speedOf(RoundLine(100, 3190, "policy 100.0 s 1") + OldStays(30, "5.2")) == NavSpeed::Full);
     CHECK(speedOf(OldStays(19)) == NavSpeed::Unknown);

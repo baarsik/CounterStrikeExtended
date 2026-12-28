@@ -29,6 +29,7 @@ set(CSE_BOTBRAIN_SOURCES
   "${CSE_SDK_DIR}/botbrain/smoke.cpp"
   "${CSE_SDK_DIR}/botbrain/team.cpp"
   "${CSE_SDK_DIR}/botbrain/threats.cpp"
+  "${CSE_SDK_DIR}/botbrain/turn_network.cpp"
   "${CSE_SDK_DIR}/botbrain/world.cpp"
 )
 set(CSE_BOTBRAIN_INCLUDE_DIR "${CSE_SDK_DIR}/botbrain/include")
