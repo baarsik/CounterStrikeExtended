@@ -280,6 +280,19 @@ two from both sides, from when in a round on, that nobody pays with an enemy in 
 part of the adapter that can move a bot whether it pays, and what counts as an opening, turned
 16 ways.
 
+`blocked_tests` compiles `src/cstrike/regamedll/bot_brain_blocked.cpp`, which tells when a bot that
+plays a version 2 model holds movement keys and gets nowhere, and which keys free it. It checks how long
+that takes for each set of keys, that a bot which gets on, stands without keys or climbs is left
+alone, that a short release does not start the count again and a long one does, the order of the
+directions tried with and without a way, and that its own keys count again once it is free.
+
+`turn_network_tests` checks version 2 models: logits against `turn_table.h`, which
+`make_turn_table.py` writes with the arithmetic of `tools/botbrain_turns.py`, to 4 decimals; files cut
+short or with any wrong size, number or trailing bytes, which are refused; decisions at 60, 100, 500 and
+1000 frames a second; and that a bot holds the turn and keys drawn, with its past turns forgotten
+after a gap or a death. Its argument is a folder for the files it writes. Run `make_turn_table.py` again when the
+network's inputs change.
+
 `command_clock_tests` compiles `src/cstrike/regamedll/bot_brain_clock.cpp`, which makes up for
 the part of a millisecond that the game drops from each command of a learned bot. It checks
 that 10,000 commands 5 to 30 ms apart, on maps that run for up to 60 hours, last as long as the

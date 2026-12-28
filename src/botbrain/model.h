@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -12,7 +13,8 @@ namespace cse::botbrain {
 
 // A learned policy: a multilayer perceptron from standardized features to the
 // logits of every action part. Model files ("BBMODEL", version 1) come from
-// tools/botbrain_train.py; docs/bot-brain.md describes the layout.
+// tools/botbrain_train.py; docs/bot-brain.md describes the layout. Those of version 2
+// hold a TurnNetwork (turn_network.h).
 constexpr std::uint32_t ModelFileVersion = 1;
 constexpr std::size_t ModelHeaderBytes = 128;
 // Limits that keep a malformed file from asking for unbounded work; the width
@@ -57,21 +59,30 @@ struct DenseLayer {
     void AddInputs(std::uint32_t first, std::uint32_t count, const float *values, float *sums) const;
 };
 
+class TurnNetwork;
+
 class Model {
 public:
-    // Reads a model file from memory; on failure the model stays empty.
+    // Reads a model file from memory, of version 1 or 2; on failure the model stays empty.
     bool Load(const std::uint8_t *data, std::size_t size, std::string &error);
 
     bool Loaded() const {
-        return !m_layers.empty();
+        return !m_layers.empty() || m_turnNetwork != nullptr;
     }
 
+    // The network of a version 2 file, which plays by itself; null for version 1.
+    const TurnNetwork *GetTurnNetwork() const {
+        return m_turnNetwork.get();
+    }
+
+    // Of a model of version 1.
     void Evaluate(const Features &features, Outputs &outputs) const;
 
 private:
     std::vector<float> m_mean;
     std::vector<float> m_scale;
     std::vector<DenseLayer> m_layers;
+    std::shared_ptr<const TurnNetwork> m_turnNetwork;
 };
 
 // A small deterministic generator, so a seeded bot repeats its choices.
@@ -92,6 +103,14 @@ private:
 constexpr float ModelTemperature = 1.0f;
 // The onset at which a bot starts to act as often as the model learned.
 constexpr float ModelOnset = 1.0f;
+
+// Draws an index from logits[0..count) by softmax.
+int SampleSoftmax(const float *logits, int count, float temperature, Random &random);
+// Draws a coin that comes up as often as the logistic function of logit.
+bool SampleLogistic(float logit, float temperature, Random &random);
+// Draws a rate bin, then a rate inside it. previous is the rate the last
+// decision drew, 0 for none.
+float SampleRate(const float *logits, float temperature, Random &random, float previous, int &bin);
 
 // The shortest time over which a look bias turns the view to its point,
 // unless the bias says otherwise.

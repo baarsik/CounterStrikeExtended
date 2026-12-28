@@ -16,6 +16,7 @@
 #include "bbot_type.h"
 #include "bot_brain_adapter.h"
 #include "bot_brain_beside.h"
+#include "bot_brain_blocked.h"
 #include "bot_brain_clock.h"
 #include "bot_brain_fire.h"
 #include "bot_brain_grenades.h"
@@ -245,6 +246,8 @@ struct BrainSlot {
     // Blocked: the policy pressed movement keys and the bot stood since blockedSince.
     bool blocked = false;
     float blockedSince = 0.0f;
+    // The same for a bot that plays as its network draws.
+    cse::botbrain_blocked::BlockTest blockTest;
     // ZBot moves the bot since zbotMovesSince, to free it, for at least
     // zbotMoveSeconds of moving.
     bool zbotMoves = false;
@@ -560,6 +563,13 @@ void ReleaseSlot(BrainSlot &slot) {
     bb_bot_destroy(slot.brain);
     bb_route_destroy(slot.route);
     slot = BrainSlot {};
+}
+
+// Whether the bot does what its network draws, as models of version 2 do: the rules that shift
+// the keys and the view of version 1 leave it alone.
+bool PlaysAsDrawn(const BrainSlot &slot) {
+    constexpr uint32_t DrawnVersion = 2;
+    return bb_model_version(slot.model) == DrawnVersion;
 }
 
 // The bb_looks_mode that bot_brain_looks asks for.
@@ -1518,6 +1528,19 @@ int DisciplinedButtons(CCSBot *bot, const Vector &view, int buttons, int zbotBut
     return (buttons & attacks) != 0 && HostageInLineOfFire(bot, view) ? buttons & ~attacks : buttons;
 }
 
+// The buttons of a bot that plays as its network draws, which has its own trigger, scope and
+// silencer. A grenade in its hand still flies when ZBot, which picks the throw, lets go of it, and no
+// shot or stab goes at a hostage, of which the network knows nothing.
+int DrawnButtons(CCSBot *bot, const Vector &view, int buttons, int zbotButtons) {
+    constexpr int Attacks = IN_ATTACK | IN_ATTACK2;
+    if (bot->IsUsingGrenade()) {
+        return (buttons & ~Attacks) | (zbotButtons & IN_ATTACK);
+    }
+
+    const int attacks = bot->IsUsingKnife() && !bot->HasShield() ? Attacks : IN_ATTACK;
+    return (buttons & attacks) != 0 && HostageInLineOfFire(bot, view) ? buttons & ~attacks : buttons;
+}
+
 // How far the bot looks, as ZBot measures it: to a wall or to whoever stands there. A bot
 // looks past an enemy it has not noticed, or its zoom would change as one steps in.
 float SightRange(CCSBot *bot) {
@@ -2373,8 +2396,58 @@ uint32_t FreeBlockedBot(BrainSlot &slot, CBot *bot, const usercmd_t &zbot, userc
     return parts;
 }
 
+// Frees a bot that plays as its network draws once it holds movement keys and gets nowhere: it
+// takes other keys for a moment, and its view stays its own. One in a fight, throwing or led by its
+// route is left alone. Sets mover, for the log, when it does. Returns the parts of the command replaced.
+uint32_t FreeStuckBot(BrainSlot &slot, CCSBot *bot, usercmd_t &cmd, BotMover &mover) {
+    const auto sign = [](float move) {
+        return move > 0.0f ? 1 : (move < 0.0f ? -1 : 0);
+    };
+    slot.stall.rule = StallRule::None;
+    const bool fights = (bb_bot_decision_basis(slot.brain) & BB_BASIS_ENEMY_IN_SIGHT) != 0;
+    if (fights || CSGameRules()->IsFreezePeriod() || RouteTakesMove(slot) || BotBrainGrenades_Throwing(bot)) {
+        slot.blockTest.Reset();
+        return 0;
+    }
+
+    cse::botbrain_blocked::Moment moment;
+    moment.time = gpGlobals->time;
+    moment.origin = ToVec3(bot->pev->origin);
+    moment.viewYaw = cmd.viewangles.y;
+    moment.hasWay = (slot.routeResult.flags & BB_ROUTE_PATH) != 0;
+    moment.wayYaw = slot.routeResult.path_yaw;
+    moment.climbs = bot->IsOnLadder() != FALSE;
+    moment.keys = { sign(cmd.forwardmove), sign(cmd.sidemove) };
+    const std::optional<cse::botbrain_blocked::MoveKeys> keys = slot.blockTest.Follow(moment);
+    if (!keys.has_value()) {
+        if (slot.blockTest.Counts()) {
+            slot.stall.rule = StallRule::Blocked;
+            slot.stall.since = slot.blockTest.Since();
+            slot.stall.limit = cse::botbrain_blocked::BlockedSeconds;
+        }
+
+        return 0;
+    }
+
+    constexpr float DiagonalShare = 0.70710678f;
+    const bool diagonal = keys->forward != 0 && keys->side != 0;
+    const float speed = bot->pev->maxspeed * (diagonal ? DiagonalShare : 1.0f);
+    cmd.forwardmove = static_cast<float>(keys->forward) * speed;
+    cmd.sidemove = static_cast<float>(keys->side) * speed;
+    slot.stall.reset = StallReset::TookOver;
+    slot.stall.resetAt = gpGlobals->time;
+    mover = BotMover::Unstick;
+    return BB_PART_MOVE;
+}
+
+// Frees a bot by the rule that goes with its model.
+uint32_t FreeBot(BrainSlot &slot, CCSBot *bot, const usercmd_t &zbot, usercmd_t &cmd, BotMover &mover) {
+    return PlaysAsDrawn(slot) ? FreeStuckBot(slot, bot, cmd, mover) : FreeBlockedBot(slot, bot, zbot, cmd, mover);
+}
+
 // No stall rule has a say while something other than the policy has the bot.
 void HoldStallClock(BrainSlot &slot) {
+    slot.blockTest.Reset();
     slot.stall.rule = StallRule::None;
     slot.stall.reset = StallReset::Held;
     slot.stall.resetAt = gpGlobals->time;
@@ -2382,7 +2455,8 @@ void HoldStallClock(BrainSlot &slot) {
 
 // Tells the bot's route what its command pushes toward. When the bot is stuck
 // there, it is moved along the new way the route takes, also while the policy
-// still looks at what is in the old one; self is the bot as the route saw it.
+// still looks at what is in the old one, unless it plays as its network draws: then
+// its goal alone changes. self is the bot as the route saw it.
 void ReportPush(BrainSlot &slot, CCSBot *bot, const bb_player_state &self, const usercmd_t &cmd) {
     const uint32_t flags = slot.routeResult.flags;
     if ((flags & BB_ROUTE_PATH) == 0 || (flags & BB_ROUTE_STEER) != 0 || CSGameRules()->IsFreezePeriod()) {
@@ -2398,6 +2472,10 @@ void ReportPush(BrainSlot &slot, CCSBot *bot, const bb_player_state &self, const
 
     if (block.strikes > 0) {
         BotBrainNav_Blocked(block, className);
+    }
+
+    if (PlaysAsDrawn(slot)) {
+        return;
     }
 
     if (!slot.zbotMoves || !slot.routeMoves) {
@@ -2603,8 +2681,22 @@ cse::botbrain_watch::LogPairs BrainSettings() {
         settings.emplace_back(setting.key, value);
     }
 
-    // Only while bots hold looks.
-    if (g_looks != nullptr && WantedLooks() != BB_LOOKS_OFF) {
+    // Only where one of the models draws whole turns.
+    const uint32_t version = bb_model_version(g_model);
+    const uint32_t versionT = bb_model_version(g_modelT);
+    if (version > 1 || versionT > 1) {
+        settings.emplace_back("model-version", std::to_string(version));
+        settings.emplace_back("model-t-version", std::to_string(versionT));
+        // How often a second the slower of them decides, by which a slow server shows.
+        const float slowest = std::max(bb_model_decision_seconds(g_model), bb_model_decision_seconds(g_modelT));
+        char value[MaxValueLength];
+        std::snprintf(value, sizeof(value), "%g", static_cast<double>(1.0f / slowest));
+        settings.emplace_back("decision-rate", value);
+    }
+
+    // Only while bots hold looks, as those of version 1 do.
+    const bool mayLook = version == 1 || versionT == 1;
+    if (mayLook && g_looks != nullptr && WantedLooks() != BB_LOOKS_OFF) {
         char value[MaxValueLength];
         settings.emplace_back("looks", std::to_string(WantedLooks()));
         std::snprintf(value, sizeof(value), "%g", static_cast<double>(LooksRein()));
@@ -2641,6 +2733,8 @@ void OpenRecorder() {
     if (bb_recorder_create(path.c_str(), &g_recorder) != BB_OK) {
         g_recorder = nullptr;
         CONSOLE_ECHO("bot_brain: cannot write %s\n", path.c_str());
+    } else if (bb_model_version(g_model) > 1 || bb_model_version(g_modelT) > 1) {
+        CONSOLE_ECHO("bot_brain_rollout: bots with a model of version 2 write nothing there\n");
     }
 }
 
@@ -4337,7 +4431,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             // that may hold it still on a ladder behind a teammate.
             mover = BotMover::Fetch;
             MoveToward(slot.routeResult.path_yaw, bot->pev->maxspeed, cmd);
-            overruled |= BB_PART_MOVE | FreeBlockedBot(slot, bot, zbotCommand, cmd, mover);
+            overruled |= BB_PART_MOVE | FreeBot(slot, csBot, zbotCommand, cmd, mover);
             overruled |= LookUpFromLadder(slot, csBot, static_cast<float>(msec) / MillisecondsPerSecond, cmd);
             overruled |= SteerAlongRoute(slot, bot, cmd);
             mover = steered ? BotMover::Route : mover;
@@ -4358,7 +4452,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             const float seconds = static_cast<float>(msec) / MillisecondsPerSecond;
             mover = BotMover::Errand;
             MoveToward(slot.routeResult.path_yaw, bot->pev->maxspeed, cmd);
-            overruled |= BB_PART_MOVE | FreeBlockedBot(slot, bot, zbotCommand, cmd, mover);
+            overruled |= BB_PART_MOVE | FreeBot(slot, csBot, zbotCommand, cmd, mover);
             overruled |= LookUpFromLadder(slot, csBot, seconds, cmd);
             overruled |= SteerAlongRoute(slot, bot, cmd);
             mover = steered ? BotMover::Route : mover;
@@ -4373,8 +4467,9 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         } else {
             const float seconds = static_cast<float>(msec) / MillisecondsPerSecond;
             policyLeads = true;
-            overruled |= FreeBlockedBot(slot, bot, zbotCommand, cmd, mover);
-            if (!slot.zbotMoves) {
+            const bool asDrawn = PlaysAsDrawn(slot);
+            overruled |= FreeBot(slot, csBot, zbotCommand, cmd, mover);
+            if (!asDrawn && !slot.zbotMoves) {
                 overruled |= RunWhenHurrying(slot, csBot, seconds, cmd);
                 // What it returns also tells of a jump taken away.
                 const bool hurried = cmd.forwardmove != policyForward || cmd.sidemove != policySide;
@@ -4390,9 +4485,9 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             overruled |= LookUpFromLadder(slot, csBot, seconds, cmd);
             overruled |= SteerAlongRoute(slot, bot, cmd);
             mover = steered ? BotMover::Route : mover;
-            const uint32_t facing = FaceTheWay(slot, csBot, seconds, cmd);
+            const uint32_t facing = asDrawn ? 0 : FaceTheWay(slot, csBot, seconds, cmd);
             overruled |= facing;
-            if (facing == 0 && !BotBrainGrenades_Throwing(csBot)) {
+            if (!asDrawn && facing == 0 && !BotBrainGrenades_Throwing(csBot)) {
                 overruled |= WatchAngles(slot, csBot, players.data(), playerCount, self, snapshot.team, seconds, cmd);
             }
         }
@@ -4415,10 +4510,16 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         }
 
         if (!zbotRuns) {
-            const float seconds = static_cast<float>(msec) / MillisecondsPerSecond;
-            const int scope = SniperScopeButtons(csBot, slot, cmd.viewangles, seconds, zbotCommand.buttons);
-            const int zbotButtons = (zbotCommand.buttons & ~IN_ATTACK2) | scope;
-            const int disciplined = DisciplinedButtons(csBot, cmd.viewangles, cmd.buttons, zbotButtons);
+            int disciplined = 0;
+            if (PlaysAsDrawn(slot)) {
+                disciplined = DrawnButtons(csBot, cmd.viewangles, cmd.buttons, zbotCommand.buttons);
+            } else {
+                const float seconds = static_cast<float>(msec) / MillisecondsPerSecond;
+                const int scope = SniperScopeButtons(csBot, slot, cmd.viewangles, seconds, zbotCommand.buttons);
+                const int zbotButtons = (zbotCommand.buttons & ~IN_ATTACK2) | scope;
+                disciplined = DisciplinedButtons(csBot, cmd.viewangles, cmd.buttons, zbotButtons);
+            }
+
             const int buttons = DefuseButtons(csBot, slot, disciplined, zbotCommand.buttons);
             if (((buttons ^ cmd.buttons) & IN_ATTACK) != 0 || csBot->IsUsingSniperRifle() || csBot->IsUsingGrenade()) {
                 overruled |= BB_PART_FIRE;

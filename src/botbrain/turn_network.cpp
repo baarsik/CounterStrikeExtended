@@ -1,0 +1,286 @@
+#include "turn_network.h"
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <functional>
+#include <iterator>
+#include <utility>
+
+#include "scaled_network.h"
+
+namespace cse::botbrain {
+
+namespace {
+
+// As in features.cpp: a player slot's angles are shares of these many degrees.
+constexpr float AimYawScale = 180.0f;
+constexpr float AimPitchScale = 90.0f;
+// The trainers cut the standardized features here.
+constexpr float MaxScaledFeature = 30.0f;
+
+// Reads a layer of so many inputs and, if outputs is not 0, of so many outputs. Returns null, or what
+// is wrong.
+const char *ReadLayer(ValueReader &reader, std::uint32_t inputs, std::uint32_t outputs, std::uint32_t mostOutputs,
+    DenseLayer &layer) {
+    layer.inputs = reader.U32();
+    layer.outputs = reader.U32();
+    if (reader.Short()) {
+        return "truncated model layer";
+    }
+
+    if (layer.inputs != inputs || layer.outputs == 0 || layer.outputs > mostOutputs
+        || (outputs != 0 && layer.outputs != outputs)) {
+        return "model layer sizes do not chain";
+    }
+
+    std::vector<float> rows;
+    if (!reader.Floats(rows, static_cast<std::size_t>(layer.inputs) * layer.outputs)
+        || !reader.Floats(layer.bias, layer.outputs)) {
+        return "truncated or non-finite model weights";
+    }
+
+    layer.SetWeights(rows);
+    return nullptr;
+}
+
+// What a layer makes of the values before the bias is added.
+void Sum(const DenseLayer &layer, const float *values, float *sums) {
+    std::fill(sums, sums + layer.outputs, 0.0f);
+    layer.AddInputs(0, layer.inputs, values, sums);
+}
+
+} // namespace
+
+void PastTurns::Add(const TurnBins &turn) {
+    std::move_backward(m_turns.begin(), m_turns.end() - 1, m_turns.end());
+    m_turns.front() = turn;
+    m_count = std::min(m_count + 1, MaxPastTurns);
+}
+
+bool DecisionClock::Due(double time, double step) {
+    // Times of commands 10 ms apart, kept in single precision, land a little either side of a step.
+    constexpr double Slack = 0.0005;
+    const bool runs = m_running && time - m_next < step && m_next - time <= step + Slack;
+    if (runs && time < m_next - Slack) {
+        return false;
+    }
+
+    m_next = runs ? m_next + step : time + step;
+    m_running = true;
+    return true;
+}
+
+bool TurnNetwork::Load(const std::uint8_t *data, std::size_t size, std::string &error) {
+    const auto fail = [&error](const char *reason) {
+        error = reason;
+        return false;
+    };
+
+    if (data == nullptr || size < TurnModelHeaderBytes) {
+        return fail("truncated model header");
+    }
+
+    // The header's words in their order.
+    ValueReader header(data, TurnModelHeaderBytes);
+    constexpr int MagicWords = 2;
+    for (int word = 0; word < MagicWords; word++) {
+        header.U32();
+    }
+
+    const std::uint32_t version = header.U32();
+    const std::uint32_t headerBytes = header.U32();
+    if (version != TurnModelFileVersion || headerBytes != TurnModelHeaderBytes) {
+        return fail("unexpected model header size");
+    }
+
+    const std::uint32_t featureVersion = header.U32();
+    const std::uint32_t featureCount = header.U32();
+    const std::uint32_t rateBins = header.U32();
+    const std::uint32_t buttons = header.U32();
+    float seconds = 0.0f;
+    const bool secondsFinite = header.Floats(&seconds, 1);
+    const std::uint32_t layerCount = header.U32();
+    const std::uint32_t outputCount = header.U32();
+    const std::uint32_t edgeCount = header.U32();
+    if (featureVersion != FeatureVersion || featureCount != static_cast<std::uint32_t>(FeatureCount)
+        || rateBins != static_cast<std::uint32_t>(RateBinCount)
+        || buttons != static_cast<std::uint32_t>(ActionButtonCount)
+        || outputCount != static_cast<std::uint32_t>(OutputCount)
+        || edgeCount != static_cast<std::uint32_t>(RateBinEdgeCount)) {
+        return fail("the model was trained for different features or actions");
+    }
+
+    std::array<float, RateBinEdgeCount> rateEdges {};
+    if (!header.Floats(rateEdges.data(), rateEdges.size())
+        || !std::equal(rateEdges.begin(), rateEdges.end(), std::begin(RateBinEdges))) {
+        return fail("the model was trained with different rate bins");
+    }
+
+    if (!secondsFinite || seconds < MinTurnDecisionSeconds || seconds > MaxTurnDecisionSeconds) {
+        return fail("unsupported time between the model's decisions");
+    }
+
+    const std::uint32_t turns = header.U32();
+    const std::uint32_t aimEdgeCount = header.U32();
+    if (turns > MaxPastTurns || aimEdgeCount == 0 || aimEdgeCount > MaxAimEdges) {
+        return fail("unsupported number of past turns or aim bins");
+    }
+
+    std::vector<float> aimEdges;
+    if (!header.Floats(aimEdges, aimEdgeCount) || aimEdges.front() <= 0.0f
+        || std::adjacent_find(aimEdges.begin(), aimEdges.end(), std::greater_equal<float>()) != aimEdges.end()) {
+        return fail("the edges of the model's aim bins do not rise");
+    }
+
+    // Whatever a later file puts there would be left out of what the bot does.
+    const std::uint8_t *headerEnd = data + TurnModelHeaderBytes;
+    if (std::any_of(header.Next(), headerEnd, [](std::uint8_t byte) {
+            return byte != 0;
+        })) {
+        return fail("unknown settings in the model header");
+    }
+
+    // The layer of outputs and at least one before it, which the pitch's layer goes on from.
+    if (layerCount < 2 || layerCount > MaxModelLayers) {
+        return fail("unsupported model layer count");
+    }
+
+    m_seconds = seconds;
+    m_turns = turns;
+    m_aimEdges = std::move(aimEdges);
+    ValueReader reader(data + TurnModelHeaderBytes, size - TurnModelHeaderBytes);
+    if (!reader.Floats(m_mean, FeatureCount) || !reader.Floats(m_scale, FeatureCount)) {
+        return fail("truncated or non-finite model normalization");
+    }
+
+    constexpr std::uint32_t MostInputs =
+        FeatureCount + MaxPastTurns * 2 * RateBinCount + 2 * (2 * MaxAimEdges + 1);
+    static_assert(MostInputs <= MaxModelWidth);
+    std::uint32_t inputs = static_cast<std::uint32_t>(FeatureCount) + m_turns * 2 * RateBinCount
+        + 2 * static_cast<std::uint32_t>(AimBinCount());
+    const char *wrong = nullptr;
+    m_hidden.clear();
+    for (std::uint32_t index = 0; index + 1 < layerCount && wrong == nullptr; index++) {
+        DenseLayer layer;
+        wrong = ReadLayer(reader, inputs, 0, MaxModelWidth, layer);
+        inputs = layer.outputs;
+        m_hidden.push_back(std::move(layer));
+    }
+
+    if (wrong == nullptr) {
+        wrong = ReadLayer(reader, inputs, OutputCount, OutputCount, m_output);
+    }
+
+    if (wrong == nullptr) {
+        wrong = ReadLayer(reader, inputs + RateBinCount, 0, MaxPitchWidth, m_told);
+    }
+
+    if (wrong == nullptr) {
+        wrong = ReadLayer(reader, m_told.outputs, RateBinCount, RateBinCount, m_pitch);
+    }
+
+    if (wrong != nullptr) {
+        return fail(wrong);
+    }
+
+    return reader.AtEnd() || fail("unexpected data after the model");
+}
+
+int TurnNetwork::AimBin(float degrees) const {
+    const float off = std::fabs(degrees);
+    const auto passed = std::lower_bound(m_aimEdges.begin(), m_aimEdges.end(), off) - m_aimEdges.begin();
+    const int middle = static_cast<int>(m_aimEdges.size());
+    return degrees >= 0.0f ? middle + static_cast<int>(passed) : middle - static_cast<int>(passed);
+}
+
+void TurnNetwork::Evaluate(const Features &features, const PastTurns &past, Thought &thought) const {
+    assert(!m_hidden.empty());
+    // Two layers' worth of activations, at most 32 KiB of stack.
+    std::array<float, MaxModelWidth> first;
+    std::array<float, MaxModelWidth> second;
+    float *current = first.data();
+    float *next = second.data();
+    std::fill(current, current + m_hidden.front().inputs, 0.0f);
+    for (std::size_t index = 0; index < features.size(); index++) {
+        current[index] =
+            std::clamp((features[index] - m_mean[index]) * m_scale[index], -MaxScaledFeature, MaxScaledFeature);
+    }
+
+    // A turn that is not known has no flag, nor has an enemy that is not there.
+    const auto flag = [current](std::size_t input) {
+        current[input] = 1.0f;
+    };
+    std::size_t offset = features.size();
+    for (std::uint32_t turn = 0; turn < std::min(m_turns, past.Count()); turn++) {
+        const std::size_t bins = offset + static_cast<std::size_t>(turn) * 2 * RateBinCount;
+        flag(bins + static_cast<std::size_t>(past[turn].yaw));
+        flag(bins + RateBinCount + static_cast<std::size_t>(past[turn].pitch));
+    }
+
+    offset += static_cast<std::size_t>(m_turns) * 2 * RateBinCount;
+    const auto enemy = [&features](int feature) {
+        return features[static_cast<std::size_t>(PlayerOffset + feature)];
+    };
+    constexpr float FlagSet = 0.5f;
+    if (enemy(PlayerPresentFeature) > FlagSet) {
+        flag(offset + static_cast<std::size_t>(AimBin(enemy(PlayerAimYawFeature) * AimYawScale)));
+        flag(offset + static_cast<std::size_t>(AimBinCount() + AimBin(enemy(PlayerAimPitchFeature) * AimPitchScale)));
+    }
+
+    for (const DenseLayer &layer : m_hidden) {
+        Sum(layer, current, next);
+        for (std::size_t output = 0; output < layer.outputs; output++) {
+            next[output] = std::max(next[output] + layer.bias[output], 0.0f);
+        }
+
+        std::swap(current, next);
+    }
+
+    Sum(m_output, current, thought.outputs.data());
+    for (std::size_t output = 0; output < thought.outputs.size(); output++) {
+        thought.outputs[output] += m_output.bias[output];
+    }
+
+    std::copy(m_told.bias.begin(), m_told.bias.end(), thought.pitch.begin());
+    m_told.AddInputs(0, m_hidden.back().outputs, current, thought.pitch.data());
+}
+
+void TurnNetwork::TellYaw(int yawBin, Thought &thought) const {
+    constexpr float Drawn = 1.0f;
+    m_told.AddInputs(m_hidden.back().outputs + static_cast<std::uint32_t>(yawBin), 1, &Drawn, thought.pitch.data());
+    for (std::size_t output = 0; output < m_told.outputs; output++) {
+        thought.pitch[output] = std::max(thought.pitch[output], 0.0f);
+    }
+
+    std::array<float, RateBinCount> added;
+    std::copy(m_pitch.bias.begin(), m_pitch.bias.end(), added.begin());
+    m_pitch.AddInputs(0, m_pitch.inputs, thought.pitch.data(), added.data());
+    for (std::size_t bin = 0; bin < added.size(); bin++) {
+        thought.outputs[OutputPitch + bin] += added[bin];
+    }
+}
+
+Action DrawAction(const TurnNetwork &network, TurnNetwork::Thought &thought, Random &random, const Action *previous,
+    TurnBins &drawn) {
+    const float *logits = thought.outputs.data();
+    const float yawBefore = previous != nullptr ? previous->yawRate : 0.0f;
+    const float pitchBefore = previous != nullptr ? previous->pitchRate : 0.0f;
+    Action action;
+    action.yawRate = SampleRate(logits + OutputYaw, ModelTemperature, random, yawBefore, drawn.yaw);
+    network.TellYaw(drawn.yaw, thought);
+    action.pitchRate = SampleRate(logits + OutputPitch, ModelTemperature, random, pitchBefore, drawn.pitch);
+    action.forward = SampleSoftmax(logits + OutputForward, MoveClassCount, ModelTemperature, random);
+    action.side = SampleSoftmax(logits + OutputSide, MoveClassCount, ModelTemperature, random);
+    action.walk = SampleLogistic(logits[OutputWalk], ModelTemperature, random);
+    action.buttons = 0;
+    for (int button = 0; button < ActionButtonCount; button++) {
+        if (SampleLogistic(logits[OutputButtons + button], ModelTemperature, random)) {
+            action.buttons = static_cast<std::uint8_t>(action.buttons | (1u << button));
+        }
+    }
+
+    return action;
+}
+
+} // namespace cse::botbrain
