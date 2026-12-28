@@ -437,7 +437,7 @@ nothing of the engine, decides what to tell of and writes the text:
 
 ```
 bot_brain: map de_dust2 crc 451b6da9 ways 77 graph 673d9294
-bot_brain: settings de_dust2 log 2 brain 2 type bbot model f823dd5d model-t 0 temperature 1 onset 0.6 pace 1 team 1 nav 1 lookout 1 hurry 0 sidestep 1 senses 1 any-weapon 0 break 1 blocks 0 ladders 1 ways 1 ride 0
+bot_brain: settings de_dust2 log 2 brain 2 type bbot model bc81af88 model-t 0 temperature 1 onset 1 odds-off 15 pace 1 team 1 nav 1 lookout 0 hurry 0 sidestep 0 senses 1 any-weapon 0 break 1 blocks 0 ladders 1 ways 1 ride 0 nade-presence 1 nade-places 0 nade-lead 1 looks 2 looks-rein 0.3 looks-model 9db74dd8
 bot_brain: skill de_dust2 3 team ct reaction 0.268 settle 0.331 preaim-cut 0.73
 bot_brain: failed de_dust2 (1158 2587 96) -> (1294 2595 129) way time after 2.5 s enemy no tries 1 took-off (1181 2589 96) speed 157 rest 9.9 rose 45/33 touched (1216 2597 96) at (1248 2598 96)
 bot_brain: landed de_dust2 (-1368 2568 10) -> (-1368 2584 64) crouchjump after 1.4 s enemy no tries 1 took-off (-1371 2567 10) speed 154 rest 1.5 rose 54/54 touched (-1367 2576 64) at (-1368 2583 64)
@@ -1672,7 +1672,7 @@ The policy won 53 per cent of 112 rounds against the one it started from. The st
 crosshair reward did not do its work: first sights of an unknown enemy within 5
 degrees stayed at 21 to 22 per cent in all three (players 33 to 42), and those of a
 known one fell from 46 to 40 per cent in both runs. The policy trained with these
-costs is the one deployed now.
+costs was deployed then; another is deployed now.
 
 The rules that move a bot are what a spectator sees most: two-second windows
 in which a rule moved the bot told it from players with an AUC of 0.90,

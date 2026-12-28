@@ -552,7 +552,7 @@ float KeysAlong(const Vec3 &wanted, float pitch, float yaw, const Vec3 &face, bo
     constexpr float WayDegrees = 45.0f;
     constexpr float HeldBonus = 0.2f;
     // What is a pressed key of a way: more than nothing.
-    constexpr float Held = 0.1f;
+    static constexpr float Held = 0.1f;
     // Two keys at once climb at up to twice the climbing speed: too fast to get off
     // where it has to. The forward key alone reaches 1.41 of it.
     constexpr float MostClimbShare = 1.45f;

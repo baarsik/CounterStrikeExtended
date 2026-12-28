@@ -20,8 +20,8 @@ constexpr float EyeGrid = 16.0f;
 // Coordinates of cells and of eyes' grid as a key; no map reaches farther than 2^15 units.
 std::uint64_t KeyOf(int x, int y, int z) {
     constexpr int KeyBits = 20;
-    constexpr int KeyMiddle = 1 << (KeyBits - 1);
-    constexpr std::uint64_t KeyMask = (std::uint64_t { 1 } << KeyBits) - 1;
+    static constexpr int KeyMiddle = 1 << (KeyBits - 1);
+    static constexpr std::uint64_t KeyMask = (std::uint64_t { 1 } << KeyBits) - 1;
     const auto part = [](int value) {
         return static_cast<std::uint64_t>(static_cast<std::int64_t>(value) + KeyMiddle) & KeyMask;
     };

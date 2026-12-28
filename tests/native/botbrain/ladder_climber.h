@@ -181,7 +181,7 @@ inline bool ClimbStep(const cse::botbrain::Bsp &map, const std::vector<LadderBox
     state.velocity = Vec3();
     if (keys.forward > 0.0f) {
         // A key is held for a share of the way of at least the sine of 22.5 degrees.
-        constexpr float LeastShare = 0.38f;
+        static constexpr float LeastShare = 0.38f;
         const auto pressed = [](float share) {
             return std::fabs(share) > LeastShare ? std::copysign(1.0f, share) : 0.0f;
         };

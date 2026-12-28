@@ -3475,8 +3475,8 @@ private:
     int Aimed(float range) const {
         const float tilt = input.pitch / DegreesPerRadian;
         const float turn = input.yaw / DegreesPerRadian;
-        const Vec3 view(std::cos(tilt) * std::cos(turn), std::cos(tilt) * std::sin(turn), -std::sin(tilt));
-        const Vec3 end = input.eye + view * range;
+        const Vec3 along(std::cos(tilt) * std::cos(turn), std::cos(tilt) * std::sin(turn), -std::sin(tilt));
+        const Vec3 end = input.eye + along * range;
         int aimed = 0;
         float nearest = map.Trace(input.eye, end, Hull::Point, TraceMask::Broken).fraction;
         for (const int model : m_models) {

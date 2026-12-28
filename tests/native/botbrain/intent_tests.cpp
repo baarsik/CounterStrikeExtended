@@ -102,7 +102,7 @@ enum class Chance { Unknown, Told };
 // As made_up_file in make_intent_table.py; mapless without the sights that one of version 4 has there.
 std::vector<std::uint8_t> MadeUpFile(Random &random, std::uint32_t version = FirstHandFileVersion,
     Chance chance = Chance::Unknown, bool mapless = false) {
-    constexpr std::uint32_t Hidden = 8;
+    static constexpr std::uint32_t Hidden = 8;
     constexpr float StaysShort = 3.0f;
     const auto values = [&random](std::size_t count, float scale, float middle = 0.0f) {
         std::vector<float> list(count);
@@ -1184,7 +1184,7 @@ void TestBrokenFiles() {
     }
 
     // Files that are whole but for a weight below 0 or a point more than fits.
-    constexpr std::size_t PointValues = 4;
+    static constexpr std::size_t PointValues = 4;
     const auto knowing = [](std::size_t points, float lastWeight) {
         std::vector<float> values(points * PointValues, 1.0f);
         values.back() = lastWeight;

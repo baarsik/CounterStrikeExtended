@@ -4770,7 +4770,7 @@ void TestBotLooksWhereItsStepOpens() {
 // A hand is told the way round the side on which its look began, also once the view is more than half a turn past the
 // end: told of the shorter way it went on and on round. From LongestWay on, and for a new look, it is the shorter one.
 void TestHandIsToldTheSide() {
-    constexpr int Commands = 200;
+    static constexpr int Commands = 200;
     constexpr float WayScale = 50.0f;
     // So steep that a hand knows a few degrees apart where the hyperbolic tangent is nearly 1.
     constexpr float Steeper = 1000.0f;
@@ -4964,7 +4964,7 @@ void TestHandKnowsItsTurns() {
 
 // A hand is told of at most a second left for a turn, and the view it looks ahead to is no steeper than a view can be.
 void TestHandCaps() {
-    constexpr float LongTurn = 2.0f;
+    static constexpr float LongTurn = 2.0f;
     constexpr float SomeLeft = 0.75f;
     constexpr float Slack = 0.08f;
     constexpr int Seeds = 9;
@@ -5174,7 +5174,7 @@ void TestLooksForget() {
 void TestLookStyles() {
     constexpr float AtOnce = 4.0f;
     constexpr std::uint32_t Bots = 200;
-    constexpr int Commands = 100;
+    static constexpr int Commands = 100;
     LookStage stage;
     LookPlan onlyPublic;
     onlyPublic.leaveInput = PublicInput;
@@ -6885,7 +6885,7 @@ void TestHurtHoldsFire() {
 void TestHurtFiresOn() {
     constexpr int BlindedFire = 16;
     constexpr int CoverFire = 32;
-    constexpr int Decisions = 40;
+    static constexpr int Decisions = 40;
     constexpr int HiddenDecisions = 19;    // 0.6 s
     const auto fires = [](const std::vector<bb_player_state> &lost, int lostDecisions, bool hit) {
         Shooter shooter(Reaction);

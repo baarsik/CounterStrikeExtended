@@ -180,7 +180,7 @@ typedef enum bb_odds {
     BB_ODDS_ALL = (1u << 10) - 1,
 } bb_odds;
 
-// What a learned bot does with held looks, an experiment: a direction to look
+// What a learned bot does with held looks: a direction to look
 // in that lasts, chosen by networks that learned from people, where the policy
 // draws every turn anew. A bot has a look unless it saw an enemy or was hurt in
 // the last 1.5 seconds; while it has one, BB_ODDS_THREAT, BB_ODDS_CORNER and

@@ -14,7 +14,7 @@
 
 namespace cse::botbrain {
 
-// Held looks, an experiment that is off by default. A policy draws every turn
+// Held looks, which bots have by default (bot_brain_looks 2). A policy draws every turn
 // anew and so has no look that lasts. A file of looks ("BBINTENT", version 4,
 // from tools/botbrain_intent.py) holds two networks that learned: one from people
 // when a look is left, where the next one goes and how long the turn there

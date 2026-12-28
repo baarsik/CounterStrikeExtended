@@ -2540,10 +2540,11 @@ void LoadWantedLooks() {
 
     const GameFile file(wanted);
     if (file.Size() == 0) {
-        CONSOLE_ECHO("bot_brain_looks: no %s; bots hold no looks\n", wanted.c_str());
+        CONSOLE_ECHO("bot_brain_looks: no %s; bots hold no looks and turn less like people\n", wanted.c_str());
     } else if (bb_looks_create(file.Data(), file.Size(), &g_looks) != BB_OK) {
         g_looks = nullptr;
-        CONSOLE_ECHO("bot_brain_looks: %s is not a file of looks for this build; bots hold no looks\n",
+        CONSOLE_ECHO("bot_brain_looks: %s is not a file of looks for this build; "
+            "bots hold no looks and turn less like people\n",
             wanted.c_str());
     } else {
         g_looksId = cse::botbrain_watch::Checksum(file.Data(), file.Size());
@@ -2834,7 +2835,7 @@ void ChargeForBeside(CCSBot *bot, BotMover mover, bool policyLeads, float second
 // policy moves it.
 void ChargeForReturn(CCSBot *bot, BrainSlot &slot, bool policyMoves) {
     constexpr float ReturnDistance = 50.0f;
-    constexpr float AwayDistance = 150.0f;
+    static constexpr float AwayDistance = 150.0f;
     constexpr float ReturnCost = 0.2f;
     constexpr float QuietSeconds = 5.0f;
     // What a rule, the route or an order to wait does with the bot is not charged, nor
