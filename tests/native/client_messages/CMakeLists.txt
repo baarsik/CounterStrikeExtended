@@ -7,7 +7,7 @@ set(CSE_CLIENT_ENGINE "${CSE_ROOT}/src/engine" CACHE PATH "Current or reference 
 option(CSE_CLIENT_SANITIZERS "Instrument the client functions with ASan and UBSan" OFF)
 
 set(sources cdll_int.cpp cl_demo.cpp cl_ents.cpp cl_main.cpp cl_parse.cpp cl_parsefn.cpp cl_pred.cpp cl_tent.cpp
-    common.cpp delta.cpp download.cpp tmessage.cpp)
+    cmd.cpp common.cpp delta.cpp download.cpp tmessage.cpp)
 list(TRANSFORM sources PREPEND "${CSE_CLIENT_ENGINE}/")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${sources} extract.py)
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/extract.py"
@@ -59,8 +59,8 @@ endif()
 
 enable_testing()
 foreach(case entity-count entity-numbers entity-offset entity-truncated missing-descriptions usercmd-description
-        cs-delta-table sounds kept-text userinfo pings director light-style server-info extra-info events resource-batch
-        reserved-download reserved-map startup-sequence consistency player-hulls player-index entity-hulls
+        cs-delta-table sounds kept-text userinfo pings director light-style server-info server-features extra-info
+        events resource-batch reserved-download reserved-map startup-sequence consistency player-hulls player-index entity-hulls
         text-message demo-title demo-copy
         parse-file parse-line startup-timings command-flags)
     add_test(NAME ${case} COMMAND client_messages_tests ${case})

@@ -5,15 +5,12 @@
 #include "conprint.h"
 #include "cvar.h"
 #include "info.h"
-#include "unicode_strtools.h"
 
 #include <cassert>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <string>
-
-const char com_empty_string[] = "";
 
 namespace {
 constexpr std::size_t kConsoleLineBytes = 1024;
@@ -172,39 +169,6 @@ void Con_Printf(const char* format, ...) {
     std::vsnprintf(line, sizeof(line), format, values);
     va_end(values);
     console += line;
-}
-
-// The string functions of common.cpp that info.cpp uses.
-void Q_memset(void* destination, int value, int count) {
-    std::memset(destination, value, count);
-}
-
-int Q_strlen(const char* text) {
-    return static_cast<int>(std::strlen(text));
-}
-
-void Q_strncpy(char* destination, const char* source, int count) {
-    std::strncpy(destination, source, count);
-}
-
-int Q_strcmp(const char* first, const char* second) {
-    return std::strcmp(first, second);
-}
-
-int Q_strncmp(const char* first, const char* second, int count) {
-    return std::strncmp(first, second, count);
-}
-
-int Q_strcasecmp(const char* first, const char* second) {
-    return _stricmp(first, second);
-}
-
-char* Q_strstr(const char* text, const char* substring) {
-    return const_cast<char*>(std::strstr(text, substring));
-}
-
-qboolean Q_UnicodeValidate(const char*) {
-    return 1;
 }
 
 int main() {

@@ -89,6 +89,8 @@ void ContinueLoadingProgressBar(const char*, int, float) {}
 void CL_ReallocateDynamicData(int) {}
 void CL_ResetInterpolationSmoothing() {}
 void CL_ResetClock() {}
+static int featureResets;
+void CL_ResetCseFeatures() { ++featureResets; }
 void CL_PrecacheBSPModels(const char*) {}
 void CL_Disconnect() {}
 void CL_InitSpectator() {}
@@ -331,6 +333,7 @@ int main() {
     files["scope.tga"] = Targa(0, 0, 255);
     files["scope.webp"] = webp;
     CL_ClearClientState();
+    Check(featureResets == 1, "a new connection or map forgets the features the last server allowed");
     Check(Load("scope.tga") == red, "ordinary TGA request prefers WebP");
     files["Scope.TGA"] = Targa(0, 255, 0);
     SetConsistency({"./Scope.TGA"});

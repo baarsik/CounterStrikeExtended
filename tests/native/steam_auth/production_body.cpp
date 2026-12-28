@@ -1,5 +1,5 @@
 #include "production_boundary.h"
-#include "../../../src/public/cse_server_forms.h"
+#include "../../../src/public/cse_features.h"
 #if defined(CSE_REAL_AUTH_PROVIDER)
 #include "steam_service.h"
 #include "isteamuser.h"
@@ -172,17 +172,12 @@ static void NET_SendPacket(int, int length, const void* data, netadr_t) {
         fixturePacketSink(length, data);
     }
 }
-// The connect packet copies userinfo into a production-sized buffer. The fixture client offers no server forms, so
-// the packet carries no forms capability.
+// The connect packet copies userinfo into a production-sized buffer.
 constexpr std::size_t MAX_INFO_STRING = sizeof(ConnectionState::userinfo);
 // Same bounded copy as common.cpp's Q_strncpy_s.
 static void Q_strncpy_s(char* destination, const char* source, std::size_t count) {
     std::strncpy(destination, source, count);
     destination[count - 1] = '\0';
-}
-struct FixtureServerForms;
-static FixtureServerForms* ClientDLL_ServerForms() {
-    return nullptr;
 }
 // This client did not start with -headless, so no server address is refused.
 static bool CL_RefuseHeadlessPublicServer(const netadr_t&) {

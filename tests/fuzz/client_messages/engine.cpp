@@ -1,4 +1,5 @@
 // Stand-ins for the renderer, sound, voice, network, files, menus and client library around the message handlers.
+#include "cse_client_features.h"
 #include "engine_state.h"
 #include "logo.h"
 
@@ -259,16 +260,34 @@ float RandomFloat(float low, float high) {
 // Commands and variables.
 static cvar_t* const queriedVariables[] = {&cl_clockreset, &cl_filterstuffcmd, &developer};
 static std::string commandArguments[2];
+static int commandArgumentCount;
 
 void Cmd_AddCommand(char*, xcommand_t) {}
 
+// Keeps the first arguments and counts all of them.
 void Cmd_TokenizeString(const char* text) {
-    for (std::string& argument : commandArguments) {
+    commandArguments[0].clear();
+    commandArguments[1].clear();
+    commandArgumentCount = 0;
+    while (true) {
         text += std::strspn(text, " \t");
-        const std::size_t length = std::strcspn(text, " \t\n");
-        argument.assign(text, length);
+        if (*text == '\0' || *text == '\n') {
+            return;
+        }
+        const bool quoted = *text == '"';
+        text += quoted ? 1 : 0;
+        const std::size_t length = std::strcspn(text, quoted ? "\"" : " \t\n");
+        if (commandArgumentCount < 2) {
+            commandArguments[commandArgumentCount].assign(text, length);
+        }
+        ++commandArgumentCount;
         text += length;
+        text += quoted && *text == '"' ? 1 : 0;
     }
+}
+
+int Cmd_Argc() {
+    return commandArgumentCount;
 }
 
 const char* Cmd_Argv(int index) {

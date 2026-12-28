@@ -24,14 +24,18 @@ endfunction()
 
 features_test(policy "${CSE_SRC}/public/cse_features.cpp")
 
-# The engine side, with the production info strings.
-features_test(server "${CSE_SRC}/engine/cse_server_policy.cpp" "${CSE_SRC}/engine/info.cpp"
-    "${CSE_SRC}/public/cse_features.cpp")
-target_include_directories(server SYSTEM PRIVATE "${CSE_SRC}/engine" "${CSE_SRC}/common" "${CSE_SRC}/pm_shared"
-    "${CSE_SRC}/cl_dll" "${CSE_SRC}/utils/vgui/include" "${CSE_SRC}/external/SDL3/include")
-if(MSVC)
-    target_compile_definitions(server PRIVATE WIN32 NOMINMAX _CRT_SECURE_NO_WARNINGS)
-else()
-    target_compile_definitions(server PRIVATE POSIX $<$<PLATFORM_ID:Darwin>:OSX>)
-    target_compile_options(server PRIVATE -include "${CSE_SRC}/public/cse_posix_crt.h")
-endif()
+# The engine sides, with the production info strings.
+function(engine_features_test name)
+    features_test(${name} info_strings.cpp "${CSE_SRC}/engine/info.cpp" "${CSE_SRC}/public/cse_features.cpp" ${ARGN})
+    target_include_directories(${name} SYSTEM PRIVATE "${CSE_SRC}/engine" "${CSE_SRC}/common" "${CSE_SRC}/pm_shared"
+        "${CSE_SRC}/cl_dll" "${CSE_SRC}/utils/vgui/include" "${CSE_SRC}/external/SDL3/include")
+    if(MSVC)
+        target_compile_definitions(${name} PRIVATE WIN32 NOMINMAX _CRT_SECURE_NO_WARNINGS)
+    else()
+        target_compile_definitions(${name} PRIVATE POSIX $<$<PLATFORM_ID:Darwin>:OSX>)
+        target_compile_options(${name} PRIVATE -include "${CSE_SRC}/public/cse_posix_crt.h")
+    endif()
+endfunction()
+
+engine_features_test(server "${CSE_SRC}/engine/cse_server_policy.cpp")
+engine_features_test(client "${CSE_SRC}/engine/cse_client_features.cpp")

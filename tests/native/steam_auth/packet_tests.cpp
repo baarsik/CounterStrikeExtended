@@ -1,6 +1,32 @@
 #include "production_boundary.h"
-#include <cstring>
 #include <climits>
+#include <cstring>
+#include <string>
+
+namespace {
+// Returns what the connection request adds to player settings of this length.
+std::string AddedUserinfo(std::size_t length) {
+    constexpr char Key[] = "\\name\\";
+    ResetFixture();
+    cls.authprotocol = PROTOCOL_HASHEDCDKEY;
+    const std::string userinfo = Key + std::string(length - (sizeof(Key) - 1), 'x');
+    std::strcpy(cls.userinfo, userinfo.c_str());
+    CL_SendConnectPacket();
+    Require(userinfo == cls.userinfo, "the player settings stay unchanged");
+    const std::string packet(capturedPacket.begin(), capturedPacket.end());
+    const std::size_t begin = packet.find(Key);
+    Require(begin != std::string::npos, "the request contains the player settings");
+    const std::string sent = packet.substr(begin, packet.find('"', begin) - begin);
+    Require(sent.compare(0, userinfo.size(), userinfo) == 0, "the request contains all player settings");
+    return sent.substr(userinfo.size());
+}
+
+void TestClientMarkerRoom() {
+    constexpr std::size_t LongestWithMarker = 248;
+    Require(AddedUserinfo(LongestWithMarker) == "\\*cse\\1", "the marker fills the last bytes");
+    Require(AddedUserinfo(LongestWithMarker + 1).empty(), "without room the settings are sent as they are");
+}
+}
 
 int main() {
     ResetFixture();
@@ -12,7 +38,7 @@ int main() {
     CL_SendConnectPacket();
     Require(capturedPacket.size() > 128, "Steam connect packet captured");
     const char* header = reinterpret_cast<const char*>(capturedPacket.data());
-    constexpr char ExpectedHeader[] = "\xff\xff\xff\xff" "connect 48 -1234567 \"\\prot\\3\\unique\\-1\\raw\\steam\\cdkey\\f528764d624db129b32c21fbca0cb8d6\" \"\\name\\CSE Native Auth Fixture\\rate\\25000\\cl_updaterate\\20\\cl_lw\\1\\cl_lc\\1\"\n";
+    constexpr char ExpectedHeader[] = "\xff\xff\xff\xff" "connect 48 -1234567 \"\\prot\\3\\unique\\-1\\raw\\steam\\cdkey\\f528764d624db129b32c21fbca0cb8d6\" \"\\name\\CSE Native Auth Fixture\\rate\\25000\\cl_updaterate\\20\\cl_lw\\1\\cl_lc\\1\\*cse\\1\"\n";
     Require(capturedPacket.size() == sizeof(ExpectedHeader) - 1 + 128, "exact protocol packet extent");
     Require(std::memcmp(header, ExpectedHeader, sizeof(ExpectedHeader) - 1) == 0, "exact legacy header encoding");
     Require(capturedPacket[sizeof(ExpectedHeader) - 1] == 0xa5, "ticket immediately follows newline without NUL");
@@ -70,5 +96,6 @@ int main() {
     Require(std::strstr(reinterpret_cast<const char*>(capturedPacket.data()), "\\prot\\2\\raw\\f528764d") != nullptr,
         "legacy hashed-host connection mode preserved");
     Require(capturedPacket[capturedPacket.size() - 2] == '\n', "non-Steam envelope has no ticket suffix");
+    TestClientMarkerRoom();
     std::puts("actual_steam_connect_packet_passed=1");
 }
