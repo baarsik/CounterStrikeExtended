@@ -7,6 +7,44 @@
 
 namespace cse::botbrain::demo {
 
+namespace {
+
+// The server's clock may go back a little and on again: of 200 steps back in 500 recordings
+// 194 were shorter than a second and 6 longer than ten, where the clock started anew.
+constexpr float ClockSlackSeconds = 1.0f;
+
+// A part of a recording by one clock of the server.
+struct ClockPart {
+    float first = 0.0f;
+    float last = 0.0f;
+    std::vector<float> starts;    // of its rounds
+};
+
+// The part that a time of a throw is of, or null where that is not known: the file of
+// throws does not say which clock they go by, so of several parts just one may have it.
+const ClockPart *PartOf(const std::vector<ClockPart> &parts, float time) {
+    if (parts.size() == 1) {
+        return &parts.front();
+    }
+
+    const ClockPart *found = nullptr;
+    for (const ClockPart &part : parts) {
+        if (time < part.first || time > part.last) {
+            continue;
+        }
+
+        if (found != nullptr) {
+            return nullptr;
+        }
+
+        found = &part;
+    }
+
+    return found;
+}
+
+} // namespace
+
 bool NadePlacesBuilder::Add(SnapshotReader &reader, const GrenadeFile &grenades, bool professional,
     std::string &error) {
     const SnapshotFileHeader &header = reader.Header();
@@ -15,11 +53,18 @@ bool NadePlacesBuilder::Add(SnapshotReader &reader, const GrenadeFile &grenades,
         return false;
     }
 
-    std::vector<float> starts;
+    std::vector<ClockPart> parts;
     RoundClock clock;
     SnapshotFrame frame;
     while (reader.Next(frame, error)) {
-        clock.Update(frame.snapshot.round, frame.snapshot.time);
+        const float time = frame.snapshot.time;
+        if (parts.empty() || time < parts.back().last - ClockSlackSeconds) {
+            parts.push_back({ time, time, {} });
+        }
+
+        parts.back().last = std::max(parts.back().last, time);
+        clock.Update(frame.snapshot.round, time);
+        std::vector<float> &starts = parts.back().starts;
         if (clock.Started() && (starts.empty() || starts.back() != clock.Start())) {
             starts.push_back(clock.Start());
         }
@@ -41,6 +86,12 @@ bool NadePlacesBuilder::Add(SnapshotReader &reader, const GrenadeFile &grenades,
             continue;
         }
 
+        const ClockPart *part = PartOf(parts, thrown.thrownAt);
+        if (part == nullptr) {
+            continue;
+        }
+
+        const std::vector<float> &starts = part->starts;
         const auto next = std::upper_bound(starts.begin(), starts.end(), thrown.thrownAt);
         if (next == starts.begin() || thrown.thrownAt - *(next - 1) > LongestRoundSeconds) {
             continue;

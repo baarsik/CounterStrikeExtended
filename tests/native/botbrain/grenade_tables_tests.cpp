@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "botbrain/botbrain.h"
@@ -327,6 +328,11 @@ public:
         return m_time;
     }
 
+    // As when the server's clock starts anew within a demo.
+    void SetTime(float time) {
+        m_time = time;
+    }
+
     void Frame(bool freeze, float remaining, float enemyX, bool enemyAlive = true) {
         const std::vector<bb_player_state> players = { Player(1, BB_TEAM_TERRORIST, -600.0f),
             Player(2, BB_TEAM_CT, enemyX, enemyAlive) };
@@ -460,6 +466,68 @@ void TestPlacesBuilder() {
     }
 }
 
+// The server's clock goes back within the demo: a throw is timed by the rounds of its own part, and left out where
+// both parts have its time.
+void TestPlacesClockGoesBack() {
+    constexpr std::uint32_t Crc = 9;
+    constexpr std::uint32_t Whole = GrenadeThrowSeen | GrenadeBurstKnown | GrenadeByRecorder;
+    constexpr float FirstStart = 101.0f;
+    constexpr float SecondStart = 1.0f;
+    constexpr int FirstFrames = 30;       // to 130
+    constexpr int SecondFrames = 120;     // to 120
+    Recording recording("clock.bbsnap", Crc, 0);
+    for (const auto &[start, frames] : { std::pair(FirstStart, FirstFrames), std::pair(SecondStart, SecondFrames) }) {
+        recording.SetTime(start - 1.0f);
+        recording.Frame(true, 1.0f, 0.0f);
+        for (int second = 0; second < frames; second++) {
+            recording.Frame(false, RoundSeconds - static_cast<float>(second), 0.0f);
+        }
+    }
+
+    const std::string path = recording.Close();
+    GrenadeFile grenades;
+    grenades.mapName = "room";
+    grenades.mapCrc = Crc;
+    grenades.throws = { DemoThrow(110.0f, Whole), DemoThrow(125.0f, Whole), DemoThrow(11.0f, Whole),
+        DemoThrow(115.0f, Whole) };
+    SnapshotReader reader;
+    std::string error;
+    CHECK(reader.Open(path, error));
+    NadePlacesBuilder builder;
+    CHECK(builder.Add(reader, grenades, true, error));
+    const std::vector<PersonThrow> &throws = builder.Throws();
+    CHECK(throws.size() == 2);
+    CHECK(throws.size() == 2 && throws[0].roundSeconds == 24.0f && throws[1].roundSeconds == 10.0f);
+    std::remove(path.c_str());
+}
+
+// A little step back is no new clock: the rest of the round keeps its start.
+void TestPlacesClockStumbles() {
+    constexpr std::uint32_t Crc = 9;
+    constexpr float Step = 0.05f;
+    Recording recording("stumble.bbsnap", Crc, 0);
+    recording.Frame(true, 1.0f, 0.0f);
+    const float start = recording.Time();
+    recording.Frame(false, RoundSeconds, 0.0f);
+    recording.SetTime(start - Step);
+    for (int second = 0; second < 20; second++) {
+        recording.Frame(false, RoundSeconds - static_cast<float>(second), 0.0f);
+    }
+
+    const std::string path = recording.Close();
+    GrenadeFile grenades;
+    grenades.mapName = "room";
+    grenades.mapCrc = Crc;
+    grenades.throws = { DemoThrow(start + 10.0f, GrenadeThrowSeen | GrenadeBurstKnown | GrenadeByRecorder) };
+    SnapshotReader reader;
+    std::string error;
+    CHECK(reader.Open(path, error));
+    NadePlacesBuilder builder;
+    CHECK(builder.Add(reader, grenades, true, error));
+    CHECK(builder.Throws().size() == 1 && builder.Throws()[0].roundSeconds == 10.0f);
+    std::remove(path.c_str());
+}
+
 void TestTeamSightings() {
     bb_world *world = CreateRoom();
     bb_coordinator *team = nullptr;
@@ -507,6 +575,8 @@ int main(int argc, char **argv) {
     TestPlacesInterface();
     TestPresenceBuilder();
     TestPlacesBuilder();
+    TestPlacesClockGoesBack();
+    TestPlacesClockStumbles();
     TestTeamSightings();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d checks failed\n", g_failures);

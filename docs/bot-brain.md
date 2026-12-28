@@ -3064,9 +3064,11 @@ build/demo2snap/demo2snap --places maps/ maps/de_dust2.bbnadeplaces one.bbsnap o
 
 gathers people's throws from pairs of a recording's snapshot file and its `.bbnades` file
 ([grenades](#grenades)): those whose throw and burst are known, with the round's clock read
-from the snapshots. It needs 100 of them. Most recordings are professionals', so each throw
-from a public server weighs as many times more as there are more throws of professionals, at
-most 12 times: a mix of half and half where there is one public throw to twelve.
+from the snapshots. Where the server's clock started anew within a demo, a throw goes by
+the rounds of its own part, and one at a time that both parts have is left out. It needs
+100 throws. Most recordings are professionals', so each throw from a public server weighs
+as many times more as there are more throws of professionals, at most 12 times: a mix of
+half and half where there is one public throw to twelve.
 
 A file ("BBNPLACE", version 1) is little-endian: a 64-byte header with the magic (0), the
 version (8), the map CRC (12), the number of throws (16) and of recordings (20), as u32,

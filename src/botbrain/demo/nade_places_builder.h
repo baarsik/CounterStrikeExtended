@@ -26,7 +26,8 @@ public:
     // Adds the throws of grenades; reader gives the snapshots of the same demo, which
     // tell when its rounds started. Takes those seen leaving the hand whose burst is
     // known, in a round whose start is: in a player's own recording the player's,
-    // since of the others it shows only the throws near it, in a spectator's all.
+    // since of the others it shows only the throws near it, in a spectator's all. Where the
+    // server's clock went back within the demo, throws at times it had twice are left out.
     // professional says whose game it is.
     bool Add(SnapshotReader &reader, const GrenadeFile &grenades, bool professional, std::string &error);
 
