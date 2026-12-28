@@ -1,4 +1,4 @@
-// Reads any bytes as a server's published policy and as an owner's setting.
+// Reads any bytes as a server's published policy, as an owner's setting and as serverinfo.
 #include "cse_features.h"
 
 #include <cstddef>
@@ -21,6 +21,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     // Whatever the server publishes, a client must be able to read.
     if (!value.empty() &&
         (value.size() > cse::features::kMaxPolicyBytes || !cse::features::ParsePolicy(value, policy))) {
+        std::abort();
+    }
+
+    std::string info(input);
+    cse::features::RemovePolicyKey(info.data());
+    const std::string cleared = info.c_str();
+    cse::features::RemovePolicyKey(info.data());
+    if (cleared != info.c_str()) {
         std::abort();
     }
     return 0;

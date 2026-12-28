@@ -39,3 +39,7 @@ endfunction()
 
 engine_features_test(server "${CSE_SRC}/engine/cse_server_policy.cpp")
 engine_features_test(client "${CSE_SRC}/engine/cse_client_features.cpp")
+
+# The AMXX module's side, with a stand-in for the AMXX SDK.
+engine_features_test(module "${CSE_SRC}/amxx/csextended/features/features.cpp")
+target_include_directories(module PRIVATE amxx "${CSE_SRC}/amxx/csextended")

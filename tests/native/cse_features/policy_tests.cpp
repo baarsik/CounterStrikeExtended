@@ -59,6 +59,30 @@ void TestPublished() {
     assert(!ParsePolicy("1," + std::string(126, 'a'), policy)); // 128 characters
 }
 
+std::string WithoutPolicy(std::string info) {
+    RemovePolicyKey(info.data());
+    return info.c_str();
+}
+
+void TestRemoval() {
+    assert(WithoutPolicy("\\cse\\1,pbr:2").empty());
+    // Longer keys and equal values stay, on both sides.
+    assert(WithoutPolicy("\\cse_x\\5\\name\\cse\\cse\\1\\cse_y\\6") == "\\cse_x\\5\\name\\cse\\cse_y\\6");
+    assert(WithoutPolicy("\\cse\\1\\cse_x\\5") == "\\cse_x\\5");
+    assert(WithoutPolicy("\\cse_x\\5") == "\\cse_x\\5");
+    // An empty value before the real one, a repeated key and no leading separator.
+    assert(WithoutPolicy("\\cse\\\\cse\\1").empty());
+    assert(WithoutPolicy("\\cse\\1\\a\\2\\cse\\3") == "\\a\\2");
+    assert(WithoutPolicy("cse\\1").empty());
+    assert(WithoutPolicy("cse\\1\\a\\2") == "\\a\\2");
+    assert(WithoutPolicy("a\\2\\cse\\1") == "a\\2");
+    // Cut off.
+    for (const char* cut : {"", "\\", "cse", "\\cse", "\\a\\", "\\a\\1\\", "\\a\\1\\cse"}) {
+        assert(WithoutPolicy(cut) == cut);
+    }
+    assert(WithoutPolicy("\\cse\\").empty());
+}
+
 void TestVersionChoice() {
     const Feature feature{"pbr", 2, 4, false, ""};
     const auto allowed = [&](const char* text, bool hltv) {
@@ -88,6 +112,7 @@ int main() {
     TestRoom();
     TestLongestPolicy();
     TestPublished();
+    TestRemoval();
     TestVersionChoice();
     TestClient();
     return 0;

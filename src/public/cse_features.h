@@ -55,6 +55,10 @@ enum class PolicyResult { Unset, Published, Invalid, NoRoom };
 // without the policy key, and limit the longest length allowed. The value is empty when nothing is to be written.
 PolicyResult MakePolicy(std::string_view setting, std::size_t usedBytes, std::size_t limit, std::string& value);
 
+// Removes the policy from serverinfo, in place. The engine's Info_RemoveKey is not exact: it removes the first key that
+// starts with the name, such as "cse_other", and then stops.
+void RemovePolicyKey(char* info);
+
 // The version the policy offers, or 0 when it does not name the feature.
 int OfferedVersion(const Policy& policy, std::string_view name);
 

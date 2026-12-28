@@ -42,7 +42,9 @@ bomb clock's sources. `server_hud` checks the `CseHud` message encoding and the
 AMXX module's per-player HUD state, batching and bomb handling.
 
 `cse_features` checks the feature policy: the format of the `cse` serverinfo key and of an owner's setting, the
-room it may take, the version choice and the client marker. `tests/fuzz/cse_policy` searches its two parsers.
+room it may take, the version choice and the client marker. It also runs the parts of the engine and of the AMXX
+module that publish it; `amxx/amxxmodule.h` stands in for the AMXX SDK. `tests/fuzz/cse_policy` searches the two
+parsers and the removal of the key.
 
 For a pure component, from the repository root:
 

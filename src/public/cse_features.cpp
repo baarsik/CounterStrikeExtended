@@ -1,6 +1,7 @@
 #include "cse_features.h"
 
 #include <algorithm>
+#include <cstring>
 #include <iterator>
 #include <utility>
 
@@ -10,6 +11,7 @@ constexpr std::string_view kNothingAllowed = "none";
 constexpr int kDecimalBase = 10;
 constexpr char kEntrySeparator = ',';
 constexpr char kVersionSeparator = ':';
+constexpr char kInfoSeparator = '\\';
 
 // Info strings store "\key\value".
 constexpr std::size_t InfoPairBytes(std::string_view key, std::size_t valueBytes) {
@@ -136,6 +138,27 @@ PolicyResult MakePolicy(std::string_view setting, std::size_t usedBytes, std::si
         value = nothing;
     }
     return valid ? PolicyResult::NoRoom : PolicyResult::Invalid;
+}
+
+void RemovePolicyKey(char* info) {
+    char* pair = info;
+    while (*pair != '\0') {
+        // Only the first pair can stand without its separator.
+        const char* key = *pair == kInfoSeparator ? pair + 1 : pair;
+        const char* keyEnd = std::strchr(key, kInfoSeparator);
+        if (keyEnd == nullptr) {
+            return;
+        }
+        const char* value = keyEnd + 1;
+        const std::size_t pairBytes = static_cast<std::size_t>(value - pair) + std::strcspn(value, "\\");
+        char* next = pair + pairBytes;
+        if (std::string_view(key, static_cast<std::size_t>(keyEnd - key)) == kPolicyKey) {
+            // The next pair moves here, and may be the same key again.
+            std::memmove(pair, next, std::strlen(next) + 1);
+        } else {
+            pair = next;
+        }
+    }
 }
 
 int OfferedVersion(const Policy& policy, std::string_view name) {

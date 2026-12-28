@@ -58,6 +58,9 @@ for `cse_features`, in the server console for `sv_cse_features`. The same happen
 has room for 127 characters. The module keeps all of `serverinfo` within the 255 characters of a stock server, so a
 server with many other keys there has less room.
 
+A wrong list from a plugin does not turn everything off. It is refused at once, as described
+[below](#for-plugin-authors).
+
 Do not change the `cse` key with the `serverinfo` command. Such a value is not checked, and clients ignore all of
 it if it has a mistake.
 
@@ -100,10 +103,14 @@ public ShowFog(id) {
 
 Call `cse_set_features` from `plugin_precache`, `plugin_init` or `plugin_cfg`. The module decides in the first
 server frame of the map. After that the native returns false and changes nothing. The list is forgotten when the map
-ends, so call the native on every map. A list with a mistake is a plugin error.
+ends, so call the native on every map.
 
-`cse_feature_allowed` can still be false before the first player connects. From `client_connect` on, the answer is
-final for the map. It is the server's choice only: the player may have turned the feature off.
+A list with a mistake raises a plugin error and stores nothing. So does a list that is too long for the key. The
+plugin's earlier list then decides, or the cvars if there is none.
+
+`cse_feature_allowed` can still be false before the first player connects, also while only bots play. From the
+`client_connect` of the first player who is not a bot, the answer is final for the map. It is the server's choice
+only: the player may have turned the feature off.
 
 `cse_client_level` also works from `client_connect` on. Level 1 is the current client. The client reports the level
 itself, so do not use it as a security check.

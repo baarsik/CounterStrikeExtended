@@ -560,7 +560,8 @@ forward cse_hud_ready(player);
  *
  * @return          True when the list was stored, false after the first server
  *                  frame of the map.
- * @error           If the list is malformed or too long.
+ * @error           If the list is malformed or too long. It is then not stored:
+ *                  an earlier list from a plugin or the cvars decide.
  */
 native bool:cse_set_features(const features[]);
 
@@ -568,7 +569,8 @@ native bool:cse_set_features(const features[]);
  * Returns whether this map allows an extended feature.
  *
  * @note Before the first player connects this can still be false for a feature
- *       that will be allowed. The answer is final from client_connect on.
+ *       that will be allowed, also while only bots play. The answer is final
+ *       from the client_connect of the first player who is not a bot.
  * @note This is the server's choice. It does not tell whether a player's client
  *       has the feature or uses it.
  *

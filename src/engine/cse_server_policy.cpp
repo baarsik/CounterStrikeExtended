@@ -6,11 +6,9 @@
 #include "cvar.h"
 #include "info.h"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstring>
 #include <string>
-#include <string_view>
 
 namespace {
 
@@ -20,7 +18,6 @@ using cse::features::PolicyResult;
 // Left free for the "proxy" key that HLTV adds to the serverinfo it relays.
 constexpr std::size_t kHltvProxyKeyBytes = 40;
 constexpr std::size_t kServerinfoLimit = SERVERINFO_BUFFER_SIZE - 1 - kHltvProxyKeyBytes;
-constexpr char kInfoSeparator = '\\';
 
 // cvar_t predates const strings; the engine never writes through the initial name or value pointers.
 cvar_t sv_cse_features = { const_cast<char*>("sv_cse_features"), const_cast<char*>(""), 0, 0.0f, nullptr };
@@ -40,24 +37,6 @@ void OnSettingChanged(cvar_t* variable) {
 
 cvarhook_t settingHook = { OnSettingChanged, nullptr, nullptr };
 
-// Info_RemoveKey would also remove a longer key that starts with "cse".
-void RemovePolicyKey(char* info) {
-    const std::string_view text(info);
-    std::size_t pair = 0;
-    while (pair < text.size()) {
-        const std::size_t keyEnd = text.find(kInfoSeparator, pair + 1);
-        if (keyEnd == std::string_view::npos) {
-            return;
-        }
-        const std::size_t pairEnd = std::min(text.find(kInfoSeparator, keyEnd + 1), text.size());
-        if (text.substr(pair + 1, keyEnd - pair - 1) == kPolicyKey) {
-            std::memmove(info + pair, info + pairEnd, text.size() - pairEnd + 1);
-            return;
-        }
-        pair = pairEnd;
-    }
-}
-
 } // namespace
 
 void SV_InitCsePolicy() {
@@ -66,7 +45,7 @@ void SV_InitCsePolicy() {
 }
 
 void SV_ClearCsePolicy() {
-    RemovePolicyKey(Info_Serverinfo());
+    cse::features::RemovePolicyKey(Info_Serverinfo());
     decided = false;
 }
 

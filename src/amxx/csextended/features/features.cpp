@@ -26,9 +26,9 @@ char* Serverinfo() {
     return world ? g_engfuncs.pfnGetInfoKeyBuffer(world) : nullptr;
 }
 
-void RemovePolicyKey() {
+void ClearPolicy() {
     if (char* info = Serverinfo()) {
-        g_engfuncs.pfnInfo_RemoveKey(info, kPolicyKey);
+        RemovePolicyKey(info);
     }
 }
 
@@ -42,6 +42,8 @@ void PublishPolicy() {
     std::string value;
     const PolicyResult result = MakePolicy(setting, std::strlen(info), kServerinfoLimit, value);
     if (!value.empty()) {
+        // The engine replaces a key that is still there, but can remove a longer key such as "cse_other" with it.
+        RemovePolicyKey(info);
         g_engfuncs.pfnSetKeyValue(info, kPolicyKey, value.c_str());
     }
     if (result == PolicyResult::Invalid) {
@@ -140,12 +142,12 @@ void FeaturesAttach() {
 // AMXX can load the module at any map start, so a key from before that is removed here. The plugins' value stays:
 // plugin_precache has already run.
 void FeaturesServerActivate() {
-    RemovePolicyKey();
+    ClearPolicy();
     Decided = false;
 }
 
 void FeaturesServerDeactivate() {
-    RemovePolicyKey();
+    ClearPolicy();
     PluginSetting.clear();
     Decided = false;
 }
