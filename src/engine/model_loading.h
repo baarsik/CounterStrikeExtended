@@ -116,7 +116,7 @@ inline bool Studio(const void* buffer, int fileBytes, studiohdr_t& header, int& 
         }
         sequentialOffset += pixels + PaletteBytes;
 #else
-        // Uploads mutate palettes in place, so texture data must not alias retained metadata.
+        // Only the data before the textures is kept after the upload, so texture data must not alias it.
         if (texture.index < header.texturedataindex) {
             return false;
         }
