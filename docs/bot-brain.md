@@ -2293,7 +2293,8 @@ python3 tools/botbrain_measure.py report ~/BotBrainData/measure/watched \
 
 `tools/botbrain_measure.py` plays games on local dedicated servers and prints one
 table of how human the bots look and how well they play. Changes to the bots are
-judged by it, against a baseline. It runs on macOS and Linux.
+judged by it, against a baseline. It runs on macOS and Linux. Whether a person likes
+the play more is asked by a [blind test](botbrain-blind-test.md).
 
 1. Make a server folder: a runtime build with the game files from Steam, as for any
    dedicated server, whose `cstrike/game_init.cfg` holds `bot_enable 1`. Each map

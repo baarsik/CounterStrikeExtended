@@ -1,0 +1,845 @@
+diff --git a/cmake/targets/hw_engine/Sources.cmake b/cmake/targets/hw_engine/Sources.cmake
+index f68f765..716baca 100644
+--- a/cmake/targets/hw_engine/Sources.cmake
++++ b/cmake/targets/hw_engine/Sources.cmake
+@@ -23,6 +23,7 @@ target_sources(hw_engine PRIVATE
+   "${CSE_SDK_DIR}/engine/cl_draw.cpp"
+   "${CSE_SDK_DIR}/engine/cl_ents.cpp"
+   "${CSE_SDK_DIR}/engine/cl_extrap.cpp"
++  "${CSE_SDK_DIR}/engine/film.cpp"
+   "${CSE_SDK_DIR}/engine/entity_interpolation_policy.h"
+   "${CSE_SDK_DIR}/engine/private_address.h"
+   "${CSE_SDK_DIR}/engine/cl_main.cpp"
+diff --git a/src/HLTV/Core/World.cpp b/src/HLTV/Core/World.cpp
+index 83c2e89..7246af1 100644
+--- a/src/HLTV/Core/World.cpp
++++ b/src/HLTV/Core/World.cpp
+@@ -12,6 +12,7 @@
+ #include "HLTV/common/IDirector.h"
+ #include "public/tier1/interface.h"
+ 
++#include <string>
+ #include <algorithm>
+ #include <cstdio>
+ #include <cstdlib>
+@@ -1444,6 +1445,9 @@ void World::SetName( char* newName )
+ 	m_Name[254] = 0;
+ }
+ 
++// Filming: where the recording's clock stepped back, and by how much the frames before were moved for it.
++std::string g_FilmClockSteps;
++
+ void World::ReorderFrameTimes( float newLastTime )
+ {
+ 	frame_t* last;
+@@ -1453,6 +1457,9 @@ void World::ReorderFrameTimes( float newLastTime )
+ 	last = (frame_t*)frames.GetLast();
+ 	if ( last == NULL )
+ 		return;
++	char step[64];
++	snprintf( step, sizeof( step ), " %.4f %.4f", last->time, last->time - newLastTime );
++	g_FilmClockSteps += step;
+ 	seq = (int)last->seqnr - 1;
+ 	older = (frame_t*)frames.FindExactKey( (float)seq );
+ 	if ( older == NULL )
+@@ -1494,6 +1501,58 @@ bool World::GetClientData( frame_t* frame, clientdata_t* clientData )
+ 	return true;
+ }
+ 
++// Filming: the picture is behind the newest frame, but only the places and views of players wait for it. Here everything
++// else of them, such as falling, the weapon in hand and ducking, comes from the frame that the picture shows.
++// It works on a copy, since the recording is read with the frames as they were.
++void World::Film_DelayStates( frame_t* frame, entity_state_t* copy )
++{
++	static const char* const delayText = getenv( "CSE_FILM_STATE_DELAY" );
++	static entity_state_t states[MAX_PACKET_ENTITIES];
++	const double delay = delayText ? atof( delayText ) : 0.0;
++	if ( delay <= 0.0 )
++		return;
++	frame_t* older = (frame_t*)frames.FindExactKey( (float)frame->seqnr );
++	while ( older != NULL && older->time > frame->time - delay )
++		older = (frame_t*)frames.FindExactKey( (float)( older->seqnr - 1 ) );
++	if ( older == NULL || older->entitynum == 0 || older->entitynum > (unsigned int)MAX_PACKET_ENTITIES )
++		return;
++	frame_t shown = *older;
++	BitBuffer stream;
++	shown.delta = 0;
++	shown.entities = states;
++	shown.entitiesSize = sizeof( entity_state_t ) * older->entitynum;
++	DELTA_SetLargeTimeBufferSize( true );
++	stream.SetBuffer( older->entities, older->entitiesSize );
++	UncompressEntitiesFromStream( &shown, &stream );
++	DELTA_SetLargeTimeBufferSize( false );
++	memcpy( copy, frame->entities, sizeof( entity_state_t ) * frame->entitynum );
++	frame->entities = (unsigned char*)copy;
++	entity_state_t* newest = copy;
++	unsigned int place = 0;
++	for ( unsigned int i = 0; i < frame->entitynum; ++i )
++	{
++		entity_state_t& state = newest[i];
++		if ( state.number < 1 || state.number > GetMaxClients() )
++			continue;
++		while ( place < shown.entitynum && states[place].number < state.number )
++			++place;
++		if ( place == shown.entitynum || states[place].number != state.number )
++			continue;
++		const entity_state_t now = state;
++		state = states[place];
++		state.entityType = now.entityType;
++		state.msg_time = now.msg_time;
++		state.messagenum = now.messagenum;
++		state.animtime = now.animtime;
++		for ( int axis = 0; axis < 3; ++axis )
++			state.origin[axis] = now.origin[axis];
++		for ( int axis = 0; axis < 3; ++axis )
++			state.angles[axis] = now.angles[axis];
++		for ( int axis = 0; axis < 3; ++axis )
++			state.velocity[axis] = now.velocity[axis];
++	}
++}
++
+ bool World::GetUncompressedFrame( frame_t* deltaFrame, frame_t* frame )
+ {
+ 	BitBuffer stream;
+@@ -1544,6 +1603,8 @@ bool World::WriteDeltaEntities( BitBuffer* stream, frame_t* fullFrame, unsigned
+             buffer->sizeError = true;
+ 			return false;
+ 		}
++		static entity_state_t copy[MAX_PACKET_ENTITIES];
++		Film_DelayStates( &deltaFrame, copy );
+ 		buffer->Resize( fullFrame->entitiesSize );
+ 		WritePacketEntities( buffer, fullFrame, &deltaFrame );
+ 	}
+@@ -1991,6 +2052,9 @@ void World::WriteFrame( frame_t* frame, unsigned int lastFrameSeqnr, BitBuffer*
+ 		return;
+ 	}
+ 
++	static entity_state_t copy[MAX_PACKET_ENTITIES];
++	Film_DelayStates( &fullFrame, copy );
++
+ 	if ( isHLTV )
+ 		unreliableStream->WriteByte( svc_clientdata );
+ 	else if ( GetClientData( frame, &clientData ) )
+@@ -2026,16 +2090,34 @@ void World::WriteFrame( frame_t* frame, unsigned int lastFrameSeqnr, BitBuffer*
+ 		}
+ 	}
+ 
+-	packed = (frame_t*)frames.FindExactKey( (float)( lastFrameSeqnr + 1 ) );
++	// Filming: messages wait until the picture, which is behind the newest frame, has reached them.
++	static const char* const delayText = getenv( "CSE_FILM_MESSAGE_DELAY" );
++	const double messageDelay = delayText ? atof( delayText ) : 0.0;
++	unsigned int firstSeqnr = lastFrameSeqnr + 1;
++	if ( messageDelay > 0.0 )
++	{
++		frame_t* last = (frame_t*)frames.FindExactKey( (float)lastFrameSeqnr );
++		const double sentUntil = ( last ? last->time : frame->time ) - messageDelay;
++		while ( firstSeqnr > 1 )
++		{
++			frame_t* earlier = (frame_t*)frames.FindExactKey( (float)( firstSeqnr - 1 ) );
++			if ( earlier == NULL || earlier->time <= sentUntil )
++				break;
++			--firstSeqnr;
++		}
++	}
++	packed = (frame_t*)frames.FindExactKey( (float)firstSeqnr );
+ 	while ( packed != NULL && packed->seqnr <= frame->seqnr )
+ 	{
+ 		if ( reliableStream->sizeError )
+ 			return;
++		if ( messageDelay > 0.0 && packed->time > frame->time - messageDelay )
++			break;
+ 		if ( packed->reliableDataSize != 0 && (unsigned int)reliableStream->SpaceLeft() > packed->reliableDataSize )
+ 			reliableStream->WriteBuf( packed->reliableData, packed->reliableDataSize );
+ 		if ( packed->userMessagesSize != 0 && (unsigned int)reliableStream->SpaceLeft() > packed->userMessagesSize )
+ 			reliableStream->WriteBuf( packed->userMessages, packed->userMessagesSize );
+-		if ( packed->seqnr + 8 > frame->seqnr )
++		if ( messageDelay > 0.0 ? packed->time > frame->time - messageDelay - 0.3 : packed->seqnr + 8 > frame->seqnr )
+ 		{
+ 			if ( packed->unreliableDataSize != 0 &&
+ 					(unsigned int)unreliableStream->SpaceLeft() > packed->unreliableDataSize )
+@@ -2061,6 +2143,10 @@ float World::GetBufferedGameTime()
+ 
+ char* World::GetStatusLine()
+ {
++	// Filming: the demo player asks for this.
++	if ( true )
++		return g_FilmClockSteps.data();
++
+ 	static char string[256];
+ 	double buffered;
+ 	float ratio;
+@@ -2152,6 +2238,8 @@ int World::AddFrame( frame_t* newFrame )
+ 		return 0;
+ 	}
+ 
++	if ( frames.GetLast() == NULL )
++		g_FilmClockSteps.clear();
+ 	++sequenceNr;
+ 	currentFrame = (frame_t*)Mem_ZeroMalloc( sizeof( frame_t ) );
+ 	currentFrame->seqnr = sequenceNr;
+diff --git a/src/HLTV/Core/World.h b/src/HLTV/Core/World.h
+index 33fd5ce..8d65ceb 100644
+--- a/src/HLTV/Core/World.h
++++ b/src/HLTV/Core/World.h
+@@ -240,6 +240,7 @@ public:
+ 	void ClearServerInfo();
+ 	void SetName( char* newName );
+ 	void ReorderFrameTimes( float newLastTime );
++	void Film_DelayStates( frame_t* frame, entity_state_t* copy );
+ 	bool GetUncompressedFrame( frame_t* deltaFrame, frame_t* frame );
+ 	bool WriteDeltaEntities( BitBuffer* stream, frame_t* fullFrame, unsigned int deltaSeqNr, unsigned int clientDelta );
+ 	void RearrangeFrame( frame_t* frame, int seqNrOffset, float timeOffset );
+diff --git a/src/HLTV/DemoPlayer/DemoPlayer.cpp b/src/HLTV/DemoPlayer/DemoPlayer.cpp
+index 6ba0f05..1e9e2fa 100644
+--- a/src/HLTV/DemoPlayer/DemoPlayer.cpp
++++ b/src/HLTV/DemoPlayer/DemoPlayer.cpp
+@@ -23,6 +23,7 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
++#include <string>
+ 
+ #define MINIMUM_TIME_SCALE		0.05f
+ #define MAXIMUM_TIME_SCALE		4.0f
+@@ -137,7 +138,11 @@ char* DemoPlayer::GetType()
+ 
+ char* DemoPlayer::GetStatusLine()
+ {
+-	return "No status available.\n";
++	static std::string status;
++	char time[64];
++	snprintf( time, sizeof( time ), "%.9f", m_PlayerTime );
++	status = std::string( time ) + ( m_World ? m_World->GetStatusLine() : "" );
++	return status.data();
+ }
+ 
+ IWorld* DemoPlayer::GetWorld()
+diff --git a/src/cstrike/cl_dll/entity.cpp b/src/cstrike/cl_dll/entity.cpp
+index 4f46817..f0e647f 100644
+--- a/src/cstrike/cl_dll/entity.cpp
++++ b/src/cstrike/cl_dll/entity.cpp
+@@ -20,8 +20,16 @@ void Game_AddObjects();
+ float g_flGravity;
+ int iOnTrain[64];
+ 
++bool Film_Watch();
++
+ extern "C" int HUD_AddEntity( int type, cl_entity_t* entity, const char* modelName )
+ {
++	if ( Film_Watch() && entity->player )
++	{
++		// No glow or transparency that a server gives its players.
++		entity->curstate.renderfx = 0;
++		entity->curstate.rendermode = 0;
++	}
+ 	if ( (unsigned int)type <= ET_PLAYER && entity->player && iOnTrain[entity->index] )
+ 	{
+ 		entity->origin = entity->curstate.origin;
+@@ -139,7 +147,8 @@ extern "C" void HUD_CreateEntities()
+ 
+ 	// Add in any game specific objects
+ 	Game_AddObjects();
+-	GetClientVoiceHud()->CreateEntities();
++	if ( !Film_Watch() )
++		GetClientVoiceHud()->CreateEntities();
+ }
+ 
+ extern "C" void HUD_StudioEvent( const mstudioevent_t* event, const cl_entity_t* entity )
+diff --git a/src/cstrike/cl_dll/view.cpp b/src/cstrike/cl_dll/view.cpp
+index 52e3d5c..c864437 100644
+--- a/src/cstrike/cl_dll/view.cpp
++++ b/src/cstrike/cl_dll/view.cpp
+@@ -1541,8 +1541,24 @@ void V_CalcSpectatorRefdef ( struct ref_params_s * pparams )
+ 
+ 
+ 
++// Filming: always through the eyes of the asked player. Returns whether a film runs.
++bool Film_Watch()
++{
++	static cvar_t* slot = NULL;
++	if ( !slot )
++		slot = gEngfuncs.pfnGetCvarPointer( "film_slot" );
++	if ( !slot || slot->value <= 0 )
++		return false;
++	g_iUser1 = OBS_IN_EYE;
++	g_iUser2 = (int)slot->value;
++	gHUD.m_Spectator.m_autoDirector->value = 0;
++	gHUD.m_Spectator.m_pip->value = 0;
++	return true;
++}
++
+ void CL_DLLEXPORT V_CalcRefdef( struct ref_params_s *pparams )
+ {
++	Film_Watch();
+     const bool main_view = pparams->nextView == 0;
+ //	RecClCalcRefdef(pparams);
+ 
+diff --git a/src/engine/DemoPlayerWrapper.cpp b/src/engine/DemoPlayerWrapper.cpp
+index 9f6412c..179ed9b 100644
+--- a/src/engine/DemoPlayerWrapper.cpp
++++ b/src/engine/DemoPlayerWrapper.cpp
+@@ -6,6 +6,11 @@
+ 
+ static IDemoPlayer* s_DemoPlayer;
+ static int s_DemoPlayerMode;
++int DemoPlayer_IsActive( void );
++
++IDemoPlayer* DemoPlayer_Get() {
++    return DemoPlayer_IsActive() ? s_DemoPlayer : nullptr;
++}
+ 
+ void DemoPlayer_Reset() {
+     s_DemoPlayer = nullptr;
+diff --git a/src/engine/cl_demo.cpp b/src/engine/cl_demo.cpp
+index a8e9da0..9f052c5 100644
+--- a/src/engine/cl_demo.cpp
++++ b/src/engine/cl_demo.cpp
+@@ -2357,7 +2357,6 @@ void CL_ViewDemo_f( void )
+ 		return;
+ 	}
+ 
+-	DemoPlayer_ShowGUI();
+ 
+ 	if ( Cmd_Argc() != 2 )
+ 	{
+diff --git a/src/engine/cl_extrap.cpp b/src/engine/cl_extrap.cpp
+index 5abc0a6..26379f3 100644
+--- a/src/engine/cl_extrap.cpp
++++ b/src/engine/cl_extrap.cpp
+@@ -6,6 +6,8 @@
+ 
+ #include <cstddef>
+ 
++#include "film.h"
++
+ cvar_t ex_interp = { "ex_interp", "0.01", FCVAR_ARCHIVE | FCVAR_FILTERSTUFFTEXT };
+ // Smoothed interpolation of other players (entity_interpolation_policy.h). It keeps the ex_interp delay, so the
+ // lerp_msec sent to the server's lag compensation is unchanged.
+@@ -46,7 +48,9 @@ void CL_UpdatePositions( cl_entity_t* ent )
+ 	ph = &ent->ph[ent->current_position];
+ 	VectorCopy( ent->curstate.angles, ph->angles );
+ 	VectorCopy( ent->curstate.origin, ph->origin );
+-	ph->animtime = ent->curstate.animtime;
++	// Filming: the exact time of the message, since animtime comes in steps of 10 ms. A message without a new command
++	// of the player does not come here, so that late commands do not make him stand and jump.
++	ph->animtime = Film_Active() && ent->player ? ent->curstate.msg_time : ent->curstate.animtime;
+ }
+ 
+ void CL_ResetPositions( cl_entity_t* ent ) {
+diff --git a/src/engine/cl_main.cpp b/src/engine/cl_main.cpp
+index d45dccb..03aa18c 100644
+--- a/src/engine/cl_main.cpp
++++ b/src/engine/cl_main.cpp
+@@ -39,6 +39,7 @@
+ #include "server.h"
+ #include "steam_api.h"
+ #include "headless.h"
++#include "film.h"
+ #include "private_address.h"
+ #include "cmd.h"
+ #include "info.h"
+@@ -1375,6 +1376,10 @@ void CL_ReadPackets()
+ 
+ 	cl.oldtime = cl.time;
+ 	cl.time += host_frametime;
++#if !defined(CSE_DEDICATED_ENGINE)
++	if ( Film_Active() )
++		cl.time = Film_ClientTime();
++#endif
+ 
+ 	nMessages = 0;
+ 	while ( CL_GetMessage() )
+@@ -2153,6 +2158,9 @@ void CL_Init()
+ 	Cmd_AddCommand( "waveplaylen", CL_WavePlayLen_f );
+ 	Cmd_AddCommand( "snapshot", CL_TakeSnapshot_f );
+ 	Cmd_AddCommand( "startmovie", CL_StartMovie_f );
++#if !defined(CSE_DEDICATED_ENGINE)
++	Film_Init();
++#endif
+ 	Cmd_AddCommand( "endmovie", CL_EndMovie_f );
+ 	Cmd_AddCommand( "entities", CL_PrintEntities_f );
+ 	Cmd_AddCommandWithFlags( "rcon", CL_Rcon_f, CMD_FLAG_PRIVILEGED );
+diff --git a/src/engine/cl_parsefn.cpp b/src/engine/cl_parsefn.cpp
+index 39bb431..8aaef08 100644
+--- a/src/engine/cl_parsefn.cpp
++++ b/src/engine/cl_parsefn.cpp
+@@ -51,6 +51,9 @@ typedef struct event_hook_s
+ } event_hook_t;
+ 
+ static double g_clockdelta;
++#if !defined(CSE_DEDICATED_ENGINE)
++#include "film.h"
++#endif
+ static event_hook_t* g_pEventHooks;
+ 
+ void SCR_CenterPrint( char* text );
+@@ -994,6 +997,10 @@ void CL_ParseEvent()
+ 			}
+ 		}
+ 
++#if !defined(CSE_DEDICATED_ENGINE)
++		if ( Film_Active() )
++			delay += Film_EventDelay();
++#endif
+ 		CL_QueueEvent( 0, index, delay, &args );
+ 	}
+ 
+@@ -1024,6 +1031,10 @@ void CL_Parse_ReliableEvent()
+ 	if ( args.entindex >= 1 && args.entindex <= cl.maxclients )
+ 		args.angles[PITCH] = (float)( args.angles[PITCH] * -3.0 );
+ 
++#if !defined(CSE_DEDICATED_ENGINE)
++	if ( Film_Active() )
++		delay += Film_EventDelay();
++#endif
+ 	CL_QueueEvent( FEV_RELIABLE, index, delay, &args );
+ 
+ 	MSG_EndBitReading( &net_message );
+@@ -1034,6 +1045,10 @@ void CL_AdjustClock()
+ 	double msec, sign, adjust;
+ 	float fixrate;
+ 
++#if !defined(CSE_DEDICATED_ENGINE)
++	if ( Film_Active() )
++		return;
++#endif
+ 	if ( g_clockdelta == 0.0 )
+ 		return;
+ 
+diff --git a/src/engine/cl_tent.cpp b/src/engine/cl_tent.cpp
+index 3c2598b..c09eb30 100644
+--- a/src/engine/cl_tent.cpp
++++ b/src/engine/cl_tent.cpp
+@@ -77,6 +77,9 @@ mspriteframe_t* R_GetSpriteFrame( msprite_t* pSprite, int frame )
+ 	return pSprite->frames[frame].frameptr;
+ }
+ 
++#if !defined(CSE_DEDICATED_ENGINE)
++#include "film.h"
++#endif
+ void CL_TempEntInit( void )
+ {
+ 	int i;
+@@ -2242,6 +2245,10 @@ void CL_ParseTEnt( void )
+ 			pos[i] = MSG_ReadCoord( &net_message );
+ 		entity = MSG_ReadShort();
+ 		decal = MSG_ReadByte();
++#if !defined(CSE_DEDICATED_ENGINE)
++		if ( Film_Active() )
++			break;
++#endif
+ 
+         if (!CL_GetEntityIfValid(entity)) {
+             Con_DPrintf("Decal: invalid entity %i\n", entity);
+@@ -2402,6 +2409,10 @@ void CL_ParseTEnt( void )
+ 		modelIndex = MSG_ReadShort();
+ 		life = (float)MSG_ReadShort() / 10.0f;
+ 
++#if !defined(CSE_DEDICATED_ENGINE)
++		if ( Film_Active() )
++			break;
++#endif
+ 		efx.R_AttachTentToPlayer( client, modelIndex, zoffset, life );
+ 		break;
+ 	}
+diff --git a/src/engine/console.cpp b/src/engine/console.cpp
+index 9a0974b..5722a7b 100644
+--- a/src/engine/console.cpp
++++ b/src/engine/console.cpp
+@@ -84,6 +84,8 @@ int con_backscroll; // lines up from bottom to display
+ int con_num_times = NUM_CON_TIMES;
+ int* con_notifypos;
+ cvar_t con_fastmode = { "con_fastmode", "1" };
++#include "film.h"
++
+ cvar_t con_notifytime = { "con_notifytime", "4" }; //seconds
+ cvar_t con_color = { "con_color", "255 180 30", FCVAR_ARCHIVE };
+ cvar_t con_mono = { "con_mono", "0", FCVAR_ARCHIVE };
+@@ -605,6 +607,9 @@ void Con_DrawNotify()
+ 	float time;
+ 	const char* chat;
+ 
++	if ( Film_Active() )
++		return;
++
+ 	v = 0;
+ 
+ 	Con_DrawDebugAreas();
+diff --git a/src/engine/film.cpp b/src/engine/film.cpp
+new file mode 100644
+index 0000000..70f3b0e
+--- /dev/null
++++ b/src/engine/film.cpp
+@@ -0,0 +1,237 @@
++#include "quakedef.h"
++#include "client.h"
++#include "common.h"
++#include "conprint.h"
++#include "cmd.h"
++#include "cvar.h"
++#include "film.h"
++#include "render.h"
++#include "render/backend.h"
++#include "IDemoPlayer.h"
++
++#include <csignal>
++#include <cstdio>
++#include <cstdlib>
++#include <string>
++#include <vector>
++
++IDemoPlayer* DemoPlayer_Get();
++void R_DecalRemoveAll( int textureIndex );
++void Film_ClearDecals();
++extern cvar_t host_framerate;
++extern cvar_t ex_interp;
++extern float scr_fov_value;
++extern qboolean scr_skipupdate;
++
++namespace {
++
++constexpr double FramesPerSecond = 60.0;
++// The recording is wound forward by this much a frame, so that no message is lost and none overflows the buffer.
++constexpr double WindSeconds = 1.0;
++constexpr int Components = 3;
++
++cvar_t film_slot = { const_cast<char*>( "film_slot" ), const_cast<char*>( "0" ), 0, 0.0f, nullptr };
++
++enum class Phase { Idle, Winding, Rolling };
++
++struct Film {
++    Phase phase = Phase::Idle;
++    int slot = 0;
++    // The recording's time in the first picture.
++    double start = 0.0;
++    // The recording's time less the demo player's.
++    double moved = 0.0;
++    int lead = 0;
++    int frames = 0;
++    int frame = 0;
++    double world = 0.0;
++    double clientMinusWorld = 0.0;
++    float lastPacket = 0.0f;
++    std::FILE* pictures = nullptr;
++    std::FILE* log = nullptr;
++    std::vector<unsigned char> pixels;
++};
++
++Film film;
++
++double PlayerTime( IDemoPlayer* player ) {
++    // The copy's demo player prints its clock as its status.
++    return std::atof( player->GetStatusLine() );
++}
++
++// How much earlier the demo player puts a moment of the recording: it moves all frames before a step back of the
++// server's clock.
++double MovedBy( IDemoPlayer* player, double time ) {
++    const char* text = player->GetStatusLine();
++    char* end = nullptr;
++    std::strtod( text, &end );
++    double moved = 0.0;
++    for ( ;; ) {
++        const char* from = end;
++        const double last = std::strtod( from, &end );
++        if ( end == from ) {
++            return moved;
++        }
++        const double by = std::strtod( end, &end );
++        if ( time <= last ) {
++            moved += by;
++        }
++    }
++}
++
++void Finish( const char* how ) {
++    if ( film.pictures ) {
++        std::fclose( film.pictures );
++        film.pictures = nullptr;
++    }
++    if ( film.log ) {
++        std::fprintf( film.log, "END %s\n", how );
++        std::fclose( film.log );
++        film.log = nullptr;
++    }
++    film.phase = Phase::Idle;
++    scr_skipupdate = FALSE;
++    host_framerate.value = 0.0f;
++    film_slot.value = 0.0f;
++    if ( IDemoPlayer* player = DemoPlayer_Get() ) {
++        player->SetPaused( true );
++    }
++    Con_Printf( "film: %s\n", how );
++}
++
++// film <slot> <start> <frames> <lead frames> <pictures> <log>
++void Film_f() {
++    if ( Cmd_Argc() != 7 ) {
++        Con_Printf( "film <slot> <start> <frames> <lead frames> <pictures> <log>\n" );
++        return;
++    }
++    IDemoPlayer* player = DemoPlayer_Get();
++    if ( film.phase != Phase::Idle || !player || !player->IsActive() || player->IsLoading()
++         || cls.state != ca_active || !cls.spectator ) {
++        Con_Printf( "film: not ready\n" );
++        return;
++    }
++    film.slot = std::atoi( Cmd_Argv( 1 ) );
++    film.moved = MovedBy( player, std::atof( Cmd_Argv( 2 ) ) );
++    film.start = std::atof( Cmd_Argv( 2 ) ) - film.moved;
++    film.frames = std::atoi( Cmd_Argv( 3 ) );
++    film.lead = std::atoi( Cmd_Argv( 4 ) );
++    film.frame = 0;
++    if ( film.slot < 1 || film.slot > cl.maxclients || film.frames < 1 || film.lead < 1 ) {
++        Con_Printf( "film: bad arguments\n" );
++        return;
++    }
++    const double first = film.start - film.lead / FramesPerSecond;
++    if ( first < player->GetStartTime() || film.start + film.frames / FramesPerSecond + 1.0 > player->GetEndTime() ) {
++        Con_Printf( "film: outside the recording, %f to %f\n", player->GetStartTime(), player->GetEndTime() );
++        return;
++    }
++    std::signal( SIGPIPE, SIG_IGN );
++    film.log = std::fopen( Cmd_Argv( 6 ), "w" );
++    film.pictures = std::fopen( Cmd_Argv( 5 ), "wb" );
++    if ( !film.log || !film.pictures ) {
++        Finish( "cannot open the outputs" );
++        return;
++    }
++    // Everything before a clip is read in order, also when an earlier clip was later in the recording.
++    film.world = player->GetWorldTime();
++    if ( film.world > first ) {
++        film.world = player->GetStartTime();
++    }
++    film.phase = Phase::Winding;
++    film_slot.value = static_cast<float>( film.slot );
++    host_framerate.value = static_cast<float>( 1.0 / FramesPerSecond );
++    player->SetTimeScale( 1.0f );
++    player->SetPaused( false );
++    Con_Printf( "film: started\n" );
++}
++
++} // namespace
++
++void Film_Init() {
++    Cvar_RegisterVariable( &film_slot );
++    Cmd_AddCommand( const_cast<char*>( "film" ), Film_f );
++}
++
++bool Film_Active() {
++    return film.phase != Phase::Idle;
++}
++
++void Film_BeginFrame() {
++    if ( !Film_Active() ) {
++        return;
++    }
++    IDemoPlayer* player = DemoPlayer_Get();
++    if ( !player || !player->IsActive() || cls.state != ca_active ) {
++        Finish( "the recording ended" );
++        return;
++    }
++    // The picture is ex_interp behind the recording's time.
++    const double first = film.start + ex_interp.value - film.lead / FramesPerSecond;
++    if ( film.phase == Phase::Winding ) {
++        film.world += WindSeconds;
++        if ( film.world >= first ) {
++            film.phase = Phase::Rolling;
++            film.frame = 0;
++            Film_ClearDecals();
++        }
++    } else {
++        ++film.frame;
++    }
++    if ( film.phase == Phase::Rolling ) {
++        film.world = first + film.frame / FramesPerSecond;
++    }
++    scr_skipupdate = film.phase == Phase::Winding;
++    // The demo player adds the frame's time itself.
++    player->SetWorldTime( film.world - host_framerate.value, false );
++}
++
++double Film_ClientTime() {
++    IDemoPlayer* player = DemoPlayer_Get();
++    const double time = PlayerTime( player );
++    film.clientMinusWorld = time - film.world - film.moved;
++    return time;
++}
++
++float Film_EventDelay() {
++    // 0 would mean at once and is as good as this.
++    return static_cast<float>( cl.mtime[0] + ex_interp.value - cl.time );
++}
++
++void Film_EndFrame() {
++    if ( film.phase != Phase::Rolling ) {
++        return;
++    }
++    const cl_entity_t& entity = cl_entities[film.slot];
++    if ( entity.curstate.msg_time != film.lastPacket ) {
++        film.lastPacket = entity.curstate.msg_time;
++        const position_history_t& head = entity.ph[entity.current_position & HISTORY_MASK];
++        std::fprintf( film.log, "S %.4f %.4f %.4f %.4f %.4f %.4f %.4f %d %d %d %d\n",
++            entity.curstate.msg_time - film.clientMinusWorld, head.animtime - film.clientMinusWorld, head.origin[0],
++            head.origin[1], head.origin[2], head.angles[0], head.angles[1], entity.curstate.usehull,
++            entity.curstate.solid, entity.curstate.weaponmodel, entity.curstate.sequence );
++    }
++    const int shown = film.frame - film.lead;
++    if ( shown < 0 ) {
++        return;
++    }
++    int width = 0;
++    int height = 0;
++    if ( !cse::render::BackendPresentedSize( width, height ) ) {
++        Finish( "no picture" );
++        return;
++    }
++    film.pixels.resize( static_cast<std::size_t>( width ) * height * Components );
++    if ( !cse::render::BackendReadPixels( true, 0, 0, width, height, Components, 1, film.pixels.data() )
++         || std::fwrite( film.pixels.data(), 1, film.pixels.size(), film.pictures ) != film.pixels.size() ) {
++        Finish( "cannot write the picture" );
++        return;
++    }
++    std::fprintf( film.log, "F %d %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.2f %d %d %d\n", shown,
++        film.world + film.moved - ex_interp.value, r_refdef.vieworg[0], r_refdef.vieworg[1], r_refdef.vieworg[2],
++        r_refdef.viewangles[0], r_refdef.viewangles[1], r_refdef.viewangles[2], scr_fov_value, width, height,
++        cl.playernum );
++    if ( shown + 1 == film.frames ) {
++        Finish( "done" );
++    }
++}
+diff --git a/src/engine/film.h b/src/engine/film.h
+new file mode 100644
+index 0000000..eb2dc22
+--- /dev/null
++++ b/src/engine/film.h
+@@ -0,0 +1,23 @@
++#pragma once
++
++// Filming of HLTV recordings for the blind test. Not part of the project; only in this copy.
++
++struct event_args_s;
++
++void Film_Init();
++// Before the modules run: sets the recording's time for this frame.
++void Film_BeginFrame();
++// After the picture is drawn: hands it to the encoder.
++void Film_EndFrame();
++// Whether the picture holds nothing but the watched player's view.
++#ifdef CSE_DEDICATED_ENGINE
++inline bool Film_Active() {
++    return false;
++}
++#else
++bool Film_Active();
++#endif
++// The client's clock while filming.
++double Film_ClientTime();
++// Seconds until the picture reaches the moment of the packet that is being read.
++float Film_EventDelay();
+diff --git a/src/engine/gl_rsurf.cpp b/src/engine/gl_rsurf.cpp
+index 7579e51..c3e42a2 100644
+--- a/src/engine/gl_rsurf.cpp
++++ b/src/engine/gl_rsurf.cpp
+@@ -2523,6 +2523,19 @@ void R_DecalRemoveAll( int textureIndex )
+ 	}
+ }
+ 
++void Film_ClearDecals()
++{
++	for ( int i = 0; i < MAX_DECALS; i++ )
++	{
++		decal_t* decal = &gDecalPool[i];
++		if ( decal->psurface && !( decal->flags & FDECAL_PERMANENT ) )
++		{
++			R_DecalUnlink( decal );
++			Q_memset( decal, 0, sizeof( decal_t ) );
++		}
++	}
++}
++
+ void R_DecalRemoveNonPermanent( int textureIndex )
+ {
+ 	int i;
+diff --git a/src/engine/gl_screen.cpp b/src/engine/gl_screen.cpp
+index ff2b395..deb4584 100644
+--- a/src/engine/gl_screen.cpp
++++ b/src/engine/gl_screen.cpp
+@@ -74,6 +74,8 @@ void Draw_GetDefaultColor();
+ int Draw_Character( int x, int y, int character, unsigned int font );
+ void D_FillRect( vrect_t* rectangle, byte* color );
+ void VGui_Paint();
++void VGuiWrap_Paint( int paintAll );
++#include "film.h"
+ void SCR_DrawFPS();
+ void SCR_NetGraph();
+ void HudSizeUp();
+@@ -356,7 +358,7 @@ void SCR_UpdateScreen()
+ 		Draw_TileClear( r_refdef.vrect.x, r_refdef.vrect.y + r_refdef.vrect.height, r_refdef.vrect.width,
+ 			TILE_CLEAR_HEIGHT - r_refdef.vrect.y - r_refdef.vrect.height );
+ 	}
+-	if ( !scr_drawloading )
++	if ( !scr_drawloading && !Film_Active() )
+ 	{
+ 		if ( ( cl.intermission == 2 || cl.intermission == 3 ) && key_dest == key_game )
+ 			SCR_CheckDrawCenterString();
+@@ -372,13 +374,21 @@ void SCR_UpdateScreen()
+ 			}
+ 		}
+ 	}
+-	SCR_ConnectMsg();
+-	VGui_Paint();
++	if ( Film_Active() )
++		VGuiWrap_Paint( 0 );
++	else
++	{
++		SCR_ConnectMsg();
++		VGui_Paint();
++	}
+ 	GLFinishHud();
+ 	GLBeginHud();
+-	SCR_DrawFPS();
+-	SCR_NetGraph();
+-	if ( !VGuiWrap2_IsGameUIVisible() )
++	if ( !Film_Active() )
++	{
++		SCR_DrawFPS();
++		SCR_NetGraph();
++	}
++	if ( !Film_Active() && !VGuiWrap2_IsGameUIVisible() )
+ 	{
+ 		if ( scr_showpause.value != 0.0f && cl.paused && !VGuiWrap2_IsGameUIVisible()
+ 			 && ( !g_bIsCZeroRitual || !gGlobalVariables.mapname || !pr_strings
+diff --git a/src/engine/host.cpp b/src/engine/host.cpp
+index 28f01c3..6b35e33 100644
+--- a/src/engine/host.cpp
++++ b/src/engine/host.cpp
+@@ -182,6 +182,8 @@ void Steam_ProcessInsecureLaunchParameters();
+ void Steam_Shutdown();
+ void SystemWrapper_Init();
+ void SystemWrapper_RunFrame( double time );
++void Film_BeginFrame();
++void Film_EndFrame();
+ void SystemWrapper_ShutDown();
+ void VGui_Shutdown();
+ void VGui_Startup();
+@@ -546,6 +548,9 @@ void _Host_Frame( float time )
+     }
+ #endif
+     cse::localization::ProcessFrame();
++#if !defined(CSE_DEDICATED_ENGINE)
++	Film_BeginFrame();
++#endif
+ 	SystemWrapper_RunFrame( host_frametime );
+ 	if ( g_modfuncs.m_pfnFrameBegin )
+ 		g_modfuncs.m_pfnFrameBegin();
+@@ -646,6 +651,9 @@ void _Host_Frame( float time )
+ 	if ( !gfBackground )
+ 	{
+ 		SCR_UpdateScreen();
++#if !defined(CSE_DEDICATED_ENGINE)
++		Film_EndFrame();
++#endif
+ 		if ( cl_inmovie && scr_con_current == 0.0f )
+ 			VID_WriteBuffer( nullptr );
+ 	}

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Which do you like more?</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<noscript>This page needs JavaScript.</noscript>
+
+<main id="intro" class="text" hidden>
+  <h1>Which play do you like more?</h1>
+  <p>You will see pairs of short clips, A and B. Each clip follows one player through his own eyes. The clips show
+    different players: some are bots and some may be people.</p>
+  <p><strong>You don't need to guess who is who.</strong> Just say which clip looks better to you. Go by feeling; there
+    are no wrong answers.</p>
+  <p>The answer buttons unlock once you have watched at least 8 seconds of both clips. If something decided it for you,
+    you can add it with a click, and you can mark a moment that looked good or bad. Both are optional.</p>
+  <p>You may meet a clip again. Just answer as you feel at that moment.</p>
+  <p id="intro-length"></p>
+  <p><button id="begin" class="primary" type="button">Start</button></p>
+</main>
+
+<main id="rest" class="text" hidden>
+  <h1 id="rest-title" tabindex="-1"></h1>
+  <p id="rest-text"></p>
+  <p><button id="rest-on" class="primary" type="button">Go on <kbd>N</kbd></button></p>
+</main>
+
+<main id="finish" class="text" hidden>
+  <h1 tabindex="-1">That was the last pair. Thank you!</h1>
+  <p id="finish-text"></p>
+  <p><button id="finish-back" type="button">Back to the last pair <kbd>P</kbd></button></p>
+</main>
+
+<main id="trouble" class="text" hidden>
+  <h1 id="trouble-title">The test cannot be shown</h1>
+  <p id="trouble-text"></p>
+  <p><button id="reload" type="button">Try again</button></p>
+</main>
+
+<main id="pair" hidden>
+  <header>
+    <h1 id="progress" tabindex="-1"></h1>
+    <div id="bar" aria-hidden="true"><div id="bar-done"></div></div>
+    <p id="status" role="status"></p>
+  </header>
+
+  <section id="stage" aria-label="Clips">
+    <div id="clips">
+      <figure class="clip" data-side="A">
+        <figcaption><span class="name">A</span> <span class="time"></span></figcaption>
+        <div class="screen"></div>
+        <div class="scrub">
+          <input type="range" min="0" max="20" step="0.01" value="0" aria-label="Position in clip A">
+          <div class="ticks" aria-hidden="true"></div>
+        </div>
+      </figure>
+      <figure class="clip" data-side="B">
+        <figcaption><span class="name">B</span> <span class="time"></span></figcaption>
+        <div class="screen"></div>
+        <div class="scrub">
+          <input type="range" min="0" max="20" step="0.01" value="0" aria-label="Position in clip B">
+          <div class="ticks" aria-hidden="true"></div>
+        </div>
+      </figure>
+    </div>
+
+    <div id="transport" role="group" aria-label="Playing">
+      <button id="play" type="button"><span id="play-label">Play</span> <kbd>Space</kbd></button>
+      <button id="turn" type="button"><span id="turn-label"></span> <kbd>T</kbd></button>
+      <button id="together" type="button">Together <kbd>S</kbd></button>
+      <button id="only-A" type="button">Only <kbd>A</kbd></button>
+      <button id="only-B" type="button">Only <kbd>B</kbd></button>
+      <button id="replay" type="button">Replay <kbd>R</kbd></button>
+      <button id="half" type="button" aria-pressed="false">Half speed <kbd>H</kbd></button>
+      <button id="large" type="button" aria-pressed="false">Large <kbd>F</kbd></button>
+      <button id="mark" type="button">This moment <kbd>M</kbd></button>
+    </div>
+
+    <div id="notice">
+      <div id="ask" role="group" aria-label="The marked moment" hidden>
+        <span id="ask-text"></span>
+        <span id="ask-side"><button id="ask-A" type="button">Clip <kbd>A</kbd></button>
+          <button id="ask-B" type="button">Clip <kbd>B</kbd></button></span>
+        <button id="ask-good" type="button">Good <kbd>G</kbd></button>
+        <button id="ask-bad" type="button">Bad <kbd>X</kbd></button>
+        <button id="ask-drop" type="button">Remove <kbd>U</kbd></button>
+      </div>
+      <p id="toast" role="status"></p>
+    </div>
+  </section>
+
+  <section id="question" aria-labelledby="question-text">
+    <h2 id="question-text">Which one do you like more?</h2>
+    <div id="answers" role="group" aria-labelledby="question-text">
+      <button type="button" data-choice="A2" aria-pressed="false">A much more <kbd>1</kbd></button>
+      <button type="button" data-choice="A1" aria-pressed="false">A a little more <kbd>2</kbd></button>
+      <button type="button" data-choice="0" aria-pressed="false">No difference <kbd>3</kbd></button>
+      <button type="button" data-choice="B1" aria-pressed="false">B a little more <kbd>4</kbd></button>
+      <button type="button" data-choice="B2" aria-pressed="false">B much more <kbd>5</kbd></button>
+    </div>
+    <p id="lock"></p>
+    <div id="steps">
+      <button id="back" type="button">Back <kbd>P</kbd></button>
+      <button id="skip" type="button" hidden>Skip this pair</button>
+      <button id="next" class="primary" type="button">Next pair <kbd>N</kbd></button>
+    </div>
+  </section>
+
+  <section id="details" aria-label="What decided it">
+    <table>
+      <caption>What decided it? <span class="quiet">Optional</span></caption>
+      <thead><tr><td></td><th scope="col">In A</th><th scope="col">In B</th></tr></thead>
+      <tbody id="reasons"></tbody>
+    </table>
+    <div>
+      <div id="moments">
+        <h3>Marked moments</h3>
+        <p id="no-moments" class="quiet">None yet. Press M while a clip plays.</p>
+        <ul id="moment-list"></ul>
+      </div>
+      <label for="note">Note <span class="quiet">Optional. Esc leaves the field.</span></label>
+      <textarea id="note" rows="3" maxlength="4000"></textarea>
+    </div>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

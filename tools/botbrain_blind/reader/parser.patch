@@ -1,0 +1,178 @@
+diff --git a/src/botbrain/demo/message_parser.cpp b/src/botbrain/demo/message_parser.cpp
+index 4c84324..63f9966 100644
+--- a/src/botbrain/demo/message_parser.cpp
++++ b/src/botbrain/demo/message_parser.cpp
+@@ -327,6 +327,9 @@ bool MessageParser::Parse(const Frame &frame, std::string &error) {
+     m_entitiesUpdated = false;
+     m_clientDataUpdated = false;
+     m_grenadeSignals.clear();
++    events.clear();
++    roundTimes.clear();
++    roundEnds = 0;
+     if (frame.message == nullptr || frame.messageSize == 0) {
+         return true;
+     }
+@@ -363,6 +366,33 @@ bool MessageParser::Parse(const Frame &frame, std::string &error) {
+     return true;
+ }
+ 
++// A number for a player, by his account where the server passes it on and by his name elsewhere.
++static std::uint32_t PersonOf(const std::string &info) {
++    constexpr std::uint32_t HashStart = 2166136261u;
++    constexpr std::uint32_t HashFactor = 16777619u;
++    const auto value = [&info](const std::string &key) {
++        const std::string sought = "\\" + key + "\\";
++        const std::size_t at = info.find(sought);
++        if (at == std::string::npos) {
++            return std::string();
++        }
++
++        const std::size_t begin = at + sought.size();
++        return info.substr(begin, info.find('\\', begin) - begin);
++    };
++    std::string who = value("*sid");
++    if (who.empty() || who == "0") {
++        who = "name " + value("name");
++    }
++
++    std::uint32_t hash = HashStart;
++    for (const char letter : who) {
++        hash = (hash ^ static_cast<unsigned char>(letter)) * HashFactor;
++    }
++
++    return hash;
++}
++
+ bool MessageParser::ParseCommand(ByteReader &reader, int command, std::string &error) {
+     switch (command) {
+     case SvcBad:
+@@ -422,11 +452,12 @@ bool MessageParser::ParseCommand(ByteReader &reader, int command, std::string &e
+         reader.ReadString();
+         return true;
+ 
+-    case SvcUpdateUserInfo:
+-        reader.ReadU8();
++    case SvcUpdateUserInfo: {
++        const int slot = reader.ReadU8() + 1;
+         reader.ReadS32();
+-        reader.ReadString();
++        persons[slot] = PersonOf(reader.ReadString());
+         return reader.Skip(CdKeyHashBytes);
++    }
+ 
+     case SvcDeltaDescription:
+         return ParseDeltaDescription(reader, error);
+@@ -613,7 +644,11 @@ bool MessageParser::ParseUserMessage(ByteReader &reader, int command, std::strin
+ 
+ void MessageParser::HandleUserMessage(const std::string &name, const std::uint8_t *data, std::size_t size) {
+     ByteReader reader(data, size);
+-    if (name == "TeamInfo") {
++    if (name == "SendAudio" && size > 1) {
++        reader.ReadU8();
++        const std::string audio = reader.ReadString();
++        roundEnds += audio == "%!MRAD_terwin" || audio == "%!MRAD_ctwin" || audio == "%!MRAD_rounddraw";
++    } else if (name == "TeamInfo") {
+         const int entity = reader.ReadU8();
+         const std::string team = reader.ReadString();
+         if (!reader.Overflowed() && entity >= 1 && entity <= MaxPlayers) {
+@@ -654,6 +689,7 @@ void MessageParser::HandleUserMessage(const std::string &name, const std::uint8_
+         const int seconds = reader.ReadS16();
+         if (!reader.Overflowed()) {
+             m_game.roundSeconds = seconds;
++            roundTimes.push_back(seconds);
+             m_game.roundStartedAt = m_serverTime;
+             // The game sets the timer as a round restarts, as its freeze
+             // period ends and for a player who joins. Spectators get no
+@@ -823,12 +859,20 @@ bool MessageParser::ParseEvent(ByteReader &reader, std::string &error) {
+         return false;
+     }
+ 
++    // A script names its entity by the entity's place among those of the packet, or in its arguments.
++    struct Raw {
++        int index = 0;
++        int place = -1;
++        int entity = 0;
++    };
++    std::vector<Raw> pending;
+     const bool ok = ReadBitSection(reader, [&](BitReader &bits) {
+         const std::uint32_t count = bits.ReadBits(EventCountBits);
+         for (std::uint32_t index = 0; index < count; index++) {
+-            bits.ReadBits(EventIndexBits);
++            Raw raw;
++            raw.index = static_cast<int>(bits.ReadBits(EventIndexBits));
+             if (bits.ReadBit()) {
+-                bits.ReadBits(EventPacketIndexBits);
++                raw.place = static_cast<int>(bits.ReadBits(EventPacketIndexBits));
+             }
+ 
+             if (bits.ReadBit()) {
+@@ -836,11 +880,14 @@ bool MessageParser::ParseEvent(ByteReader &reader, std::string &error) {
+                 if (!event->Decode(bits, DeltaState(), arguments, EventArgsBytes, m_serverTime)) {
+                     return false;
+                 }
++                raw.entity = static_cast<int>(DeltaView(event, &arguments).Number("entindex"));
+             }
+ 
+             if (bits.ReadBit()) {
+                 bits.ReadBits(EventDelayBits);
+             }
++
++            pending.push_back(raw);
+         }
+ 
+         return true;
+@@ -849,6 +896,12 @@ bool MessageParser::ParseEvent(ByteReader &reader, std::string &error) {
+         error = "event message is malformed";
+     }
+ 
++    const std::vector<PacketEntity> &entities = m_frames[m_current].entities;
++    for (const Raw &raw : pending) {
++        const bool placed = raw.place >= 0 && static_cast<std::size_t>(raw.place) < entities.size();
++        events.push_back({raw.index, placed ? entities[static_cast<std::size_t>(raw.place)].number : raw.entity});
++    }
++
+     return ok;
+ }
+ 
+@@ -1276,6 +1329,11 @@ bool MessageParser::ParseResourceList(ByteReader &reader, std::string &error) {
+                 return false;
+             }
+ 
++            constexpr std::uint32_t ResourceEvent = 5;
++            if (type == ResourceEvent) {
++                eventNames[static_cast<int>(resourceIndex)] = name;
++            }
++
+             if (type == ResourceModel || type == ResourceSound) {
+                 std::vector<std::string> &names = type == ResourceModel ? models : sounds;
+                 if (names.size() <= resourceIndex) {
+diff --git a/src/botbrain/demo/message_parser.h b/src/botbrain/demo/message_parser.h
+index 09ee532..c46d00e 100644
+--- a/src/botbrain/demo/message_parser.h
++++ b/src/botbrain/demo/message_parser.h
+@@ -85,11 +85,25 @@ struct GrenadeSignal {
+ // ScoreAttrib flag bits sent by the game.
+ constexpr int ScoreAttributeDead = 1 << 0;
+ 
++// A script that a message played, by its index, and the entity it was played for.
++struct SeenEvent {
++    int index = 0;
++    int entity = 0;
++};
++
+ // Decodes the server messages of a demo's Startup and Normal frames, keeping
+ // what a client needs to know about players: delta descriptions, baselines,
+ // packet entities, clientdata and the game's HUD messages.
+ class MessageParser {
+ public:
++    // What the last message held: the scripts played, the round times shown and how many rounds it ended.
++    std::vector<SeenEvent> events;
++    std::vector<int> roundTimes;
++    int roundEnds = 0;
++    // The names of the scripts by index, and who plays in a slot, as a number that tells no name.
++    std::map<int, std::string> eventNames;
++    std::map<int, std::uint32_t> persons;
++
+     MessageParser();
+ 
+     // Parses one frame's message. Returns false when the stream cannot be

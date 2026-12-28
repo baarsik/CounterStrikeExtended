@@ -528,6 +528,7 @@ messages.
 | Raised engine limits and compatibility | [docs/engine-limits.md](docs/engine-limits.md) |
 | DNS SRV records and favorites by name | [docs/server-addresses.md](docs/server-addresses.md) |
 | Learned bot brain and server integration | [docs/bot-brain.md](docs/bot-brain.md) |
+| Blind test of which play somebody likes more | [docs/botbrain-blind-test.md](docs/botbrain-blind-test.md) |
 | Extended health and armor | [docs/extended-stats.md](docs/extended-stats.md) |
 | Server-provided VGUI2 forms | [docs/server-forms.md](docs/server-forms.md) |
 | Match bar and server HUD elements | [docs/server-hud.md](docs/server-hud.md) |
