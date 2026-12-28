@@ -812,17 +812,14 @@ void CL_ProcessFile( qboolean successfully_received, const char* filename )
 	byte data[20480];
 	sizebuf_t msg;
 
-	// The server is done with this file. A copy that was downloaded over HTTP may stand in for a missing one.
-	const qboolean reserved = CL_HasReservedHTTPDownload( filename );
-	if ( CL_UseReservedHTTPDownload( filename ) )
-	{
-		successfully_received = TRUE;
-	}
-	else if ( reserved && !FS_FileExists( filename ) )
-	{
-		// Counted as received because of the copy, which turned out damaged.
-		successfully_received = FALSE;
-	}
+    // The server is done with this file. A copy that was downloaded over HTTP may stand in for a missing one.
+    const qboolean reserved = CL_HasReservedHTTPDownload(filename);
+    if (CL_UseReservedHTTPDownload(filename)) {
+        successfully_received = TRUE;
+    } else if (reserved && !FS_FileExists(filename)) {
+        // Counted as received because of the copy, which turned out damaged.
+        successfully_received = FALSE;
+    }
 
 	if ( successfully_received )
 	{
