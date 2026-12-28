@@ -116,6 +116,10 @@ struct NavGame {
     double played = 0.0;
     double noWay = 0.0;
     double decisions = 0.0;
+    // Of lived and decisions, the terrorists'. An older log does not tell them.
+    bool bySide = false;
+    double livedT = 0.0;
+    double decisionsT = 0.0;
     double frames = 0.0;
     double throws = 0.0;
     double blinded = 0.0;
@@ -132,6 +136,9 @@ struct NavGame {
 enum class NavSpeed : std::uint8_t { Unknown = 0, Full, Slowed };
 
 NavSpeed SpeedOf(const NavGame &game);
+// How often a second the bots of a side decided that did so too seldom for their model, or both sides
+// in an older log; negative when none did.
+double SlowDecisionsOf(const NavGame &game);
 
 // Adds the games in a server's console log to games. False when the file cannot be
 // read or has none.

@@ -424,6 +424,11 @@ void bb_bot_reward_view(bb_bot *bot, float reward);
 // decision it holds. Its recorder learns nothing about those parts from it, and
 // after BB_PART_VIEW the bot's next turn does not go on from its own last speed.
 void bb_bot_overrule(bb_bot *bot, uint32_t parts);
+// Tells a bot what the game ran in place of the last command it gave, whoever made it. A bot whose
+// model draws whole turns is shown its past, and that is the turn really made and the keys really held,
+// as in the recordings it learned from. Not told, it takes its own command to have run. Changes
+// nothing for bots of version 1.
+void bb_bot_ran(bb_bot *bot, const bb_command *command);
 
 // How many decisions the bot's learned policy has made since the bot was created: a
 // command between two of them carries the last one out. 0 for a null bot.

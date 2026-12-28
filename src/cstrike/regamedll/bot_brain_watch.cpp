@@ -290,7 +290,7 @@ void RoundTally::Frame(float time) {
     m_frameTime = time;
 }
 
-void RoundTally::Command(int bot, float time, BotMover mover, bool decided, bool noWay) {
+void RoundTally::Command(int bot, bool terrorist, float time, BotMover mover, bool decided, bool noWay) {
     if (!IsPlayer(bot)) {
         return;
     }
@@ -302,8 +302,10 @@ void RoundTally::Command(int bot, float time, BotMover mover, bool decided, bool
     share.seconds += elapsed;
     share.times += !player.known || player.mover != mover ? 1 : 0;
     m_lived += elapsed;
+    m_livedT += terrorist ? elapsed : 0.0f;
     m_noWay += noWay ? elapsed : 0.0f;
     m_decisions += decided ? 1 : 0;
+    m_decisionsT += decided && terrorist ? 1 : 0;
     player.known = true;
     player.lastTime = time;
     player.mover = mover;
@@ -336,6 +338,8 @@ std::string RoundTally::Line(const std::string &map, int round) const {
     AddPair(line, "frames", std::to_string(m_frames));
     AddPair(line, "longest", Decimal(static_cast<double>(m_longest), FrameDigits) + " s");
     AddPair(line, "decisions", std::to_string(m_decisions));
+    AddPair(line, "lived-t", Tenths(m_livedT) + " s");
+    AddPair(line, "decisions-t", std::to_string(m_decisionsT));
     AddPair(line, "throws", std::to_string(m_throws));
     AddPair(line, "blinded", std::to_string(m_blinded));
     AddPair(line, "noway", Tenths(m_noWay) + " s");

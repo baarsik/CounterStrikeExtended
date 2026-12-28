@@ -22,6 +22,8 @@ constexpr float MaxGapSeconds = 0.5f;
 // Movement keys go every 45 degrees.
 constexpr float KeyStep = 45.0f;
 constexpr float QuarterTurn = 90.0f;
+constexpr float HalfTurn = 180.0f;
+constexpr float RadiansPerDegree = Pi / HalfTurn;
 
 float YawBetween(float from, float to) {
     return std::remainder(to - from, DegreesInTurn);
@@ -29,12 +31,12 @@ float YawBetween(float from, float to) {
 
 // Where these keys take a bot that looks along viewYaw.
 float YawOf(const MoveKeys &keys, float viewYaw) {
-    return viewYaw + std::atan2(static_cast<float>(-keys.side), static_cast<float>(keys.forward)) * 180.0f / Pi;
+    return viewYaw + std::atan2(static_cast<float>(-keys.side), static_cast<float>(keys.forward)) / RadiansPerDegree;
 }
 
 // The keys that lead nearest to yaw.
 MoveKeys KeysToward(float yaw, float viewYaw) {
-    const float turn = std::round(YawBetween(viewYaw, yaw) / KeyStep) * KeyStep * Pi / 180.0f;
+    const float turn = std::round(YawBetween(viewYaw, yaw) / KeyStep) * KeyStep * RadiansPerDegree;
     MoveKeys keys;
     keys.forward = static_cast<int>(std::lround(std::cos(turn)));
     keys.side = -static_cast<int>(std::lround(std::sin(turn)));

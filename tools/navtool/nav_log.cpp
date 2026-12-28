@@ -768,6 +768,8 @@ bool ReadRound(LineReader &line, NavGame &game) {
         { "frames", ValueForm::Whole },
         { "longest", ValueForm::Seconds },
         { "decisions", ValueForm::Whole },
+        { "lived-t", ValueForm::Seconds },
+        { "decisions-t", ValueForm::Whole },
         { "throws", ValueForm::Whole },
         { "blinded", ValueForm::Whole },
         { "noway", ValueForm::Seconds },
@@ -786,6 +788,9 @@ bool ReadRound(LineReader &line, NavGame &game) {
     game.played += tail["game"].number;
     game.frames += tail["frames"].number;
     game.decisions += tail["decisions"].number;
+    game.bySide = game.bySide || tail.count("lived-t") != 0;
+    game.livedT += tail["lived-t"].number;
+    game.decisionsT += tail["decisions-t"].number;
     game.throws += tail["throws"].number;
     game.blinded += tail["blinded"].number;
     game.noWay += tail["noway"].number;
@@ -1117,25 +1122,44 @@ bool ReadNavLog(const std::string &path, const std::string &mapName, std::uint32
     return true;
 }
 
-NavSpeed SpeedOf(const NavGame &game) {
+double SlowDecisionsOf(const NavGame &game) {
     // A bot of an unslowed game decides 31.9 times a second, one of the least slowed
-    // game measured 29.8 times. The log tells the rate of models that have another than these 32.
+    // game measured 29.8 times. The log tells the rate of models that have another than these 32,
+    // and of the terrorists' where they have one of their own; an older log that of the slower one.
     constexpr double DecisionRate = 32.0;
     constexpr double LeastShare = 30.0 / DecisionRate;
-    double rate = DecisionRate;
-    for (const auto &[key, value] : game.settings) {
-        if (key == "decision-rate") {
-            const double told = std::atof(value.c_str());
-            rate = told > 0.0 ? told : rate;
+    constexpr double NoneSlow = -1.0;
+    const auto rateOf = [&game](const char *name, double otherwise) {
+        for (const auto &[key, value] : game.settings) {
+            const double told = key == name ? std::atof(value.c_str()) : 0.0;
+            if (told > 0.0) {
+                return told;
+            }
         }
+
+        return otherwise;
+    };
+    const double rate = rateOf("decision-rate", DecisionRate);
+    const double rateT = rateOf("decision-rate-t", rate);
+    const auto slow = [](double decisions, double lived, double asked) {
+        return lived > 0.0 && decisions / lived < LeastShare * asked;
+    };
+    const double livedOthers = game.lived - game.livedT;
+    const double decisionsOthers = game.decisions - game.decisionsT;
+    if (slow(decisionsOthers, livedOthers, rate)) {
+        return decisionsOthers / livedOthers;
     }
 
+    return game.bySide && slow(game.decisionsT, game.livedT, rateT) ? game.decisionsT / game.livedT : NoneSlow;
+}
+
+NavSpeed SpeedOf(const NavGame &game) {
     // Without the rate: at full speed no stay is told of late, in slowed games at
     // least 8 per cent were.
     constexpr double SlowStayShare = 0.05;
     constexpr int LeastStays = 20;
     if (game.lived > 0.0) {
-        return game.decisions / game.lived < LeastShare * rate ? NavSpeed::Slowed : NavSpeed::Full;
+        return SlowDecisionsOf(game) >= 0.0 ? NavSpeed::Slowed : NavSpeed::Full;
     }
 
     if (game.stays < LeastStays) {

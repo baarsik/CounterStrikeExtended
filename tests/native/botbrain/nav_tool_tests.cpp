@@ -1555,6 +1555,19 @@ void TestSpeed() {
     const std::string slower = "bot_brain: settings de_test log 2 model-version 2 decision-rate 25\n";
     CHECK(speedOf(slower + RoundLine(100, 2490, "policy 100.0 s 1")) == NavSpeed::Full);
     CHECK(speedOf(slower + RoundLine(100, 2300, "policy 100.0 s 1")) == NavSpeed::Slowed);
+    // Each side by its own model's, where the log tells what each did.
+    const auto sides = [](int decisions, int decisionsT) {
+        return "bot_brain: round de_test 1 bots 10 lived 100.0 s game 20.0 s frames 2000 longest 0.012 s decisions "
+            + std::to_string(decisions) + " lived-t 40.0 s decisions-t " + std::to_string(decisionsT)
+            + " throws 3 blinded 1 noway 2.0 s stays 1 movers policy 100.0 s 1\n";
+    };
+    const std::string two = "bot_brain: settings de_test log 2 model-version 2 model-t-version 1 decision-rate 25 "
+                            "decision-rate-t 32\n";
+    CHECK(speedOf(two + sides(1494 + 1276, 1276)) == NavSpeed::Full);
+    CHECK(speedOf(two + sides(1494 + 1100, 1100)) == NavSpeed::Slowed);
+    CHECK(speedOf(two + sides(1350 + 1276, 1276)) == NavSpeed::Slowed);
+    CHECK(speedOf(slower + sides(2490, 996)) == NavSpeed::Full);
+    CHECK(SlowDecisionsOf(GamesOf({ GameText(1, two + sides(1494 + 1100, 1100)) }).at(0)) == 27.5);
     // The rate counts, whatever the stays say.
     CHECK(speedOf(RoundLine(100, 3190, "policy 100.0 s 1") + OldStays(30, "5.2")) == NavSpeed::Full);
     CHECK(speedOf(OldStays(19)) == NavSpeed::Unknown);

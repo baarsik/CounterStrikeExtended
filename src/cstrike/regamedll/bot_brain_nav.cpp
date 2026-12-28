@@ -639,6 +639,6 @@ void BotBrainNav_Watch(CCSBot *bot, const bb_world *world, const bb_route_result
     }
 
     if (!CSGameRules()->IsFreezePeriod()) {
-        g_tally.Command(index, now, watch.mover, watch.decided, watch.noWay);
+        g_tally.Command(index, bot->m_iTeam == TERRORIST, now, watch.mover, watch.decided, watch.noWay);
     }
 }

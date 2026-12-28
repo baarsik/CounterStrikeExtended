@@ -17,6 +17,11 @@ WIDTH, PITCH_WIDTH = 12, 6
 YAWS = 0.0, -0.2, 0.3, -3.2, 45.0, -170.0, 1.2, 9.0
 PITCHES = 0.1, -0.6, 2.0, 5.0, -12.0, 80.0, -1.2, 0.0
 KNOWN_TURNS = 0, 1, 2, 3, 3, 3, 3, 3
+# A network that is told speeds and sums too, and how many turns are known at each row there; their rates are up to
+# half of this either way.
+TOLD = turns.Settings(seconds=0.03125, speeds=8, sums=(4, 8, 16))
+KNOWN_SPEEDS = 0, 1, 2, 3, 5, 8, 12, 16
+RATE_SCALE = 800.0
 # At this row there is no enemy.
 NOBODY = 6
 # One feature in so many is scaled beyond the trainers' limit.
@@ -42,9 +47,9 @@ class Random:
         return (drawn - np.float32(0.5)) * np.float32(scale)
 
 
-def made_up_network(random):
+def made_up_network(random, settings):
     """As MadeUpNetwork in turn_network_tests.cpp, by way of the trainers' files."""
-    known = turns.input_count(turns.Settings())
+    known = turns.input_count(settings)
     bins, outputs = turns.bt.RATE_BIN_COUNT, turns.bt.OUTPUT_COUNT
     mean = random.values(turns.bt.FEATURE_COUNT, 0.2)
     scale = random.values(turns.bt.FEATURE_COUNT, 1.0) + np.float32(1.0)
@@ -62,7 +67,7 @@ def made_up_network(random):
         weights, standardize = Path(folder) / 'weights.f32', Path(folder) / 'std.f32'
         weights.write_bytes(b''.join(part.astype('<f4').tobytes() for part in parts))
         standardize.write_bytes(np.concatenate([mean, scale]).astype('<f4').tobytes())
-        return turns.read_weights(weights, standardize, width=WIDTH, pitch_width=PITCH_WIDTH)
+        return turns.read_weights(weights, standardize, settings, width=WIDTH, pitch_width=PITCH_WIDTH)
 
 
 def digest(data):
@@ -73,8 +78,8 @@ def digest(data):
     return value
 
 
-def main():
-    network = made_up_network(Random(1))
+def print_table(name, settings, known_turns):
+    network = made_up_network(Random(1), settings)
     random, count = Random(2), len(YAWS)
     features = random.values(count * turns.bt.FEATURE_COUNT, 2.0).reshape(count, -1)
     features[:, turns.ENEMY] = 1.0
@@ -84,20 +89,30 @@ def main():
     bins = turns.bt.RATE_BIN_COUNT
     drawn = np.array([[random.next() % bins for _ in range(2 * turns.PAST_TURNS + 1)] for _ in range(count)])
     past = drawn[:, :-1].copy()
-    for row, known in enumerate(KNOWN_TURNS):
+    turned = np.zeros((count, turns.MAX_PAST_TURNS, 3), np.float32)
+    turned[:, :, :2] = random.values(count * turns.MAX_PAST_TURNS * 2, RATE_SCALE).reshape(count, -1, 2)
+    turned[:, :, 2] = settings.seconds
+    for row, known in enumerate(known_turns):
         past[row, 2 * known:] = -1
-    logits = turns.evaluate(network, features, past, drawn[:, -1])
-    print('#pragma once\n\n// Made by make_turn_table.py; do not edit it.\n\n#include <cstdint>\n')
-    print('// The digest of the file that tools/botbrain_turns.py writes.')
-    print(f'constexpr std::uint64_t TurnFileDigest = 0x{digest(turns.serialize(network)):016X}ull;\n')
+        turned[row, known:] = 0
+    logits = turns.evaluate(network, features, past, drawn[:, -1], turned)
+    print('\n// The digest of the file that tools/botbrain_turns.py writes.')
+    print(f'constexpr std::uint64_t {name}FileDigest = 0x{digest(turns.serialize(network)):016X}ull;\n')
     print('// The logits at each row, those of the pitch with the yaw drawn.')
-    print(f'constexpr float TurnLogits[{logits.shape[0]}][{logits.shape[1]}] = {{')
+    print(f'constexpr float {name}Logits[{logits.shape[0]}][{logits.shape[1]}] = {{')
     for row in logits:
         print('    {')
         for start in range(0, len(row), 8):
             print('        ' + ', '.join(f'{value:.6f}f' for value in row[start:start + 8]) + ',')
         print('    },')
     print('};')
+
+
+def main():
+    print('#pragma once\n\n// Made by make_turn_table.py; do not edit it.\n\n#include <cstdint>')
+    print_table('Turn', turns.Settings(), KNOWN_TURNS)
+    print('\n// The same with speeds and sums.')
+    print_table('Told', TOLD, KNOWN_SPEEDS)
 
 
 if __name__ == '__main__':

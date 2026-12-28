@@ -5,6 +5,7 @@ set(CSE_BOTBRAIN_SOURCES
   "${CSE_SDK_DIR}/botbrain/botbrain.cpp"
   "${CSE_SDK_DIR}/botbrain/features.cpp"
   "${CSE_SDK_DIR}/botbrain/hand.cpp"
+  "${CSE_SDK_DIR}/botbrain/held_keys.cpp"
   "${CSE_SDK_DIR}/botbrain/intent.cpp"
   "${CSE_SDK_DIR}/botbrain/lookcost.cpp"
   "${CSE_SDK_DIR}/botbrain/lookout.cpp"
