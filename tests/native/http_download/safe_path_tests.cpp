@@ -1,6 +1,7 @@
 // Compiles the production IsSafeFileToDownload body, extracted from src/engine/sv_main.cpp at configure time,
 // against minimal string helpers with the engine's semantics.
 #include "engine/download_name_folding.h"
+#include "engine/http_download_partial.h"
 #include "test_check.h"
 
 #include <cctype>
@@ -174,6 +175,18 @@ void TestFoldedNames() {
     CHECK(folded == ascii);
 }
 
+// A server must not name the files of an interrupted download, whatever file they belong to.
+void TestPartialFiles() {
+    for (const std::string name : { "maps/de_dust2.bsp", "maps/readme", "!MD5ffffffffffffffffffffffffffffffff" }) {
+        CHECK(Safe(name));
+        for (const std::string_view suffix :
+             { http_download::kPartialDataSuffix, http_download::kPartialInfoSuffix,
+               http_download::kReplacementSuffix }) {
+            CHECK(!Safe(name + std::string(suffix)));
+        }
+    }
+}
+
 void TestLength() {
     // The engine copies the name into a 260 byte buffer; the longest accepted name leaves room for its terminator.
     constexpr std::size_t LOWERCASE_BUFFER_BYTES = 260;
@@ -192,6 +205,7 @@ int main() {
     TestExistingRules();
     TestScripts();
     TestFoldedNames();
+    TestPartialFiles();
     TestLength();
     return FinishTests("safe_path");
 }

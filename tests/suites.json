@@ -1184,6 +1184,13 @@
       "CSE_SDL_INCLUDE": "{sdl_source}/include"
     }
   },
+  "native/net_api_queries": {
+    "macos": {
+      "define": {
+        "CSE_NET_API_SANITIZERS": "ON"
+      }
+    }
+  },
   "native/network_headers": {
     "build_only": "Checks at compile time."
   },

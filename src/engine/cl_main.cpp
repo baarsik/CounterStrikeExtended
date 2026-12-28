@@ -11,6 +11,7 @@
 #include "server_status_probe.h"
 #include "command_send_schedule.h"
 #include "fixed_movement_commands.h"
+#include "join_watchdog.h"
 #include "pm_defs.h"
 #include "common.h"
 #include "cvar.h"
@@ -215,6 +216,13 @@ static bool cl_fixedMovementRunning = false;
 static unsigned int cl_fixedMovementCommandsSent = 0;
 static cse::FixedMovementWait cl_fixedMovementWait;
 static cse::ReGameDLLMovement cl_reGameDLLMovement;
+static cse::joinwatchdog::Watchdog cl_joinWatchdog;
+// The server infos that had arrived when the current sign-on started. A later one belongs to it.
+static int cl_joinFirstServerInfo = 0;
+// The server that the watchdog last connected to again
+static char cl_joinRetryServer[sizeof(client_static_t::servername)];
+// Fragmented messages and files that arrived completely
+static unsigned int cl_joinCompletedTransfers = 0;
 // Asks the server for status to find bots and authenticated SteamIDs that faked player info hides from the scoreboard.
 static cvar_t cl_verifyplayers = { "cl_verifyplayers", "1", FCVAR_ARCHIVE };
 static cse::ServerStatusProbe cl_serverStatusProbe;
@@ -804,6 +812,15 @@ void CL_ProcessFile( qboolean successfully_received, const char* filename )
 	byte data[20480];
 	sizebuf_t msg;
 
+    // The server is done with this file. A copy that was downloaded over HTTP may stand in for a missing one.
+    const qboolean reserved = CL_HasReservedHTTPDownload(filename);
+    if (CL_UseReservedHTTPDownload(filename)) {
+        successfully_received = TRUE;
+    } else if (reserved && !FS_FileExists(filename)) {
+        // Counted as received because of the copy, which turned out damaged.
+        successfully_received = FALSE;
+    }
+
 	if ( successfully_received )
 	{
 		if ( filename && filename[0] != '!' )
@@ -1359,6 +1376,124 @@ void CL_SendConnectPacket()
 	g_GameServerAddress = adr;
 	NET_SendPacket( NS_CLIENT, len, data, adr );
 }
+
+// Starts watching a sign-on that begins again on the current connection.
+void CL_RestartJoinWatchdog() {
+    cl_joinWatchdog.Reset();
+    cl_joinFirstServerInfo = msg_buckets[svc_serverinfo];
+}
+
+static cse::joinwatchdog::Phase CL_JoinPhase() {
+    using cse::joinwatchdog::Phase;
+    if (cls.demoplayback || cls.passive || Host_IsServerActive()) {
+        return Phase::Idle;
+    }
+    if (cls.state == ca_connecting) {
+        return Phase::Connecting;
+    }
+    const bool joining = (cls.state == ca_connected || cls.state == ca_uninitialized) && cls.signon < SIGNONS
+        && cls.netchan.remote_address.type != NA_LOOPBACK;
+    return joining ? Phase::Joining : Phase::Idle;
+}
+
+static cse::joinwatchdog::Stage CL_JoinStage() {
+    using cse::joinwatchdog::Stage;
+    if (cls.signon > 0) {
+        return Stage::Entities;
+    }
+    if (cls.state == ca_uninitialized) {
+        return Stage::Spawn;
+    }
+    return msg_buckets[svc_serverinfo] == cl_joinFirstServerInfo ? Stage::ServerInfo : Stage::ResourceList;
+}
+
+static cse::joinwatchdog::Progress CL_JoinProgress() {
+    static_assert(cse::joinwatchdog::kStreams == MAX_STREAMS);
+
+    cse::joinwatchdog::Progress progress;
+    progress.stage = CL_JoinStage();
+    progress.serverInfos = msg_buckets[svc_serverinfo];
+    progress.resourceLists = msg_buckets[svc_resourcelist];
+    progress.completedTransfers = cl_joinCompletedTransfers;
+    for (const resource_t* resource = cl.resourcesneeded.pNext; resource && resource != &cl.resourcesneeded;
+         resource = resource->pNext) {
+        ++progress.missingResources;
+    }
+    for (int stream = 0; stream < MAX_STREAMS; ++stream) {
+        for (const fragbuf_t* part = cls.netchan.incomingbufs[stream]; part; part = part->next) {
+            ++progress.receivedFragments[stream];
+        }
+        if (cls.netchan.reliable_fragment[stream]) {
+            progress.sentFragments[stream] = cls.netchan.reliable_fragid[stream];
+        }
+    }
+    return progress;
+}
+
+static bool CL_ReliableDataPending() {
+    const netchan_t& channel = cls.netchan;
+    if (channel.message.cursize > 0 || channel.reliable_length > 0) {
+        return true;
+    }
+    for (int stream = 0; stream < MAX_STREAMS; ++stream) {
+        if (channel.fragbufs[stream] || channel.waitlist[stream]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void CL_RepeatJoinRequest(const char* command) {
+    Con_Printf("Joining the server has stalled, repeating the request \"%s\"\n", command);
+    MSG_WriteByte(&cls.netchan.message, clc_stringcmd);
+    MSG_WriteString(&cls.netchan.message, command);
+}
+
+// Recovers a join that makes no progress although packets keep arriving. Returns true if it ended the connection.
+static bool CL_CheckJoinProgress() {
+    using cse::joinwatchdog::Action;
+    using cse::joinwatchdog::Phase;
+
+    cse::joinwatchdog::Sample sample;
+    sample.phase = CL_JoinPhase();
+    if (sample.phase == Phase::Connecting && Q_strcmp(cls.servername, cl_joinRetryServer)) {
+        // The player chose another server while the watchdog was connecting again.
+        cl_joinWatchdog.Reset();
+    }
+    if (sample.phase == Phase::Joining) {
+        sample.time = realtime;
+        sample.lastReceivedTime = cls.netchan.last_received;
+        sample.requestPending = CL_ReliableDataPending();
+        sample.progress = CL_JoinProgress();
+    }
+
+    switch (cl_joinWatchdog.Update(sample)) {
+    case Action::None:
+        break;
+    case Action::RequestServerInfo:
+        CL_RepeatJoinRequest("new");
+        break;
+    case Action::RequestResourceList:
+        CL_RepeatJoinRequest("sendres");
+        break;
+    case Action::RequestEntities:
+        CL_RepeatJoinRequest("sendents");
+        break;
+    case Action::Reconnect:
+        Con_Printf("Joining the server has stalled, connecting again (attempt %i of %i)\n",
+            cl_joinWatchdog.Attempts(), cse::joinwatchdog::kMaximumAttempts);
+        Q_strncpy_s(cl_joinRetryServer, cls.servername, sizeof(cl_joinRetryServer));
+        Cbuf_AddText("retry\n");
+        break;
+    case Action::GiveUp:
+        Con_Printf("Joining the server has stalled, giving up\n");
+        COM_ExplainDisconnection(TRUE, "#GameUI_ServerConnectionTimeout");
+        CL_Disconnect();
+        return true;
+    }
+    return false;
+}
+
 /*
 =================
 CL_ReadPackets
@@ -1430,12 +1565,14 @@ void CL_ReadPackets()
 		// Process the incoming buffer(s)
 		if ( Netchan_CopyNormalFragments( &cls.netchan ) )
 		{
+            ++cl_joinCompletedTransfers;
 			MSG_BeginReading();
 			CL_ParseServerMessage( FALSE );
 		}
 
 		if ( Netchan_CopyFileFragments( &cls.netchan ) )
 		{
+            ++cl_joinCompletedTransfers;
 			if ( gDownloadFile[0] )
 			{
 				if ( gDownloadFile[0] == '!' )
@@ -1465,6 +1602,10 @@ void CL_ReadPackets()
 		CL_Disconnect();
 		return;
 	}
+
+    if (CL_CheckJoinProgress()) {
+        return;
+    }
 
 	if ( cl_shownet.value )
 		Con_Printf( "\n" );
@@ -1526,6 +1667,8 @@ static void CL_ConnectClient()
 
 	MSG_WriteByte( &cls.netchan.message, clc_stringcmd );
 	MSG_WriteString( &cls.netchan.message, "new" );
+
+    cl_joinFirstServerInfo = msg_buckets[svc_serverinfo];
 
 	cls.connect_time = realtime;
 	cls.demonum = -1; // Not in the demo loop now

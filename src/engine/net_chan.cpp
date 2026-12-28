@@ -1001,7 +1001,8 @@ void Netchan_FlushIncoming(netchan_t* chan, int stream) {
     chan->incomingready[stream] = FALSE;
 }
 
-qboolean Netchan_CopyFileFragments(netchan_t* chan) {
+// Sets filename as soon as it is known, also when the file cannot be stored.
+static qboolean Netchan_StoreFileFragments(netchan_t* chan, char (&filename)[MAX_PATH]) {
     if (!chan->incomingready[FRAG_FILE_STREAM]) {
         return FALSE;
     }
@@ -1023,7 +1024,6 @@ qboolean Netchan_CopyFileFragments(netchan_t* chan) {
     MSG_BeginReading();
     SZ_Write(&net_message, first->frag_message.data, firstSize);
 
-    char filename[MAX_PATH];
     Q_strncpy_s(filename, MSG_ReadString(), sizeof(filename));
 
     char compressor[netchan_fragments::CompressorNameBytes];
@@ -1157,6 +1157,19 @@ qboolean Netchan_CopyFileFragments(netchan_t* chan) {
         Mem_Free(buffer);
     }
 
+    Q_strncpy_s(chan->incomingfilename, filename, sizeof(chan->incomingfilename));
+    return TRUE;
+}
+
+qboolean Netchan_CopyFileFragments(netchan_t* chan) {
+    char filename[MAX_PATH] = "";
+    if (Netchan_StoreFileFragments(chan, filename)) {
+        return TRUE;
+    }
+    // The server does not send the file again. If the client has an HTTP copy, CL_ProcessFile uses that instead.
+    if (chan != &cls.netchan || !filename[0] || !CL_HasReservedHTTPDownload(filename)) {
+        return FALSE;
+    }
     Q_strncpy_s(chan->incomingfilename, filename, sizeof(chan->incomingfilename));
     return TRUE;
 }

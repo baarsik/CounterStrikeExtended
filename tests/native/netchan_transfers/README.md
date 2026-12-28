@@ -10,6 +10,8 @@ is opened.
   order, waiting files hold no fragments, and requests above the limits are refused;
 - `refused-files`, `vanished-files`, `stopped-transfers`: directories, missing files
   and files that become shorter report a failed transfer and leave the channel usable;
+- `reserved-files`: a file the client cannot store counts as received when an HTTP copy
+  is in reserve;
 - `compressed-copies`: complete `.ztmp` copies are used, partial ones are removed;
 - `shared-message`: a message sent to several channels keeps its text.
 

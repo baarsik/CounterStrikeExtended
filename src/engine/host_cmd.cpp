@@ -1127,6 +1127,7 @@ void Host_Reconnect_f()
 	SZ_Clear( &cls.netchan.message );
 	MSG_WriteByte( &cls.netchan.message, clc_stringcmd );
 	MSG_WriteString( &cls.netchan.message, "new" );
+    CL_RestartJoinWatchdog();
 }
 
 /*

@@ -515,30 +515,32 @@ void GL_Upload16(byte* data, int width, int height, qboolean mipmap, int type, b
     constexpr unsigned int kOpaqueAlpha = 0xFF000000u;
     constexpr unsigned int kAlphaShift = 24;
     constexpr unsigned int kDitherShift = 6;
+    // The caller can upload its palette again, so the corrected colors go into a copy.
+    byte colors[kPaletteColors * kPaletteChannels];
     for (int i = 0; i < kPaletteColors * kPaletteChannels; ++i) {
-        pal[i] = texgammatable[pal[i]];
+        colors[i] = texgammatable[pal[i]];
     }
 
     bool noalpha = true;
     for (std::size_t i = 0; i < pixels; ++i) {
         const unsigned int index = data[i];
         if (type == TEX_TYPE_ALPHA_GRADIENT) {
-            trans[i] = PaletteRGB(pal, kTransparentIndex) | (index << kAlphaShift);
+            trans[i] = PaletteRGB(colors, kTransparentIndex) | (index << kAlphaShift);
             noalpha = false;
         } else if (type == TEX_TYPE_RGBA) {
-            trans[i] = PaletteRGB(pal, index) | (index << kAlphaShift);
+            trans[i] = PaletteRGB(colors, index) | (index << kAlphaShift);
             noalpha = false;
         } else if (type == TEX_TYPE_ALPHA && index == kTransparentIndex) {
             trans[i] = 0;
             noalpha = false;
         } else {
             if (type == TEX_TYPE_NONE && gl_dither.value) {
-                byte* color = pal + index * kPaletteChannels;
+                byte* color = colors + index * kPaletteChannels;
                 for (int channel = 0; channel < kPaletteChannels; ++channel) {
                     color[channel] |= color[channel] >> kDitherShift;
                 }
             }
-            trans[i] = PaletteRGB(pal, index) | kOpaqueAlpha;
+            trans[i] = PaletteRGB(colors, index) | kOpaqueAlpha;
         }
     }
     if (noalpha) {

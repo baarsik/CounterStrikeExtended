@@ -85,6 +85,11 @@ void Sys_Printf(char* format, ...) {
     CSE_READ_FORMATTED();
 }
 
+int CL_HasReservedHTTPDownload(const char* filename) {
+    ReadText(filename);
+    return false;
+}
+
 qboolean Host_IsServerActive() {
     return dedicated;
 }

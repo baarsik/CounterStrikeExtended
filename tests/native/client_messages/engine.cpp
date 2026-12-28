@@ -52,6 +52,9 @@ std::vector<std::string> gameDirectories;
 std::map<std::string, std::vector<byte>> files;
 int directorBytes;
 int registrations;
+CRC32_t mapChecksum;
+std::map<std::string, std::vector<byte>> reservedFiles;
+std::vector<std::string> unmarkedMaps;
 int packets;
 int movePlayer;
 int moveHull;
@@ -102,6 +105,10 @@ int Q_strlen( const char* text ) {
 
 int Q_strcasecmp( const char* first, const char* second ) {
     return strcasecmp( first, second );
+}
+
+int Q_strnicmp( const char* first, const char* second, int count ) {
+    return strncasecmp( first, second, static_cast<size_t>( count ) );
 }
 
 int Q_stricmp( const char* first, const char* second ) {
@@ -330,10 +337,6 @@ qboolean CL_PrecacheResources() {
     return true;
 }
 
-qboolean CL_CheckCRCs( char* ) {
-    return true;
-}
-
 qboolean CL_CheckGameDirectory( char* ) {
     return true;
 }
@@ -346,6 +349,55 @@ qboolean COM_CreateCustomization( customization_t*, resource_t*, int, int, custo
     return true;
 }
 
+DownloadManagerFixture TheDownloadManager;
+
+static std::map<std::string, std::vector<byte>>::iterator FindReserve( const std::string& name ) {
+    return std::find_if( fixture::reservedFiles.begin(), fixture::reservedFiles.end(),
+        [&name]( const auto& file ) { return http_download::SameFile( file.first, name ); } );
+}
+
+int CL_HasReservedHTTPDownload( const char* name ) {
+    return FindReserve( name ) != fixture::reservedFiles.end();
+}
+
+// The order of the production client: a file that is there wins, and a damaged copy is not judged.
+http_download::ReserveResult DownloadManagerFixture::SettleReserve( const std::string& name ) {
+    const auto found = FindReserve( name );
+    if ( found == fixture::reservedFiles.end() ) {
+        return http_download::ReserveResult::kNone;
+    }
+    const auto [gamePath, content] = *found;
+    fixture::reservedFiles.erase( found );
+    if ( FS_FileExists( gamePath.c_str() ) ) {
+        return http_download::ReserveResult::kNone;
+    }
+    if ( content.empty() ) {
+        return http_download::ReserveResult::kLost;
+    }
+    const std::string data = gamePath + ".http.part";
+    fixture::files[data] = content;
+    const bool usable = IsReservedFileUsable( gamePath, data );
+    fixture::files.erase( data );
+    if ( !usable ) {
+        return http_download::ReserveResult::kRefused;
+    }
+    fixture::files[gamePath] = content;
+    return http_download::ReserveResult::kPlaced;
+}
+
+void DownloadManagerFixture::UnmarkMap( const std::string& serverMapName ) {
+    fixture::unmarkedMaps.push_back( serverMapName );
+}
+
+std::string CurrentServerMapName() {
+    return cl.levelname;
+}
+
+int CRC_MapFile( CRC32_t* checksum, char* name ) {
+    *checksum = fixture::mapChecksum;
+    return FS_FileExists( name );
+}
+
 int CL_CanUseHTTPDownload() {
     return false;
 }
@@ -356,6 +408,13 @@ int CL_GetDownloadQueueSize() {
 
 void CL_QueueHTTPDownload( const char*, int ) {}
 void CL_BeginHTTPDownloads() {}
+void COM_ExplainDisconnection( qboolean, const char*, ... ) {}
+void COM_HexConvert( const char*, int, byte* ) {}
+void HPAK_AddLump( qboolean, const char*, resource_t*, void*, FileHandle_t ) {}
+qboolean Host_IsServerActive() {
+    return false;
+}
+void CL_RegisterCustomization( resource_t* ) {}
 void CL_MarkMapAsUsingHTTPDownload() {}
 void CL_HTTPStop_f() {}
 void COM_ClearCustomizationList( customization_t*, qboolean ) {}

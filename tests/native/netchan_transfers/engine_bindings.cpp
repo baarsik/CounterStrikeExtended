@@ -34,6 +34,7 @@ qboolean msg_badread;
 
 std::map<std::string, FixtureFile> gameFiles;
 std::map<std::string, std::string> downloadedFiles;
+std::set<std::string> reservedFiles;
 std::vector<std::string> sentPackets;
 std::string consoleText;
 bool storeWrites = true;
@@ -157,6 +158,10 @@ void Cbuf_AddText(const char* text) {
 }
 
 void Cvar_RegisterVariable(cvar_t*) {
+}
+
+int CL_HasReservedHTTPDownload(const char* filename) {
+    return reservedFiles.count(filename) != 0;
 }
 
 qboolean Host_IsServerActive() {

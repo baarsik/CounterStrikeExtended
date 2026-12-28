@@ -47,6 +47,8 @@ target_sources(swds PRIVATE
   "${CSE_SDK_DIR}/engine/delta.cpp"
   "${CSE_SDK_DIR}/engine/DemoPlayerWrapper.cpp"
   "${CSE_SDK_DIR}/engine/download.cpp"
+  "${CSE_SDK_DIR}/engine/http_download_partial.cpp"
+  "${CSE_SDK_DIR}/engine/http_download_partial.h"
   "${CSE_SDK_DIR}/engine/http_download_policy.cpp"
   "${CSE_SDK_DIR}/engine/http_download_policy.h"
   "${CSE_SDK_DIR}/engine/http_download_steam.cpp"

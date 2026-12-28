@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,7 @@ struct FixtureFile {
 
 extern std::map<std::string, FixtureFile> gameFiles;
 extern std::map<std::string, std::string> downloadedFiles;
+extern std::set<std::string> reservedFiles;    // Files that an HTTP download holds in reserve.
 extern std::vector<std::string> sentPackets;
 extern std::string consoleText;
 extern bool storeWrites;       // A file cannot be opened for writing when false.
