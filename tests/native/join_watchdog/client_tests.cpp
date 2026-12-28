@@ -1,32 +1,43 @@
-// The client's side of the join watchdog on top of stand-ins for the network channel, console and connection code.
+// The client's side of the join watchdog, and the production functions that drive it: CL_ReadPackets, CL_ConnectClient
+// and Host_Reconnect_f. The network channel, message parser, console and loading dialog are stand-ins.
 #include "check.h"
 
 #include <cstddef>
+#include <deque>
 #include <string>
 #include <vector>
 
 #include "join_watchdog.h"
 
 using qboolean = int;
+using byte = unsigned char;
 enum cactive_t { ca_dedicated, ca_disconnected, ca_connecting, ca_connected, ca_uninitialized, ca_active };
 enum netadrtype_t { NA_UNUSED, NA_LOOPBACK, NA_IP };
+enum netsrc_t { NS_CLIENT };
+constexpr int FALSE = 0;
 constexpr int TRUE = 1;
 constexpr int SIGNONS = 2;
 constexpr int MAX_STREAMS = 2;
+constexpr int MAX_PACKETS_PER_FRAME = 250;
 constexpr int clc_stringcmd = 3;
 constexpr int svc_serverinfo = 11;
 constexpr int svc_resourcelist = 43;
 
+struct netadr_t {
+    netadrtype_t type;
+};
+struct cvar_t {
+    float value;
+};
 struct fragbuf_t {
     fragbuf_t* next;
 };
 struct sizebuf_t {
+    byte* data;
     int cursize;
 };
 struct netchan_t {
-    struct {
-        netadrtype_t type;
-    } remote_address;
+    netadr_t remote_address;
     float last_received;
     sizebuf_t message;
     int reliable_length;
@@ -35,6 +46,8 @@ struct netchan_t {
     int reliable_fragment[MAX_STREAMS];
     unsigned int reliable_fragid[MAX_STREAMS];
     fragbuf_t* incomingbufs[MAX_STREAMS];
+    qboolean incomingready[MAX_STREAMS];
+    char incomingfilename[260];
 };
 struct client_static_t {
     cactive_t state;
@@ -43,23 +56,53 @@ struct client_static_t {
     qboolean passive;
     char servername[260];
     netchan_t netchan;
+    netadr_t connect_stream;
+    int userid;
+    char trueaddress[32];
+    int build_num;
+    double connect_time;
+    int demonum;
+    int lastoutgoingcommand;
+    double nextcmdtime;
 } cls;
 struct resource_t {
     resource_t* pNext;
 };
 struct {
     resource_t resourcesneeded;
+    int validsequence;
+    int delta_sequence;
 } cl;
 
 int msg_buckets[64];
 double realtime;
+netadr_t net_from;
+sizebuf_t net_message;
+char gDownloadFile[128];
+cvar_t cl_timeout = {60.0f};
+cvar_t cl_shownet;
+cvar_t scr_downloading;
+cvar_t fs_startup_timings;
+float g_demotimescale;
+
+static void CL_ConnectClient();
 
 namespace {
+enum class Packet {
+    // The server accepts the connection.
+    Accept,
+    // Any packet of the connection
+    Sequenced,
+};
+
 bool serverActive;
 bool disconnected;
 std::vector<std::string> requests;
 std::string queued;
 std::string reason;
+std::deque<Packet> packets;
+int processedFiles;
+int progressUpdates;
 }
 
 qboolean Host_IsServerActive() {
@@ -67,6 +110,9 @@ qboolean Host_IsServerActive() {
 }
 
 template <class... Values> void Con_Printf(const char*, Values...) {
+}
+
+template <class... Values> void Con_DPrintf(const char*, Values...) {
 }
 
 void COM_ExplainDisconnection(qboolean, const char* text) {
@@ -82,6 +128,18 @@ void Cbuf_AddText(const char* text) {
     queued += text;
 }
 
+qboolean Cmd_CurrentCommandIsPrivileged() {
+    return TRUE;
+}
+
+int Cmd_Argc() {
+    return 0;
+}
+
+const char* Cmd_Argv(int) {
+    return "";
+}
+
 void MSG_WriteByte(sizebuf_t* message, int value) {
     REQUIRE(message == &cls.netchan.message);
     REQUIRE(value == clc_stringcmd);
@@ -92,11 +150,137 @@ void MSG_WriteString(sizebuf_t* message, const char* text) {
     requests.push_back(text);
 }
 
+void MSG_BeginReading() {
+}
+
+void SZ_Clear(sizebuf_t* message) {
+    message->cursize = 0;
+}
+
 void Q_strncpy_s(char* destination, const char* source, std::size_t size) {
     std::snprintf(destination, size, "%s", source);
 }
 
+const char* NET_AdrToString(const netadr_t&) {
+    return "192.0.2.1:27015";
+}
+
+qboolean NET_CompareAdr(const netadr_t&, const netadr_t&) {
+    return TRUE;
+}
+
+void NET_ClearLagData(qboolean, qboolean) {
+}
+
+int CL_GetFragmentSize(void*) {
+    return 0;
+}
+
+void Netchan_Setup(netsrc_t, netchan_t* channel, netadr_t address, int, void*, int (*)(void*)) {
+    *channel = {};
+    channel->remote_address = address;
+    channel->last_received = static_cast<float>(realtime);
+}
+
+void Netchan_Clear(netchan_t*) {
+}
+
+qboolean Netchan_Process(netchan_t* channel) {
+    channel->last_received = static_cast<float>(realtime);
+    return TRUE;
+}
+
+qboolean Netchan_IncomingReady(netchan_t* channel) {
+    return channel->incomingready[0] || channel->incomingready[1];
+}
+
+// The real functions also leave nothing of a finished transfer behind.
+qboolean Netchan_CopyNormalFragments(netchan_t* channel) {
+    const qboolean ready = channel->incomingready[0];
+    channel->incomingready[0] = FALSE;
+    return ready;
+}
+
+qboolean Netchan_CopyFileFragments(netchan_t* channel) {
+    const qboolean ready = channel->incomingready[1];
+    channel->incomingready[1] = FALSE;
+    return ready;
+}
+
+void Netchan_UpdateProgress(netchan_t*) {
+    ++progressUpdates;
+}
+
+qboolean CL_GetMessage() {
+    static int marker;
+    if (packets.empty()) {
+        return FALSE;
+    }
+    marker = packets.front() == Packet::Accept ? -1 : 1;
+    net_message.data = reinterpret_cast<byte*>(&marker);
+    net_message.cursize = 16;
+    if (packets.front() == Packet::Sequenced) {
+        packets.pop_front();
+    }
+    return TRUE;
+}
+
+static void CL_ConnectionlessPacket() {
+    REQUIRE(packets.front() == Packet::Accept);
+    packets.pop_front();
+    CL_ConnectClient();
+}
+
+void CL_ProcessFile(qboolean, const char*) {
+    ++processedFiles;
+}
+
+void CL_ParseServerMessage(qboolean) {
+}
+
+void CL_AdvanceClock() {
+}
+
+void CL_FinishClockFrame() {
+}
+
+void CL_SetSolidEntities() {
+}
+
+void Net_APICheckTimeouts() {
+}
+
+void AddStartupTiming(const char*) {
+}
+
+void SCR_BeginLoadingPlaque(qboolean) {
+}
+
+void ContinueLoadingProgressBar(const char*, int, float) {
+}
+
+void SetSecondaryProgressBar(float) {
+}
+
+void SetSecondaryProgressBarText(const char*) {
+}
+
+void SetLoadingProgressBarStatusText(const char*) {
+}
+
 #define Q_strcmp std::strcmp
+#define Q_strncpy std::strncpy
+#define Q_atoi std::atoi
+#define _snprintf std::snprintf
+#if defined(_WIN32)
+#define Q_strcasecmp _stricmp
+#else
+#include <strings.h>
+#define Q_strcasecmp strcasecmp
+#endif
+
+using std::snprintf;
+using std::strcspn;
 
 #include "client_wiring.inc"
 
@@ -104,29 +288,51 @@ namespace {
 constexpr double FrameSeconds = 1.0 / 60.0;
 constexpr double StallSeconds = cse::joinwatchdog::kStallSeconds;
 
-bool Frame() {
+// One frame of the client. The server answers unless it is silent.
+void Frame(bool silent = false) {
     realtime += FrameSeconds;
-    cls.netchan.last_received = static_cast<float>(realtime);
-    return CL_CheckJoinProgress();
+    if (!silent) {
+        packets.push_back(Packet::Sequenced);
+    }
+    CL_ReadPackets();
+    REQUIRE(packets.empty());
 }
 
-void Run(double seconds) {
+void Run(double seconds, bool silent = false) {
     const double end = realtime + seconds;
-    while (realtime < end && !Frame()) {
+    while (realtime < end && !disconnected) {
+        Frame(silent);
     }
 }
 
-void Connect() {
+// What the connect command leaves for CL_ReadPackets.
+void BeginConnecting(const char* server) {
     cls = {};
     cl.resourcesneeded.pNext = &cl.resourcesneeded;
     std::memset(msg_buckets, 0, sizeof(msg_buckets));
-    std::strcpy(cls.servername, "192.0.2.1:27015");
-    cls.netchan.remote_address.type = NA_IP;
+    std::strcpy(cls.servername, server);
     cls.state = ca_connecting;
     Frame();
-    cl_joinFirstServerInfo = msg_buckets[svc_serverinfo];
-    cls.state = ca_connected;
+}
+
+// Connects through the production functions. The connection sends the first "new" itself, which is not kept here.
+void Connect(const char* server = "192.0.2.1:27015") {
+    BeginConnecting(server);
+    net_from.type = NA_IP;
+    const std::size_t earlierRequests = requests.size();
+    packets.push_back(Packet::Accept);
     Frame();
+    REQUIRE(cls.state == ca_connected);
+    REQUIRE(requests.size() == earlierRequests + 1 && requests.back() == "new");
+    requests.pop_back();
+}
+
+// The server's "reconnect" command, which sends "new" too
+void ServerReconnect() {
+    Host_Reconnect_f();
+    REQUIRE(cls.state == ca_connected && cls.signon == 0);
+    REQUIRE(!requests.empty() && requests.back() == "new");
+    requests.pop_back();
 }
 
 bool Quiet() {
@@ -135,12 +341,15 @@ bool Quiet() {
 
 void Start() {
     cls = {};
+    cls.state = ca_disconnected;
     serverActive = false;
     disconnected = false;
     requests.clear();
     queued.clear();
     reason.clear();
-    CL_RestartJoinWatchdog();
+    processedFiles = 0;
+    // Ends whatever the previous test left.
+    Frame();
     Connect();
 }
 
@@ -217,7 +426,6 @@ void TestProgress() {
             cls.netchan.reliable_fragid[stream] = static_cast<unsigned int>(count);
         });
     }
-    ExpectProgress([](int) { ++cl_joinCompletedTransfers; });
     ExpectProgress([](int) { ++msg_buckets[svc_serverinfo]; });
     ExpectProgress([](int) { ++msg_buckets[svc_resourcelist]; });
     ExpectProgress([&](int count) {
@@ -239,6 +447,14 @@ void TestProgress() {
     REQUIRE(requests.size() == 1);
 }
 
+// Small messages and files arrive completely within one frame, so only CL_ReadPackets notices them.
+void TestCompletedTransfers() {
+    for (int stream = 0; stream < MAX_STREAMS; ++stream) {
+        ExpectProgress([stream](int) { cls.netchan.incomingready[stream] = TRUE; });
+        REQUIRE((processedFiles > 0) == (stream == 1));
+    }
+}
+
 void TestExclusions() {
     const std::vector<void (*)()> exclusions = {
         [] { cls.demoplayback = TRUE; },
@@ -258,6 +474,16 @@ void TestExclusions() {
     }
 }
 
+// cl_timeout keeps ending a connection on which nothing arrives.
+void TestSilentServer() {
+    Start();
+    Run(cl_timeout.value - 1.0, true);
+    REQUIRE(Quiet());
+    Run(2.0, true);
+    REQUIRE(disconnected);
+    REQUIRE(requests.empty() && queued.empty());
+}
+
 void TestReconnect() {
     Start();
     Run(2.0 * StallSeconds + 1.0);
@@ -266,9 +492,7 @@ void TestReconnect() {
     REQUIRE(cl_joinWatchdog.Attempts() == 2);
 
     // The player picks another server while the watchdog connects again.
-    std::strcpy(cls.servername, "192.0.2.2:27015");
-    cls.state = ca_connecting;
-    Frame();
+    BeginConnecting("192.0.2.2:27015");
     REQUIRE(cl_joinWatchdog.Attempts() == 0);
 
     // The player uses "retry" before the watchdog has to.
@@ -287,12 +511,17 @@ void TestGiveUp() {
     REQUIRE(queued == "retry\nretry\n");
     Connect();
     REQUIRE(!disconnected);
-    Run(StallSeconds + 1.0);
-    REQUIRE(disconnected);
+    int updatesBefore = 0;
+    while (!disconnected) {
+        updatesBefore = progressUpdates;
+        Frame();
+    }
+    // The frame that gives up stops there.
+    REQUIRE(progressUpdates == updatesBefore);
     REQUIRE(reason == "#GameUI_ServerConnectionTimeout");
     REQUIRE(requests.size() == 1);
     REQUIRE(queued == "retry\nretry\n");
-    REQUIRE(!Frame());
+    Frame();
     REQUIRE(cl_joinWatchdog.Attempts() == 0);
 }
 
@@ -302,15 +531,29 @@ void TestHostReconnect() {
     msg_buckets[svc_serverinfo] = 1;
     Run(StallSeconds + 1.0);
     REQUIRE(requests.size() == 1 && requests[0] == "sendres");
-    CL_RestartJoinWatchdog();
+    ServerReconnect();
     Run(StallSeconds + 1.0);
     REQUIRE(requests.size() == 2 && requests[1] == "new");
     REQUIRE(queued.empty());
 }
 
+// The server infos of an earlier connection must not count for the next one.
+void TestMapChangeThenConnect() {
+    Start();
+    msg_buckets[svc_serverinfo] = 1;
+    ServerReconnect();
+    Frame();
+    Connect("192.0.2.2:27015");
+    Run(StallSeconds + 1.0);
+    REQUIRE(requests.size() == 1 && requests[0] == "new");
+    REQUIRE(queued.empty());
+}
+
 constexpr Case Cases[] = {
-    {"requests", TestRequests}, {"progress", TestProgress}, {"exclusions", TestExclusions},
-    {"reconnect", TestReconnect}, {"give-up", TestGiveUp}, {"host-reconnect", TestHostReconnect},
+    {"requests", TestRequests}, {"progress", TestProgress},
+    {"completed-transfers", TestCompletedTransfers}, {"exclusions", TestExclusions},
+    {"silent-server", TestSilentServer}, {"reconnect", TestReconnect}, {"give-up", TestGiveUp},
+    {"host-reconnect", TestHostReconnect}, {"map-change-then-connect", TestMapChangeThenConnect},
 };
 } // namespace
 
