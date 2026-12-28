@@ -8,8 +8,8 @@
 #include <string_view>
 
 namespace {
-// More than the longest policy needs.
-constexpr std::size_t ServerinfoLimit = 255;
+// What a serverinfo of the engine can hold.
+constexpr std::size_t ServerinfoBytes = 511;
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
@@ -17,19 +17,18 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     cse::features::Policy policy;
     cse::features::ParsePolicy(input, policy);
 
-    std::string value;
-    cse::features::MakePolicy(input, 0, ServerinfoLimit, value);
-    // Whatever the server publishes, a client must be able to read.
-    if (!value.empty() &&
-        (value.size() > cse::features::kMaxPolicyBytes || !cse::features::ParsePolicy(value, policy))) {
+    std::string text;
+    cse::features::MakePolicy(input, text);
+    // Whatever the server sends, a client must be able to read.
+    if (!text.empty() &&
+        (text.size() > cse::features::kMaxPolicyBytes || !cse::features::ParsePolicy(text, policy))) {
         std::abort();
     }
 
-    std::string info(input);
-    cse::features::RemovePolicyKey(info.data());
-    const std::string cleared = info.c_str();
-    cse::features::RemovePolicyKey(info.data());
-    if (cleared != info.c_str()) {
+    const std::string_view info = input.substr(0, ServerinfoBytes);
+    const std::string command = cse::features::HltvServerinfoCommand(info, "1");
+    constexpr std::size_t CommandBytes = sizeof("fullserverinfo \"\"\n") - 1;
+    if (!command.empty() && command.size() > cse::features::kMaxHltvServerinfoBytes + CommandBytes) {
         std::abort();
     }
     return 0;

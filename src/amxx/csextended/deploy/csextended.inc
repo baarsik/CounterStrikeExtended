@@ -546,16 +546,14 @@ forward cse_hud_ready(player);
 
 /**
  * Sets the extended features that this map allows. The list comes before the
- * cse_features and sv_cse_features cvars, and is forgotten when the map ends.
+ * cse_features cvar, and is forgotten when the map ends.
  *
  * @note Call from plugin_precache, plugin_init or plugin_cfg. The choice is made
  *       in the first server frame of the map and then stays until the next map.
- * @note All of serverinfo may have 92 characters with the list. A stock server
- *       stops when serverinfo is longer than 108 characters and changes, so the
- *       module leaves room. On a Counter-Strike server with no other keys a list
- *       may have about 65 characters.
- * @note A list that does not fit into serverinfo is reported in the AMXX log at
- *       that moment. The map then allows no features.
+ * @note Only CounterStrikeExtended clients receive the list, when they join.
+ * @note A list may have up to 478 characters. Players who watch through HLTV get
+ *       it only up to 124 characters, and only if the server's serverinfo leaves
+ *       room. Otherwise the AMXX log says so, and they get no features.
  *
  * @param features  Names with their highest version, 1 to 255, such as
  *                  "example_fog:1,example_sky:2". Names use a-z, 0-9 and _, up
@@ -563,21 +561,21 @@ forward cse_hud_ready(player);
  *                  client blocks in commands, such as "rate" in "tickrate" or
  *                  "exit" in "exit_signs", or start with cl_, gl_, hud_, m_ or
  *                  r_. "none" allows nothing. An empty string takes the list
- *                  back, so that the cvars decide.
+ *                  back, so that cse_features decides.
  *
  * @return          True when the list was stored, false after the first server
  *                  frame of the map.
  * @error           If the list is malformed or too long. It is then not stored:
- *                  an earlier list from a plugin or the cvars decide.
+ *                  an earlier list from a plugin or cse_features decides.
  */
 native bool:cse_set_features(const features[]);
 
 /**
  * Returns whether this map allows an extended feature.
  *
- * @note Before the first player connects this can still be false for a feature
- *       that will be allowed, also while only bots play. The answer is final
- *       from the client_connect of the first player who is not a bot.
+ * @note Before the first server frame of the map, such as in plugin_init, this is
+ *       still false for a feature that will be allowed. The answer is final from
+ *       then on, for example in client_putinserver.
  * @note This is the server's choice. It does not tell whether a player's client
  *       has the feature or uses it.
  *

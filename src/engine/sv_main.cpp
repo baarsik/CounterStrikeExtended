@@ -60,6 +60,7 @@
 #include <cstring>
 #include <limits>
 #include <random>
+#include <string>
 
 namespace {
 #if defined(_WIN32)
@@ -994,7 +995,7 @@ void SV_Serverinfo_f()
 		var->value = Q_atof( var->string );
 	}
 
-	SV_BroadcastCommand( "fullserverinfo \"%s\"\n", Info_Serverinfo() );
+	SV_BroadcastServerinfo();
 }
 
 void SV_Localinfo_f()
@@ -2291,9 +2292,14 @@ void SV_New_f()
 	SZ_Clear( &host_client->datagram );
 	Netchan_Clear( &host_client->netchan );
     if (svs.maxclients > 1) {
-        SV_PublishCsePolicy();
+        SV_DecideCsePolicy();
     }
 	SV_SendServerinfo( &message, host_client );
+    const std::string policyCommand = SV_CsePolicyCommand(host_client->userinfo);
+    if (!policyCommand.empty()) {
+        MSG_WriteByte(&message, svc_stufftext);
+        MSG_WriteString(&message, policyCommand.c_str());
+    }
 	if ( sv_gpUserMsgs )
 	{
 		UserMsg* newUserMessages = sv_gpNewUserMsgs;
@@ -2319,8 +2325,10 @@ void SV_New_f()
 		return;
 	}
 
-	MSG_WriteByte( &message, svc_stufftext );
-	MSG_WriteString( &message, va( "fullserverinfo \"%s\"\n", Info_Serverinfo() ) );
+    const std::string hltvServerinfo = host_client->proxy ? SV_CseHltvServerinfoCommand() : std::string();
+    MSG_WriteByte(&message, svc_stufftext);
+    MSG_WriteString(&message,
+        hltvServerinfo.empty() ? va("fullserverinfo \"%s\"\n", Info_Serverinfo()) : hltvServerinfo.c_str());
 	MSG_WriteByte( &message, svc_stufftext );
 	MSG_WriteString( &message, va( "allow_shaders %d\n", sv_allow_shaders.value != 0 ) );
 	MSG_WriteByte( &message, svc_stufftext );
@@ -4454,6 +4462,23 @@ void SV_BroadcastCommand( const char* format, ... )
 		}
 	}
 	va_end( arguments );
+}
+
+void SV_BroadcastServerinfo() {
+    if (!sv.active) {
+        return;
+    }
+    const std::string plain = std::string("fullserverinfo \"") + Info_Serverinfo() + "\"\n";
+    for (int index = 0; index < svs.maxclients; ++index) {
+        client_t* client = &svs.clients[index];
+        if (client->fakeclient || !(client->active || client->connected || client->spawned)) {
+            continue;
+        }
+        // Proxies replace what they have, so their viewers need the policy again.
+        const std::string hltv = client->proxy ? SV_CseHltvServerinfoCommand() : std::string();
+        MSG_WriteByte(&client->netchan.message, svc_stufftext);
+        MSG_WriteString(&client->netchan.message, hltv.empty() ? plain.c_str() : hltv.c_str());
+    }
 }
 
 int hashstrings_collisions;

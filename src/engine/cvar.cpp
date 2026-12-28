@@ -471,7 +471,7 @@ void Cvar_DirectSet( cvar_t* variable, const char* value )
 		if ( cls.state == ca_dedicated )
 		{
 			Info_SetValueForKey( Info_Serverinfo(), variable->name, newValue, SERVERINFO_BUFFER_SIZE );
-			SV_BroadcastCommand( "fullserverinfo \"%s\"\n", Info_Serverinfo() );
+			SV_BroadcastServerinfo();
 		}
 		if ( cls.state != ca_dedicated )
 		{

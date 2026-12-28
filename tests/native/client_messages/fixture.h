@@ -66,7 +66,8 @@ void CL_ResetFrameStats( frame_t* frame );
 void CL_ProcessPacket( frame_t* frame );
 qboolean CL_CheckGameDirectory( char* gameDirectory );
 qboolean CL_IsPlayerIndex( int index );
-// Older reference sources do not have the header of these two.
+// Older reference sources do not have the header of these three.
+void CL_SetCsePolicy( const char* text );
 void CL_SetCseServerinfo( const char* info );
 void CL_AllowAllCseFeatures();
 void CL_RegisterCustomization( resource_t* resource );
@@ -113,6 +114,7 @@ extern int moveHull;
 extern model_t* model;
 extern bool serverActive;
 extern std::vector<std::string> serverinfos;
+extern std::vector<std::string> policies;
 extern int allowAllCalls;
 extern std::vector<std::string> serverCommands;
 }

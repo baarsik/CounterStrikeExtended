@@ -15,7 +15,7 @@ set(production sv_user sv_upld com_custom cmd common delta info unicode_strtools
 list(TRANSFORM production PREPEND "${engine}/")
 list(TRANSFORM production APPEND ".cpp")
 cse_add_fuzzer(server_messages_fuzzer 15000 server_messages_fuzzer.cpp engine.cpp "${client}/logo.cpp"
-    "${client}/tracked_memory.cpp" ${production})
+    "${client}/tracked_memory.cpp" "${CSE_ROOT}/src/public/cse_features.cpp" ${production})
 # tracked_memory.cpp has a faster one.
 set_source_files_properties("${engine}/common.cpp" PROPERTIES COMPILE_DEFINITIONS Q_memset=EngineMemset)
 target_compile_definitions(server_messages_fuzzer PRIVATE CSE_DEDICATED_ENGINE)

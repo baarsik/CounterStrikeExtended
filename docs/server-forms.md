@@ -1,10 +1,13 @@
 # Server forms
 
+> [!IMPORTANT]
+> The `csextended` module requires ReHLDS. See [installing the module](extended-stats.md#requirements).
+
 CounterStrikeExtended clients can display native VGUI2 forms provided by a Counter-Strike or Condition Zero server running the `csextended` AMXX module. A Pawn plugin registers a form and its images at map precache, then opens it by name. The server receives typed control actions and decides what they do. Stock clients can use the ordinary AMXX menu provided by the plugin as a fallback.
 
 ## Try the sample
 
-1. Build with the `amxx-win32-release` or `amxx-linux32-release` configure and build presets. Install Metamod and AMX Mod X on the server, then copy `build/<preset>/package/addons/amxmodx/` into the server's game directory.
+1. Build with the `amxx-win32-release` or `amxx-linux32-release` configure and build presets. On a ReHLDS server with Metamod and AMX Mod X, copy `build/<preset>/package/addons/amxmodx/` into the server's game directory.
 2. Add `csextended` to `addons/amxmodx/configs/modules.ini`. Follow the [upgrade instructions](extended-stats.md#build-and-install) if you have the two previous modules. Compile `addons/amxmodx/scripting/cse_forms_example.sma` with the server's AMXX compiler, put the resulting `.amxx` under `addons/amxmodx/plugins/`, and list it in `plugins.ini`.
 3. Restart the server. Connect with CSE and type `/cse_form` in chat. Try the main keyboard or keypad digits, letter shortcuts, and mouse. Focus the preview title, enter text, then press Enter to submit it. The plugin reports selections in the console. The same chat command opens a numbered menu on a stock client.
 

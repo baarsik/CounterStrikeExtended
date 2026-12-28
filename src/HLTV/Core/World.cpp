@@ -268,6 +268,13 @@ bool World::AddResource( resource_t* resource )
 {
 	resource_t* copy;
 
+    // The proxy adds its own resources each time that the server sends its serverinfo.
+    for (const resource_t* known = resourcesList; known; known = known->pNext) {
+        if (known->type == resource->type && known->nIndex == resource->nIndex &&
+            strcmp(known->szFileName, resource->szFileName) == 0) {
+            return true;
+        }
+    }
     if (num_resources >= WorldMaxResources) {
         return false;
     }

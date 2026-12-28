@@ -8,64 +8,103 @@
 using namespace cse::features;
 
 namespace {
-constexpr std::size_t kLimit = 255;
-
-void TestSettings() {
-    std::string value;
-    assert(MakePolicy("", 0, kLimit, value) == PolicyResult::Unset && value.empty());
-    assert(MakePolicy("  ", 0, kLimit, value) == PolicyResult::Unset && value.empty());
-    assert(MakePolicy("none", 0, kLimit, value) == PolicyResult::Published && value == "1");
-    assert(MakePolicy(" pbr:2, hdr:1 ", 0, kLimit, value) == PolicyResult::Published && value == "1,pbr:2,hdr:1");
-    for (const char* bad : {"pbr", "pbr:", ":1", "pbr:0", "pbr:256", "pbr:+1", "PBR:1", "a b:1", "pbr:1,",
-                            "pbr:1,pbr:2", "none,pbr:1", "a234567890123456:1", "pbr:1\\x", "pbr:1\"", "pbr:1;quit"}) {
-        assert(MakePolicy(bad, 0, kLimit, value) == PolicyResult::Invalid && value == "1");
-    }
-}
-
-void TestRoom() {
-    std::string value;
-    // "\cse\1,pbr:2" is 12 characters, "\cse\1" is 6.
-    assert(MakePolicy("pbr:2", kLimit - 12, kLimit, value) == PolicyResult::Published && value == "1,pbr:2");
-    assert(MakePolicy("pbr:2", kLimit - 11, kLimit, value) == PolicyResult::NoRoom && value == "1");
-    assert(MakePolicy("pbr:2", kLimit - 5, kLimit, value) == PolicyResult::NoRoom && value.empty());
-    assert(MakePolicy("pbr:2", kLimit + 50, kLimit, value) == PolicyResult::NoRoom && value.empty());
-}
-
-// A client drops all of serverinfo when its command filter finds one of these words in it.
-void TestNamesForClientFilter() {
-    std::string value;
-    for (const char* blocked : {"rate", "tickrate", "exit_signs", "fast_restart", "essay", "lcd", "volumetric",
-                                "cl_fog", "gl_fog", "hud_fog", "m_fog", "r_fog"}) {
-        const std::string setting = std::string("fog:1,") + blocked + ":1";
-        assert(MakePolicy(setting, 0, kLimit, value) == PolicyResult::Invalid && value == "1");
-        // Reading stays tolerant.
-        Policy policy;
-        assert(ParsePolicy("1," + setting, policy) && OfferedVersion(policy, blocked) == 1);
-    }
-    // The filter looks for these only where a command can start.
-    for (const char* allowed : {"color_fog", "bloom_fog", "cl", "cl2_fog"}) {
-        assert(MakePolicy(std::string(allowed) + ":1", 0, kLimit, value) == PolicyResult::Published);
-    }
-    const FeatureTable table = Features();
-    for (std::size_t index = 0; index < table.size; ++index) {
-        const std::string setting = std::string(table.data[index].name) + ":1";
-        assert(MakePolicy(setting, 0, kLimit, value) == PolicyResult::Published);
-    }
-}
-
-void TestLongestPolicy() {
-    // After "1", an entry of 17 characters and six of 18 make exactly 126.
+// The longest list for HLTV: after "1", an entry of 17 characters and six of 18 make exactly 126.
+std::string LongestHltvSetting() {
     std::string setting = "a2345678901234:1";
     for (char last = '0'; last < '6'; ++last) {
         setting += std::string(",a2345678901234") + last + ":1";
     }
-    std::string value;
-    assert(MakePolicy(setting, 0, kLimit, value) == PolicyResult::Published && value == "1," + setting);
-    assert(value.size() == 126 && kMaxPolicyBytes == 126);
-    Policy policy;
-    assert(ParsePolicy(value, policy) && policy.offers.size() == 7);
-    assert(MakePolicy(setting + "0", 0, kLimit, value) == PolicyResult::NoRoom && value == "1");
-    assert(!ParsePolicy("1," + setting + "0", policy));
+    return setting;
+}
+
+void TestSettings() {
+    std::string policy = "old";
+    assert(MakePolicy("", policy) == PolicyResult::Unset && policy.empty());
+    assert(MakePolicy("  ", policy) == PolicyResult::Unset && policy.empty());
+    assert(MakePolicy("none", policy) == PolicyResult::Valid && policy == "1");
+    assert(MakePolicy(" pbr:2, hdr:1 ", policy) == PolicyResult::Valid && policy == "1,pbr:2,hdr:1");
+    for (const char* bad : {"pbr", "pbr:", ":1", "pbr:0", "pbr:256", "pbr:+1", "PBR:1", "a b:1", "pbr:1,",
+                            "pbr:1,pbr:2", "none,pbr:1", "a234567890123456:1", "pbr:1\\x", "pbr:1\"", "pbr:1;quit"}) {
+        assert(MakePolicy(bad, policy) == PolicyResult::Invalid && policy == "1");
+    }
+}
+
+// A client drops all of serverinfo when its command filter finds one of these words in it.
+void TestNamesForClientFilter() {
+    std::string policy;
+    for (const char* blocked : {"rate", "tickrate", "exit_signs", "fast_restart", "essay", "lcd", "volumetric",
+                                "cl_fog", "gl_fog", "hud_fog", "m_fog", "r_fog"}) {
+        const std::string setting = std::string("fog:1,") + blocked + ":1";
+        assert(MakePolicy(setting, policy) == PolicyResult::Invalid && policy == "1");
+        // Reading stays tolerant.
+        Policy parsed;
+        assert(ParsePolicy("1," + setting, parsed) && OfferedVersion(parsed, blocked) == 1);
+    }
+    // The filter looks for these only where a command can start.
+    for (const char* allowed : {"color_fog", "bloom_fog", "cl", "cl2_fog"}) {
+        assert(MakePolicy(std::string(allowed) + ":1", policy) == PolicyResult::Valid);
+    }
+    const FeatureTable table = Features();
+    for (std::size_t index = 0; index < table.size; ++index) {
+        assert(MakePolicy(std::string(table.data[index].name) + ":1", policy) == PolicyResult::Valid);
+    }
+}
+
+void TestLongestPolicy() {
+    // After "1,", an entry of 10 characters and 52 of 9 make exactly 480.
+    std::string setting = "last_nam:1";
+    for (int index = 100; index < 152; ++index) {
+        setting += ",fogs" + std::to_string(index).substr(1) + ":1";
+    }
+    std::string policy;
+    assert(MakePolicy(setting, policy) == PolicyResult::Valid && policy == "1," + setting);
+    assert(policy.size() == 480 && kMaxPolicyBytes == 480);
+    Policy parsed;
+    assert(ParsePolicy(policy, parsed) && parsed.offers.size() == 53);
+    assert(MakePolicy(setting + "0", policy) == PolicyResult::TooLong && policy == "1");
+    assert(!ParsePolicy("1," + setting + "0", parsed));
+}
+
+void TestCommands() {
+    assert(PolicyCommand("1,pbr:2") == "cse_features \"1,pbr:2\"\n");
+    assert(PolicyCommand(std::string(kMaxPolicyBytes, 'x')).size() < 512);
+    assert(HltvServerinfoCommand("\\*gamedir\\cstrike", "1,pbr:2") ==
+           "fullserverinfo \"\\*gamedir\\cstrike\\cse\\1,pbr:2\"\n");
+    assert(HltvServerinfoCommand("", "1") == "fullserverinfo \"\\cse\\1\"\n");
+}
+
+void TestHltvRoom() {
+    // "\cse\1,pbr:2" is 12 characters.
+    assert(!HltvServerinfoCommand("\\a\\" + std::string(200, 'x'), "1,pbr:2").empty());
+    assert(HltvServerinfoCommand("\\a\\" + std::string(201, 'x'), "1,pbr:2").empty());
+    const std::string longest = "1," + LongestHltvSetting();
+    assert(longest.size() == 126 && !HltvServerinfoCommand("\\a\\1", longest).empty());
+    assert(HltvServerinfoCommand("\\a\\1", longest + "0").empty());
+}
+
+// An owner may have set the key by hand.
+void TestHltvReplacesKey() {
+    const auto others = [](const std::string& info) {
+        const std::string command = HltvServerinfoCommand(info, "1");
+        const std::string start = "fullserverinfo \"";
+        const std::string end = "\\cse\\1\"\n";
+        assert(command.compare(0, start.size(), start) == 0);
+        assert(command.compare(command.size() - end.size(), end.size(), end) == 0);
+        return command.substr(start.size(), command.size() - start.size() - end.size());
+    };
+    assert(others("\\cse\\1,pbr:2").empty());
+    // Longer keys and equal values stay, on both sides.
+    assert(others("\\cse_x\\5\\name\\cse\\cse\\1\\cse_y\\6") == "\\cse_x\\5\\name\\cse\\cse_y\\6");
+    assert(others("\\cse\\1\\cse_x\\5") == "\\cse_x\\5");
+    // An empty value, a repeated key and no leading separator.
+    assert(others("\\cse\\\\cse\\1").empty());
+    assert(others("\\cse\\1\\a\\2\\cse\\3") == "\\a\\2");
+    assert(others("cse\\1\\a\\2") == "\\a\\2");
+    assert(others("a\\2\\cse\\1") == "a\\2");
+    // Cut off.
+    for (const char* cut : {"", "\\", "\\a", "\\a\\", "\\a\\1\\"}) {
+        assert(others(cut) == cut);
+    }
 }
 
 void TestPublished() {
@@ -78,31 +117,6 @@ void TestPublished() {
     for (const char* bad : {"", "0", "x", "pbr:2", "1,", "1,pbr", "1 ,pbr:2", "256", "1,pbr:1,pbr:2", "1, pbr:2"}) {
         assert(!ParsePolicy(bad, policy) && policy.level == 0 && policy.offers.empty());
     }
-    assert(!ParsePolicy("1," + std::string(126, 'a'), policy)); // 128 characters
-}
-
-std::string WithoutPolicy(std::string info) {
-    RemovePolicyKey(info.data());
-    return info.c_str();
-}
-
-void TestRemoval() {
-    assert(WithoutPolicy("\\cse\\1,pbr:2").empty());
-    // Longer keys and equal values stay, on both sides.
-    assert(WithoutPolicy("\\cse_x\\5\\name\\cse\\cse\\1\\cse_y\\6") == "\\cse_x\\5\\name\\cse\\cse_y\\6");
-    assert(WithoutPolicy("\\cse\\1\\cse_x\\5") == "\\cse_x\\5");
-    assert(WithoutPolicy("\\cse_x\\5") == "\\cse_x\\5");
-    // An empty value before the real one, a repeated key and no leading separator.
-    assert(WithoutPolicy("\\cse\\\\cse\\1").empty());
-    assert(WithoutPolicy("\\cse\\1\\a\\2\\cse\\3") == "\\a\\2");
-    assert(WithoutPolicy("cse\\1").empty());
-    assert(WithoutPolicy("cse\\1\\a\\2") == "\\a\\2");
-    assert(WithoutPolicy("a\\2\\cse\\1") == "a\\2");
-    // Cut off.
-    for (const char* cut : {"", "\\", "cse", "\\cse", "\\a\\", "\\a\\1\\", "\\a\\1\\cse"}) {
-        assert(WithoutPolicy(cut) == cut);
-    }
-    assert(WithoutPolicy("\\cse\\").empty());
 }
 
 void TestVersionChoice() {
@@ -131,11 +145,12 @@ void TestClient() {
 
 int main() {
     TestSettings();
-    TestRoom();
     TestNamesForClientFilter();
     TestLongestPolicy();
+    TestCommands();
+    TestHltvRoom();
+    TestHltvReplacesKey();
     TestPublished();
-    TestRemoval();
     TestVersionChoice();
     TestClient();
     return 0;

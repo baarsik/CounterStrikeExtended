@@ -94,6 +94,7 @@ void CseStartFrame() {
 }
 
 void CseClientEnter(edict_t* entity) {
+    FeaturesClientEnter(entity);
     StatsClientEnter(entity);
     FormsClientEnter(entity);
     HudClientEnter(entity);
@@ -101,6 +102,7 @@ void CseClientEnter(edict_t* entity) {
 }
 
 void CseClientLeave(edict_t* entity) {
+    FeaturesClientLeave(entity);
     StatsClientLeave(entity);
     FormsClientLeave(entity);
     HudClientLeave(entity);

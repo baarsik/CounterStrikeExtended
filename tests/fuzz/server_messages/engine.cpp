@@ -1,5 +1,6 @@
 // Stand-ins for the network, files, Steam, movement and game library around the message handlers of the server.
 #include "cse_assert.h"
+#include "cse_features.h"
 #include "cse_server_policy.h"
 #include "logo.h"
 #include "server_state.h"
@@ -574,7 +575,16 @@ bool SV_EntTools_HandleClientCommand(const char*) {
     return false;
 }
 
-void SV_PublishCsePolicy() {}
+void SV_DecideCsePolicy() {}
+
+std::string SV_CsePolicyCommand(const char* userinfo) {
+    ReadText(userinfo);
+    return cse::features::PolicyCommand("1,pbr:2");
+}
+
+std::string SV_CseHltvServerinfoCommand() {
+    return cse::features::HltvServerinfoCommand("\\*gamedir\\cstrike", "1,pbr:2");
+}
 
 void SV_EmitEvents(client_t*, packet_entities_t*, sizebuf_t*) {}
 

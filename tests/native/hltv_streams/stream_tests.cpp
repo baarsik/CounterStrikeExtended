@@ -474,6 +474,14 @@ void TestResourceCount() {
         accepted += session.world.AddResource(&resource) ? 1 : 0;
     }
     Require(accepted == 4095, "Resources were stored: " + std::to_string(accepted));
+
+    // The proxy adds its own again each time that the server sends its serverinfo.
+    Session again;
+    for (int i = 0; i < Registrations; ++i) {
+        resource_t resource{};
+        std::snprintf(resource.szFileName, sizeof(resource.szFileName), "sound/%i.wav", i % 2);
+        Require(again.world.AddResource(&resource), "a known resource was refused, so each one takes more room");
+    }
 }
 
 Bytes GoodDemo() {

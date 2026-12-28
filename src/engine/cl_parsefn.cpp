@@ -4,6 +4,7 @@
 #include "common.h"
 #include "conprint.h"
 #include "cse_client_features.h"
+#include "cse_features.h"
 #include "cvar.h"
 #include "decals.h"
 #include "delta.h"
@@ -443,7 +444,11 @@ void CL_Parse_StuffText()
 	Cmd_TokenizeString( text );
 	pchTokCmd = Cmd_Argv( 0 );
 
-    // The queued command runs too late: HLTV sends the resource list in the same message.
+    // Both are read here, because a queued command runs too late: the resource list can be in the same message.
+    if (pchTokCmd && !_stricmp(pchTokCmd, cse::features::kPolicyCommand)) {
+        CL_SetCsePolicy(Cmd_Argv(1));
+        return;
+    }
     if (Cmd_Argc() == 2 && !_stricmp(pchTokCmd, "fullserverinfo")) {
         CL_SetCseServerinfo(Cmd_Argv(1));
     }

@@ -512,7 +512,7 @@ void ServerInfo() {
 
 // The policy counts from the message on. The queued command runs only after the whole buffer.
 void ServerFeatures() {
-    const std::string info = "\\hostname\\Dust 2, all day\\cse\\1,pbr:2,hdr:1";
+    const std::string info = "\\hostname\\Dust 2, all day\\proxy\\10.0.0.1:27015\\cse\\1,pbr:2,hdr:1";
     const std::string command = "fullserverinfo \"" + info + "\"\n";
     std::string message( 1, static_cast<char>( svc_stufftext ) );
     message += command;
@@ -535,6 +535,16 @@ void ServerFeatures() {
         Require( fixture::serverinfos.size() == 1 && fixture::serverCommands.back() == other, other );
     }
 
+    // The policy itself is never run as a command.
+    for ( const std::string& policy : { std::string( "1,pbr:2" ), std::string( cse::features::kMaxPolicyBytes, 'x' ) } ) {
+        const std::string text = cse::features::PolicyCommand( policy );
+        Receive( text.c_str(), static_cast<int>( text.size() + 1 ) );
+        const std::size_t queued = fixture::serverCommands.size();
+        CL_Parse_StuffText();
+        Require( fixture::policies.back() == policy, "the whole policy" );
+        Require( fixture::serverCommands.size() == queued && fixture::serverinfos.size() == 1, "nothing is queued" );
+    }
+
     // Only single-player has no server to ask.
     Connect();
     const struct {
@@ -552,18 +562,17 @@ void ServerFeatures() {
 }
 
 // The client drops a whole fullserverinfo with a word that its command filter blocks, and with it every other key.
-// So a server must not publish such a feature name.
+// HLTV viewers get the policy that way, so a server must not send such a feature name.
 void FeatureNames() {
     using cse::features::MakePolicy;
     using cse::features::PolicyResult;
-    constexpr std::size_t ROOM = 255;
     const auto command = []( const std::string& policy ) {
         return "fullserverinfo \"\\*gamedir\\cstrike\\cse\\" + policy + "\"\n";
     };
     Connect();
     std::string policy;
     for ( const char* setting : { "none", "example_fog:1,example_sky:2", "color_fog:1,bloom_fog:255" } ) {
-        Require( MakePolicy( setting, 0, ROOM, policy ) == PolicyResult::Published, setting );
+        Require( MakePolicy( setting, policy ) == PolicyResult::Valid, setting );
         Require( ValidStuffText( command( policy ).c_str() ), setting );
     }
     Require( !ValidStuffText( command( "1,tickrate:1" ).c_str() ), "the filter finds words inside of names" );
@@ -573,7 +582,7 @@ void FeatureNames() {
 #include "filter_words.inc"
     };
     for ( const char* word : filterWords ) {
-        Require( MakePolicy( std::string( word ) + ":1", 0, ROOM, policy ) == PolicyResult::Invalid, word );
+        Require( MakePolicy( std::string( word ) + ":1", policy ) == PolicyResult::Invalid, word );
     }
 }
 

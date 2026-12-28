@@ -3,6 +3,16 @@ include("${CMAKE_CURRENT_LIST_DIR}/Sources.cmake")
 cse_link_webp(csextended)
 include("${CSE_ROOT}/cmake/ExpatDependency.cmake")
 cse_link_form_xml(csextended)
+target_link_libraries(csextended PRIVATE ${CMAKE_DL_LIBS})
+
+# attach.cpp takes the place of these two functions and calls them.
+set_source_files_properties("${CSE_AMXX_SDK}/amxmodx/public/sdk/amxxmodule.cpp" TARGET_DIRECTORY csextended PROPERTIES
+  COMPILE_DEFINITIONS "Meta_Attach=CseSdkMetaAttach;AMXX_Attach=CseSdkAmxxAttach")
+
+# Its headers replace those of the AMXX SDK here.
+set(rehlds_sdk "${CSE_ROOT}/src/external/rehlds-sdk")
+set_source_files_properties("${CSE_ROOT}/src/amxx/csextended/rehlds/rehlds.cpp" TARGET_DIRECTORY csextended PROPERTIES
+  INCLUDE_DIRECTORIES "${rehlds_sdk}/engine;${rehlds_sdk}/common;${rehlds_sdk}/dlls;${rehlds_sdk}/public")
 
 # The Build release workflow passes the commit date.
 set(CSE_AMXX_MODULE_DATE "" CACHE STRING "Date reported by the csextended AMXX module; empty uses the compile date")
@@ -43,5 +53,10 @@ add_custom_target(csextended_package_assets
     "${CSE_ROOT}/docs/client-features.md" "${CMAKE_BINARY_DIR}/package/"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different
     "${CSE_ROOT}/docs/images/server-forms-showcase.png" "${doc_images}/"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/package/licenses"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${rehlds_sdk}/LICENSE" "${CMAKE_BINARY_DIR}/package/licenses/REHLDS-SDK-LICENSE.txt"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${rehlds_sdk}/README.md" "${CMAKE_BINARY_DIR}/package/licenses/REHLDS-SDK-README.txt"
   VERBATIM COMMENT "Stage csextended module package assets")
 add_dependencies(csextended csextended_package_assets)

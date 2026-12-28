@@ -11,21 +11,22 @@ No such feature exists yet. This document describes how servers, plugins and pla
 
 ### Who decides
 
-The first of these that has a value decides for the whole map:
+There are two ways to run such a server:
 
-1. A plugin that calls `cse_set_features`.
-2. `cse_features`, a cvar of the `csextended` AMXX module.
-3. `sv_cse_features`, a cvar of the CounterStrikeExtended server.
+| Server | What decides |
+| --- | --- |
+| [ReHLDS](https://github.com/rehlds/ReHLDS) with Metamod, AMX Mod X and the `csextended` module | A plugin that calls `cse_set_features`, or else the cvar `cse_features` |
+| The CounterStrikeExtended server | The cvar `sv_cse_features` |
 
-If none has a value, nothing is allowed. A server without the module skips the first two, and a stock server skips
-the third.
+If nothing is set, nothing is allowed. The choice is for the whole map.
+
+**The module requires ReHLDS.** It does not run on Valve's HLDS or on the CounterStrikeExtended server. See
+[installing the module](extended-stats.md#requirements).
 
 | Cvar | Default | Where to set it |
 | --- | --- | --- |
 | `cse_features` | `""` | `addons/amxmodx/configs/csextended.cfg`. The module runs this file at the start of every map, so a value set elsewhere is replaced. |
 | `sv_cse_features` | `""` | `server.cfg`, or `listenserver.cfg` for a game you host from the client. |
-
-Install the module as described in [server forms](server-forms.md#try-the-sample).
 
 ### What to write
 
@@ -36,8 +37,8 @@ cse_features "example_fog:1,example_sky:2"
 | Value | Meaning |
 | --- | --- |
 | `"example_fog:1,example_sky:2"` | Allow these features, each up to the version after the colon. |
-| `"none"` | Allow nothing, and do not ask the next one in the order above. |
-| `""` | No choice here. Ask the next one. |
+| `"none"` | Allow nothing. |
+| `""` | No choice, so nothing is allowed. In `cse_set_features`: take the plugin's list back, so that `cse_features` decides. |
 
 Always write the quotes. Without them the console ends the value at the first colon or comma, so
 `cse_features example_fog:1` stores only `example_fog`. Put the setting in a config file and not on the command
@@ -47,48 +48,45 @@ Names use `a-z`, `0-9` and `_`, and have up to 15 characters. Versions are 1 to 
 fine. Each name may appear once.
 
 A name may not contain a word that the client blocks in commands from a server. For example, `tickrate` contains
-`rate`, and `exit_signs` contains `exit`. It also may not start with `cl_`, `gl_`, `hud_`, `m_` or `r_`. A client
-can ignore all of `serverinfo` because of such a name, so the server treats it as a mistake.
+`rate`, and `exit_signs` contains `exit`. It also may not start with `cl_`, `gl_`, `hud_`, `m_` or `r_`. Players who
+watch through HLTV would lose the whole list because of such a name, so the server treats it as a mistake.
 
 A change applies from the next map. During a map the choice stays as it is, so all players get the same answer.
 
 The CounterStrikeExtended server runs `server.cfg` only on its first map. After you change `sv_cse_features` in that
 file, restart the server or also enter the new value in its console.
 
+### What players receive
+
+The server sends its choice to every CounterStrikeExtended client that joins, before the client loads the map. Other
+clients are sent nothing, and `serverinfo` stays as it is.
+
+Two kinds of players do not receive it, because their client cannot tell the server what it is: those in a game without
+[server forms](server-forms.md), such as Half-Life, and those whose `setinfo` values leave no room.
+
+To see the choice, join with CounterStrikeExtended and enter `cse_status` in the console.
+
+### HLTV
+
+An HLTV proxy gets the choice as an extra key, `cse`, in its own copy of `serverinfo`, and passes it on to its viewers.
+The server's real `serverinfo` does not have that key. Do not set a `cse` key yourself: HLTV viewers could read it as the
+server's choice.
+
+This works with the usual proxies. The space is smaller, though: the list may have 124 characters, and
+`serverinfo` with the list 215. When it does not fit, viewers get no extended features and a message says so once per
+map. Players on the server are not affected.
+
 ### When something is wrong
 
-The server publishes its choice in the `serverinfo` key `cse`, for example `1,example_fog:1,example_sky:2`. The
-first number is the extension level. `1` alone means that nothing is allowed.
-
 A list with a mistake is never used in part. The map then allows nothing, and a message says why: in the AMXX log
-for `cse_features`, in the server console for `sv_cse_features`. The same happens when the list is too long.
+for `cse_features`, in the server console for `sv_cse_features`. The same happens when the list has more than 478
+characters.
 
 A wrong list from a plugin does not turn everything off. It is refused at once, as described
 [below](#for-plugin-authors).
 
-### How long a list may be
-
-| Set with | Limit |
-| --- | --- |
-| `cse_features` or `cse_set_features` | All of `serverinfo` has at most 92 characters. |
-| `sv_cse_features` | The `cse` key has at most 126 characters, and all of `serverinfo` at most 471. |
-
-The module leaves room on purpose. A stock server stops when `serverinfo` is longer than 108 characters and then
-changes, for example through a `serverinfo` line in `server.cfg`. The other 16 characters are for keys that you add
-after the module has written its list. If you add more than that, the server can still stop.
-
-On the first map the module decides before `server.cfg` runs. If that file adds `serverinfo` keys, a list that fits on
-the first map may be too long from the next map on.
-
-On a Counter-Strike server with no other keys, a list for the module may have about 65 characters. That is enough for
-four names like `example_fog`. A server with many other `serverinfo` keys has less room. The `serverinfo` command
-without arguments shows them all.
-
-With more than 86 characters of other keys the module can write nothing at all, not even that nothing is allowed. On
-the CounterStrikeExtended server `sv_cse_features` then decides.
-
-Do not change the `cse` key with the `serverinfo` command. Such a value is not checked, and clients ignore all of
-it if it has a mistake.
+`amxx modules` must show `csextended` as `running`. On a server without ReHLDS it shows `newer`, and the server console
+and the AMXX log say `csextended requires ReHLDS and is not running`.
 
 ## For plugin authors
 
@@ -131,13 +129,12 @@ Call `cse_set_features` from `plugin_precache`, `plugin_init` or `plugin_cfg`. T
 server frame of the map. After that the native returns false and changes nothing. The list is forgotten when the map
 ends, so call the native on every map.
 
-A list with a mistake raises a plugin error and stores nothing. So does a list that is
-[too long](#how-long-a-list-may-be) even without other keys. The plugin's earlier list then decides, or the cvars if
-there is none.
+A list with a mistake raises a plugin error and stores nothing. So does a list with more than 478 characters. The
+plugin's earlier list then decides, or `cse_features` if there is none.
 
-`cse_feature_allowed` can still be false before the first player connects, also while only bots play. From the
-`client_connect` of the first player who is not a bot, the answer is final for the map. It is the server's choice
-only: the player may have turned the feature off.
+`cse_feature_allowed` is still false before the first server frame of the map, such as in `plugin_init`. After that the
+answer is final for the map, for example in `client_putinserver`. It is the server's choice only: the player may have
+turned the feature off.
 
 `cse_client_level` also works from `client_connect` on. Level 1 is the current client. The client reports the level
 itself, so do not use it as a security check. The level includes [server forms](server-forms.md), so it is also 0 for

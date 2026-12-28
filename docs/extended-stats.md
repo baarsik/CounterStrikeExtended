@@ -5,6 +5,20 @@ CSE supports signed 32-bit `HealthEx` and `BatteryEx` values and displays up to
 observation and explicit Pawn natives on **Win32 and Linux32** Counter-Strike and
 Condition Zero servers. Half-Life is outside this extension's scope.
 
+## Requirements
+
+The `csextended` module runs only on a Counter-Strike or Condition Zero server with all of these:
+
+| Component | Version |
+| --- | --- |
+| [ReHLDS](https://github.com/rehlds/ReHLDS), in place of Valve's HLDS engine | Add-on interface 3 (`REHLDS_API_VERSION_MAJOR`), as in all current 3.x releases |
+| Metamod or [Metamod-r](https://github.com/rehlds/Metamod-R) | Any that runs AMX Mod X |
+| AMX Mod X | 1.9.0 or later |
+
+On a server without ReHLDS the module does not start. The server console and the AMXX log then say `csextended requires
+ReHLDS and is not running`, `amxx modules` shows `newer` instead of `running`, and plugins that include `csextended` do
+not load. The server itself runs on. The CounterStrikeExtended server is a 64-bit program and cannot load the module either.
+
 ## Build and install
 
 Use CMake 3.27+, Ninja and an x86 MSVC environment on Windows:
@@ -40,9 +54,10 @@ These presets build the module independently of the CSE runtime. A 64-bit module
 is rejected. Each build writes `build/<preset>/package/`, containing the module,
 config, Pawn include/example source and SDK license notices. Copy its
 `addons/amxmodx/` tree into the server's game directory. Keep the accompanying
-license notices with redistributed packages. AMXX and Metamod must already be
-installed. The module uses the pinned AMXX **1.9.0.5303** SDK and standard engine
-interfaces, without ReAPI or private player offsets.
+license notices with redistributed packages. The server must already meet the
+[requirements](#requirements). The module uses the pinned AMXX **1.9.0.5303** SDK, the
+standard engine interfaces and the ReHLDS add-on interface, without ReAPI or private
+player offsets.
 
 Add this line to `addons/amxmodx/configs/modules.ini`:
 
