@@ -1,4 +1,5 @@
 #include "fixture.h"
+#include "cse_features.h"
 
 #include "messages.inc"
 #include "client.inc"
@@ -550,6 +551,32 @@ void ServerFeatures() {
     }
 }
 
+// The client drops a whole fullserverinfo with a word that its command filter blocks, and with it every other key.
+// So a server must not publish such a feature name.
+void FeatureNames() {
+    using cse::features::MakePolicy;
+    using cse::features::PolicyResult;
+    constexpr std::size_t ROOM = 255;
+    const auto command = []( const std::string& policy ) {
+        return "fullserverinfo \"\\*gamedir\\cstrike\\cse\\" + policy + "\"\n";
+    };
+    Connect();
+    std::string policy;
+    for ( const char* setting : { "none", "example_fog:1,example_sky:2", "color_fog:1,bloom_fog:255" } ) {
+        Require( MakePolicy( setting, 0, ROOM, policy ) == PolicyResult::Published, setting );
+        Require( ValidStuffText( command( policy ).c_str() ), setting );
+    }
+    Require( !ValidStuffText( command( "1,tickrate:1" ).c_str() ), "the filter finds words inside of names" );
+
+    // Taken from the filter, so a word that is new there must also be refused as a name.
+    const char* const filterWords[] = {
+#include "filter_words.inc"
+    };
+    for ( const char* word : filterWords ) {
+        Require( MakePolicy( std::string( word ) + ":1", 0, ROOM, policy ) == PolicyResult::Invalid, word );
+    }
+}
+
 void ExtraInfo() {
     for ( const std::string name : { "czero", "", "cstrike_russian", "../secret", "a/b", "a\\b", "c:temp", ".." } ) {
         std::string message = name;
@@ -985,7 +1012,7 @@ int main( int argc, char** argv ) {
         { "cs-delta-table", CounterStrikeDeltaTable }, { "sounds", Sounds }, { "kept-text", KeptText },
         { "userinfo", Userinfo }, { "pings", Pings }, { "director", Director },
         { "light-style", LightStyle }, { "server-info", ServerInfo },
-        { "server-features", ServerFeatures }, { "extra-info", ExtraInfo },
+        { "server-features", ServerFeatures }, { "feature-names", FeatureNames }, { "extra-info", ExtraInfo },
         { "events", Events }, { "resource-batch", ResourceBatch },
         { "reserved-download", ReservedDownload }, { "reserved-map", ReservedMap },
         { "startup-sequence", StartupSequence },

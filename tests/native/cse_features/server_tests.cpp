@@ -141,10 +141,14 @@ void TestCrowdedServerinfo() {
 }
 
 void TestInvalidSetting() {
-    StartMap("", "PBR");
-    SV_PublishCsePolicy();
-    assert(PublishedPolicy() == "1");
-    assert(ConsoleLines() == 1 && console.find("sv_cse_features") != std::string::npos);
+    // A malformed name, and one that clients block.
+    for (const char* bad : {"PBR:1", "tickrate:1"}) {
+        StartMap("", bad);
+        SV_PublishCsePolicy();
+        assert(PublishedPolicy() == "1");
+        assert(ConsoleLines() == 1 && console.find("sv_cse_features") != std::string::npos);
+        assert(console.find("\"example_fog:1,example_sky:2\"") != std::string::npos);
+    }
 }
 }
 

@@ -68,8 +68,9 @@ void SV_PublishCsePolicy() {
     }
     if (result == PolicyResult::Invalid) {
         // Without quotes the console ends the value at the first colon or comma.
-        Con_Printf("sv_cse_features must be \"none\" or a list in quotes such as \"pbr:2,hdr:1\". "
-                   "This map allows no features.\n");
+        Con_Printf("sv_cse_features must be \"none\" or a list in quotes such as "
+                   "\"example_fog:1,example_sky:2\". This map allows no features. "
+                   "client-features.md describes the names.\n");
     } else if (result == PolicyResult::NoRoom) {
         Con_Printf("sv_cse_features does not fit into serverinfo. This map allows no features.\n");
     }

@@ -22,7 +22,7 @@ function(features_test name)
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
-features_test(policy "${CSE_SRC}/public/cse_features.cpp")
+features_test(policy "${CSE_SRC}/public/cse_features.cpp" "${CSE_SRC}/public/cse_feature_table.cpp")
 
 # The engine sides, with the production info strings.
 function(engine_features_test name)

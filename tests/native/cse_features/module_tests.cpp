@@ -23,12 +23,14 @@ std::string setting; // cse_features
 std::string text;    // The text argument of the current call.
 std::string logged;
 int pluginErrors;
+bool worldLoaded = true;
+bool engineAcceptsKeys = true;
 
 char* const serverInfo = infos[0];
 
 // As the engine does for the last player, whose entity has no game data before the player has entered.
 edict_t* EntityOfIndex(int index) {
-    return index < kMaxPlayers ? &entities[index] : nullptr;
+    return worldLoaded && index < kMaxPlayers ? &entities[index] : nullptr;
 }
 
 char* InfoBuffer(edict_t* entity) {
@@ -41,7 +43,9 @@ char* KeyValue(char* info, const char* key) {
 }
 
 void SetKeyValue(char* info, const char* key, const char* value) {
-    Info_SetValueForKey(info, key, value, kInfoBytes);
+    if (engineAcceptsKeys) {
+        Info_SetValueForKey(info, key, value, kInfoBytes);
+    }
 }
 
 void RegisterVariable(cvar_t* variable) {
@@ -154,8 +158,22 @@ void TestWrongList() {
         tooLong += ",f" + std::to_string(index) + ":1";
     }
     assert(!SetFeatures(tooLong.c_str()) && pluginErrors == 2);
+    assert(!SetFeatures("tickrate:1") && pluginErrors == 3); // Clients block this name.
     StartMap();
     assert(Published() == "1,fog:1" && logged.empty());
+}
+
+void TestLongestList() {
+    // "\cse\1," and this list are 92 characters, the most that the module writes.
+    const std::string longest = "a23456789012341:1,a23456789012342:1,a23456789012343:1,a23456789012344:1,a2345678901:1";
+    const std::string before = serverInfo;
+    EndMap("");
+    serverInfo[0] = '\0';
+    assert(!SetFeatures((longest + "0").c_str()) && pluginErrors == 1);
+    assert(SetFeatures(longest.c_str()));
+    StartMap();
+    assert(serverInfo == "\\cse\\1," + longest && std::strlen(serverInfo) == 92 && logged.empty());
+    std::strcpy(serverInfo, before.c_str());
 }
 
 void TestNoChoice() {
@@ -176,13 +194,43 @@ void TestWrongSetting() {
 
 void TestCrowdedServerinfo() {
     const std::string before = serverInfo;
-    // "\cse\1" still fits into 255 characters, "\cse\1,fog:1" does not.
-    const std::string crowded = "\\a\\" + std::string(120, 'x') + "\\b\\" + std::string(120, 'x');
-    EndMap("fog:1");
-    std::strcpy(serverInfo, crowded.c_str());
-    StartMap();
-    assert(serverInfo == crowded + "\\cse\\1" && !logged.empty());
+    // The module fills serverinfo up to 92 characters. "\cse\1,fog:1" is 12 of them, "\cse\1" is 6.
+    const struct {
+        std::size_t otherBytes;
+        const char* added;
+        bool complete;
+    } cases[] = {{80, "\\cse\\1,fog:1", true}, {81, "\\cse\\1", false}, {86, "\\cse\\1", false}, {87, "", false},
+                 {200, "", false}};
+    for (const auto& crowded : cases) {
+        const std::string firstKey = "\\a\\" + std::string(50, 'x') + "\\b\\";
+        const std::string others = firstKey + std::string(crowded.otherBytes - firstKey.size(), 'x');
+        EndMap("fog:1");
+        std::strcpy(serverInfo, others.c_str());
+        StartMap();
+        assert(serverInfo == others + crowded.added);
+        assert(crowded.complete ? logged.empty() : logged.find("does not fit") != std::string::npos);
+    }
     std::strcpy(serverInfo, before.c_str());
+}
+
+void TestRefusedByEngine() {
+    EndMap("fog:1");
+    engineAcceptsKeys = false;
+    StartMap();
+    assert(Published().empty() && !Allowed("fog") && logged.find("did not accept") != std::string::npos);
+    engineAcceptsKeys = true;
+}
+
+void TestUnload() {
+    EndMap("fog:1");
+    StartMap();
+    assert(Published() == "1,fog:1");
+    FeaturesDetach();
+    assert(Published().empty() && std::string(Info_ValueForKey(serverInfo, "cse_x")) == "5");
+    // A server that is shutting down has no entities, and so no serverinfo for the module.
+    worldLoaded = false;
+    FeaturesDetach();
+    worldLoaded = true;
 }
 
 void TestClientLevel() {
@@ -233,7 +281,10 @@ int main() {
     TestWrongList();
     TestNoChoice();
     TestWrongSetting();
+    TestLongestList();
     TestCrowdedServerinfo();
+    TestRefusedByEngine();
+    TestUnload();
     TestClientLevel();
     return 0;
 }

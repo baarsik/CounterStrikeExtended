@@ -19,6 +19,7 @@
 #define FN_AMXX_CHECKGAME CseCheckGame
 #define FN_AMXX_PLUGINSLOADED CsePluginsLoaded
 #define FN_AMXX_PLUGINSUNLOADING CsePluginsUnloading
+#define FN_META_DETACH CseDetach
 #define FN_ServerActivate CseServerActivate
 #define FN_ServerActivate_Post CseServerActivated
 #define FN_ServerDeactivate CseServerDeactivate

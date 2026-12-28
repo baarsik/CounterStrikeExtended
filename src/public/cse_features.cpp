@@ -13,6 +13,20 @@ constexpr char kEntrySeparator = ',';
 constexpr char kVersionSeparator = ':';
 constexpr char kInfoSeparator = '\\';
 
+// The server forms version of each level, starting with level 0, a stock client.
+constexpr int kFormsVersions[] = {0, 2};
+
+// The words that ValidStuffText in the engine's cl_parsefn.cpp looks for. A client that finds one drops the whole
+// fullserverinfo, with every key in it. Some matter only in certain places, but all are refused anywhere in a name.
+// tests/native/client_messages fails when the filter has a word that is missing here.
+constexpr std::string_view kBlockedWords[] = {
+    "_restart", "_set", "alias", "bind", "cd", "cl_filterstuffcmd", "cl_redirect", "connect", "developer",
+    "ex_interp", "exec", "exit", "fps_max", "kill", "motd_write", "motdfile", "mp3volume", "quit", "rate",
+    "removedemo", "retry", "say", "sensitivity", "setdemoinfo", "setinfo", "speak_enabled", "swapdemo", "sys_ticrate",
+    "timerefresh", "unbind", "unbindall", "voice_enable", "voice_inputfromfile", "volume", "writecfg"};
+// The filter blocks these only at the start of a command.
+constexpr std::string_view kBlockedPrefixes[] = {"cl_", "gl_", "hud_", "m_", "r_"};
+
 // Info strings store "\key\value".
 constexpr std::size_t InfoPairBytes(std::string_view key, std::size_t valueBytes) {
     return 1 + key.size() + 1 + valueBytes;
@@ -41,6 +55,20 @@ bool IsName(std::string_view name) {
     return !name.empty() && name.size() <= kMaxNameBytes && std::all_of(name.begin(), name.end(), [](char letter) {
         return (letter >= 'a' && letter <= 'z') || (letter >= '0' && letter <= '9') || letter == '_';
     });
+}
+
+bool IsBlockedByClients(std::string_view name) {
+    for (const std::string_view word : kBlockedWords) {
+        if (name.find(word) != std::string_view::npos) {
+            return true;
+        }
+    }
+    for (const std::string_view prefix : kBlockedPrefixes) {
+        if (name.substr(0, prefix.size()) == prefix) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // Adds one "name:version" entry. A name may appear only once.
@@ -81,7 +109,7 @@ bool ParseSetting(std::string_view setting, Policy& policy) {
     }
     bool more = true;
     while (more) {
-        if (!AddOffer(TrimSpaces(TakeEntry(setting, more)), policy)) {
+        if (!AddOffer(TrimSpaces(TakeEntry(setting, more)), policy) || IsBlockedByClients(policy.offers.back().name)) {
             return false;
         }
     }

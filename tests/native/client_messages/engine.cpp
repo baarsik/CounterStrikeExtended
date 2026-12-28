@@ -41,10 +41,13 @@ cvar_t cl_download_ingame = { "cl_download_ingame", "1", 0, 1.0f };
 cvar_t fs_startup_timings = { "fs_startup_timings", "0" };
 cvar_t mp_decals = { "mp_decals", "300", 0, 300.0f };
 cvar_t sp_decals = { "sp_decals", "4096", 0, 4096.0f };
+cvar_t cl_filterstuffcmd = { "cl_filterstuffcmd", "1", 0, 1.0f };
 cvar_t sv_cheats = { "sv_cheats", "0" };
 cvar_t sv_allow_autoaim = { "sv_allow_autoaim", "0" };
 cvar_t sv_allow_shaders = { "sv_allow_shaders", "0" };
 const char* command_argv_empty = "";
+
+int g_bIsTFC;
 
 namespace fixture {
 std::vector<std::string> sounds;
@@ -446,8 +449,8 @@ bool CL_ConsumeReGameDLLMovementReply( const char* ) {
     return false;
 }
 
-qboolean ValidStuffText( const char* ) {
-    return true;
+qboolean Host_IsSinglePlayerGame() {
+    return cl.maxclients == 1;
 }
 
 void Cbuf_AddTextToUntrustedBuffer( const char* text ) {

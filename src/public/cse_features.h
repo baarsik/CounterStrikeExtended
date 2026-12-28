@@ -14,11 +14,8 @@ inline constexpr char kPolicyKey[] = "cse";
 inline constexpr char kClientKey[] = "*cse";
 inline constexpr char kClientValue[] = "1";
 inline constexpr std::size_t kMaxNameBytes = 15;
-inline constexpr std::size_t kMaxPolicyBytes = 127;
+inline constexpr std::size_t kMaxPolicyBytes = 126; // A stock server refuses longer values.
 inline constexpr int kMaxVersion = 255;
-
-// The server forms version of each level, starting with level 0, a stock client.
-inline constexpr int kFormsVersions[] = {0, 2};
 
 struct Feature {
     std::string_view name;
@@ -53,6 +50,7 @@ enum class PolicyResult { Unset, Published, Invalid, NoRoom };
 
 // Turns an owner's setting such as "pbr:2, hdr:1" into the value to publish. usedBytes is the length of serverinfo
 // without the policy key, and limit the longest length allowed. The value is empty when nothing is to be written.
+// A name that the client's command filter blocks is malformed here, although ParsePolicy reads it.
 PolicyResult MakePolicy(std::string_view setting, std::size_t usedBytes, std::size_t limit, std::string& value);
 
 // Removes the policy from serverinfo, in place. The engine's Info_RemoveKey is not exact: it removes the first key that

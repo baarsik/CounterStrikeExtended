@@ -7,6 +7,7 @@
 // result themselves; the dispatchers keep the result of the last handler that sets one.
 
 void FeaturesAttach();
+void FeaturesDetach();
 void FeaturesServerActivate();
 void FeaturesServerDeactivate();
 void FeaturesStartFrame();

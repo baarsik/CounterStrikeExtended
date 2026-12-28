@@ -12,8 +12,12 @@ namespace {
 using namespace cse::features;
 
 constexpr char kSettingCvar[] = "cse_features";
-// The stock server's serverinfo has 256 bytes, including the final zero.
-constexpr std::size_t kServerinfoLimit = 255;
+// When the "serverinfo" command or a userinfo cvar changes serverinfo, a stock server sends all of it to the players
+// through a buffer of 128 bytes, and stops if it does not fit. The rest of that message leaves 108 characters.
+constexpr std::size_t kStockBroadcastLimit = 108;
+// server.cfg and the owner can still add keys after the module has decided.
+constexpr std::size_t kOwnerReserve = 16;
+constexpr std::size_t kServerinfoLimit = kStockBroadcastLimit - kOwnerReserve;
 
 cvar_t Setting = {const_cast<char*>(kSettingCvar), const_cast<char*>(""), 0, 0.0f, nullptr};
 // The list from cse_set_features for this map, or empty.
@@ -45,11 +49,14 @@ void PublishPolicy() {
         // The engine replaces a key that is still there, but can remove a longer key such as "cse_other" with it.
         RemovePolicyKey(info);
         g_engfuncs.pfnSetKeyValue(info, kPolicyKey, value.c_str());
+        if (InfoValue(info, kPolicyKey) != value) {
+            MF_Log("The engine did not accept the feature list for serverinfo.");
+        }
     }
     if (result == PolicyResult::Invalid) {
         // Without quotes the console ends the value at the first colon or comma.
         MF_Log("%s must be \"none\" or a list in quotes such as \"example_fog:1,example_sky:2\". "
-               "This map allows no features.", kSettingCvar);
+               "This map allows no features. client-features.md describes the names.", kSettingCvar);
     } else if (result == PolicyResult::NoRoom) {
         MF_Log("The feature list does not fit into serverinfo. This map allows no features.");
     }
@@ -81,7 +88,8 @@ cell AMX_NATIVE_CALL SetFeatures(AMX* amx, cell* params) {
     const PolicyResult result = MakePolicy(setting, 0, kServerinfoLimit, value);
     if (result == PolicyResult::Invalid) {
         MF_LogError(amx, AMX_ERR_NATIVE,
-                    "The features must be \"none\" or a list such as \"example_fog:1,example_sky:2\"");
+                    "The features must be \"none\" or a list such as \"example_fog:1,example_sky:2\". "
+                    "client-features.md describes the names");
         return 0;
     }
     if (result == PolicyResult::NoRoom) {
@@ -137,6 +145,11 @@ AMX_NATIVE_INFO Natives[] = {
 void FeaturesAttach() {
     MF_AddNatives(Natives);
     g_engfuncs.pfnCVarRegister(&Setting);
+}
+
+// Metamod can unload the module at any time, and then nothing else would remove the key.
+void FeaturesDetach() {
+    ClearPolicy();
 }
 
 // AMXX can load the module at any map start, so a key from before that is removed here. The plugins' value stays:

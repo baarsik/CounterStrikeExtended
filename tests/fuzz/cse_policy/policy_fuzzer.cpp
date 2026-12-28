@@ -8,7 +8,8 @@
 #include <string_view>
 
 namespace {
-constexpr std::size_t StockServerinfoLimit = 255;
+// More than the longest policy needs.
+constexpr std::size_t ServerinfoLimit = 255;
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
@@ -17,7 +18,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     cse::features::ParsePolicy(input, policy);
 
     std::string value;
-    cse::features::MakePolicy(input, 0, StockServerinfoLimit, value);
+    cse::features::MakePolicy(input, 0, ServerinfoLimit, value);
     // Whatever the server publishes, a client must be able to read.
     if (!value.empty() &&
         (value.size() > cse::features::kMaxPolicyBytes || !cse::features::ParsePolicy(value, policy))) {

@@ -36,6 +36,10 @@ void CseAttach() {
     HudAttach();
 }
 
+void CseDetach() {
+    FeaturesDetach();
+}
+
 void CsePluginsLoaded() {
     FormsPluginsLoaded();
     HudPluginsLoaded();
