@@ -66,6 +66,9 @@ void TestMistakeWithoutEarlierFile() {
     assert(Policy().empty() && SV_CseHltvServerinfoCommand().empty());
     assert(SeesFog({10, 20, 30}, 0.002f));
     assert(Connect(0, kStockClient).refusal.empty());
+    console.clear();
+    RunCommand("cse_feature_list");
+    assert(Printed("cse_features.json has a mistake or cannot be read"));
 
     disk.unreadable.insert(kFile);
     StartMap("de_dust2");

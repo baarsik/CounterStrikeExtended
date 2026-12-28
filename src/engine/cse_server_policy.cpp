@@ -274,6 +274,10 @@ void ListFeatures_f() {
         Con_Printf("Extended features need a running multiplayer game of Counter-Strike or Condition Zero.\n");
         return;
     }
+    if (!lastFile) {
+        Con_Printf("%s has a mistake or cannot be read, so this map allows no features and keeps its own fog.\n",
+                   kFeatureFileName);
+    }
     for (const std::string& line : cse::features::DescribeDecision(cse::features::Features(), *decision)) {
         Con_Printf("%s\n", line.c_str());
     }
