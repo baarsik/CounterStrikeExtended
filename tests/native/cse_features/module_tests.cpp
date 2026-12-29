@@ -928,9 +928,9 @@ float amx_ctof(cell value) {
     return number;
 }
 
-void RehldsHook(JoinCommand command, ServerinfoSent sent) {
+void RehldsHook(JoinCommand command, ServerinfoSent callback) {
     joinCommand = command;
-    serverinfoSent = sent;
+    serverinfoSent = callback;
 }
 
 void RehldsUnhook() {
