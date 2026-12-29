@@ -222,34 +222,34 @@
       "legacy_vertex": {
         "entries": {
           "LegacyCompactSingleTextureVertex": {
-            "bytes": 2212,
+            "bytes": 2192,
             "profile": "vs_5_1",
-            "sha256": "3f82cfd1fcc6cf4faa9c8113eab2e06c80ddde2610ca3e0518a269ca3794f5bf"
+            "sha256": "6fc0d7146df54114b5a8ffec0854fbc73f6b320beb733ffd4a3e884ad6a3f8ee"
           },
           "LegacySingleTextureVertex": {
-            "bytes": 2188,
+            "bytes": 2168,
             "profile": "vs_5_1",
-            "sha256": "e3f27f7c5f11120b853dd5eed4053b039e13b4b4bcd8d73219560eb398d6682e"
+            "sha256": "bd8f903b49db46436c26193a8613273b049e098347b1e9706c9da7fdb51cd155"
           },
           "LegacyVertex": {
-            "bytes": 2724,
+            "bytes": 2704,
             "profile": "vs_5_1",
-            "sha256": "56dc8fe05ab402533843c240e5e5763ecfdd87714676563a9d0f1c4fd4eed893"
+            "sha256": "10858e3d8c0c680c2f10f577e6cf604ff1d6e9edb27928e1b989c07c4860cde2"
           },
           "LegacyWorldVertex": {
-            "bytes": 2720,
+            "bytes": 2700,
             "profile": "vs_5_1",
-            "sha256": "27811b671a126639746a0b66cdd24179933cc8c00f51ee1820c6c34b029b9bf1"
+            "sha256": "15ee0245c99ac300720199c6407a0881ebaf5187122c1e1ed76f3c60de03441e"
           }
         },
         "header": {
           "file": "dxbc_legacy_vertex.h",
-          "sha256": "72ec53441cd4f0d8c7772ccdc807a2a2a4a6c0698793b33d0eebb3181565c9f1"
+          "sha256": "1c3ab899684f0be506a11811eb97aaa2de1f001d7fdaeb5b5a2b983d657e9ba6"
         },
         "sources": {
           "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/legacy_types.hlsli": "a7d5472d009c796ffdc5586e8909875f87029cb8ef6a613ddbdfb457a75f8029",
-          "hlsl/legacy_vertex.hlsl": "55e287df928a79d251adf5fa98f31a34380b0b6453e27832e1adb7de31439304",
+          "hlsl/legacy_vertex.hlsl": "04184cd6ba1e9da1468b6bdd7210200a511e4a0cf4b97ab25a5f0b04e82f426c",
           "shared/legacy_constants.h": "35f546cf416a44a91cc9735197ca233100c3c356158c6c4899a0f59390354818",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98"
         }
@@ -691,34 +691,34 @@
       "legacy_vertex": {
         "entries": {
           "LegacyCompactSingleTextureVertex": {
-            "bytes": 2624,
+            "bytes": 2592,
             "profile": "vs_6_0",
-            "sha256": "d5a904e51fe1fed3d719c680f3f2fcf519730eef873b233281e562c87f1e112c"
+            "sha256": "978123a2aeeeaa52c6432d8eed5fa7998d77cb47eed89e42e1c0ba3b9296309e"
           },
           "LegacySingleTextureVertex": {
-            "bytes": 2388,
+            "bytes": 2356,
             "profile": "vs_6_0",
-            "sha256": "8b4158a172bb4a448996b6f51bc634451fbfcda510b4cf8638320746e69df4ed"
+            "sha256": "00e0ff2183ee02194793e94eef406fa24b31235a277c8f58f8cbfc81276bffe4"
           },
           "LegacyVertex": {
-            "bytes": 2720,
+            "bytes": 2688,
             "profile": "vs_6_0",
-            "sha256": "2d7305673a36886e6a6a971f7514c17f544ed9d02c40896d11f0ccb5f1e4b7ad"
+            "sha256": "3ce5f6ed8be4808227963341b48d357f992d2e50bd316dc838ead28bd78f49d0"
           },
           "LegacyWorldVertex": {
-            "bytes": 2852,
+            "bytes": 2820,
             "profile": "vs_6_0",
-            "sha256": "d7a0206e5d5dbc5eec4d751aeaa2b48a330c221cf04621dbb8e061e0d47f2b48"
+            "sha256": "16f5cc9044718707ec4f28ac1ce2b594abf720655cb41b4eb4102222283221ce"
           }
         },
         "header": {
           "file": "spirv_legacy_vertex.h",
-          "sha256": "0f695b95a5e500e1c5e7f7d135318276d97c8b455b2ca6bb9ea89c56dc8927a2"
+          "sha256": "40e83bf0139f0a284c4e9aa3d8b94f3ca32c811ecfc018dd6922466b3ceb65e8"
         },
         "sources": {
           "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/legacy_types.hlsli": "a7d5472d009c796ffdc5586e8909875f87029cb8ef6a613ddbdfb457a75f8029",
-          "hlsl/legacy_vertex.hlsl": "55e287df928a79d251adf5fa98f31a34380b0b6453e27832e1adb7de31439304",
+          "hlsl/legacy_vertex.hlsl": "04184cd6ba1e9da1468b6bdd7210200a511e4a0cf4b97ab25a5f0b04e82f426c",
           "shared/legacy_constants.h": "35f546cf416a44a91cc9735197ca233100c3c356158c6c4899a0f59390354818",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98"
         }

@@ -44,7 +44,9 @@ LegacyVarying TransformLegacyVertex(float4 position, float4 color, float4 uv0, f
         output.uv1 = uv1;
         output.uv2 = uv2;
     }
-    output.eyeDepth = abs(eye.z / eye.w);
+    // Negative behind the eye. The depth in between is right only with the sign, and a polygon under or beside the
+    // player has such corners.
+    output.eyeDepth = -eye.z / eye.w;
     return output;
 }
 
