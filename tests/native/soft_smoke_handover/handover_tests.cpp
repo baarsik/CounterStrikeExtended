@@ -348,7 +348,7 @@ void TestUnavailable() {
     below.bottom = -1;
     const std::vector<Reason> reasons{
         {"not allowed", []() { engine::Allow(false); }, ViewKind::Normal, false},
-        {"no renderer", []() { engine::StopService(); }, ViewKind::Normal, false},
+        {"no renderer", []() { engine::StopSmokeService(); }, ViewKind::Normal, false},
         {"no depth", []() { engine::ProvideDepth(false); }, ViewKind::Normal, false},
         {"no pipeline", []() { engine::LetPrepareFail(true); }, ViewKind::Normal, false},
         {"no scene", []() { engine::ResizeScene(0, 0); }, ViewKind::Normal, false},
@@ -362,8 +362,8 @@ void TestUnavailable() {
         for (const Reason& reason : reasons) {
             StartGame(threading);
             // The answer of the first view lasts, so start the renderer again.
-            engine::StopService();
-            engine::StartService();
+            engine::StopSmokeService();
+            engine::StartSmokeService();
             reason.prepare();
             AddMixedPuffs(engine::LoadSprite(0, {}));
             ClearRecords();
@@ -390,8 +390,8 @@ void TestUnavailable() {
 
     // A failure is told once and not tried again in each view.
     StartGame();
-    engine::StopService();
-    engine::StartService();
+    engine::StopSmokeService();
+    engine::StartSmokeService();
     engine::LetPrepareFail(true);
     AddMixedPuffs(engine::LoadSprite(0, {}));
     ClearRecords();
@@ -403,8 +403,8 @@ void TestUnavailable() {
     Require(engine::TakeConsoleText() == "Soft smoke unavailable: test pipeline\n", "the reason is told once");
 
     // Without a scene nothing is decided yet.
-    engine::StopService();
-    engine::StartService();
+    engine::StopSmokeService();
+    engine::StartSmokeService();
     engine::ResizeScene(0, 0);
     engine::DrawView();
     engine::ResizeScene(kSceneWidth, kSceneHeight);
@@ -427,9 +427,9 @@ void TestSupport() {
     for (const Threading threading : {Threading::Inline, Threading::Threaded}) {
         const auto restart = [threading](std::uint32_t width, std::uint32_t height) {
             engine::Start(threading);
-            engine::StopService();
+            engine::StopSmokeService();
             engine::ResizeScene(width, height);
-            engine::StartService();
+            engine::StartSmokeService();
             engine::TakeEvents();
         };
 
@@ -460,9 +460,9 @@ void TestSupport() {
         Require(SoftSmoke_Support() == SoftSmokeSupport::No && !SoftSmoke_MayDraw() && !Service()->Available(),
             "a failure stays");
         Require(engine::TakeEvents() == Events{"prepare 640x480"}, "and is not tried again");
-        engine::StopService();
+        engine::StopSmokeService();
         Require(SoftSmoke_Support() == SoftSmokeSupport::No, "no renderer");
-        engine::StartService();
+        engine::StartSmokeService();
         Require(SoftSmoke_Support() == SoftSmokeSupport::Yes, "the next renderer is asked again");
         StopGame();
     }
@@ -482,14 +482,14 @@ void TestSupport() {
         // The scene can also get its size only after the start.
         for (const bool sizeAtStart : {true, false}) {
             engine::Start(Threading::Threaded);
-            engine::StopService();
+            engine::StopSmokeService();
             engine::SetSamples(depth.samples);
             engine::ProvideDepth(false);
             engine::ProvideSingleSampleDepth(depth.singleSample);
             if (!sizeAtStart) {
                 engine::ResizeScene(0, 0);
             }
-            engine::StartService();
+            engine::StartSmokeService();
             Require(SoftSmoke_MayDraw() != sizeAtStart, "the options page knows as soon as there is a scene");
             engine::ResizeScene(kSceneWidth, kSceneHeight);
             engine::TakeEvents();
@@ -1405,17 +1405,17 @@ void TestRestart() {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         engine::Release();
     });
-    engine::StopService();
+    engine::StopSmokeService();
     later.join();
     Require(engine::TakeEvents() == Events{"flush", "prepare 640x480", "draw", "release"},
         "the renderer ends after its last draw");
     Require(engine::LiveRenderers() == 0 && !Service()->Available(), "no renderer after the end");
-    engine::StopService();
+    engine::StopSmokeService();
     Require(engine::TakeEvents().empty(), "a second end does nothing");
     ClearRecords();
     RequirePictures("after the end");
 
-    engine::StartService();
+    engine::StartSmokeService();
     const SoftSmokeFrame after = DrawSoftSmoke("after the restart").frame;
     Require(after.sprite != before.sprite, "a new renderer gets a new sprite");
     RequireSprite(after, pixels, "after the restart");

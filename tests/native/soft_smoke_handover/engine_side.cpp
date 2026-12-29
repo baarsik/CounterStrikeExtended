@@ -407,20 +407,20 @@ void Start(Threading threading) {
     if (threading == Threading::Threaded) {
         Require(renderThread->Start(), "start the render thread");
     }
-    StartService();
+    StartSmokeService();
 }
 
-void StartService() {
+void StartSmokeService() {
     SoftSmoke_StartRenderer(*session, *renderThread);
 }
 
-void StopService() {
+void StopSmokeService() {
     SoftSmoke_StopRenderer();
 }
 
 void Stop() {
     Release();
-    StopService();
+    StopSmokeService();
     renderThread.reset();
     for (int slot = 0; slot < kSpriteSlots; ++slot) {
         RemoveSprite(slot);

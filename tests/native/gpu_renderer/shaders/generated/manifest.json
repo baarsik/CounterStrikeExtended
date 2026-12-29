@@ -1,8 +1,8 @@
 {
   "dxbc": {
     "compiler": {
-      "sha256": "29634d3914cf875ef4df3230d76d13a37fa4a307025f2b9d9296f342b2700b53",
-      "version": "d3dcompiler_47.dll through a small caller"
+      "sha256": "3c1d8f3aa0d1c970732f14d61d3a4b5dfa8ca4b7c81d567643f39f6cef412010",
+      "version": "Microsoft (R) Direct3D Shader Compiler 10.1"
     },
     "families": {
       "depth_read": {
@@ -54,7 +54,7 @@
   },
   "spirv": {
     "compiler": {
-      "sha256": "29634d3914cf875ef4df3230d76d13a37fa4a307025f2b9d9296f342b2700b53",
+      "sha256": "b72f208e5df4d40c7eb52a241942f49f88dccc377af6701b4b575f80a8b1cc0c",
       "version": "dxcompiler.dll: 1.10(5607-b6a4228f)(1.10.2611.19) - 1.10.2611.19 (b6a4228f9)"
     },
     "families": {

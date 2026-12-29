@@ -271,7 +271,7 @@ TileResult CompareTiles(const Camera& camera, const std::vector<softsmoke::PuffC
 
 // The comparison goes through the tiles that exist, so it cannot notice a row or column that is missing.
 bool CoversViewport(const Camera& camera, const softsmoke::TileLists& lists) {
-    constexpr int TileSize = softsmoke::TileLists::TileSize;
+    static constexpr int TileSize = softsmoke::TileLists::TileSize;
     const auto covers = [](int tiles, int pixels) {
         return tiles * TileSize >= pixels && (tiles - 1) * TileSize < pixels;
     };

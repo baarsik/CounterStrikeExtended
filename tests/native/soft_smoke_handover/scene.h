@@ -173,8 +173,8 @@ constexpr int kSpriteSlots = 2;
 
 void Start(Threading threading);
 void Stop();
-void StartService();
-void StopService();
+void StartSmokeService();
+void StopSmokeService();
 // Fills one of the model slots, whose addresses stay the same, and removes what was in it.
 const model_s* LoadSprite(int slot, const SpritePixels& pixels);
 void RemoveSprite(int slot);

@@ -31,14 +31,20 @@ function(handover_policy target)
   target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
   if(MSVC)
     target_compile_options(${target} PRIVATE /W3 /EHsc /fp:precise)
+    target_compile_definitions(${target} PRIVATE WIN32 NOMINMAX)
   else()
     target_compile_options(${target} PRIVATE -Wall -Wextra -ffp-contract=off)
     target_compile_definitions(${target} PRIVATE POSIX $<$<PLATFORM_ID:Darwin>:OSX>)
   endif()
 endfunction()
 
-# The client library's side: the particle library, the smoke puff and a stand-in for the engine functions they call.
-add_library(handover_client OBJECT client_side.cpp ${CSE_PARTICLE_SOURCES})
+# The particle library's sources bring their own settings. Naming the same folders again as system folders would change
+# the order in which MSVC searches them.
+add_library(handover_particles OBJECT ${CSE_PARTICLE_SOURCES})
+handover_policy(handover_particles)
+
+# The rest of the client library's side: the smoke puff and a stand-in for the engine functions they call.
+add_library(handover_client OBJECT client_side.cpp)
 target_include_directories(handover_client SYSTEM PRIVATE ${CSE_PARTICLE_INCLUDE_DIRECTORIES})
 target_include_directories(handover_client PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 set_property(SOURCE client_side.cpp APPEND PROPERTY COMPILE_DEFINITIONS CLIENT_DLL)
@@ -54,15 +60,13 @@ target_include_directories(handover_engine PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
 target_include_directories(handover_engine SYSTEM PRIVATE "${sources}/engine" "${sources}/common" "${sources}/pm_shared"
   "${sources}/cl_dll" "${sources}/public" "${sources}/utils/vgui/include" "${sources}/external/SDL3/include")
 target_compile_definitions(handover_engine PRIVATE CSE_ENABLE_GPU_RENDERER=1 HL25_HW_ENGINE)
-if(MSVC)
-  target_compile_definitions(handover_engine PRIVATE WIN32 NOMINMAX)
-else()
+if(NOT MSVC)
   target_compile_options(handover_engine PRIVATE -include "${sources}/public/cse_posix_crt.h")
 endif()
 handover_policy(handover_engine)
 
-add_executable(soft_smoke_handover_tests handover_tests.cpp $<TARGET_OBJECTS:handover_client>
-  $<TARGET_OBJECTS:handover_engine>)
+add_executable(soft_smoke_handover_tests handover_tests.cpp $<TARGET_OBJECTS:handover_particles>
+  $<TARGET_OBJECTS:handover_client> $<TARGET_OBJECTS:handover_engine>)
 target_include_directories(soft_smoke_handover_tests PRIVATE "${sources}/engine" "${sources}/public"
   "${sources}/external/SDL3/include")
 # Without it, soft_smoke.h answers for a build that has no such renderer.
