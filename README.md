@@ -385,7 +385,7 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | `bot_brain_lookout` | `0` | Have bots that have seen no enemy and look at a wall turn to likely threat positions; the turns make their view twitch. |
 | `bot_brain_any_weapon` | `0` | Learned bots buy only the weapons the policy learned to fight with: AK-47, M4A1, AWP, Galil, FAMAS and the Desert Eagle. `1` lets them buy whatever ZBot does. See [Weapons](docs/bot-brain.md#weapons). |
 | `bot_brain_senses` | `1` | Smoke and flashes hide enemies from learned bots, as from people and ZBot. With `0` they see through both. See [What a bot sees](docs/bot-brain.md#what-a-bot-sees). |
-| `bot_brain_seed` | `0` | Bots whose model file is of version 2 draw a person's habits for each life. `0` mixes a number from the clock into their seeds at each server start; a number from 1 to 16777216 gives the same bots the same habits every time. |
+| `bot_brain_seed` | `0` | Bots whose model file is of version 2 draw a person's habits for each life. `0` mixes a number from the clock into their seeds at each server start; with a number from 1 to 16777216 the same bots have the same habits at each start, but only in their first life, and only if the model file has a table of habits. |
 | `bot_brain_temperature` | `1` | Sampling temperature for view and movement decisions. |
 | `bot_brain_onset` | `1` | Scales how often a still bot starts to turn or move when no enemy is visible. Policies from before the shipped one need `0.6`. |
 | `bot_brain_odds_off` | `15` | Rules on learned bots' odds to leave out, as a sum. Policies from before the shipped one need `0`. See [what bbot is made of](docs/bot-brain.md#what-bbot-is-made-of). |
