@@ -157,8 +157,14 @@ std::string JoinPolicyCommand(int player) {
     return PolicyCommand(Current.policy, FogLine);
 }
 
-// The proxies pass on the serverinfo they have to their viewers. The engine sends its own to them when they join and
-// whenever it changes, so each time they need one with the policy after it.
+void OnServerinfoSent() {
+    for (Proxy& proxy : Proxies) {
+        proxy.waiting = true;
+    }
+}
+
+// The proxies pass on the serverinfo they have to their viewers. The engine sends its own to them when they join,
+// whenever it changes and after the command "serverinfo", so each time they need one with the policy after it.
 void UpdateProxies() {
     if (!HasPolicy()) {
         return;
@@ -347,11 +353,11 @@ void PrintFeatures() {
 void FeaturesAttach() {
     MF_AddNatives(Natives);
     g_engfuncs.pfnAddServerCommand(const_cast<char*>(kListCommand), PrintFeatures);
-    RehldsSendOnJoin(JoinPolicyCommand);
+    RehldsHook(JoinPolicyCommand, OnServerinfoSent);
 }
 
 void FeaturesDetach() {
-    RehldsStopSending();
+    RehldsUnhook();
 }
 
 // The plugins' choices and the map's fog stay: plugin_precache has already run, and the map's text has been read.

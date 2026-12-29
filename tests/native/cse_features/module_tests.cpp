@@ -55,6 +55,7 @@ int pluginErrors;
 bool hasFogMessage = true;
 bool worldLoaded = true;
 JoinCommand joinCommand;
+ServerinfoSent serverinfoSent;
 std::string sent[kMaxPlayers + 1]; // Commands that the module has queued for each player.
 std::function<void()> onConfig;
 
@@ -733,6 +734,13 @@ void TestHltv() {
     CseStartFrame();
     assert(TakeSent(2) == HltvServerinfo(added));
 
+    // It does that even when a key is set to the value it already has.
+    serverinfoSent();
+    CseStartFrame();
+    assert(TakeSent(2) == HltvServerinfo(added));
+    CseStartFrame();
+    assert(TakeSent(2).empty());
+
     // Room for the policy only, and then for nothing. Each is reported once a map.
     std::strcpy(serverInfo, ("\\a\\" + std::string(180, 'x')).c_str());
     CseStartFrame();
@@ -920,12 +928,14 @@ float amx_ctof(cell value) {
     return number;
 }
 
-void RehldsSendOnJoin(JoinCommand command) {
+void RehldsHook(JoinCommand command, ServerinfoSent sent) {
     joinCommand = command;
+    serverinfoSent = sent;
 }
 
-void RehldsStopSending() {
+void RehldsUnhook() {
     joinCommand = nullptr;
+    serverinfoSent = nullptr;
 }
 
 void Con_Printf(const char*, ...) {
