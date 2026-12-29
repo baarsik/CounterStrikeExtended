@@ -168,7 +168,7 @@ private:
     // picture if its visible pixels are white. The game's sprite has one color for all pixels, the last of its palette,
     // which is white. Every gamma keeps white exactly, and so does a change of the size, so there is no tolerance.
     static bool IsWhite(const render::TextureImage& image) {
-        constexpr std::uint8_t kWhite = 255;
+        static constexpr std::uint8_t kWhite = 255;
         for (std::size_t pixel = 0; pixel < image.pixels.size(); pixel += kChannels) {
             const std::uint8_t* const rgba = &image.pixels[pixel];
             if (rgba[kAlphaChannel] != 0 && std::any_of(rgba, rgba + kAlphaChannel,
