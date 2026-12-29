@@ -32,6 +32,8 @@ constexpr float kTeamFovDeg = 65.0f; // half-cone; teammate aim is unknown
 constexpr int kBlindAlpha = 150;
 constexpr float kTraceClearFrac = 0.99f;
 constexpr float kObjTolerance = 32.0f;
+// Through fog that cannot be turned off, a target that shows less than this share of its light is not marked.
+constexpr float kLowestVisibleShare = 0.05f;
 
 // pm_shared's hull table: 0 standing, 1 ducking, 2 point, 3 large.
 constexpr int kDuckHull = 1;
@@ -119,6 +121,7 @@ void RadarVisibility::Reset() {
     last_update_ = 0.0f;
     objective_tests_open_ = false;
     traces_begun_ = false;
+    locked_fog_.reset();
 }
 
 void RadarVisibility::BeginTraces() {
@@ -127,6 +130,19 @@ void RadarVisibility::BeginTraces() {
     gEngfuncs.pEventAPI->EV_SetUpPlayerPrediction(FALSE, TRUE);
     gEngfuncs.pEventAPI->EV_PushPMStates();
     gEngfuncs.pEventAPI->EV_SetTraceHull(kPointHull);
+}
+
+bool RadarVisibility::IsHiddenByFog(const Viewer& viewer, const ncl_math::Vector3& point) const {
+    if (!locked_fog_) {
+        return false;
+    }
+
+    const float eye[] = {viewer.eye.x, viewer.eye.y, viewer.eye.z};
+    const float forward[] = {viewer.fwd.x, viewer.fwd.y, viewer.fwd.z};
+    const float target[] = {point.x, point.y, point.z};
+
+    return cse::fog::VisibleShare(locked_fog_->line, locked_fog_->drawn_as_free, eye, forward, target) <
+           kLowestVisibleShare;
 }
 
 bool RadarVisibility::AnyViewerSees(const ncl_math::Vector3 (&target_points)[2], float time, float tolerance) const {
@@ -143,6 +159,10 @@ bool RadarVisibility::AnyViewerSees(const ncl_math::Vector3 (&target_points)[2],
             }
 
             if (smoke_.Blocks(viewer.eye, point, time)) {
+                continue;
+            }
+
+            if (IsHiddenByFog(viewer, point)) {
                 continue;
             }
 
@@ -262,6 +282,7 @@ void RadarVisibility::Update(int self_player_id, RadarTeam my_team, bool spectat
 
     last_update_ = time;
     spotted_.fill(Spotted{});
+    locked_fog_ = NativeRadar_LockedFog();
 
     cl_entity_t* local = gEngfuncs.GetLocalPlayer();
 

@@ -1,6 +1,10 @@
 #include "main.h"
+#include "../../../public/cse_client_features_api.h"
+#include "../../../public/cse_fog.h"
 #include "../../../public/radar_engine_api.h"
 #include "../../../public/radar_renderer_api.h"
+
+#include <cmath>
 
 float g_MainViewOrigin[3]{};
 float g_MainViewAngles[3]{};
@@ -8,6 +12,16 @@ float g_MainViewAngles[3]{};
 namespace {
 const cse::radar::EngineApi* engineApi = nullptr;
 const CseRadarRendererApi* rendererApi = nullptr;
+const cse::clientfeatures::ClientFeaturesApi* clientFeatures = nullptr;
+
+constexpr char kFogFeature[] = "volumetric_fog";
+
+// The feature is in use. False too when the client does not know it.
+bool IsFogFeatureInUse() {
+    cse::clientfeatures::FeatureState state{};
+    state.size = sizeof(state);
+    return clientFeatures->State(kFogFeature, &state) && state.version != 0;
+}
 }
 
 void NativeRadar_SetEngineFactory(CreateInterfaceFn factory) {
@@ -27,6 +41,7 @@ void NativeRadar_SetEngineFactory(CreateInterfaceFn factory) {
                         candidate->MessageNumber && candidate->GraphicsGeneration
                     ? candidate
                     : nullptr;
+    clientFeatures = cse::clientfeatures::QueryClientFeatures(factory);
 }
 
 int NativeRadar_MessageNumber() {
@@ -67,4 +82,21 @@ void NativeRadar_ReportRenderResult(const char* operation, CseRadarResult result
 
 CseRadarHudSpace NativeRadar_HudSpace() {
     return {float(gHUD.m_scrinfo.iWidth), float(gHUD.m_scrinfo.iHeight)};
+}
+
+std::optional<NativeRadarFog> NativeRadar_LockedFog() {
+    cse::clientfeatures::FogState state{};
+    state.size = sizeof(state);
+    if (clientFeatures == nullptr || !clientFeatures->Fog(&state) || state.locked == 0) {
+        return std::nullopt;
+    }
+    // Only what decides how much the fog hides.
+    NativeRadarFog fog{};
+    fog.line.locked = true;
+    fog.line.kind = static_cast<cse::fog::Kind>(state.kind);
+    fog.line.density = static_cast<int>(std::lround(static_cast<double>(state.density) * cse::fog::kDensityScale));
+    fog.line.base = state.base;
+    fog.line.falloff = state.falloff;
+    fog.drawn_as_free = fog.line.kind == cse::fog::Kind::Free && IsFogFeatureInUse();
+    return fog;
 }
