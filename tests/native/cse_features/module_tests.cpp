@@ -733,13 +733,17 @@ void TestHltv() {
     CseStartFrame();
     assert(TakeSent(2) == HltvServerinfo(added));
 
-    // Room for the policy only, and then for nothing. Reported once a map.
+    // Room for the policy only, and then for nothing. Each is reported once a map.
     std::strcpy(serverInfo, ("\\a\\" + std::string(180, 'x')).c_str());
     CseStartFrame();
     assert(TakeSent(2) == HltvServerinfo("\\cse\\1,2") && Logged("fog for HLTV"));
     std::strcpy(serverInfo, ("\\a\\" + std::string(210, 'x')).c_str());
     CseStartFrame();
-    assert(TakeSent(2).empty() && logged.find("HLTV") == logged.rfind("HLTV"));
+    assert(TakeSent(2).empty() && Logged("features for HLTV"));
+    logged.clear();
+    std::strcpy(serverInfo, ("\\a\\" + std::string(180, 'y')).c_str());
+    CseStartFrame();
+    assert(TakeSent(2) == HltvServerinfo("\\cse\\1,2") && logged.empty());
 
     // After it has left, a player can take the slot.
     CseClientLeave(proxy);

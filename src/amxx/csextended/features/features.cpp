@@ -45,7 +45,7 @@ struct Proxy {
 Proxy Proxies[kMaxPlayers + 1];
 // The serverinfo that the proxies got.
 std::string SentServerinfo;
-bool HltvWarned = false;
+HltvLoss ReportedLoss = HltvLoss::Nothing; // On this map.
 
 std::string FilePath() {
     return MF_BuildPathname("%s/%s", MF_GetLocalInfo("amxx_configsdir", "addons/amxmodx/configs"), kFeatureFileName);
@@ -126,7 +126,7 @@ void ForgetMap() {
     Decided = false;
     Current = {};
     FogLine.clear();
-    HltvWarned = false;
+    ReportedLoss = HltvLoss::Nothing;
     for (Proxy& proxy : Proxies) {
         proxy = {};
     }
@@ -176,12 +176,11 @@ void UpdateProxies() {
         if (!command.text.empty()) {
             g_engfuncs.pfnClientCommand(INDEXENT(player), const_cast<char*>("%s"), command.text.c_str());
         }
-        if ((command.withoutPolicy || command.withoutFog) && !HltvWarned) {
-            HltvWarned = true;
-            MF_Log(command.withoutPolicy ? "serverinfo is too long to add the features for HLTV. "
-                                           "Its viewers can use none on this map."
-                                         : "serverinfo is too long to add the fog for HLTV. "
-                                           "Its viewers see the game's own fog on this map.");
+        if (command.Loss() > ReportedLoss) {
+            ReportedLoss = command.Loss();
+            MF_Log(command.Loss() == HltvLoss::Everything
+                ? "serverinfo is too long to add the features for HLTV. Its viewers can use none on this map."
+                : "serverinfo is too long to add the fog for HLTV. Its viewers see the game's own fog on this map.");
         }
     }
     SentServerinfo = serverinfo;

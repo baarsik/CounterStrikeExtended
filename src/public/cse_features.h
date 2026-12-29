@@ -80,12 +80,22 @@ int AllowedVersion(const Feature& feature, const Policy& policy, bool throughHlt
 // The command for one of our clients. Empty when nothing is allowed and there is no fog line.
 std::string PolicyCommand(const Policy& policy, std::string_view fogLine);
 
+// What HLTV viewers do without because serverinfo is too long. Each value includes the ones before it.
+enum class HltvLoss { Nothing, Fog, Everything };
+
 struct HltvCommand {
     // Empty when there is nothing to send, or no room for it. The proxy then keeps the ordinary serverinfo.
     std::string text;
     // What had to be left out because serverinfo is too long.
     bool withoutFog = false;
     bool withoutPolicy = false;
+
+    HltvLoss Loss() const {
+        if (withoutPolicy) {
+            return HltvLoss::Everything;
+        }
+        return withoutFog ? HltvLoss::Fog : HltvLoss::Nothing;
+    }
 };
 
 // The "fullserverinfo" command for an HLTV proxy, with the policy and the fog line added.

@@ -340,6 +340,12 @@ void TestNoRoomForHltv() {
     assert(command.find("\\cse\\1,21") != std::string::npos && command.find("csefog") == std::string::npos);
     assert(Printed("do not get this server's fog values") && ConsoleLines() == 1);
     assert(!SV_CseHltvServerinfoCommand().empty() && ConsoleLines() == 1); // Once a map.
+    // Later on the same map the features do not fit either, which is another loss.
+    fill(214);
+    assert(SV_CseHltvServerinfoCommand().empty() && ConsoleLines() == 2);
+    assert(Printed("can use no extended features"));
+    fill(195);
+    assert(!SV_CseHltvServerinfoCommand().empty() && ConsoleLines() == 2);
 
     fill(214);
     StartMap("de_dust2");

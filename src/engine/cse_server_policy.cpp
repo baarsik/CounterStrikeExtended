@@ -51,7 +51,7 @@ std::set<std::string> shownNotes;
 std::optional<Decision> decision;
 // What the decision sends, or empty.
 std::string fogLine;
-bool hltvWarned = false;
+cse::features::HltvLoss reportedLoss = cse::features::HltvLoss::Nothing; // On this map.
 
 enum class FileState { Read, Missing, Unreadable };
 
@@ -292,7 +292,7 @@ void SV_InitCsePolicy() {
 void SV_ClearCsePolicy() {
     decision.reset();
     fogLine.clear();
-    hltvWarned = false;
+    reportedLoss = cse::features::HltvLoss::Nothing;
 }
 
 void SV_DecideCsePolicy() {
@@ -339,9 +339,9 @@ std::string SV_CseHltvServerinfoCommand() {
     }
     const cse::features::HltvCommand command =
         cse::features::HltvServerinfoCommand(Info_Serverinfo(), decision->policy, fogLine);
-    if ((command.withoutFog || command.withoutPolicy) && !hltvWarned) {
-        hltvWarned = true;
-        Con_Printf(command.withoutPolicy
+    if (command.Loss() > reportedLoss) {
+        reportedLoss = command.Loss();
+        Con_Printf(command.Loss() == cse::features::HltvLoss::Everything
             ? "serverinfo is too long for HLTV. Its viewers can use no extended features on this map.\n"
             : "serverinfo is too long for HLTV. Its viewers do not get this server's fog values on this map.\n");
     }
