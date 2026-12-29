@@ -11,6 +11,7 @@
 
 #include <botbrain/botbrain.h>
 
+#include "bbot_seed.h"
 #include "bbot_sight.h"
 #include "bbot_skill.h"
 #include "bbot_type.h"
@@ -184,6 +185,12 @@ char g_botBrainAnyWeaponCVarName[] = "bot_brain_any_weapon";
 char g_botBrainAnyWeaponCVarDefault[] = "0";
 cvar_t cv_bot_brain_any_weapon = { g_botBrainAnyWeaponCVarName, g_botBrainAnyWeaponCVarDefault, FCVAR_SERVER, 0.0f,
     nullptr };
+
+// The number of the server's start that goes into the seeds of bots whose model draws whole turns: 0 for one of
+// its own at each start, or the same bots join with the same habits as often as it is given.
+char g_botBrainSeedCVarName[] = "bot_brain_seed";
+char g_botBrainSeedCVarDefault[] = "0";
+cvar_t cv_bot_brain_seed = { g_botBrainSeedCVarName, g_botBrainSeedCVarDefault, 0, 0.0f, nullptr };
 
 // Learned bots record their decisions, and what came of them, for learning
 // from play (tools/botbrain_rl.py) while this holds a path prefix: each map
@@ -590,6 +597,25 @@ float LooksRein() {
     return std::isfinite(setting) ? std::clamp(setting, MinRein, MaxRein) : MaxRein;
 }
 
+// What bot_brain_seed gives, or 0.
+uint32_t WantedStart() {
+    // Every whole number up to here is a float.
+    constexpr float Largest = 16777216.0f;
+    const float setting = cv_bot_brain_seed.value;
+    return std::isfinite(setting) && setting >= 1.0f ? static_cast<uint32_t>(std::min(setting, Largest)) : 0;
+}
+
+// The seed of a bot's brain. Those of version 1 go by the id alone, as they always did.
+uint32_t SeedFor(unsigned int botId, const bb_model *model) {
+    if (bb_model_version(model) <= 1) {
+        return botId;
+    }
+
+    static const uint32_t OwnStart = cse::bbot::StartNumber();
+    const uint32_t wanted = WantedStart();
+    return cse::bbot::BrainSeed(wanted != 0 ? wanted : OwnStart, botId);
+}
+
 // Returns the brain of the bot in this slot, recreating it when another bot
 // took the slot or the mode, model, temperature, onset, odds or looks changed since the
 // last command. A new one gets the skill kept for the bot.
@@ -615,7 +641,7 @@ bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     bb_bot_desc desc {};
     desc.policy = mode == BotBrainLearned ? BB_POLICY_LEARNED : BB_POLICY_PASSTHROUGH;
     desc.model = model;
-    desc.seed = botId;
+    desc.seed = SeedFor(botId, model);
     desc.temperature = temperature;
     desc.onset = onset;
     desc.odds_off = oddsOff;
@@ -2714,6 +2740,11 @@ cse::botbrain_watch::LogPairs BrainSettings() {
                 settings.emplace_back(key, value);
             }
         }
+
+        // One of the server's own would make every game's settings differ.
+        if (WantedStart() != 0) {
+            settings.emplace_back("seed", std::to_string(WantedStart()));
+        }
     }
 
     // Only where one of the models is told of places: by the map's table, or by the shape of each place.
@@ -3812,6 +3843,7 @@ void BotBrain_RegisterCVars() {
     CVAR_REGISTER(&cv_bot_brain_place_costs);
     CVAR_REGISTER(&cv_bot_brain_beside_cost);
     CVAR_REGISTER(&cv_bot_brain_any_weapon);
+    CVAR_REGISTER(&cv_bot_brain_seed);
     BotBrainNav_RegisterCVars();
     BotBrainSenses_RegisterCVars();
     BotBrainGrenades_RegisterCVars();

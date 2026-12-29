@@ -468,7 +468,7 @@ should pass over keys it does not know.
   `looks`, `looks-rein` and `looks-model` are there only with `bot_brain_looks` on.
   `model-version`, `model-t-version` (`0` for no such model) and `decision-rate`, how often
   a second the model decides, are there only when one is a [model that draws
-  turns](#models-that-draw-turns). Where the terrorists have a model of their own, theirs is
+  turns](#models-that-draw-turns), and `seed` only then and with `bot_brain_seed` set. Where the terrorists have a model of their own, theirs is
   `decision-rate-t` and the first the CTs'. `places` is there only when one is told of
   [places](#places): `table`, or `shape` on a map without a table. `course-plan` is there, as `1`, only
   when a coordinator goes by [where its bots went](#where-its-bots-went). Bots of a model that draws turns leave out `looks`, `odds-off`, `pace`, `onset`,
@@ -3855,7 +3855,13 @@ decisions. The coordinator still sends the bots by what the team knows.
 bring a table with a row of numbers for each of many people, and the features that hold them. The trainers
 measured them in each recording and showed them to the network beside what its player did. At the first
 decision of a life the bot draws one row and keeps it until it dies, so it plays that life in one person's
-ways. The rows are drawn with the bot's own random numbers. The numbers go into features that are always 0
+ways. The rows are drawn with the bot's own random numbers. A server numbers its bots from 1 at each start, so
+by that number alone the first bots of every start would be the same people. The seed is therefore mixed
+from the bot's number and one that the server takes from the clock as it starts
+([`bbot_seed.h`](../src/cstrike/regamedll/bbot_seed.h)). `bot_brain_seed` (default `0`) sets that number to any
+from 1 to 16777216, and then the same bots begin with the same habits each time. It counts for bots that
+join after it is set, and only for models of version 2: the seed of the others is the bot's number, as before.
+The numbers go into features that are always 0
 otherwise. A model without a table draws nothing and leaves the features as they are.
 
 #### What really happened
@@ -5654,19 +5660,19 @@ through `botbrain/botbrain.h`, a C interface. To move it:
   `cmake/PlatformDefaults.cmake` and `cmake/MSVCDefaults.cmake`: copy those
   two as well. Copied this way into an empty folder, the fixture built and
   passed, `demo2snap` built, and the Python tests passed with NumPy. Since then
-  the fixture has eleven tests of the game side, `grenade_rules_tests` (with `fake_game`, a
+  the fixture has twelve tests of the game side, `grenade_rules_tests` (with `fake_game`, a
   stand-in for the little of the game that `bot_brain_grenades.cpp` and
   `bot_brain_grenade_log.cpp` need), `weapon_choice_tests`,
   `fire_line_tests`, `turn_limit_tests`, `beside_tests`, `blocked_tests`, `command_clock_tests`, `bot_watch_tests`,
-  `bot_type_tests`, `skill_tests` and `sight_tests`, which compile `bot_brain_weapons.cpp`, `bot_brain_fire.cpp`, `bot_brain_turn.cpp`,
-  `bot_brain_beside.cpp`, `bot_brain_blocked.cpp`, `bot_brain_clock.cpp`, `bot_brain_watch.cpp`, `bbot_type.cpp`, `bbot_skill.cpp` and `bbot_sight.cpp` of
+  `bot_type_tests`, `skill_tests`, `bot_seed_tests` and `sight_tests`, which compile `bot_brain_weapons.cpp`, `bot_brain_fire.cpp`, `bot_brain_turn.cpp`,
+  `bot_brain_beside.cpp`, `bot_brain_blocked.cpp`, `bot_brain_clock.cpp`, `bot_brain_watch.cpp`, `bbot_type.cpp`, `bbot_skill.cpp`, `bbot_seed.cpp` and `bbot_sight.cpp` of
   `src/cstrike/regamedll`: leave them out with their lines in the fixture's `CMakeLists.txt`.
 - Leave the game side here: `src/cstrike/regamedll/bot_brain_adapter.*`,
   `bot_brain_grenades.*`, `bot_brain_grenade_log.*`, `bot_brain_nav.*`, `bot_brain_senses.*`,
   `bot_brain_watch.*`,
   `bot_brain_weapons.*`, `bot_brain_fire.*`, `bot_brain_turn.*`, `bot_brain_beside.*`, `bot_brain_blocked.*`,
   `bot_brain_clock.*`,
-  `bbot_type.*`, `bbot_skill.*`, `bbot_sight.*`, the tests `test_bot_type.py`, `test_bot_clock.py`,
+  `bbot_type.*`, `bbot_skill.*`, `bbot_seed.*`, `bbot_sight.*`, the tests `test_bot_type.py`, `test_bot_clock.py`,
   `test_bot_beside.py`,
   `test_bbot_silence.py`, `test_bbot_sight.py` and
   `test_bbot_hurt.py` in `tools/tests`, the hooks in

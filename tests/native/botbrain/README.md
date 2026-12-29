@@ -333,6 +333,10 @@ the last bit for every bot, and the library must take the skill of every bot und
 valid line. It also checks which level a team plays at and that a line is told of once until it
 changes.
 
+`bot_seed_tests` compiles `src/cstrike/regamedll/bbot_seed.cpp`, which makes the seeds of bots whose
+model draws whole turns, without GameDLL code. The seeds must be the same on every platform, those of the
+bots of many starts of a server must all differ, and so must the numbers that two starts take from the clock.
+
 `sight_tests` compiles `src/cstrike/regamedll/bbot_sight.cpp`, which tells which enemies ZBot
 must overlook under a bot with a reaction, without GameDLL code. Only one the library lists as
 noticed, by a decision not older than 0.25 s, is not overlooked: neither one still pending nor
