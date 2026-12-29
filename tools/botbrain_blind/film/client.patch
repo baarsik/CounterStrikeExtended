@@ -1,8 +1,8 @@
 diff --git a/cmake/targets/hw_engine/Sources.cmake b/cmake/targets/hw_engine/Sources.cmake
-index f68f765..716baca 100644
+index 8e1df0e7..a4014a35 100644
 --- a/cmake/targets/hw_engine/Sources.cmake
 +++ b/cmake/targets/hw_engine/Sources.cmake
-@@ -23,6 +23,7 @@ target_sources(hw_engine PRIVATE
+@@ -25,6 +25,7 @@ target_sources(hw_engine PRIVATE
    "${CSE_SDK_DIR}/engine/cl_draw.cpp"
    "${CSE_SDK_DIR}/engine/cl_ents.cpp"
    "${CSE_SDK_DIR}/engine/cl_extrap.cpp"
@@ -11,7 +11,7 @@ index f68f765..716baca 100644
    "${CSE_SDK_DIR}/engine/private_address.h"
    "${CSE_SDK_DIR}/engine/cl_main.cpp"
 diff --git a/src/HLTV/Core/World.cpp b/src/HLTV/Core/World.cpp
-index 83c2e89..7246af1 100644
+index 83c2e89c..7246af11 100644
 --- a/src/HLTV/Core/World.cpp
 +++ b/src/HLTV/Core/World.cpp
 @@ -12,6 +12,7 @@
@@ -178,7 +178,7 @@ index 83c2e89..7246af1 100644
  	currentFrame = (frame_t*)Mem_ZeroMalloc( sizeof( frame_t ) );
  	currentFrame->seqnr = sequenceNr;
 diff --git a/src/HLTV/Core/World.h b/src/HLTV/Core/World.h
-index 33fd5ce..8d65ceb 100644
+index 33fd5ce1..8d65ceb3 100644
 --- a/src/HLTV/Core/World.h
 +++ b/src/HLTV/Core/World.h
 @@ -240,6 +240,7 @@ public:
@@ -190,7 +190,7 @@ index 33fd5ce..8d65ceb 100644
  	bool WriteDeltaEntities( BitBuffer* stream, frame_t* fullFrame, unsigned int deltaSeqNr, unsigned int clientDelta );
  	void RearrangeFrame( frame_t* frame, int seqNrOffset, float timeOffset );
 diff --git a/src/HLTV/DemoPlayer/DemoPlayer.cpp b/src/HLTV/DemoPlayer/DemoPlayer.cpp
-index 6ba0f05..1e9e2fa 100644
+index 6ba0f057..1e9e2fad 100644
 --- a/src/HLTV/DemoPlayer/DemoPlayer.cpp
 +++ b/src/HLTV/DemoPlayer/DemoPlayer.cpp
 @@ -23,6 +23,7 @@
@@ -215,7 +215,7 @@ index 6ba0f05..1e9e2fa 100644
  
  IWorld* DemoPlayer::GetWorld()
 diff --git a/src/cstrike/cl_dll/entity.cpp b/src/cstrike/cl_dll/entity.cpp
-index 4f46817..f0e647f 100644
+index 4f46817d..f0e647f8 100644
 --- a/src/cstrike/cl_dll/entity.cpp
 +++ b/src/cstrike/cl_dll/entity.cpp
 @@ -20,8 +20,16 @@ void Game_AddObjects();
@@ -246,7 +246,7 @@ index 4f46817..f0e647f 100644
  
  extern "C" void HUD_StudioEvent( const mstudioevent_t* event, const cl_entity_t* entity )
 diff --git a/src/cstrike/cl_dll/view.cpp b/src/cstrike/cl_dll/view.cpp
-index 52e3d5c..c864437 100644
+index 52e3d5c3..c864437e 100644
 --- a/src/cstrike/cl_dll/view.cpp
 +++ b/src/cstrike/cl_dll/view.cpp
 @@ -1541,8 +1541,24 @@ void V_CalcSpectatorRefdef ( struct ref_params_s * pparams )
@@ -275,7 +275,7 @@ index 52e3d5c..c864437 100644
  //	RecClCalcRefdef(pparams);
  
 diff --git a/src/engine/DemoPlayerWrapper.cpp b/src/engine/DemoPlayerWrapper.cpp
-index 9f6412c..179ed9b 100644
+index 9f6412c0..179ed9b9 100644
 --- a/src/engine/DemoPlayerWrapper.cpp
 +++ b/src/engine/DemoPlayerWrapper.cpp
 @@ -6,6 +6,11 @@
@@ -291,10 +291,10 @@ index 9f6412c..179ed9b 100644
  void DemoPlayer_Reset() {
      s_DemoPlayer = nullptr;
 diff --git a/src/engine/cl_demo.cpp b/src/engine/cl_demo.cpp
-index a8e9da0..9f052c5 100644
+index 45ee2ae8..b682ee33 100644
 --- a/src/engine/cl_demo.cpp
 +++ b/src/engine/cl_demo.cpp
-@@ -2357,7 +2357,6 @@ void CL_ViewDemo_f( void )
+@@ -2361,7 +2361,6 @@ void CL_ViewDemo_f( void )
  		return;
  	}
  
@@ -303,7 +303,7 @@ index a8e9da0..9f052c5 100644
  	if ( Cmd_Argc() != 2 )
  	{
 diff --git a/src/engine/cl_extrap.cpp b/src/engine/cl_extrap.cpp
-index 5abc0a6..26379f3 100644
+index 5abc0a69..26379f34 100644
 --- a/src/engine/cl_extrap.cpp
 +++ b/src/engine/cl_extrap.cpp
 @@ -6,6 +6,8 @@
@@ -327,10 +327,10 @@ index 5abc0a6..26379f3 100644
  
  void CL_ResetPositions( cl_entity_t* ent ) {
 diff --git a/src/engine/cl_main.cpp b/src/engine/cl_main.cpp
-index d45dccb..03aa18c 100644
+index f9214d37..bee86334 100644
 --- a/src/engine/cl_main.cpp
 +++ b/src/engine/cl_main.cpp
-@@ -39,6 +39,7 @@
+@@ -40,6 +40,7 @@
  #include "server.h"
  #include "steam_api.h"
  #include "headless.h"
@@ -338,10 +338,10 @@ index d45dccb..03aa18c 100644
  #include "private_address.h"
  #include "cmd.h"
  #include "info.h"
-@@ -1375,6 +1376,10 @@ void CL_ReadPackets()
+@@ -1510,6 +1511,10 @@ void CL_ReadPackets()
+ 		return;
  
- 	cl.oldtime = cl.time;
- 	cl.time += host_frametime;
+ 	CL_AdvanceClock();
 +#if !defined(CSE_DEDICATED_ENGINE)
 +	if ( Film_Active() )
 +		cl.time = Film_ClientTime();
@@ -349,7 +349,7 @@ index d45dccb..03aa18c 100644
  
  	nMessages = 0;
  	while ( CL_GetMessage() )
-@@ -2153,6 +2158,9 @@ void CL_Init()
+@@ -2299,6 +2304,9 @@ void CL_Init()
  	Cmd_AddCommand( "waveplaylen", CL_WavePlayLen_f );
  	Cmd_AddCommand( "snapshot", CL_TakeSnapshot_f );
  	Cmd_AddCommand( "startmovie", CL_StartMovie_f );
@@ -360,7 +360,7 @@ index d45dccb..03aa18c 100644
  	Cmd_AddCommand( "entities", CL_PrintEntities_f );
  	Cmd_AddCommandWithFlags( "rcon", CL_Rcon_f, CMD_FLAG_PRIVILEGED );
 diff --git a/src/engine/cl_parsefn.cpp b/src/engine/cl_parsefn.cpp
-index 39bb431..8aaef08 100644
+index 53b24cd3..c4351563 100644
 --- a/src/engine/cl_parsefn.cpp
 +++ b/src/engine/cl_parsefn.cpp
 @@ -51,6 +51,9 @@ typedef struct event_hook_s
@@ -373,7 +373,7 @@ index 39bb431..8aaef08 100644
  static event_hook_t* g_pEventHooks;
  
  void SCR_CenterPrint( char* text );
-@@ -994,6 +997,10 @@ void CL_ParseEvent()
+@@ -1001,6 +1004,10 @@ void CL_ParseEvent()
  			}
  		}
  
@@ -384,7 +384,7 @@ index 39bb431..8aaef08 100644
  		CL_QueueEvent( 0, index, delay, &args );
  	}
  
-@@ -1024,6 +1031,10 @@ void CL_Parse_ReliableEvent()
+@@ -1031,6 +1038,10 @@ void CL_Parse_ReliableEvent()
  	if ( args.entindex >= 1 && args.entindex <= cl.maxclients )
  		args.angles[PITCH] = (float)( args.angles[PITCH] * -3.0 );
  
@@ -395,7 +395,7 @@ index 39bb431..8aaef08 100644
  	CL_QueueEvent( FEV_RELIABLE, index, delay, &args );
  
  	MSG_EndBitReading( &net_message );
-@@ -1034,6 +1045,10 @@ void CL_AdjustClock()
+@@ -1046,6 +1057,10 @@ void CL_AdjustClock()
  	double msec, sign, adjust;
  	float fixrate;
  
@@ -403,11 +403,11 @@ index 39bb431..8aaef08 100644
 +	if ( Film_Active() )
 +		return;
 +#endif
- 	if ( g_clockdelta == 0.0 )
+ 	// The smooth clock has already corrected the frame.
+ 	if ( CL_SmoothClockActive() )
  		return;
- 
 diff --git a/src/engine/cl_tent.cpp b/src/engine/cl_tent.cpp
-index 3c2598b..c09eb30 100644
+index 3c2598b6..c09eb302 100644
 --- a/src/engine/cl_tent.cpp
 +++ b/src/engine/cl_tent.cpp
 @@ -77,6 +77,9 @@ mspriteframe_t* R_GetSpriteFrame( msprite_t* pSprite, int frame )
@@ -443,7 +443,7 @@ index 3c2598b..c09eb30 100644
  		break;
  	}
 diff --git a/src/engine/console.cpp b/src/engine/console.cpp
-index 9a0974b..5722a7b 100644
+index 9a0974b0..5722a7be 100644
 --- a/src/engine/console.cpp
 +++ b/src/engine/console.cpp
 @@ -84,6 +84,8 @@ int con_backscroll; // lines up from bottom to display
@@ -467,7 +467,7 @@ index 9a0974b..5722a7b 100644
  	Con_DrawDebugAreas();
 diff --git a/src/engine/film.cpp b/src/engine/film.cpp
 new file mode 100644
-index 0000000..70f3b0e
+index 00000000..70f3b0e0
 --- /dev/null
 +++ b/src/engine/film.cpp
 @@ -0,0 +1,237 @@
@@ -710,7 +710,7 @@ index 0000000..70f3b0e
 +}
 diff --git a/src/engine/film.h b/src/engine/film.h
 new file mode 100644
-index 0000000..eb2dc22
+index 00000000..eb2dc222
 --- /dev/null
 +++ b/src/engine/film.h
 @@ -0,0 +1,23 @@
@@ -738,7 +738,7 @@ index 0000000..eb2dc22
 +// Seconds until the picture reaches the moment of the packet that is being read.
 +float Film_EventDelay();
 diff --git a/src/engine/gl_rsurf.cpp b/src/engine/gl_rsurf.cpp
-index 7579e51..c3e42a2 100644
+index 7579e513..c3e42a2a 100644
 --- a/src/engine/gl_rsurf.cpp
 +++ b/src/engine/gl_rsurf.cpp
 @@ -2523,6 +2523,19 @@ void R_DecalRemoveAll( int textureIndex )
@@ -762,7 +762,7 @@ index 7579e51..c3e42a2 100644
  {
  	int i;
 diff --git a/src/engine/gl_screen.cpp b/src/engine/gl_screen.cpp
-index ff2b395..deb4584 100644
+index 73b67a3a..b78a172a 100644
 --- a/src/engine/gl_screen.cpp
 +++ b/src/engine/gl_screen.cpp
 @@ -74,6 +74,8 @@ void Draw_GetDefaultColor();
@@ -774,7 +774,7 @@ index ff2b395..deb4584 100644
  void SCR_DrawFPS();
  void SCR_NetGraph();
  void HudSizeUp();
-@@ -356,7 +358,7 @@ void SCR_UpdateScreen()
+@@ -356,7 +358,7 @@ static void UpdateScreen( bool limitToRefreshRate )
  		Draw_TileClear( r_refdef.vrect.x, r_refdef.vrect.y + r_refdef.vrect.height, r_refdef.vrect.width,
  			TILE_CLEAR_HEIGHT - r_refdef.vrect.y - r_refdef.vrect.height );
  	}
@@ -783,7 +783,7 @@ index ff2b395..deb4584 100644
  	{
  		if ( ( cl.intermission == 2 || cl.intermission == 3 ) && key_dest == key_game )
  			SCR_CheckDrawCenterString();
-@@ -372,13 +374,21 @@ void SCR_UpdateScreen()
+@@ -372,13 +374,21 @@ static void UpdateScreen( bool limitToRefreshRate )
  			}
  		}
  	}
@@ -811,10 +811,10 @@ index ff2b395..deb4584 100644
  		if ( scr_showpause.value != 0.0f && cl.paused && !VGuiWrap2_IsGameUIVisible()
  			 && ( !g_bIsCZeroRitual || !gGlobalVariables.mapname || !pr_strings
 diff --git a/src/engine/host.cpp b/src/engine/host.cpp
-index 28f01c3..6b35e33 100644
+index 167ec196..d1b25e06 100644
 --- a/src/engine/host.cpp
 +++ b/src/engine/host.cpp
-@@ -182,6 +182,8 @@ void Steam_ProcessInsecureLaunchParameters();
+@@ -183,6 +183,8 @@ void Steam_ProcessInsecureLaunchParameters();
  void Steam_Shutdown();
  void SystemWrapper_Init();
  void SystemWrapper_RunFrame( double time );
@@ -823,7 +823,7 @@ index 28f01c3..6b35e33 100644
  void SystemWrapper_ShutDown();
  void VGui_Shutdown();
  void VGui_Startup();
-@@ -546,6 +548,9 @@ void _Host_Frame( float time )
+@@ -547,6 +549,9 @@ void _Host_Frame( float time )
      }
  #endif
      cse::localization::ProcessFrame();
@@ -833,10 +833,10 @@ index 28f01c3..6b35e33 100644
  	SystemWrapper_RunFrame( host_frametime );
  	if ( g_modfuncs.m_pfnFrameBegin )
  		g_modfuncs.m_pfnFrameBegin();
-@@ -646,6 +651,9 @@ void _Host_Frame( float time )
+@@ -647,6 +652,9 @@ void _Host_Frame( float time )
  	if ( !gfBackground )
  	{
- 		SCR_UpdateScreen();
+ 		SCR_UpdateGameFrame();
 +#if !defined(CSE_DEDICATED_ENGINE)
 +		Film_EndFrame();
 +#endif
