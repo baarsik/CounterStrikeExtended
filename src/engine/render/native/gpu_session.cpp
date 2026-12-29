@@ -319,6 +319,8 @@ struct GpuSession::Impl {
         std::array<Texture*, kTextureUnits> textures{};
         std::array<SDL_GPUSampler*, kTextureUnits> samplers{};
         SDL_GPUGraphicsPipeline* pipeline = nullptr;
+        // Whether the pipeline reads the grid of volumetric fog.
+        bool fogGrid = false;
         Uint32 vertexOffset = 0;
         Uint32 indexOffset = 0;
         std::uint32_t streamedBaseVertex = 0;
@@ -339,7 +341,7 @@ struct GpuSession::Impl {
                 !softwareBorder ? 1 : kTextureUnits;
         }
     };
-    using PipelineKey = std::array<std::uint32_t, 22>;
+    using PipelineKey = std::array<std::uint32_t, 23>;
     using SamplerKey = std::array<std::uint32_t, 7>;
     struct ResolvedMaterial {
         const TextureObject* object = nullptr;
@@ -395,7 +397,12 @@ struct GpuSession::Impl {
     static constexpr std::uint32_t kCoverageFragment = 6;
     static constexpr std::uint32_t kSingleTextureCoverageFragment = 7;
     static constexpr std::uint32_t kWaterFragment = 8;
-    std::array<SDL_GPUShader*, 9> fragments{};
+    static constexpr std::size_t kFragmentCount = 9;
+    std::array<SDL_GPUShader*, kFragmentCount> fragments{};
+    // The same with the grid of volumetric fog, and behind them the one of the sky. Null until fog needs them.
+    static constexpr std::uint32_t kSkyFogFragment = kFragmentCount;
+    std::array<SDL_GPUShader*, kFragmentCount + 1> fogFragments{};
+    SceneFog fog;
     SDL_GPUTexture* color = nullptr;
     SDL_GPUTexture* spareResolve = nullptr;
     SDL_GPUTexture* multisample = nullptr;
@@ -728,6 +735,21 @@ struct GpuSession::Impl {
         }
     }
 
+    // Marked surfaces take the grid only where they have the fog that the game gives to a whole view, not the linear
+    // fog of water. The sky has no fog of its own.
+    bool UsesFogGrid(const Draw& prepared) const {
+        const auto& state = prepared.data.raster;
+        if (!fog.grid || state.fogGrid == FogGrid::None) {
+            return false;
+        }
+        if (state.fogGrid == FogGrid::Sky) {
+            return prepared.FragmentSamplerCount() == 1 && !state.waterWarp &&
+                !state.enabled[static_cast<std::size_t>(Capability::AlphaTest)];
+        }
+        return state.enabled[static_cast<std::size_t>(Capability::Fog)] &&
+            state.fogMode == FogMode::ExponentialSquared;
+    }
+
     SDL_GPUGraphicsPipeline* Pipeline(const Draw& prepared, Preparation& pending) {
         const auto& draw = prepared.data;
         const bool softwareBorder = prepared.softwareBorder;
@@ -758,6 +780,9 @@ struct GpuSession::Impl {
         } else if (coverage) {
             fragmentIndex = singleSampler ? kSingleTextureCoverageFragment : kCoverageFragment;
         }
+        if (prepared.fogGrid && state.fogGrid == FogGrid::Sky) {
+            fragmentIndex = kSkyFogFragment;
+        }
         const bool bias = state.enabled.back() && draw.topology == Primitive::Triangles &&
             state.polygonMode[0] == PolygonMode::Fill;
         const float biasConstant = AdjustDepthBias(*traits, state.polygonOffset[1]);
@@ -771,7 +796,7 @@ struct GpuSession::Impl {
             bias ? Bits(state.polygonOffset[0]) : 0, bias ? Bits(biasConstant) : 0,
             state.colorWrite[0], state.colorWrite[1],
             state.colorWrite[2], state.colorWrite[3], fragmentIndex, static_cast<std::uint32_t>(layout),
-            pending.depthAttachment}};
+            pending.depthAttachment, prepared.fogGrid}};
         if (pending.pipeline && pending.pipelineKey == key) {
             return pending.pipeline;
         }
@@ -818,7 +843,7 @@ struct GpuSession::Impl {
         SDL_GPUGraphicsPipelineCreateInfo info{};
         info.vertex_shader = worldLayout ? worldVertex : compactSingleTexture ? compactSingleTextureVertex :
             singleTexture ? singleTextureVertex : vertex;
-        info.fragment_shader = fragments[fragmentIndex];
+        info.fragment_shader = prepared.fogGrid ? fogFragments[fragmentIndex] : fragments[fragmentIndex];
         info.vertex_input_state.vertex_buffer_descriptions = &buffer;
         info.vertex_input_state.num_vertex_buffers = 1;
         constexpr std::array<SDL_GPUVertexAttribute, 3> compactAttributes{{
@@ -1303,6 +1328,7 @@ struct GpuSession::Impl {
             draw.layout = draw.data.compactSingleTexture ? VertexLayout::CompactSingleTexture :
                 VertexLayout::SingleTexture;
         }
+        draw.fogGrid = UsesFogGrid(draw);
         draw.pipeline = Pipeline(draw, pending);
         return draw.pipeline || DeviceFailure(error, "Create cached GPU pipeline");
     }
@@ -1630,12 +1656,11 @@ bool GpuSession::Initialize(Backend backend, SDL_Window* window, const GpuDevice
     state.singleTextureVertex = state.Shader(GpuShaderId::LegacySingleTextureVertex);
     state.compactSingleTextureVertex = state.Shader(GpuShaderId::LegacyCompactSingleTextureVertex);
     // In the order of the fragment indices that Pipeline() selects.
-    constexpr std::array<GpuShaderId, 9> kFragments{{GpuShaderId::LegacyFragmentHardwareSampling,
+    constexpr std::array<GpuShaderId, Impl::kFragmentCount> kFragments{{GpuShaderId::LegacyFragmentHardwareSampling,
         GpuShaderId::LegacyFragmentAlphaTestHardwareSampling, GpuShaderId::LegacyFragment,
         GpuShaderId::LegacyFragmentAlphaTest, GpuShaderId::LegacySingleTextureFragment,
         GpuShaderId::LegacySingleTextureFragmentAlphaTest, GpuShaderId::LegacyFragmentCoverage,
         GpuShaderId::LegacySingleTextureFragmentCoverage, GpuShaderId::LegacyWaterFragment}};
-    static_assert(kFragments.size() == std::tuple_size<decltype(state.fragments)>::value, "One shader per variant");
     for (std::size_t index = 0; index < kFragments.size(); ++index) {
         state.fragments[index] = state.Shader(kFragments[index]);
     }
@@ -1685,6 +1710,35 @@ bool GpuSession::Initialize(Backend backend, SDL_Window* window, const GpuDevice
     state.memoryPressure = std::make_unique<MemoryPressureMonitor>();
     error.clear();
     return true;
+}
+
+bool GpuSession::PrepareSceneFog(std::string& error) {
+    auto& state = *impl_;
+    if (!state.device) {
+        return Fail(error, "Volumetric fog needs a GPU device");
+    }
+    // In the order of the fragment indices that Pipeline() selects.
+    constexpr std::array<GpuShaderId, Impl::kFragmentCount + 1> kFogFragments{{
+        GpuShaderId::LegacyFragmentHardwareSamplingFog, GpuShaderId::LegacyFragmentAlphaTestHardwareSamplingFog,
+        GpuShaderId::LegacyFragmentFog, GpuShaderId::LegacyFragmentAlphaTestFog,
+        GpuShaderId::LegacySingleTextureFragmentFog, GpuShaderId::LegacySingleTextureFragmentAlphaTestFog,
+        GpuShaderId::LegacyFragmentCoverageFog, GpuShaderId::LegacySingleTextureFragmentCoverageFog,
+        GpuShaderId::LegacyWaterFragmentFog, GpuShaderId::LegacySkyFragmentFog}};
+    for (std::size_t index = 0; index < kFogFragments.size(); ++index) {
+        if (!state.fogFragments[index]) {
+            state.fogFragments[index] = state.Shader(kFogFragments[index]);
+        }
+        if (!state.fogFragments[index]) {
+            return DeviceFailure(error, "Load volumetric fog shaders");
+        }
+    }
+    error.clear();
+    return true;
+}
+
+void GpuSession::SetSceneFog(const SceneFog& fog) {
+    std::string ignored;
+    impl_->fog = fog.grid && fog.sampler && PrepareSceneFog(ignored) ? fog : SceneFog{};
 }
 
 const GpuBackendTraits& GpuSession::Traits() const {
@@ -2362,6 +2416,11 @@ bool GpuSession::RenderBatch(const FrameSnapshot& frame, std::size_t firstEvent,
     SDL_Rect previousScissor{};
     SDL_GPUBufferBinding previousVertexBinding{};
     SDL_GPUBuffer* previousIndexBuffer = nullptr;
+    // The grid of volumetric fog lies behind the textures of a draw, of which there are three or one.
+    constexpr Uint32 kNoFogSlot = 0;
+    constexpr Uint32 kFogConstantsSlot = 1;
+    Uint32 fogSlot = kNoFogSlot;
+    bool fogConstantsPushed = false;
     for (std::size_t drawIndex = 0; drawIndex < draws.size(); ++drawIndex) {
         const auto& draw = draws[drawIndex];
         const auto& data = draw.data;
@@ -2464,6 +2523,19 @@ bool GpuSession::RenderBatch(const FrameSnapshot& frame, std::size_t firstEvent,
                 textures[unit] = {draw.textures[unit]->texture, draw.samplers[unit]};
             }
             SDL_BindGPUFragmentSamplers(pass, 0, textures.data(), static_cast<Uint32>(samplerCount));
+            if (fogSlot < samplerCount) {
+                fogSlot = kNoFogSlot;
+            }
+        }
+        if (draw.fogGrid && fogSlot != samplerCount) {
+            fogSlot = static_cast<Uint32>(samplerCount);
+            const SDL_GPUTextureSamplerBinding grid{state.fog.grid, state.fog.sampler};
+            SDL_BindGPUFragmentSamplers(pass, fogSlot, &grid, 1);
+        }
+        if (draw.fogGrid && !fogConstantsPushed) {
+            const auto& constants = state.fog.constants;
+            SDL_PushGPUFragmentUniformData(command, kFogConstantsSlot, &constants, sizeof(constants));
+            fogConstantsPushed = true;
         }
         if (!previous || !SameBits(previous->data.fragment, data.fragment)) {
             SDL_PushGPUFragmentUniformData(command, 0, &data.fragment, sizeof(data.fragment));
@@ -3072,6 +3144,11 @@ void GpuSession::Shutdown() {
         SDL_ReleaseGPUShader(state.device, state.compactSingleTextureVertex);
     }
     for (auto* fragment : state.fragments) {
+        if (fragment) {
+            SDL_ReleaseGPUShader(state.device, fragment);
+        }
+    }
+    for (auto* fragment : state.fogFragments) {
         if (fragment) {
             SDL_ReleaseGPUShader(state.device, fragment);
         }

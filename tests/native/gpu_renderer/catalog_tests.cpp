@@ -305,6 +305,11 @@ public:
         ++pipelineCount_;
     }
 
+    bool Supports(SDL_GPUSampleCount samples) const {
+        return SDL_GPUTextureSupportsSampleCount(device_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, samples) &&
+            SDL_GPUTextureSupportsSampleCount(device_, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, samples);
+    }
+
     bool Has(GpuShaderId id) const {
         return shaders_[static_cast<std::size_t>(id)] != nullptr;
     }
@@ -341,6 +346,19 @@ void TestPipelines() {
             GpuShaderId::LegacySingleTextureFragmentCoverage, GpuShaderId::LegacyWaterFragment}) {
             pipelines.Create(layout, fragment, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, true);
         }
+        for (const auto fragment : {GpuShaderId::LegacyFragmentHardwareSamplingFog,
+            GpuShaderId::LegacyFragmentAlphaTestHardwareSamplingFog, GpuShaderId::LegacyFragmentFog,
+            GpuShaderId::LegacyFragmentAlphaTestFog, GpuShaderId::LegacyFragmentCoverageFog,
+            GpuShaderId::LegacySingleTextureFragmentFog, GpuShaderId::LegacySingleTextureFragmentAlphaTestFog,
+            GpuShaderId::LegacySingleTextureFragmentCoverageFog, GpuShaderId::LegacyWaterFragmentFog,
+            GpuShaderId::LegacySkyFragmentFog}) {
+            for (const auto samples : {SDL_GPU_SAMPLECOUNT_1, SDL_GPU_SAMPLECOUNT_2, SDL_GPU_SAMPLECOUNT_4,
+                SDL_GPU_SAMPLECOUNT_8}) {
+                if (pipelines.Supports(samples)) {
+                    pipelines.Create(layout, fragment, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, true, samples);
+                }
+            }
+        }
     }
 
     const std::vector<SDL_GPUVertexElementFormat> effectAttributes{
@@ -363,6 +381,11 @@ void TestPipelines() {
     pipelines.Create(smoke, GpuShaderId::SmokeCompositeSingle);
     for (const auto fragment : {GpuShaderId::SmokeCompositeSamples, GpuShaderId::SmokeCompositeUsualSamples}) {
         pipelines.Create(smoke, fragment, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, SDL_GPU_SAMPLECOUNT_4);
+    }
+    pipelines.Create({GpuShaderId::FogSkyVertex, {kFloat3}}, GpuShaderId::FogSkyDepth,
+        SDL_GPU_TEXTUREFORMAT_R16_FLOAT);
+    for (const auto fragment : {GpuShaderId::FogLight, GpuShaderId::FogSum}) {
+        pipelines.Create({GpuShaderId::FogVertex, {}}, fragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
     }
     if (pipelines.Has(GpuShaderId::BlitVertex)) {
         pipelines.Create({GpuShaderId::BlitVertex, {}}, GpuShaderId::BlitFragment);

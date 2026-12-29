@@ -15,6 +15,8 @@ LEGACY_FRAGMENT_BYTES = 240
 EFFECT_BYTES = 208
 BLIT_BYTES = 16
 SMOKE_BYTES = 144
+FOG_SURFACE_BYTES = 64
+FOG_FILL_BYTES = 224
 
 # Component counts of the vertex attributes in location order, as the pipelines in gpu_session.cpp and
 # radar_renderer_gpu_resources.cpp declare them.
@@ -27,6 +29,8 @@ VERTEX_INPUTS = {
     'GlassVertex': [2, 4, 4, 4, 4, 4],
     'BlitVertex': [],
     'SmokeVertex': [],
+    'FogSkyVertex': [3],
+    'FogVertex': [],
 }
 LEGACY_VERTEX_SHADERS = {entry for entry in VERTEX_INPUTS if entry.startswith('Legacy')}
 # Component counts passed from the vertex to the fragment stage, in location order.
@@ -35,6 +39,8 @@ EFFECT_LINK = [2, 4, 4, 4, 4, 4]
 GLASS_LINK = [2, 2]
 BLIT_LINK = [2]
 SMOKE_LINK = []
+FOG_LINK = []
+FOG_SKY_LINK = [1]
 
 
 def catalog():
@@ -53,12 +59,17 @@ def modules(name, symbol):
     return found
 
 
-def uniform_bytes(entry):
+def uniform_blocks(entry):
+    """Sizes of the uniform blocks that an entry may use, in slot order."""
     if entry.startswith('Legacy'):
-        return LEGACY_VERTEX_BYTES if entry.endswith('Vertex') else LEGACY_FRAGMENT_BYTES
+        if entry.endswith('Vertex'):
+            return [LEGACY_VERTEX_BYTES]
+        return [LEGACY_FRAGMENT_BYTES, FOG_SURFACE_BYTES] if entry.endswith('Fog') else [LEGACY_FRAGMENT_BYTES]
     if entry.startswith('Smoke'):
-        return SMOKE_BYTES
-    return BLIT_BYTES if entry.startswith('Blit') else EFFECT_BYTES
+        return [SMOKE_BYTES]
+    if entry.startswith('Fog'):
+        return [FOG_FILL_BYTES]
+    return [BLIT_BYTES] if entry.startswith('Blit') else [EFFECT_BYTES]
 
 
 def link(entry):
@@ -68,6 +79,8 @@ def link(entry):
         return GLASS_LINK
     if entry.startswith('Smoke'):
         return SMOKE_LINK
+    if entry.startswith('Fog'):
+        return FOG_SKY_LINK if entry.startswith('FogSky') else FOG_LINK
     return BLIT_LINK if entry.startswith('Blit') else EFFECT_LINK
 
 
@@ -77,6 +90,11 @@ def words(data):
 
 def text_at(data, offset):
     return data[offset:data.index(b'\0', offset)].decode()
+
+
+# D3D_SHADER_INPUT_TYPE and D3D_SRV_DIMENSION.
+UNIFORM, TEXTURE = 0, 2
+DXBC_DIMENSIONS = {4: '2D', 5: '2DArray', 6: '2DMS', 8: '3D'}
 
 
 def dxbc_signature(chunk):
@@ -100,16 +118,24 @@ def reflect_dxbc(data):
     resources = chunks[b'RDEF']
     buffers, buffer_offset, bindings, binding_offset, version = struct.unpack_from('<5I', resources)
     assert version & 0xFFFF == 0x0501, 'not Shader Model 5.1'
-    kinds = {0: 'uniform', 2: 'texture', 3: 'sampler'}
-    bound = []
+    kinds = {UNIFORM: 'uniform', TEXTURE: 'texture', 3: 'sampler'}
+    bound, dimensions, slots = [], {}, {}
     for index in range(bindings):
         row = struct.unpack_from('<10I', resources, binding_offset + index * 40)
         assert row[6] == 1, 'resource arrays are not used'
         bound.append((kinds[row[1]], row[5], row[8]))
-    sizes = [struct.unpack_from('<6I', resources, buffer_offset + index * 24)[3] for index in range(buffers)]
+        if row[1] == TEXTURE:
+            dimensions[row[5]] = DXBC_DIMENSIONS[row[3]]
+        elif row[1] == UNIFORM:
+            slots[text_at(resources, row[0])] = row[5]
+    sizes = {}
+    for index in range(buffers):
+        name, _, _, size, _, _ = struct.unpack_from('<6I', resources, buffer_offset + index * 24)
+        sizes[slots[text_at(resources, name)]] = size
     program = chunks.get(b'SHEX') or chunks[b'SHDR']
     stage = {0: 'FRAGMENT', 1: 'VERTEX'}[struct.unpack_from('<I', program)[0] >> 16]
-    return {'stage': stage, 'bindings': sorted(bound), 'blocks': sizes,
+    return {'stage': stage, 'bindings': sorted(bound), 'blocks': [sizes[slot] for slot in sorted(sizes)],
+            'dimensions': [dimensions[slot] for slot in sorted(dimensions)],
             'inputs': dxbc_signature(chunks[b'ISGN']), 'outputs': dxbc_signature(chunks[b'OSGN'])}
 
 
@@ -171,6 +197,13 @@ class Spirv:
         opcode, row = self.types[kind]
         return row[1] if opcode == self.VECTOR else 1
 
+    def dimension(self, kind):
+        opcode, row = self.types[kind]
+        if opcode == self.SAMPLED_IMAGE:
+            _, row = self.types[row[0]]
+        dimension, _, layers, samples = row[1:5]
+        return {1: '2D', 2: '3D'}[dimension] + ('Array' if layers else '') + ('MS' if samples else '')
+
     def check_environment(self):
         """SDL creates a Vulkan 1.0 device without optional shader extensions."""
         used = {row[0] for opcode, row in self.opcodes if opcode == self.CAPABILITY}
@@ -191,7 +224,8 @@ class Spirv:
         return [name for name in seen if results[name][0] in self.CONTRACTIBLE]
 
     def reflect(self):
-        result = {'bindings': [], 'blocks': [], 'inputs': [], 'outputs': [], 'flat': []}
+        result = {'bindings': [], 'inputs': [], 'outputs': [], 'flat': []}
+        blocks, dimensions = {}, {}
         (result['stage'], result['entry']), = self.entries
         for variable, pointer, storage in self.variables:
             kind = self.types[pointer][1][1]
@@ -202,7 +236,9 @@ class Spirv:
                          self.SAMPLER: 'sampler'}
                 result['bindings'].append((names[opcode], marks[self.BINDING], marks[self.SET]))
                 if opcode == self.STRUCT:
-                    result['blocks'].append(self.size(kind))
+                    blocks[marks[self.BINDING]] = self.size(kind)
+                elif opcode in (self.SAMPLED_IMAGE, self.IMAGE):
+                    dimensions[marks[self.BINDING]] = self.dimension(kind)
             elif self.LOCATION in marks:
                 target = result['inputs'] if storage == 1 else result['outputs']
                 target.append((marks[self.LOCATION], marks[self.LOCATION], self.components(kind)))
@@ -210,6 +246,8 @@ class Spirv:
                     result['flat'].append(marks[self.LOCATION])
         for name in ('bindings', 'inputs', 'outputs'):
             result[name].sort()
+        result['blocks'] = [blocks[slot] for slot in sorted(blocks)]
+        result['dimensions'] = [dimensions[slot] for slot in sorted(dimensions)]
         return result
 
 
@@ -219,18 +257,29 @@ def expected_bindings(stage, samplers, uniforms, combined):
         bindings = [('combined', slot, space) for slot in range(samplers)]
     else:
         bindings = [(kind, slot, space) for kind in ('sampler', 'texture') for slot in range(samplers)]
-    return sorted(bindings + [('uniform', 0, space + 1)] * uniforms)
+    return sorted(bindings + [('uniform', slot, space + 1) for slot in range(uniforms)])
+
+
+def expected_dimensions(entry, samplers):
+    """The view grid stands behind the textures of a surface, the grids of the map in the first two slots."""
+    if entry == 'FogLight':
+        return ['3D', '3D', '2D']
+    if entry.startswith('Legacy') and entry.endswith('Fog'):
+        return ['2D'] * (samplers - 1) + ['3D']
+    return ['2D'] * samplers
 
 
 def check_common(entry, info, row, combined):
     stage, samplers, uniforms = row
     assert info['stage'] == stage, (entry, info['stage'])
     expected = expected_bindings(stage, samplers, uniforms, combined)
-    if entry.startswith('Smoke'):
-        # Most of its textures are read with Load, which leaves their samplers out of DXBC.
+    if entry.startswith(('Smoke', 'Fog')):
+        # Most of their textures are read with Load, which leaves their samplers out of DXBC.
         expected = [binding for binding in expected if binding[0] != 'sampler' or binding in info['bindings']]
     assert info['bindings'] == expected, (entry, info['bindings'], expected)
-    assert info['blocks'] == [uniform_bytes(entry)] * uniforms, (entry, info['blocks'])
+    assert info['blocks'] == uniform_blocks(entry)[:uniforms], (entry, info['blocks'])
+    if entry.startswith(('Legacy', 'Fog')):
+        assert info['dimensions'] == expected_dimensions(entry, samplers), (entry, info['dimensions'])
 
 
 def check_locations(entry, elements, expected):
@@ -291,7 +340,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.parse_args()
     rows = catalog()
-    assert len(rows) == 36, 'could not read the catalog'
+    assert len(rows) == 51, 'could not read the catalog'
     print('PASS', verify_dxbc(rows), 'DXBC and', verify_spirv(rows), 'SPIR-V modules match the catalog')
 
 

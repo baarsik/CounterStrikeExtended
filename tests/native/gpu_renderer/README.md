@@ -92,6 +92,11 @@ display can show them. Such a frame is drawn and retained, but counts neither as
 as an unready drawable. A frame that finds no drawable ready leaves its turn to the next one.
 `metal-session-present-limit` states that its hidden window can present, so it needs neither the
 screen nor the keyboard.
+`<driver>-fog-shader-*` draws with a grid of volumetric fog. Draws without a mark, or without a grid, have to stay the
+same to the last bit and cost the same; a grid of the server's own color has to give today's flat fog exactly for each
+fragment shader and sample count. The other cases compare places, sky, additive draws and the passes that fill a grid
+with the reference of `../volumetric_fog`. Debug builds leave out the pixels where two triangles meet for masked
+surfaces with MSAA: there the Metal driver treats shaders that were not optimized differently.
 `<driver>-mesh-pages` counts both GPU and transfer-buffer ownership/capacity.
 
 ## Running the fixtures

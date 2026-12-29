@@ -481,6 +481,19 @@ void EndBackendWater() {
 #endif
 }
 
+void SetBackendFogGrid(FogGrid mode) {
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    if (UsingGpu()) {
+        const auto status = SetNativeFogGrid(mode);
+        if (status != Status::Ok) {
+            Sys_Error("%s fog state failed (status %u)", BackendLabel(), static_cast<unsigned>(status));
+        }
+    }
+#else
+    (void)mode;
+#endif
+}
+
 bool UsingGpu() {
     return selected != Backend::OpenGL;
 }

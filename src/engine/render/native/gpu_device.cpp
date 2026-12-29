@@ -79,7 +79,8 @@ SDL_GPUDevice* CreateGpuDevice(Backend backend, const GpuDeviceOptions& options,
     SDL_SetBooleanProperty(properties, ShaderFormatProperty(traits.shaderFormat), true);
     // SDL asks for this only if a shader uses more than eight storage resources, and none here uses any, so older
     // Direct3D 12 hardware qualifies. Samplers do not count for it: SDL allows 16 for each stage, and soft smoke uses
-    // the most here, seven. Each backend ignores the other backends' properties.
+    // the most here, seven. SDL allows four uniform buffers for each stage; scene draws in volumetric fog use the most
+    // here, two. Each backend ignores the other backends' properties.
     SDL_SetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_D3D12_ALLOW_FEWER_RESOURCE_SLOTS_BOOLEAN, true);
     SDL_SetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_REQUIRE_HARDWARE_ACCELERATION_BOOLEAN,
         !options.allowSoftware);

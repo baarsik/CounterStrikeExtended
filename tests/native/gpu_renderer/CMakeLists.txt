@@ -280,6 +280,18 @@ foreach(case single multisample passes random-views players floors sample-counts
   cse_add_driver_test(smoke-${case} COMMAND gpu_smoke_tests ${case})
 endforeach()
 
+# Draws in volumetric fog and the passes that fill its grid, with the reference of ../volumetric_fog.
+set(fog_reference "${CSE_ROOT}/tests/native/volumetric_fog")
+cse_add_fixture(gpu_fog_shader_tests SOURCES fog_shader_tests.cpp sdl_probe.cpp "${fog_reference}/fog_reference.cpp"
+  LIBRARIES gpu_session)
+target_include_directories(gpu_fog_shader_tests PRIVATE "${fog_reference}" "${smoke_reference}"
+  "${CSE_ROOT}/src/engine" "${CSE_ROOT}/src/public")
+# Metal shaders are not optimized in this configuration, see CheckSameSurface.
+target_compile_definitions(gpu_fog_shader_tests PRIVATE $<$<CONFIG:Debug>:CSE_DEBUG_SHADERS=1>)
+foreach(case untouched constant other-fog additive free places sky mixed fill lifetime)
+  cse_add_driver_test(fog-shader-${case} COMMAND gpu_fog_shader_tests ${case})
+endforeach()
+
 cse_add_fixture(gpu_mesh_tests SOURCES mesh_tests.cpp LIBRARIES gpu_session)
 cse_add_driver_test(mesh-pages COMMAND gpu_mesh_tests)
 cse_add_driver_test(mesh-pages-expanded-stream COMMAND gpu_mesh_tests larger-cache)

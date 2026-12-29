@@ -241,6 +241,30 @@ void NativeCommands() {
         "native raster state missing");
 }
 
+void NativeFogGrid() {
+    constexpr std::array<FogGrid, 3> kModes{{FogGrid::Surface, FogGrid::Sky, FogGrid::None}};
+    ResetDriver();
+    Check(SetNativeFogGrid(FogGrid::Surface) == Status::InvalidOperation, "fog grid accepted without a renderer");
+    NativeFixture native;
+    native.Install();
+    for (const auto mode : kModes) {
+        Check(SetNativeFogGrid(mode) == Status::Ok, "fog grid refused");
+        qglBegin(GL_TRIANGLES);
+        qglVertex3f(0, 0, 0);
+        qglVertex3f(1, 0, 0);
+        qglVertex3f(0, 1, 0);
+        qglEnd();
+    }
+    qglFinish();
+    Check(LegacyDispatchStatus() == Status::Ok && native.submitted.size() == 1, "fog grid frame failed");
+    const auto& draws = native.submitted.front().draws;
+    Check(draws.size() == kModes.size(), "fog grid draws missing");
+    for (std::size_t index = 0; index < kModes.size(); ++index) {
+        Check(draws[index].raster.fogGrid == kModes[index], "fog grid lost on the way to a draw");
+    }
+    Check(events.empty(), "fog grid forwarded to GL");
+}
+
 void NativeIndexed() {
     ResetDriver();
     NativeFixture native;

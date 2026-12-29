@@ -2,6 +2,7 @@
 
 #include "frame_stream.h"
 #include "gpu_device.h"
+#include <array>
 #include <memory>
 #include <string>
 
@@ -115,6 +116,29 @@ struct SceneExtent {
 
 enum class SceneOutput { Deferred, Resolved, ResolvedIfAvailable };
 enum class ReadbackResult { Success, CaptureFailed, FrameFailed };
+
+// How draws marked with RasterState::fogGrid read the grid of a view. shared/volumetric_fog.h has the same layout.
+struct FogSurfaceConstants {
+    // Left and top of the view in pixels from the upper left corner of the scene, 1/width and 1/height. These are the
+    // numbers of the OpenGL viewport, also where it reaches beyond the scene.
+    std::array<float, 4> viewport{};
+    // 1 for free fog and 0 for matched fog, 1 - exp(-(3000*density)^2), sky_color and sky_brightness as fractions.
+    std::array<float, 4> sky{};
+    // z of the view direction, of right * tan(half the width) and of up * tan(half the height).
+    std::array<float, 4> rise{};
+    // tan(half the width) and tan(half the height) of the view.
+    std::array<float, 4> spread{};
+};
+static_assert(sizeof(FogSurfaceConstants) == 64, "GPU fog uniform layout");
+
+// The fog of a view. The grid is a 3D texture whose last layer holds the fog in front of the sky; the sampler filters
+// linearly and clamps to the edge. Without a grid marked draws look like unmarked ones.
+struct SceneFog {
+    SDL_GPUTexture* grid = nullptr;
+    SDL_GPUSampler* sampler = nullptr;
+    FogSurfaceConstants constants;
+};
+
 constexpr int kBaselineSystemRamMiB = 8 * 1024;
 // The most geometry and texture data that one submission uploads, and so the largest single upload.
 constexpr std::size_t kMaximumStreamingBytes = 128 * 1024 * 1024;
@@ -174,6 +198,11 @@ public:
         std::string& error);
     SDL_GPUBuffer* CreateEffectMesh(const void* vertices, std::size_t bytes, std::string& error);
     bool ResolveScene(std::string& error);
+    // Creates the shaders of draws in volumetric fog. A session without such fog never needs them.
+    bool PrepareSceneFog(std::string& error);
+    // Applies to the marked draws of every following Render until the next call. The caller owns texture and sampler
+    // and keeps them until then. If the shaders cannot be created, marked draws look like unmarked ones.
+    void SetSceneFog(const SceneFog& fog);
     // Encodes a scaled color copy outside any pass and counts its render pass. GpuBlit::Blit explains the arguments.
     bool Blit(const SDL_GPUBlitInfo& info, unsigned sourceWidth, unsigned sourceHeight,
         SDL_GPUTextureFormat destinationFormat, std::string& error);

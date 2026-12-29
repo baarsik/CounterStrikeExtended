@@ -436,6 +436,14 @@ void RasterAndSampler() {
     Send(recorder, command);
     Triangle(recorder);
     Check(!recorder.Draws().back().raster.waterWarp, "water ripple ends with its surface");
+    Check(recorder.Draws().back().raster.fogGrid == FogGrid::None, "draws use no fog grid unless they say so");
+    command.op = Op::FogGrid;
+    for (const auto mode : {FogGrid::Surface, FogGrid::Sky, FogGrid::None}) {
+        command.argument = static_cast<std::uint32_t>(mode);
+        Send(recorder, command);
+        Triangle(recorder);
+        Check(recorder.Draws().back().raster.fogGrid == mode, "fog grid captured with draw");
+    }
 }
 
 void Lifetime() {

@@ -12,6 +12,7 @@
 #include "metal_radar_mask.h"
 #include "metal_radar_primitive.h"
 #include "metal_soft_smoke.h"
+#include "metal_volumetric_fog.h"
 #endif
 
 #ifdef CSE_GPU_SHADERS_DXBC
@@ -26,6 +27,7 @@
 #include "dxbc_radar_mask.h"
 #include "dxbc_radar_primitive.h"
 #include "dxbc_soft_smoke.h"
+#include "dxbc_volumetric_fog.h"
 #endif
 
 #ifdef CSE_GPU_SHADERS_SPIRV
@@ -40,6 +42,7 @@
 #include "spirv_radar_mask.h"
 #include "spirv_radar_primitive.h"
 #include "spirv_soft_smoke.h"
+#include "spirv_volumetric_fog.h"
 #endif
 
 // Entries every format provides: name, Metal library that holds it, stage, samplers, uniform buffers.
@@ -57,6 +60,16 @@
     SHADER(LegacySingleTextureFragmentAlphaTest, LegacyFragment, FRAGMENT, 1, 1) \
     SHADER(LegacySingleTextureFragmentCoverage, LegacyFragment, FRAGMENT, 1, 1) \
     SHADER(LegacyWaterFragment, LegacyFragment, FRAGMENT, 1, 1) \
+    SHADER(LegacyFragmentHardwareSamplingFog, LegacyFragment, FRAGMENT, 4, 2) \
+    SHADER(LegacyFragmentAlphaTestHardwareSamplingFog, LegacyFragment, FRAGMENT, 4, 2) \
+    SHADER(LegacyFragmentFog, LegacyFragment, FRAGMENT, 4, 2) \
+    SHADER(LegacyFragmentAlphaTestFog, LegacyFragment, FRAGMENT, 4, 2) \
+    SHADER(LegacyFragmentCoverageFog, LegacyFragment, FRAGMENT, 4, 2) \
+    SHADER(LegacySingleTextureFragmentFog, LegacyFragment, FRAGMENT, 2, 2) \
+    SHADER(LegacySingleTextureFragmentAlphaTestFog, LegacyFragment, FRAGMENT, 2, 2) \
+    SHADER(LegacySingleTextureFragmentCoverageFog, LegacyFragment, FRAGMENT, 2, 2) \
+    SHADER(LegacyWaterFragmentFog, LegacyFragment, FRAGMENT, 2, 2) \
+    SHADER(LegacySkyFragmentFog, LegacyFragment, FRAGMENT, 2, 2) \
     SHADER(RadarVertex, EffectVertex, VERTEX, 0, 1) \
     SHADER(RadarPrimitive, RadarPrimitive, FRAGMENT, 1, 1) \
     SHADER(RadarMask, RadarMask, FRAGMENT, 1, 1) \
@@ -77,7 +90,12 @@
     SHADER(SmokeVolume, SoftSmoke, FRAGMENT, 5, 1) \
     SHADER(SmokeCompositeSamples, SoftSmoke, FRAGMENT, 7, 1) \
     SHADER(SmokeCompositeUsualSamples, SoftSmoke, FRAGMENT, 7, 1) \
-    SHADER(SmokeCompositeSingle, SoftSmoke, FRAGMENT, 7, 1)
+    SHADER(SmokeCompositeSingle, SoftSmoke, FRAGMENT, 7, 1) \
+    SHADER(FogSkyVertex, VolumetricFog, VERTEX, 0, 1) \
+    SHADER(FogSkyDepth, VolumetricFog, FRAGMENT, 0, 0) \
+    SHADER(FogVertex, VolumetricFog, VERTEX, 0, 0) \
+    SHADER(FogLight, VolumetricFog, FRAGMENT, 3, 1) \
+    SHADER(FogSum, VolumetricFog, FRAGMENT, 2, 1)
 
 // Metal has no code for these because it uses SDL's blit.
 #define CSE_BLIT_SHADERS(SHADER) \
