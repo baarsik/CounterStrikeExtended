@@ -19,6 +19,10 @@ struct SmokeConstants {
     float4 limits;      // When the composite trusts the smoke texels, see TexelLimits: unknown, spread, shading, gap
 };
 
+// The usual number of samples has shaders of its own, because a loop over a number that the compiler knows reads them
+// much faster.
+CSE_CONSTANT int kSmokeUsualSamples = 4;
+
 CSE_CONSTANT float kSmokePi = 3.14159265f;
 CSE_CONSTANT float kSmokeByteMaximum = 255.0f;
 CSE_CONSTANT uint kSmokeBitsPerWord = 32u;

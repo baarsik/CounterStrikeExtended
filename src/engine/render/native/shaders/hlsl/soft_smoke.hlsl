@@ -29,18 +29,24 @@ float4 OrderedDepths(float2 stored) {
     return float4(min(depths.x, depths.y), max(depths.x, depths.y), 0.0f, 0.0f);
 }
 
-float4 SmokeDepthRangeSamples(float4 position : SV_Position) : SV_Target0 {
-    const int2 texel = int2(position.xy);
-    const int samples = int(u.right.w);
+float2 StoredRange(int2 texel, int samples) {
     float2 stored = SceneDepthSamples.Load(ScenePixel(texel, int2(0, 0)), 0).xx;
-    [loop] for (int corner = 0; corner < 4; ++corner) {
+    for (int corner = 0; corner < 4; ++corner) {
         const int2 pixel = ScenePixel(texel, int2(corner & 1, corner >> 1));
-        [loop] for (int index = 0; index < samples; ++index) {
+        for (int index = 0; index < samples; ++index) {
             const float depth = SceneDepthSamples.Load(pixel, index);
             stored = float2(min(stored.x, depth), max(stored.y, depth));
         }
     }
-    return OrderedDepths(stored);
+    return stored;
+}
+
+float4 SmokeDepthRangeSamples(float4 position : SV_Position) : SV_Target0 {
+    return OrderedDepths(StoredRange(int2(position.xy), int(u.right.w)));
+}
+
+float4 SmokeDepthRangeUsualSamples(float4 position : SV_Position) : SV_Target0 {
+    return OrderedDepths(StoredRange(int2(position.xy), kSmokeUsualSamples));
 }
 
 float4 SmokeDepthRangeSingle(float4 position : SV_Position) : SV_Target0 {
@@ -221,14 +227,13 @@ struct SmokeSamples {
 
 // Each draw covers one sample. Where all samples of a pixel lie on one surface, the first draw covers them all with the
 // smoke before their mean depth and the others leave the pixel alone.
-SmokeSamples SmokeCompositeSamples(float4 position : SV_Position) {
-    const int samples = int(u.right.w);
+SmokeSamples CoverSamples(float2 position, int samples) {
     const int own = int(u.texels.w);
     float2 range = float2(u.depthRange.w, 0.0f);
     float sum = 0.0f;
     float ownDepth = 0.0f;
-    [loop] for (int index = 0; index < samples; ++index) {
-        const float depth = SmokeEyeDepth(PixelDepthSamples.Load(int2(position.xy), index), u.depthRange);
+    for (int index = 0; index < samples; ++index) {
+        const float depth = SmokeEyeDepth(PixelDepthSamples.Load(int2(position), index), u.depthRange);
         range = float2(min(range.x, depth), max(range.y, depth));
         sum += depth;
         ownDepth = index == own ? depth : ownDepth;
@@ -237,11 +242,20 @@ SmokeSamples SmokeCompositeSamples(float4 position : SV_Position) {
     SmokeSamples output;
     output.color = float4(0.0f, 0.0f, 0.0f, 1.0f);
     output.coverage = 0u;
+    // Not only a coverage of 0: Direct3D's software adapter then draws the pixel all the same.
     if (together && own > 0) {
         discard;
     } else {
-        output.color = SmokeBefore(together ? sum / float(samples) : ownDepth, position.xy - u.viewport.xy);
+        output.color = SmokeBefore(together ? sum / float(samples) : ownDepth, position - u.viewport.xy);
         output.coverage = together ? (1u << uint(samples)) - 1u : 1u << uint(own);
     }
     return output;
+}
+
+SmokeSamples SmokeCompositeSamples(float4 position : SV_Position) {
+    return CoverSamples(position.xy, int(u.right.w));
+}
+
+SmokeSamples SmokeCompositeUsualSamples(float4 position : SV_Position) {
+    return CoverSamples(position.xy, kSmokeUsualSamples);
 }

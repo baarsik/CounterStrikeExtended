@@ -465,13 +465,19 @@ bool SoftSmokeRenderer::Resources::CreateScenePipelines(SDL_GPUTextureFormat new
     ReleaseScenePipelines();
     format = newFormat;
     samples = newSamples;
-    const bool multisample = samples != SDL_GPU_SAMPLECOUNT_1;
-    depthRange = CreatePipeline(multisample ? GpuShaderId::SmokeDepthRangeSamples :
-        GpuShaderId::SmokeDepthRangeSingle, kDepthRangeFormat, SDL_GPU_SAMPLECOUNT_1, false);
+    GpuShaderId rangeShader = GpuShaderId::SmokeDepthRangeSamples;
+    GpuShaderId compositeShader = GpuShaderId::SmokeCompositeSamples;
+    if (samples == SDL_GPU_SAMPLECOUNT_1) {
+        rangeShader = GpuShaderId::SmokeDepthRangeSingle;
+        compositeShader = GpuShaderId::SmokeCompositeSingle;
+    } else if (samples == SDL_GPU_SAMPLECOUNT_4) {
+        rangeShader = GpuShaderId::SmokeDepthRangeUsualSamples;
+        compositeShader = GpuShaderId::SmokeCompositeUsualSamples;
+    }
+    depthRange = CreatePipeline(rangeShader, kDepthRangeFormat, SDL_GPU_SAMPLECOUNT_1, false);
     // Last, because its presence says that both are there.
     if (depthRange) {
-        composite = CreatePipeline(multisample ? GpuShaderId::SmokeCompositeSamples :
-            GpuShaderId::SmokeCompositeSingle, format, samples, true);
+        composite = CreatePipeline(compositeShader, format, samples, true);
     }
     return composite || SdlFailure(error, "Create soft smoke pipelines for the scene");
 }

@@ -24,14 +24,17 @@ def main():
     parser.add_argument('--linker', type=Path, required=True)
     parser.add_argument('--configuration', choices=['Debug', 'Release', 'RelWithDebInfo', 'MinSizeRel'], required=True)
     parser.add_argument('--deployment-target', default='14.0')
+    parser.add_argument('--fast-math', action='store_true',
+                        help='for shaders that only approximate; infinities and NaN still work')
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     air = args.output.with_suffix('.air')
     depfile = args.output.with_suffix('.d')
     library = args.output.with_suffix('.metallib')
     version = subprocess.check_output([str(args.compiler), '--version'], text=True)
-    flags = ['-std=metal3.1', '-mmacosx-version-min=' + args.deployment_target,
-             '-fno-fast-math', '-ffp-contract=off', '-Wall', '-Wextra', '-Werror']
+    math = (['-fmetal-math-fp32-functions=fast', '-fmetal-math-mode=relaxed'] if args.fast_math else
+            ['-fno-fast-math', '-ffp-contract=off'])
+    flags = ['-std=metal3.1', '-mmacosx-version-min=' + args.deployment_target, *math, '-Wall', '-Wextra', '-Werror']
     flags += ['-O0', '-gline-tables-only'] if args.configuration == 'Debug' else ['-O2']
     commands = [[str(args.compiler), *flags, '-MMD', '-MF', str(depfile), '-c', str(args.source), '-o', str(air)],
                 [str(args.linker), str(air), '-o', str(library)]]

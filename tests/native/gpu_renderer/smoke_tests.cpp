@@ -33,6 +33,7 @@ constexpr double kNearPlane = 4;
 constexpr double kFarPlane = 4096;
 constexpr double kLevels = 255;
 constexpr std::uint32_t kMultisample = 4;
+constexpr std::uint32_t kFewSamples = 2; // Not every backend has them. Of four depths that are read, two mean nothing.
 constexpr int kUsualWidth = 1366;
 constexpr int kUsualHeight = 768;
 // The limits of the design for 99.9 percent of the smoke's pixels, in levels.
@@ -428,15 +429,17 @@ SampleColors ColorsOfSamples(const std::vector<Face>& faces, const Camera& camer
     const float* depths, std::uint32_t samples) {
     constexpr std::array<std::array<double, 2>, kSamplesPerTexel> kPattern{
         {{{0.375, 0.125}}, {{0.875, 0.375}}, {{0.125, 0.625}}, {{0.625, 0.875}}}};
+    constexpr std::array<std::array<double, 2>, kFewSamples> kFewPattern{{{{0.75, 0.75}}, {{0.25, 0.25}}}};
     // SwiftShader stores the depth of the mirrored place.
     const bool mirrored = TestBackend() == Backend::Vulkan && samples > 1;
     // Corners of polygons are rounded to parts of a pixel, down to a sixteenth. Mirrored places are up to 3/4 apart.
     const double pixelsOutside = mirrored ? 0.9 : 0.15;
     SampleColors colors{};
     for (std::uint32_t sample = 0; sample < samples; ++sample) {
-        const double place = samples == 1 ? 0.5 : kPattern[sample][0];
-        colors[sample] = SceneColor(faces, camera, column + (mirrored ? 1 - place : place),
-            row + (samples == 1 ? 0.5 : kPattern[sample][1]), camera.EyeDepth(depths[sample]), pixelsOutside);
+        const std::array<double, 2> place = samples == 1 ? std::array<double, 2>{{0.5, 0.5}} :
+            samples == kFewSamples ? kFewPattern[sample] : kPattern[sample];
+        colors[sample] = SceneColor(faces, camera, column + (mirrored ? 1 - place[0] : place[0]), row + place[1],
+            camera.EyeDepth(depths[sample]), pixelsOutside);
         for (double& channel : colors[sample]) {
             channel = std::round(channel * kLevels);
         }
@@ -1094,7 +1097,13 @@ void Passes() {
     CHECK(OpenSession(session, nullptr, error));
     softsmoke::SoftSmokeRenderer renderer;
     bool close = true;
-    for (const std::uint32_t samples : {1u, kMultisample}) {
+    for (const std::uint32_t samples : {1u, kFewSamples, kMultisample}) {
+        CHECK(session.Resize(kMultisample, kMultisample, samples, error));
+        if (session.SampleCount() != samples || !session.EffectAccess().depth) {
+            Require(samples == kFewSamples, "The usual sample counts are not available");
+            std::printf("%u samples are not available\n", samples);
+            continue;
+        }
         for (const View& view : views) {
             CHECK(session.Resize(static_cast<std::uint32_t>(view.width), static_cast<std::uint32_t>(view.height),
                 samples, error));

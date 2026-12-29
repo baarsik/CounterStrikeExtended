@@ -27,19 +27,26 @@ static float4 OrderedDepths(float2 stored, constant SmokeConstants& u) {
     return float4(min(depths.x, depths.y), max(depths.x, depths.y), 0.0f, 0.0f);
 }
 
-fragment float4 SmokeDepthRangeSamples(SmokeVarying input [[stage_in]], constant SmokeConstants& u [[buffer(0)]],
-    depth2d_ms<float> sceneDepth [[texture(0)]]) {
-    const int2 texel = int2(input.position.xy);
-    const uint samples = uint(u.right.w);
+static float2 StoredRange(int2 texel, int samples, constant SmokeConstants& u, depth2d_ms<float> sceneDepth) {
     float2 stored = float2(sceneDepth.read(ScenePixel(texel, int2(0), u), 0));
     for (int corner = 0; corner < 4; ++corner) {
         const uint2 pixel = ScenePixel(texel, int2(corner & 1, corner >> 1), u);
-        for (uint index = 0; index < samples; ++index) {
-            const float depth = sceneDepth.read(pixel, index);
+        for (int index = 0; index < samples; ++index) {
+            const float depth = sceneDepth.read(pixel, uint(index));
             stored = float2(min(stored.x, depth), max(stored.y, depth));
         }
     }
-    return OrderedDepths(stored, u);
+    return stored;
+}
+
+fragment float4 SmokeDepthRangeSamples(SmokeVarying input [[stage_in]], constant SmokeConstants& u [[buffer(0)]],
+    depth2d_ms<float> sceneDepth [[texture(0)]]) {
+    return OrderedDepths(StoredRange(int2(input.position.xy), int(u.right.w), u, sceneDepth), u);
+}
+
+fragment float4 SmokeDepthRangeUsualSamples(SmokeVarying input [[stage_in]],
+    constant SmokeConstants& u [[buffer(0)]], depth2d_ms<float> sceneDepth [[texture(0)]]) {
+    return OrderedDepths(StoredRange(int2(input.position.xy), kSmokeUsualSamples, u, sceneDepth), u);
 }
 
 fragment float4 SmokeDepthRangeSingle(SmokeVarying input [[stage_in]], constant SmokeConstants& u [[buffer(0)]],
@@ -225,29 +232,39 @@ struct SmokeSamples {
 
 // Each draw covers one sample. Where all samples of a pixel lie on one surface, the first draw covers them all with the
 // smoke before their mean depth and the others leave the pixel alone.
-fragment SmokeSamples SmokeCompositeSamples(SmokeVarying input [[stage_in]],
-    constant SmokeConstants& u [[buffer(0)]], PuffSource source, texture2d<float> depthRange [[texture(4)]],
-    texture2d<float> smoke [[texture(5)]], depth2d_ms<float> sceneDepth [[texture(6)]]) {
-    const int samples = int(u.right.w);
+static SmokeSamples CoverSamples(float2 position, int samples, constant SmokeConstants& u, PuffSource source,
+    texture2d<float> depthRange, texture2d<float> smoke, depth2d_ms<float> sceneDepth) {
     const int own = int(u.texels.w);
     float2 range = float2(u.depthRange.w, 0.0f);
     float sum = 0.0f;
     float ownDepth = 0.0f;
     for (int index = 0; index < samples; ++index) {
-        const float depth = SmokeEyeDepth(sceneDepth.read(uint2(input.position.xy), uint(index)), u.depthRange);
+        const float depth = SmokeEyeDepth(sceneDepth.read(uint2(position), uint(index)), u.depthRange);
         range = float2(min(range.x, depth), max(range.y, depth));
         sum += depth;
         ownDepth = index == own ? depth : ownDepth;
     }
     const bool together = SmokeTogether(range.x, range.y);
-    // Metal goes on after a discard, so only the others calculate anything.
     SmokeSamples output{float4(0.0f, 0.0f, 0.0f, 1.0f), 0u};
+    // Metal goes on after a discard, so only the others calculate anything.
     if (together && own > 0) {
         discard_fragment();
     } else {
-        output.color = SmokeBefore(together ? sum / float(samples) : ownDepth, input.position.xy - u.viewport.xy, u,
-            source, depthRange, smoke);
+        output.color = SmokeBefore(together ? sum / float(samples) : ownDepth, position - u.viewport.xy, u, source,
+            depthRange, smoke);
         output.coverage = together ? (1u << uint(samples)) - 1u : 1u << uint(own);
     }
     return output;
+}
+
+fragment SmokeSamples SmokeCompositeSamples(SmokeVarying input [[stage_in]],
+    constant SmokeConstants& u [[buffer(0)]], PuffSource source, texture2d<float> depthRange [[texture(4)]],
+    texture2d<float> smoke [[texture(5)]], depth2d_ms<float> sceneDepth [[texture(6)]]) {
+    return CoverSamples(input.position.xy, int(u.right.w), u, source, depthRange, smoke, sceneDepth);
+}
+
+fragment SmokeSamples SmokeCompositeUsualSamples(SmokeVarying input [[stage_in]],
+    constant SmokeConstants& u [[buffer(0)]], PuffSource source, texture2d<float> depthRange [[texture(4)]],
+    texture2d<float> smoke [[texture(5)]], depth2d_ms<float> sceneDepth [[texture(6)]]) {
+    return CoverSamples(input.position.xy, kSmokeUsualSamples, u, source, depthRange, smoke, sceneDepth);
 }

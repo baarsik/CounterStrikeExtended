@@ -36,10 +36,12 @@ enum class GpuShaderId : std::uint8_t {
     GlassFragment,
     SmokeVertex,
     SmokeDepthRangeSamples,
+    SmokeDepthRangeUsualSamples,
     SmokeDepthRangeSingle,
     SmokeDepthRangeReduce,
     SmokeVolume,
     SmokeCompositeSamples,
+    SmokeCompositeUsualSamples,
     SmokeCompositeSingle,
     // Not built for Metal, which uses SDL's blit.
     BlitVertex,

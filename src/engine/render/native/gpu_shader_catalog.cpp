@@ -71,10 +71,12 @@
     SHADER(GlassFragment, Glass, FRAGMENT, 2, 1) \
     SHADER(SmokeVertex, SoftSmoke, VERTEX, 0, 0) \
     SHADER(SmokeDepthRangeSamples, SoftSmoke, FRAGMENT, 1, 1) \
+    SHADER(SmokeDepthRangeUsualSamples, SoftSmoke, FRAGMENT, 1, 1) \
     SHADER(SmokeDepthRangeSingle, SoftSmoke, FRAGMENT, 1, 1) \
     SHADER(SmokeDepthRangeReduce, SoftSmoke, FRAGMENT, 1, 1) \
     SHADER(SmokeVolume, SoftSmoke, FRAGMENT, 5, 1) \
     SHADER(SmokeCompositeSamples, SoftSmoke, FRAGMENT, 7, 1) \
+    SHADER(SmokeCompositeUsualSamples, SoftSmoke, FRAGMENT, 7, 1) \
     SHADER(SmokeCompositeSingle, SoftSmoke, FRAGMENT, 7, 1)
 
 // Metal has no code for these because it uses SDL's blit.

@@ -355,14 +355,15 @@ void TestPipelines() {
     pipelines.Create(effect, GpuShaderId::NightVisionAdapt, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT);
     pipelines.Create({GpuShaderId::GlassVertex, effectAttributes}, GpuShaderId::GlassFragment);
     const VertexLayout smoke{GpuShaderId::SmokeVertex, {}};
-    for (const auto fragment : {GpuShaderId::SmokeDepthRangeSamples, GpuShaderId::SmokeDepthRangeSingle,
-        GpuShaderId::SmokeDepthRangeReduce}) {
+    for (const auto fragment : {GpuShaderId::SmokeDepthRangeSamples, GpuShaderId::SmokeDepthRangeUsualSamples,
+        GpuShaderId::SmokeDepthRangeSingle, GpuShaderId::SmokeDepthRangeReduce}) {
         pipelines.Create(smoke, fragment, SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT);
     }
     pipelines.Create(smoke, GpuShaderId::SmokeVolume, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
     pipelines.Create(smoke, GpuShaderId::SmokeCompositeSingle);
-    pipelines.Create(smoke, GpuShaderId::SmokeCompositeSamples, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false,
-        SDL_GPU_SAMPLECOUNT_4);
+    for (const auto fragment : {GpuShaderId::SmokeCompositeSamples, GpuShaderId::SmokeCompositeUsualSamples}) {
+        pipelines.Create(smoke, fragment, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, SDL_GPU_SAMPLECOUNT_4);
+    }
     if (pipelines.Has(GpuShaderId::BlitVertex)) {
         pipelines.Create({GpuShaderId::BlitVertex, {}}, GpuShaderId::BlitFragment);
     }
