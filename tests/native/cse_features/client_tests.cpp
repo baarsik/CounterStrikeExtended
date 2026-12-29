@@ -25,6 +25,7 @@ client_static_t cls;
 namespace {
 using cse::clientfeatures::ClientFeaturesApi;
 using cse::clientfeatures::FeatureState;
+using cse::clientfeatures::FeatureStateMinimumSize;
 using cse::clientfeatures::FogState;
 using cse::clientfeatures::Status;
 
@@ -183,8 +184,24 @@ void TestService() {
     FeatureState feature{};
     feature.size = sizeof(feature);
     assert(!Api().State("unknown", &feature) && !Api().State(nullptr, &feature) && !Api().State(kSmoke, nullptr));
-    feature.size = sizeof(feature) - 1;
+    feature.size = FeatureStateMinimumSize - 1;
     assert(!Api().State(kSmoke, &feature) && feature.version == 0);
+
+    // A caller from before usesEffectQuality still gets the rest, and nothing is written past its size.
+    constexpr std::uint32_t untouched = 0xabcdef01;
+    static_assert(FeatureStateMinimumSize == 16);
+    smokeUsesQuality = true;
+    for (const std::uint32_t size : {FeatureStateMinimumSize, static_cast<std::uint32_t>(sizeof(feature)) - 1}) {
+        feature = {};
+        feature.size = size;
+        feature.usesEffectQuality = untouched;
+        assert(Api().State(kSmoke, &feature) && feature.size == size);
+        assert(feature.version == 2 && feature.status == static_cast<std::uint32_t>(Status::On));
+        assert(feature.fixedByServer == 0 && feature.usesEffectQuality == untouched);
+    }
+    feature.size = sizeof(feature);
+    assert(Api().State(kSmoke, &feature) && feature.usesEffectQuality == 1);
+    smokeUsesQuality = false;
 
     FogState fog{};
     fog.size = sizeof(fog) - 1;

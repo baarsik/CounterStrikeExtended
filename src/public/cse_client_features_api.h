@@ -2,6 +2,7 @@
 
 #include "interface.h"
 #include "cse_module_abi.h"
+#include <cstddef>
 #include <cstdint>
 
 namespace cse {
@@ -51,6 +52,9 @@ struct FeatureState {
     std::uint32_t usesEffectQuality;
 };
 
+// The size before usesEffectQuality was added. The engine still accepts it and then leaves the later fields alone.
+constexpr std::uint32_t FeatureStateMinimumSize = offsetof(FeatureState, usesEffectQuality);
+
 // The fog line of the server. cse_fog.h describes the values. The caller sets size.
 struct FogState {
     std::uint32_t size;
@@ -81,7 +85,7 @@ struct ClientFeaturesApi {
     std::uint32_t (CSE_ABI_CALL *Count)();
     // Null when the index is not below Count.
     const char* (CSE_ABI_CALL *Name)(std::uint32_t index);
-    // False when the name is unknown or size is too small.
+    // False when the name is unknown or size is below FeatureStateMinimumSize.
     bool (CSE_ABI_CALL *State)(const char* name, FeatureState* state);
     // False without a fog line, or when size is too small. The game's own fog then counts.
     bool (CSE_ABI_CALL *Fog)(FogState* fog);

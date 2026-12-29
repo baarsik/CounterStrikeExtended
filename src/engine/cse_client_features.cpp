@@ -22,6 +22,7 @@ namespace {
 using cse::clientfeatures::ClientFeaturesApi;
 using cse::clientfeatures::FeatureCvarPrefix;
 using cse::clientfeatures::FeatureState;
+using cse::clientfeatures::FeatureStateMinimumSize;
 using cse::clientfeatures::FogState;
 using cse::clientfeatures::Status;
 using cse::features::Choice;
@@ -382,7 +383,7 @@ const char* CSE_ABI_CALL Name(std::uint32_t index) {
 
 bool CSE_ABI_CALL State(const char* name, FeatureState* state) {
     const ClientFeature* feature = name != nullptr ? FindFeature(name) : nullptr;
-    if (feature == nullptr || state == nullptr || state->size < sizeof(FeatureState)) {
+    if (feature == nullptr || state == nullptr || state->size < FeatureStateMinimumSize) {
         return false;
     }
     const Status status = StatusOf(*feature);
@@ -390,7 +391,9 @@ bool CSE_ABI_CALL State(const char* name, FeatureState* state) {
     state->status = static_cast<std::uint32_t>(status);
     const bool prohibited = status == Status::Prohibited || status == Status::Hltv;
     state->fixedByServer = status != Status::NoServer && (feature->required || prohibited) ? 1 : 0;
-    state->usesEffectQuality = UsesEffectQuality(*feature->known) ? 1 : 0;
+    if (state->size >= sizeof(FeatureState)) {
+        state->usesEffectQuality = UsesEffectQuality(*feature->known) ? 1 : 0;
+    }
     return true;
 }
 
