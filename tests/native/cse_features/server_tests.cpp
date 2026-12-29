@@ -197,8 +197,8 @@ void TestFogOff() {
 }
 
 void TestMapFog() {
-    const auto line = [](const std::vector<MapEntity>& entities) {
-        StartMap("de_dust2", entities);
+    const auto line = [](const std::vector<MapEntity>& mapEntities) {
+        StartMap("de_dust2", mapEntities);
         const std::string command = Policy();
         const std::size_t begin = command.find("\" \"");
         return begin == std::string::npos ? std::string() : command.substr(begin + 3, command.rfind('"') - begin - 3);

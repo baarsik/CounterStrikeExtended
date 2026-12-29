@@ -213,11 +213,11 @@ int MapSpawnHeight() {
 
 // ED_Alloc ends the server when there is no room. It uses an entity again that was removed while the map was loading.
 bool HasRoomForEntity() {
-    constexpr float kLoadingSeconds = 2.0f;
     if (sv.num_edicts < sv.max_edicts) {
         return true;
     }
     return std::any_of(sv.edicts + svs.maxclients + 1, sv.edicts + sv.num_edicts, [](const edict_t& entity) {
+        constexpr float kLoadingSeconds = 2.0f;
         return entity.free && entity.freetime < kLoadingSeconds;
     });
 }
@@ -250,21 +250,21 @@ void ApplyFog() {
     if (decision->show == FogShow::Map) {
         return;
     }
-    std::vector<edict_t*> entities;
-    ForEachEntity([&entities](edict_t* entity, const char* classname) {
+    std::vector<edict_t*> fogEntities;
+    ForEachEntity([&fogEntities](edict_t* entity, const char* classname) {
         if (std::strcmp(classname, kFogClass) == 0) {
-            entities.push_back(entity);
+            fogEntities.push_back(entity);
         }
     });
     const bool wanted = decision->show == FogShow::On && decision->fog;
-    for (std::size_t index = wanted ? 1 : 0; index < entities.size(); ++index) {
-        ED_Free(entities[index]);
+    for (std::size_t index = wanted ? 1 : 0; index < fogEntities.size(); ++index) {
+        ED_Free(fogEntities[index]);
     }
     if (!wanted) {
         return;
     }
     const FlatFog fog = cse::fog::ToFlatFog(*decision->fog);
-    if (!(entities.empty() ? CreateFog(fog) : SetFog(entities.front(), fog))) {
+    if (!(fogEntities.empty() ? CreateFog(fog) : SetFog(fogEntities.front(), fog))) {
         Con_Printf("The game could not create its fog. Only players with CounterStrikeExtended see the fog.\n");
     }
 }

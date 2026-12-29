@@ -96,7 +96,7 @@ Game current;
 int frames = 0;
 Join join;
 
-struct OpenFile {
+struct DiskFile {
     std::string name;
     std::string data;
     bool forWriting;
@@ -136,18 +136,18 @@ qboolean ClientConnect(edict_t*, const char*, const char*, char* reason) {
     return current.acceptsPlayers;
 }
 
-void ServerActivate(edict_t* entities, int count, int slots) {
+void ServerActivate(edict_t* allEntities, int count, int slots) {
     findable.clear();
     for (int index = slots; index < count; ++index) {
-        if (!entities[index].free) {
-            findable.insert(&entities[index]);
+        if (!allEntities[index].free) {
+            findable.insert(&allEntities[index]);
         }
     }
 }
 
-void LoadEntities(const std::vector<MapEntity>& entities) {
+void LoadEntities(const std::vector<MapEntity>& mapEntities) {
     constexpr int kNotInDeathmatch = 0x800;
-    for (const MapEntity& description : entities) {
+    for (const MapEntity& description : mapEntities) {
         entityText += "{\n\"classname\" \"" + description.classname + "\"\n";
         edict_t* const entity = CreateNamedEntity(AllocEngineString(description.classname.c_str()));
         assert(entity != nullptr);
@@ -169,7 +169,7 @@ Disk disk;
 std::string console;
 bool decidedBeforeFrames = false;
 
-void StartMap(const char* name, const std::vector<MapEntity>& entities, const Game& game) {
+void StartMap(const char* name, const std::vector<MapEntity>& mapEntities, const Game& game) {
     current = game;
     std::strcpy(com_gamedir, game.folder.c_str());
     g_bCS_CZ_Flags_Initialized = g_bIsCStrike = g_bIsCZero = g_bIsHL1 = 0;
@@ -196,7 +196,7 @@ void StartMap(const char* name, const std::vector<MapEntity>& entities, const Ga
     gEntityInterface.pfnServerActivate = ServerActivate;
     gEntityInterface.pfnClientConnect = ClientConnect;
     gEntityInterface.pfnClientDisconnect = [](edict_t*) {};
-    LoadEntities(entities);
+    LoadEntities(mapEntities);
     world.entities = entityText.data();
     sv.max_edicts = sv.num_edicts + game.room;
 
@@ -253,7 +253,7 @@ void RunCommand(const std::string& name) {
 }
 }
 
-using stand_in::OpenFile;
+using stand_in::DiskFile;
 
 // Memory of the engine and the game library.
 string_t AllocEngineString(const char* text) {
@@ -296,36 +296,36 @@ FileHandle_t FS_OpenPathID(const char* name, const char* options, const char* pa
             return nullptr;
         }
         folder[name].clear();
-        return new OpenFile{name, {}, true};
+        return new DiskFile{name, {}, true};
     }
     const auto file = folder.find(name);
     if (file == folder.end() || disk.unreadable.count(name) != 0) {
         return nullptr;
     }
-    return new OpenFile{name, file->second, false};
+    return new DiskFile{name, file->second, false};
 }
 
 unsigned int FS_Size(FileHandle_t file) {
-    return static_cast<unsigned int>(static_cast<OpenFile*>(file)->data.size());
+    return static_cast<unsigned int>(static_cast<DiskFile*>(file)->data.size());
 }
 
 int FS_Read(void* output, int size, int count, FileHandle_t file) {
     assert(count == 1);
-    const std::string& data = static_cast<OpenFile*>(file)->data;
+    const std::string& data = static_cast<DiskFile*>(file)->data;
     const std::size_t bytes = std::min(data.size(), static_cast<std::size_t>(size));
     std::memcpy(output, data.data(), bytes);
     return static_cast<int>(bytes);
 }
 
 int FS_Write(const void* input, int size, int count, FileHandle_t file) {
-    assert(count == 1 && static_cast<OpenFile*>(file)->forWriting);
+    assert(count == 1 && static_cast<DiskFile*>(file)->forWriting);
     const std::size_t bytes = std::min(stand_in::disk.freeBytes, static_cast<std::size_t>(size));
-    stand_in::disk.game[static_cast<OpenFile*>(file)->name].append(static_cast<const char*>(input), bytes);
+    stand_in::disk.game[static_cast<DiskFile*>(file)->name].append(static_cast<const char*>(input), bytes);
     return size;
 }
 
 void FS_Close(FileHandle_t file) {
-    delete static_cast<OpenFile*>(file);
+    delete static_cast<DiskFile*>(file);
 }
 
 void FS_Rename(const char* originalName, const char* newName) {

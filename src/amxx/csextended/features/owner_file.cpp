@@ -3,8 +3,13 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+
+#ifdef _WIN32
 #include <filesystem>
 #include <system_error>
+#else
+#include <sys/stat.h>
+#endif
 
 namespace {
 
@@ -12,8 +17,15 @@ constexpr char kTemporarySuffix[] = ".tmp";
 
 // Includes links whose target is gone.
 bool NameExists(const std::string& path) {
+#ifdef _WIN32
     std::error_code error;
     return std::filesystem::exists(std::filesystem::symlink_status(path, error));
+#else
+    // The static libstdc++ of the Linux module would bring in streams, locales and a newer glibc for std::filesystem.
+    // A 32-bit lstat reports EOVERFLOW for a file whose inode number needs 64 bits.
+    struct stat status;
+    return lstat(path.c_str(), &status) == 0 || errno == EOVERFLOW;
+#endif
 }
 
 } // namespace

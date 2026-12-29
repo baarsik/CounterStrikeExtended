@@ -180,8 +180,9 @@ static void NET_SendPacket(int, int length, const void* data, netadr_t) {
 constexpr std::size_t MAX_INFO_STRING = sizeof(ConnectionState::userinfo);
 // Same bounded copy as common.cpp's Q_strncpy_s.
 static void Q_strncpy_s(char* destination, const char* source, std::size_t count) {
-    std::strncpy(destination, source, count);
-    destination[count - 1] = '\0';
+    const std::size_t length = strnlen(source, count - 1);
+    std::memcpy(destination, source, length);
+    destination[length] = '\0';
 }
 // This client did not start with -headless, so no server address is refused.
 static bool CL_RefuseHeadlessPublicServer(const netadr_t&) {

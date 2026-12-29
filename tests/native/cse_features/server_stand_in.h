@@ -46,7 +46,7 @@ struct Game {
 };
 
 // Loads a map as SV_SpawnServer does and activates it. Players of the last map stay.
-void StartMap(const char* name, const std::vector<MapEntity>& entities = {}, const Game& game = {});
+void StartMap(const char* name, const std::vector<MapEntity>& mapEntities = {}, const Game& game = {});
 
 // What the game library sends to a player: the values of the first env_fog that it can find.
 struct GameFog {
