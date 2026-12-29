@@ -335,7 +335,8 @@ void PrintFeatures() {
         return;
     }
     if (!LastFile) {
-        MF_PrintSrvConsole("%s has a mistake, so this map allows nothing. The AMXX log names it.\n", kFeatureFileName);
+        MF_PrintSrvConsole("%s has a mistake or cannot be read, so this map allows nothing. The AMXX log says why.\n",
+                           kFeatureFileName);
     }
     for (const std::string& line : DescribeDecision(Features(), Current)) {
         MF_PrintSrvConsole("%s\n", line.c_str());
