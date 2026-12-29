@@ -519,14 +519,15 @@ uint32_t BotBrainNav_MovementFlags(CCSBot *bot, const BotBrainNavCommand &last) 
     return flags;
 }
 
-void BotBrainNav_Errand(CCSBot *bot, const char *what) {
+void BotBrainNav_Errand(CCSBot *bot, const char *what, int mate) {
     if (!Logs(LogProblems)) {
         return;
     }
 
     const Vector feet = FeetOf(bot);
-    LogNavigation("errand %s %d %s %s time %.1f", g_mapName.c_str(), bot->entindex(), what,
-        PlaceText(feet.x, feet.y, feet.z).c_str(), gpGlobals->time);
+    const std::string whom = mate != 0 ? " mate " + std::to_string(mate) : std::string();
+    LogNavigation("errand %s %d %s %s time %.1f%s", g_mapName.c_str(), bot->entindex(), what,
+        PlaceText(feet.x, feet.y, feet.z).c_str(), gpGlobals->time, whom.c_str());
 }
 
 void BotBrainNav_Event(CCSBot *bot, const bb_route_event &event) {

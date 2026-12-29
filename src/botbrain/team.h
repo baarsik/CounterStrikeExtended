@@ -252,9 +252,10 @@ public:
     int Destination(int entity) const;
 
     // Where the bot with this entity index goes to back up a teammate in a
-    // fight, or to trade one who just fell: false when it is not needed. A
-    // teammate fights when it fires and saw an enemy within the last second.
-    bool Support(int entity, Vec3 &feet) const;
+    // fight, or to trade one who just fell. Returns that teammate's entity
+    // index, or 0 when it is not needed. A teammate fights when it fires and
+    // saw an enemy within the last second.
+    int Support(int entity, Vec3 &feet) const;
 
     // Late in a round with the bomb not down, a terrorist coordinator sends
     // its bots, the bomb's carrier too, to the bomb site the carrier is
@@ -314,6 +315,9 @@ private:
     // Weighs the logits of each region for this bot by its way.
     void WeighByCourse(const World &world, int entity, const Vec3 &feet, std::vector<float> &logits) const;
 
+    void ForgetCalls();
+    // The call for help of the player with this entity index, or the end of m_trouble.
+    std::vector<Trouble>::const_iterator FindCall(int entity) const;
     void AssignSupport(const bb_player_state *players, std::uint32_t count, float time);
     void PlanExecute(const World &world, const bb_player_state *players, std::uint32_t count,
         const bb_round_state &round);
@@ -381,8 +385,10 @@ private:
     bool m_hasStart = false;
     std::vector<Trouble> m_trouble;
     std::array<bool, TeamEntityCount> m_wasAlive {};
-    std::array<bool, TeamEntityCount> m_supporting {};
-    std::array<Vec3, TeamEntityCount> m_supportFeet {};
+    // Whom each bot backs up, by entity index, or 0, and when each player last
+    // fired in a fight.
+    std::array<int, TeamEntityCount> m_helps {};
+    std::array<float, TeamEntityCount> m_foughtAt {};
     // The bomb site of this round's execute (a GoalSlot), or -1, and its point.
     int m_executeSite = -1;
     bool m_executing = false;

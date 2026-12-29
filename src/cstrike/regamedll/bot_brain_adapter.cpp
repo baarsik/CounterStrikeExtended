@@ -317,6 +317,8 @@ struct BrainSlot {
     // region's centre on the way, a spot to hold once there.
     bool led = false;
     Vector ledDestination;
+    // The teammate it is led to, to back him up, by entity index, or 0.
+    int helps = 0;
     // Where the coordinator sent the bot when its route last looked for a way
     // there, and when that was; whether it found none, and whether that was so
     // twice in a row.
@@ -3653,6 +3655,7 @@ bool TakeSite(bb_coordinator *coordinator, CCSBot *bot, BrainSlot &slot) {
 // then to a hiding spot nearby, so its path, which the goal follows where the
 // bot brain's navigation has no way, leads there too.
 void FollowCoordinator(CCSBot *bot, BrainSlot &slot) {
+    slot.helps = 0;
     // Hiding spots this near count as holding the region (about 448 units across).
     constexpr float HoldRange = 300.0f;
     bb_coordinator *coordinator = CoordinatorOf(bot->m_iTeam);
@@ -3695,7 +3698,8 @@ void FollowCoordinator(CCSBot *bot, BrainSlot &slot) {
     // fight is, its lookout on the enemy its team called. ZBot keeps its
     // way to the region, and the bot takes it up again after.
     bb_vec3 support {};
-    if (bb_coordinator_support(coordinator, bot->entindex(), &support) != 0) {
+    slot.helps = bb_coordinator_support(coordinator, bot->entindex(), &support);
+    if (slot.helps != 0) {
         slot.led = true;
         slot.ledDestination = Vector(support.x, support.y, support.z);
         slot.ledRegion = -1;
@@ -4405,6 +4409,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             bb_route_set_destination(slot.route, nullptr);
             slot.ledRegion = -1;
             slot.led = false;
+            slot.helps = 0;
             slot.leadMissed = false;
             slot.ledInVain = false;
             slot.routeMoves = false;
@@ -4464,7 +4469,12 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         EscapeBombInTime(csBot);
         PlantOnSite(csBot, slot);
         SaveIfTooLate(csBot, slot);
+        const int helped = slot.helps;
         FollowCoordinator(csBot, slot);
+        if (slot.helps != helped) {
+            BotBrainNav_Errand(csBot, slot.helps != 0 ? "helps" : "stops-helping", slot.helps);
+        }
+
         // A bot that waits for its team must not break its way in alone, but
         // one that is at it goes on, and none waits on a ladder or in the way of
         // the next one up, or on a lift.

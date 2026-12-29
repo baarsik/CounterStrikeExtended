@@ -447,6 +447,7 @@ bot_brain: stuck de_dust2 (285 -346 0) standing 5.0 s to (463 -38 0) stay 16 cau
 bot_brain: unstuck de_dust2 (285 -346 0) stay 16 after 7.1 s how moved by policy at (289 -312 0)
 bot_brain: crushed as_oilrig (-14 320 -649) by func_door
 bot_brain: errand cs_siege 6 talk (3507 -443 32) time 71.9
+bot_brain: errand de_dust2 4 helps (-420 1210 0) time 64.2 mate 7
 bot_brain: moves de_nuke jump 40/42 0.7 s, ladder 11/12 2.1 s
 bot_brain: round de_dust2 5 bots 10 lived 379.7 s game 53.6 s frames 3547 longest 0.049 s decisions 12097 throws 3 blinded 0 noway 0.0 s stays 1 movers policy 302.8 s 155, hurry 31.6 s 130, walk-on 4.2 s 4, unstick 11.8 s 8, route 17.4 s 13, fetch 7.4 s 1, task 4.6 s 2
 bot_brain: senses de_nuke blinded 5 11.8 s clouds 3 hidden 21.4 s stood 7.0 s shots 143 late 0 held 4 sighted 3
@@ -544,7 +545,10 @@ should pass over keys it does not know.
 - `errand` is what a counter-terrorist bot, named by its entity index, does about the
   hostages: `fetch`, `rescue` or `none` as its role changes, also for the next hostage,
   `talk` as it stands beside one, `gives-up-talking` after 5 s without success, and
-  `waits` and `walks-on` as it waits for those behind. A bot that dies writes nothing.
+  `waits` and `walks-on` as it waits for those behind. Any bot also writes that it `helps`
+  as it sets out to a teammate in a fight or one who fell, by the entity index after `mate`,
+  and `stops-helping` as it goes back to its plan or into its own fight. A bot that dies
+  writes nothing.
   The time is the server's.
 - `moves`, at the start of a round and at the end of a map, counts how the moves of the
   last round ended:
@@ -832,10 +836,13 @@ against 5 of 48 before: too few to tell apart.
 
 Players back each other up: when one fights, a teammate nearby moves up to
 help, and when one falls, a teammate trades the killer. The coordinator
-notes where a player of its team fights and where one dies, and for 4 s sends
+notes where a player of its team fights and where one dies, and for 3 s sends
 the two nearest of its bots within 1200 units (and 250 units of height) that
 are not fighting themselves there, each to the nearest place it is wanted,
-and none already within 200 units (`bb_coordinator_support`). A player fights when it
+and none already within 200 units (`bb_coordinator_support`). One that is sent stays with
+that teammate until his call is over, however near another one calls, and leaves him only for
+its own fight, which lasts until a second after its last shot there. Calls end with the
+round, also where the next one starts by its timer alone. A player fights when it
 fires and itself saw an enemy within the last second, by the test of the
 [coordinator](#coordinator)'s memory. That goes for the one who calls and for the one who
 might come: a shot at nothing calls nobody, and a bot that fires one on its way goes on to
@@ -855,6 +862,19 @@ frames of played games were put through the coordinator with each rule:
 
 These figures are rebuilt, not measured: shots and views come from the play records, on a grid of
 0.1 s, and the bots of those games did not act on the changed calls.
+
+Until then a helper was chosen anew ten times a second. It turned back to the plan at each burst of
+its own and swapped places with others as they moved. Now it stays, and calls last 3 s instead of
+4, so that bots are sent for the same share of their life. Rebuilt the same way:
+
+| An hour of a bot's life | Chosen anew | Stays |
+| --- | --- | --- |
+| 12 games of version 1 bots: sent, called off or sent to another teammate | 441 ±81 | 259 ±34 |
+| sent out again within a second | 56 ±16 | 8 ±2 |
+| sent to a teammate, of its life | 11.5 ±1.8 % | 11.7 ±1.2 % |
+| 36 games of bots that draw their turns: sent, called off or sent to another teammate | 364 ±40, 398 ±62 | 193 ±14, 207 ±24 |
+| sent out again within a second | 50 ±8, 60 ±13 | 7 ±1, 6 ±1 |
+| sent to a teammate, of its life | 10.0 ±0.8, 10.8 ±1.3 % | 10.1 ±0.7, 10.6 ±1.0 % |
 
 The adapter leads a bot sent there before the coordinator's plan, with `bot_brain_lookout 1`
 its lookout on the enemy its team called; ZBot keeps its way to the region. Before it,

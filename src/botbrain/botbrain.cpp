@@ -962,12 +962,13 @@ int bb_coordinator_execute(const bb_coordinator *coordinator, bb_vec3 *out_feet)
 
 int bb_coordinator_support(const bb_coordinator *coordinator, int entity_index, bb_vec3 *out_feet) {
     cse::botbrain::Vec3 feet;
-    if (coordinator == nullptr || out_feet == nullptr || !coordinator->coordinator.Support(entity_index, feet)) {
-        return 0;
+    const int helped =
+        coordinator != nullptr && out_feet != nullptr ? coordinator->coordinator.Support(entity_index, feet) : 0;
+    if (helped != 0) {
+        *out_feet = cse::botbrain::ToBbVec3(feet);
     }
 
-    *out_feet = cse::botbrain::ToBbVec3(feet);
-    return 1;
+    return helped;
 }
 
 bb_result bb_coordinator_set_hostages(bb_coordinator *coordinator, const bb_hostage *hostages, uint32_t count,

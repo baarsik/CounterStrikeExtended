@@ -7754,6 +7754,97 @@ void TestShotsAtNothing() {
     }
 }
 
+// A bot sent to a teammate stays with him: neither the pauses of its own fight nor a nearer teammate move its goal
+// to and fro. Calls end with the round.
+void TestSteadyHelpers() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr int SecondUpdates = 10;
+    // Calls last longer than this and shorter than twice it.
+    constexpr int CallUpdates = 2 * SecondUpdates;
+    constexpr std::uint32_t Firing = BB_PLAYER_FIRING;
+
+    // Bursts of three shots with a pause of half a second, in sight of an enemy, while the other one fights too:
+    // the helper is in its own fight from the first shot until a second after the last, and is then sent once.
+    {
+        ShooterRound game(world);
+        bb_player_state &helper = game.players[ShooterRound::Helper];
+        game.Look(ShooterRound::Toward);
+        helper.view_angles.y = ShooterRound::Toward;
+        CHECK(game.CalledByShot());
+        game.players[ShooterRound::Shooter].flags |= Firing;
+        constexpr int Updates = 80;
+        constexpr int LastShot = 42;
+        constexpr int BurstUpdates = 8;
+        constexpr int BurstShots = 3;
+        int changes = 0;
+        bool called = true;
+        for (int update = 0; update < Updates; update++) {
+            const bool shoots = update <= LastShot && update % BurstUpdates < BurstShots;
+            helper.flags = shoots ? helper.flags | Firing : helper.flags & ~Firing;
+            game.Update();
+            changes += game.Called() != called ? 1 : 0;
+            called = game.Called();
+            CHECK(update > LastShot || !called);
+        }
+
+        CHECK(called && changes == 2);
+    }
+
+    // A second teammate fights nearer to the helper than the first. It goes to him only when the first call is over.
+    {
+        ShooterRound game(world);
+        constexpr int NearShooterEntity = 5;
+        game.players.push_back(
+            Player(NearShooterEntity, BB_TEAM_TERRORIST, -200.0f, -200.0f, BB_PLAYER_ALIVE));
+        game.players.back().view_angles.y = ShooterRound::Away;
+        game.Look(ShooterRound::Toward);
+        CHECK(game.CalledByShot());
+        game.players[ShooterRound::Shooter].flags |= Firing;
+        game.players.back().flags |= Firing;
+        game.players.back().view_angles.y = -45.0f;
+        for (int update = 0; update < 2 * CallUpdates; update++) {
+            game.Update();
+            CHECK(game.Called());
+        }
+
+        Vec3 feet;
+        game.players[ShooterRound::Shooter].flags &= ~Firing;
+        game.Update(2 * CallUpdates);
+        CHECK(game.coordinator.Support(ShooterRound::HelperEntity, feet) == NearShooterEntity && Near(feet.x, -200.0f));
+    }
+
+    // He falls: the helper goes on to where he fell, and not for ever.
+    {
+        ShooterRound game(world);
+        game.Look(ShooterRound::Toward);
+        CHECK(game.CalledByShot());
+        game.Update(CallUpdates);
+        CHECK(game.Called());
+        game.players[ShooterRound::Shooter].flags = 0;
+        game.Update(CallUpdates);
+        CHECK(game.Called());
+        game.Update(CallUpdates);
+        CHECK(!game.Called());
+    }
+
+    // A round that starts by its timer alone, without a freeze period, begins without calls, and with new ones.
+    {
+        ShooterRound game(world);
+        constexpr float LateLeft = 20.0f;
+        const float left = game.round.time_remaining;
+        game.round.time_remaining = LateLeft;
+        game.Look(ShooterRound::Toward);
+        CHECK(game.CalledByShot());
+        game.round.time_remaining = left;
+        game.Look(ShooterRound::Away);
+        game.Update();
+        CHECK(!game.Called());
+        game.Look(ShooterRound::Toward);
+        CHECK(game.CalledByShot());
+    }
+}
+
 // A helper is left out only while it is in a fight of its own, by the test that a call goes by.
 void TestHelpersThatFire() {
     World world("room");
@@ -7785,7 +7876,8 @@ void TestHelpersThatFire() {
         CHECK(sent == FightUpdates);
     }
 
-    // With an enemy in its own sight the same shot is a fight, and it stays out until that is over a second ago.
+    // With an enemy in its own sight the same shot is a fight. Its shots count for a second after it lost sight of
+    // him, and it stays out until a second after the last that did.
     {
         ShooterRound game(world);
         game.Look(ShooterRound::Toward);
@@ -7794,6 +7886,8 @@ void TestHelpersThatFire() {
         game.players[ShooterRound::Helper].flags |= BB_PLAYER_FIRING;
         CHECK(!game.CalledByShot());
         game.players[ShooterRound::Helper].view_angles.y = ShooterRound::Away;
+        game.Update(8);
+        CHECK(!game.CalledByShot());
         game.Update(8);
         CHECK(!game.CalledByShot());
         game.Update(2);
@@ -8501,6 +8595,7 @@ int main(int argc, char **argv) {
     TestCalloutsUnseen();
     TestSupport();
     TestShotsAtNothing();
+    TestSteadyHelpers();
     TestHelpersThatFire();
     TestExecute();
     TestRetake();
