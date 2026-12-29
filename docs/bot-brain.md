@@ -827,10 +827,16 @@ against 5 of 48 before: too few to tell apart.
 
 Players back each other up: when one fights, a teammate nearby moves up to
 help, and when one falls, a teammate trades the killer. The coordinator
-notes where a player of its team fires and where one dies, and for 4 s sends
+notes where a player of its team fights and where one dies, and for 4 s sends
 the two nearest of its bots within 1200 units (and 250 units of height) that
 are not fighting themselves there, each to the nearest place it is wanted,
-and none already within 200 units (`bb_coordinator_support`). The adapter
+and none already within 200 units (`bb_coordinator_support`). A player fights when it
+fires and itself saw an enemy within the last second, by the test of the
+[coordinator](#coordinator)'s memory. Before, any shot called: of the calls that bots which
+draw their turns made, about half were for shots at nothing. On the frames of 36 games of
+theirs a bot was sent to a teammate for 23 to 26 % of its life before and for 10 % now, and in
+12 games of version 1 bots, which hardly fire at nothing, for 11.9 % and 11.5 %. Of a person the test knows
+only what lay in its view and in a clear line, not whether it took note. The adapter
 leads a bot sent there before the coordinator's plan, with `bot_brain_lookout 1`
 its lookout on the enemy its team called; ZBot keeps its way to the region. Before it,
 terrorists won 22 of 28 rounds of learned bots on de_dust2, nearly all by

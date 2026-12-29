@@ -7589,6 +7589,164 @@ void TestSupport() {
     CHECK(coordinator.Support(SelfEntity, feet) && Near(feet.x, -400.0f));
 }
 
+// A person who shoots, a bot of its team that could help it, and two enemies: one the shooter looks at when it
+// looks along x and one behind the bot, so that the round goes on when the first one falls.
+struct ShooterRound {
+    static constexpr int HelperEntity = SelfEntity;
+    static constexpr int EnemyAheadEntity = EnemyEntity;
+    static constexpr int ShooterEntity = 3;
+    static constexpr int OtherEnemyEntity = 4;
+    static constexpr float Toward = 0.0f;
+    static constexpr float Away = 180.0f;
+    static constexpr std::size_t Helper = 0;
+    static constexpr std::size_t EnemyAhead = 1;
+    static constexpr std::size_t Shooter = 2;
+
+    explicit ShooterRound(const World &map) : world(map) {
+        constexpr float FreezeLeft = 5.0f;
+        constexpr float RoundLeft = 115.0f;
+        constexpr std::uint32_t Bot = BB_PLAYER_ALIVE | BB_PLAYER_BOT;
+        // The helper looks away from both enemies: what it sees must not count for the shooter.
+        players = { Player(HelperEntity, BB_TEAM_TERRORIST, 100.0f, -400.0f, Bot),
+            Player(EnemyAheadEntity, BB_TEAM_CT, 400.0f, 300.0f, BB_PLAYER_ALIVE),
+            Player(ShooterEntity, BB_TEAM_TERRORIST, -400.0f, 300.0f, BB_PLAYER_ALIVE),
+            Player(OtherEnemyEntity, BB_TEAM_CT, 450.0f, -400.0f, BB_PLAYER_ALIVE) };
+        players[Helper].view_angles.y = Away;
+        players[Shooter].view_angles.y = Away;
+        round.time_remaining = FreezeLeft;
+        Update();
+        round.time_remaining = RoundLeft;
+        Update();
+    }
+
+    // The next update of the coordinator, a tenth of a second on.
+    void Update(int times = 1) {
+        for (int index = 0; index < times; index++) {
+            time += 0.1f;
+            coordinator.Update(world, model, players.data(), static_cast<std::uint32_t>(players.size()), round, time);
+        }
+    }
+
+    void Look(float yaw) {
+        players[Shooter].view_angles.y = yaw;
+    }
+
+    // Whether the bot is sent to the shooter once that one has fired.
+    bool CalledByShot() {
+        players[Shooter].flags |= BB_PLAYER_FIRING;
+        Update();
+        players[Shooter].flags &= ~static_cast<std::uint32_t>(BB_PLAYER_FIRING);
+        return Called();
+    }
+
+    bool Called() const {
+        Vec3 feet;
+        return coordinator.Support(HelperEntity, feet) && Near(feet.x, players[Shooter].origin.x);
+    }
+
+    const World &world;
+    Coordinator coordinator { BB_TEAM_TERRORIST };
+    const TeamModel model;
+    std::vector<bb_player_state> players;
+    bb_round_state round {};
+    float time = 1.0f;
+};
+
+// A shot calls teammates only if the one who fired saw an enemy within the last second.
+void TestShotsAtNothing() {
+    World world("room");
+    CHECK(LoadRoom(world));
+
+    // With the enemies behind it a shot is at nothing, with one in sight it is a fight.
+    {
+        ShooterRound game(world);
+        CHECK(!game.CalledByShot());
+        game.Look(ShooterRound::Toward);
+        CHECK(game.CalledByShot());
+    }
+
+    // It counts whom it saw before it fired, for a second.
+    for (const int updates : { 8, 12 }) {
+        ShooterRound game(world);
+        game.Look(ShooterRound::Toward);
+        game.Update();
+        CHECK(!game.Called());
+        game.Look(ShooterRound::Away);
+        game.Update(updates - 1);
+        CHECK(game.CalledByShot() == (updates < 10));
+    }
+
+    // The enemy it has just killed was one it saw.
+    {
+        ShooterRound game(world);
+        game.Look(ShooterRound::Toward);
+        game.Update();
+        game.players[ShooterRound::EnemyAhead].flags = 0;
+        CHECK(game.CalledByShot());
+    }
+
+    // What a teammate sees is not what the shooter saw, though the team knows of it.
+    {
+        ShooterRound game(world);
+        game.players[ShooterRound::Helper].view_angles.y = 0.0f;
+        CHECK(!game.CalledByShot());
+        constexpr float Reach = 50.0f;
+        constexpr float Lately = 1.0f;
+        const bb_vec3 &enemy = game.players.back().origin;
+        CHECK(game.coordinator.Memory().SawEnemyNear(Vec3(enemy.x, enemy.y, 0.0f), Reach, Lately, game.time));
+    }
+
+    // Nor does one see that a flash has blinded.
+    {
+        ShooterRound game(world);
+        game.Look(ShooterRound::Toward);
+        game.players[ShooterRound::Shooter].flags |= BB_PLAYER_BLIND;
+        CHECK(!game.CalledByShot());
+    }
+
+    // A bot with a reaction has seen whom it has noticed; of a person nobody tells that.
+    for (const bool noticed : { false, true }) {
+        ShooterRound game(world);
+        game.players[ShooterRound::Shooter].flags |= BB_PLAYER_BOT;
+        const std::uint32_t enemies = noticed ? 1u << (ShooterRound::EnemyAheadEntity - 1) : 0u;
+        game.coordinator.SetNoticed(ShooterRound::ShooterEntity, enemies);
+        game.Look(ShooterRound::Toward);
+        CHECK(game.CalledByShot() == noticed);
+    }
+
+    // Two who see the same enemy are both in a fight.
+    {
+        ShooterRound game(world);
+        game.players[ShooterRound::Helper].origin.y = 100.0f;
+        game.players[ShooterRound::Helper].view_angles.y = 0.0f;
+        game.Look(ShooterRound::Toward);
+        CHECK(game.CalledByShot());
+    }
+
+    // A death calls whatever the fallen saw.
+    {
+        ShooterRound game(world);
+        CHECK(!game.CalledByShot());
+        game.players[ShooterRound::Shooter].flags = 0;
+        game.Update();
+        CHECK(game.Called());
+    }
+
+    // A new round forgets who saw whom.
+    {
+        ShooterRound game(world);
+        game.Look(ShooterRound::Toward);
+        game.Update();
+        game.Look(ShooterRound::Away);
+        const float left = game.round.time_remaining;
+        game.round.flags = BB_ROUND_FREEZE_PERIOD;
+        game.Update();
+        game.round.flags = 0;
+        game.round.time_remaining = left;
+        CHECK(!game.CalledByShot());
+    }
+}
+
 // With 45 s left, the bomb not down and a terrorist carrying it, the
 // terrorists take the bomb site; not earlier, not without a carrier, not
 // once it is planted, and never the counter-terrorists.
@@ -8280,6 +8438,7 @@ int main(int argc, char **argv) {
     TestCallouts();
     TestCalloutsUnseen();
     TestSupport();
+    TestShotsAtNothing();
     TestExecute();
     TestRetake();
     TestRotate();

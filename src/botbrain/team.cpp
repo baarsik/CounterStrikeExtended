@@ -228,6 +228,7 @@ void TeamMemory::Reset() {
     m_plantTime = 0.0f;
     m_enemies.fill(Sighting());
     m_heard.fill(Sighting());
+    m_sawEnemyAt.fill(NeverSaw);
     m_alive.fill(false);
     m_lastFeet.fill(Vec3());
     m_deaths.clear();
@@ -259,6 +260,7 @@ void TeamMemory::StartRound(float time) {
     m_plantTime = 0.0f;
     m_enemies.fill(Sighting());
     m_heard.fill(Sighting());
+    m_sawEnemyAt.fill(NeverSaw);
     m_deaths.clear();
 }
 
@@ -343,20 +345,36 @@ void TeamMemory::Update(const World &world, const bb_player_state *players, std:
 
     m_planted = planted;
 
-    // Enemies any player of the team sees now.
+    // Enemies any player of the team sees now, and who of the team sees one.
     for (std::uint32_t target = 0; target < count; target++) {
         const bb_player_state &enemy = players[target];
         if (!Alive(enemy) || enemy.team == m_team || !ValidEntity(enemy.entity_index)) {
             continue;
         }
 
+        bool seen = false;
         for (std::uint32_t index = 0; index < count; index++) {
             const bb_player_state &spotter = players[index];
-            if (Alive(spotter) && spotter.team == m_team && HasNoticed(spotter.entity_index, enemy.entity_index)
-                && Spots(world, spotter, enemy)) {
-                m_enemies[static_cast<std::size_t>(enemy.entity_index)] = { true, FeetPosition(enemy), time };
-                break;
+            if (!Alive(spotter) || spotter.team != m_team || !HasNoticed(spotter.entity_index, enemy.entity_index)) {
+                continue;
             }
+
+            // Sight lines cost time: none is drawn that tells nothing new.
+            float *sawAt = ValidEntity(spotter.entity_index)
+                ? &m_sawEnemyAt[static_cast<std::size_t>(spotter.entity_index)] : nullptr;
+            const bool known = seen && (sawAt == nullptr || *sawAt == time);
+            if (known || !Spots(world, spotter, enemy)) {
+                continue;
+            }
+
+            seen = true;
+            if (sawAt != nullptr) {
+                *sawAt = time;
+            }
+        }
+
+        if (seen) {
+            m_enemies[static_cast<std::size_t>(enemy.entity_index)] = { true, FeetPosition(enemy), time };
         }
     }
 
@@ -419,6 +437,10 @@ bool TeamMemory::SawEnemyNear(const Vec3 &point, float reach, float seconds, flo
     return std::any_of(m_enemies.begin(), m_enemies.end(), [&](const Sighting &seen) {
         return seen.known && time - seen.time <= seconds && Length(seen.position - point) <= reach;
     });
+}
+
+bool TeamMemory::SawEnemy(int spotter, float seconds, float time) const {
+    return m_live && ValidEntity(spotter) && time - m_sawEnemyAt[static_cast<std::size_t>(spotter)] <= seconds;
 }
 
 void TeamMemory::Describe(const World &world, const bb_player_state *players, std::uint32_t count, std::uint32_t self,
@@ -1016,6 +1038,10 @@ void Coordinator::Update(const World &world, const TeamModel &model, const bb_pl
 void Coordinator::AssignSupport(const bb_player_state *players, std::uint32_t count, float time) {
     // A fight or a teammate's death draws help this long after it.
     constexpr float TroubleSeconds = 4.0f;
+    // A shot is a fight only of one who saw an enemy this lately: long enough for an enemy just killed or gone
+    // behind a corner. In 36 games of bots that also fire at nothing, a teammate was sent there for 23 to 26 %
+    // of its life with every shot a fight, and for 10 % so. Of bots that hardly do, 11.9 % became 11.5 %.
+    constexpr float FightSightSeconds = 1.0f;
     // Bots this far from it come, the nearest few; nearer, they are there.
     constexpr float SupportRange = 1200.0f;
     constexpr float SupportHeight = 250.0f;
@@ -1042,7 +1068,9 @@ void Coordinator::AssignSupport(const bb_player_state *players, std::uint32_t co
 
         bool &wasAlive = m_wasAlive[static_cast<std::size_t>(player.entity_index)];
         const bool alive = Alive(player);
-        if (alive && (player.flags & BB_PLAYER_FIRING) != 0) {
+        const bool fights = alive && (player.flags & BB_PLAYER_FIRING) != 0
+            && m_memory.SawEnemy(player.entity_index, FightSightSeconds, time);
+        if (fights) {
             note(player.entity_index, FeetPosition(player));
         } else if (wasAlive && !alive) {
             note(player.entity_index, FeetPosition(player));

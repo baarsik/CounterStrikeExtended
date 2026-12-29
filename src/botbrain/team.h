@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -90,6 +91,7 @@ constexpr int TeamEntityCount = 33;
 class TeamMemory {
 public:
     explicit TeamMemory(int team = BB_TEAM_TERRORIST) : m_team(team) {
+        m_sawEnemyAt.fill(NeverSaw);
     }
 
     void Reset();
@@ -137,6 +139,11 @@ public:
     // round and in the last seconds before time. Hearing one does not count.
     bool SawEnemyNear(const Vec3 &point, float reach, float seconds, float time) const;
 
+    // Whether this player of the team itself saw a live enemy this round, in the last seconds before time. For a
+    // person as for a bot that is what lay in its view and in a clear line, not whether it took note, which the
+    // host tells of slow bots alone (SetNoticed).
+    bool SawEnemy(int spotter, float seconds, float time) const;
+
 private:
     struct Sighting {
         bool known = false;
@@ -169,6 +176,9 @@ private:
     // Where players of the team heard enemies fire; kept apart from what
     // they saw, which the coordinator's model learned from.
     std::array<Sighting, TeamEntityCount> m_heard {};
+    // When each player of the team last saw an enemy itself.
+    static constexpr float NeverSaw = -std::numeric_limits<float>::infinity();
+    std::array<float, TeamEntityCount> m_sawEnemyAt {};
     static_assert(TeamEntityCount - 1 <= 32, "a mask has a bit for every entity but 0");
     // Of the players told to notice late: which they are, bit entity - 1, and
     // the enemies each has noticed.
@@ -242,7 +252,8 @@ public:
     int Destination(int entity) const;
 
     // Where the bot with this entity index goes to back up a teammate in a
-    // fight, or to trade one who just fell: false when it is not needed.
+    // fight, or to trade one who just fell: false when it is not needed. A
+    // teammate fights when it fires and saw an enemy within the last second.
     bool Support(int entity, Vec3 &feet) const;
 
     // Late in a round with the bomb not down, a terrorist coordinator sends
@@ -285,7 +296,7 @@ public:
     }
 
 private:
-    // Where a player of the team fights or fell, and when.
+    // Where a player of the team fought or fell, and when.
     struct Trouble {
         int entity = 0;
         Vec3 feet;
