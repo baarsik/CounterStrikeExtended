@@ -29,9 +29,9 @@ glpoly_t* AddPolygon(World& world, const std::vector<std::vector<float>>& vertic
 
 } // namespace
 
-std::unique_ptr<World> MakeWorld(const cse::volfog::MapCopy& map, const std::string& entities) {
+std::unique_ptr<World> MakeWorld(const cse::volfog::MapCopy& map, const std::string& entityText) {
     auto world = std::make_unique<World>();
-    world->entities = entities;
+    world->entities = entityText;
     world->planes.resize(map.nodes.size());
     world->nodes.resize(map.nodes.size());
     // Leaf 0 is the solid one, and every other leaf has one place in the tree.

@@ -25,7 +25,7 @@ struct World {
 };
 
 // Brushes become the models 1, 2 and so on, without their origins, which only the entities know.
-std::unique_ptr<World> MakeWorld(const cse::volfog::MapCopy& map, const std::string& entities);
+std::unique_ptr<World> MakeWorld(const cse::volfog::MapCopy& map, const std::string& entityText);
 
 // Two polygons of the sky, one of them in two parts, and a wall.
 void AddSurfaces(World& world);

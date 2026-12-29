@@ -56,12 +56,12 @@ const FogState kOtherFog{true, true, 0.009f, {0.1f, 0.2f, 0.3f, 1.0f}};
 const FogState kWaterFog{true, false, 0.009f, {0.0f, 0.0f, 1.0f, 1.0f}};
 
 // The text of the entities is not needed for most tests.
-std::unique_ptr<World> SmallWorld(const std::string& entities = "") {
+std::unique_ptr<World> SmallWorld(const std::string& entityText = "") {
     fog_test::TestMap map;
     const fog_test::Box room = {{-256.0, -256.0, 0.0}, {256.0, 256.0, 256.0}};
     map.Paint(room, fog_test::OpenContents);
     map.Paint({{-256.0, -256.0, 256.0}, {256.0, 256.0, 272.0}}, cse::volfog::SkyContents);
-    return MakeWorld(map.Copy(room), entities);
+    return MakeWorld(map.Copy(room), entityText);
 }
 
 FogState FlatFogOf(const char* line) {
@@ -279,14 +279,14 @@ void TestCopy() {
         map.AddBrush(block, {});
     }
     const MapCopy expected = map.Copy(room);
-    const std::string entities = Entity({{"classname", "worldspawn"}}) +
+    const std::string entityText = Entity({{"classname", "worldspawn"}}) +
         Entity({{"classname", "func_wall"}, {"model", "*1"}}) +
         Entity({{"classname", "func_door"}, {"model", "*2"}}) +
         Entity({{"classname", "func_wall"}, {"model", "*3"}, {"origin", "10 20 30"}}) +
         // The map has no such model.
         Entity({{"classname", "func_wall"}, {"model", "*4"}}) +
         Entity({{"classname", "func_wall"}, {"model", "*99999"}});
-    auto world = MakeWorld(expected, entities);
+    auto world = MakeWorld(expected, entityText);
     AddSurfaces(*world);
 
     StartEngine();
@@ -299,7 +299,7 @@ void TestCopy() {
         "the tree is the one of the map");
     Require(std::equal(expected.mins, expected.mins + 3, bake.map.mins) &&
         std::equal(expected.maxs, expected.maxs + 3, bake.map.maxs), "the box is around the open leaves only");
-    Require(bake.map.entities == entities, "the entities are the ones of the map");
+    Require(bake.map.entities == entityText, "the entities are the ones of the map");
     Require(bake.map.skyTriangles == ExpectedSkyTriangles(), "the triangles are those of the world's sky");
     Require(bake.map.brushes.size() == 2, "walls block the sun, a door and a missing model do not");
     Require(bake.map.brushes[0].headNode == expected.brushes[0].headNode &&
