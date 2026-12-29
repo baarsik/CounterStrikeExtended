@@ -125,14 +125,53 @@ std::string ValueOf(const Entity& entity, const char* key) {
     return found == entity.end() ? std::string() : found->second;
 }
 
+std::size_t SkipDigits(const std::string& text, std::size_t position) {
+    return std::min(text.find_first_not_of("0123456789", position), text.size());
+}
+
+std::size_t SkipSign(const std::string& text, std::size_t position) {
+    const bool sign = position < text.size() && (text[position] == '+' || text[position] == '-');
+    return sign ? position + 1 : position;
+}
+
+// Where the number that begins at this place ends, or the place itself if none does.
+std::size_t EndOfNumber(const std::string& text, std::size_t first) {
+    const std::size_t whole = SkipSign(text, first);
+    std::size_t end = SkipDigits(text, whole);
+    std::size_t digits = end - whole;
+    if (end < text.size() && text[end] == '.') {
+        const std::size_t fraction = end + 1;
+        end = SkipDigits(text, fraction);
+        digits += end - fraction;
+    }
+    if (digits == 0) {
+        return first;
+    }
+    if (end < text.size() && (text[end] == 'e' || text[end] == 'E')) {
+        const std::size_t exponent = SkipSign(text, end + 1);
+        const std::size_t exponentEnd = SkipDigits(text, exponent);
+        if (exponentEnd > exponent) {
+            end = exponentEnd;
+        }
+    }
+    return end;
+}
+
 // Reads numbers until there are enough or something else follows. The rest keeps its value.
 template <std::size_t Count>
 std::size_t ReadNumbers(const std::string& text, double (&numbers)[Count]) {
-    std::istringstream stream(text);
-    stream.imbue(std::locale::classic());
     std::size_t count = 0;
-    double number = 0.0;
-    while (count < Count && stream >> number) {
+    std::size_t position = 0;
+    while (count < Count) {
+        const std::size_t first = std::min(text.find_first_not_of(" \t\r\n\v\f", position), text.size());
+        position = EndOfNumber(text, first);
+        // The stream gets the number alone: some libraries refuse all of "45deg", others read 45.
+        std::istringstream stream(text.substr(first, position - first));
+        stream.imbue(std::locale::classic());
+        double number = 0.0;
+        if (!(stream >> number)) {
+            break;
+        }
         numbers[count] = number;
         ++count;
     }

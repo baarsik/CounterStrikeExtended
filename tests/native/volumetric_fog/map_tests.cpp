@@ -8,8 +8,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -110,6 +112,24 @@ void Angles(Checks& checks) {
         checks.True(std::string("pitch ") + pitch + ": no usable sun",
             !ReadSun(SunText({{"pitch", pitch}}), {}).usable);
     }
+
+    // Whatever follows a number does not change it, on any system.
+    for (const char* const pitch : {"-45", "-45deg", "-45 deg", "-45,", "-45e", "-45e+", "-45.0f", "-4.5e1x", "-45x10",
+             "-45-", "\t-45", "-45.", "-045"}) {
+        CheckDirection(checks, std::string("pitch ") + pitch, ReadSun(SunText({{"pitch", pitch}}), {}),
+            ToSun(0.0, -45.0));
+    }
+    CheckDirection(checks, "angle with a unit", ReadSun(SunText({{"pitch", "-45"}, {"angle", "+90deg"}}), {}),
+        ToSun(90.0, -45.0));
+    CheckDirection(checks, "angles where a letter ends the list", ReadSun(SunText({{"angles", "-45 90a 0"}}), {}),
+        ToSun(90.0, -45.0));
+    CheckDirection(checks, "angles after a letter are not read", ReadSun(SunText({{"angles", "-45a 90 0"}}), {}),
+        ToSun(0.0, -45.0));
+    CheckDirection(checks, "fractions", ReadSun(SunText({{"angles", "-.5e2 22.5 0"}}), {}), ToSun(22.5, -50.0));
+    for (const char* const pitch : {"nan", "-nan", "inf", "-inf", "-infinity", "deg", "-deg", "-", "--45", "-.", "e1",
+             "-1e999", "- 45"}) {
+        checks.True(std::string("no number: pitch ") + pitch, !ReadSun(SunText({{"pitch", pitch}}), {}).usable);
+    }
 }
 
 // Light -----------------------------------------------------------------------
@@ -132,6 +152,8 @@ void Light(Checks& checks) {
     checks.True("one number", !usable("19") && usable("20"));
     checks.True("no light", !usable("") && !usable("0 0 0 200") && !usable("-255 -255 -255 200") && !usable("sun"));
     checks.True("a line with more numbers", usable("255 255 128 200 1 1 1 1"));
+    // The strength is 25, not the 200 of a missing one.
+    checks.True("a letter behind the strength", !usable("150 150 150 25a") && usable("150 150 150 26a"));
 }
 
 void WhichSun(Checks& checks) {
@@ -218,6 +240,9 @@ void StaticBrushes(Checks& checks) {
     checks.True("models that block the sun: " + models, models == "1 4 5 ");
     checks.True("origin", found.size() == 3 && found[1].origin[0] == 8.0f && found[1].origin[1] == -16.5f
         && found[1].origin[2] == 24.0f && found[0].origin[0] == 0.0f);
+    const std::vector<StaticBrush> unit = ReadStaticBrushes(brush("func_wall", "*1", "", "8 -16.5 24d"));
+    checks.True("origin with a letter behind it", unit.size() == 1 && unit[0].origin[0] == 8.0f
+        && unit[0].origin[1] == -16.5f && unit[0].origin[2] == 24.0f);
 
     checks.True("threads", BakeThreadCount(0) == 1 && BakeThreadCount(1) == 1 && BakeThreadCount(2) == 1
         && BakeThreadCount(3) == 2 && BakeThreadCount(9) == 8 && BakeThreadCount(64) == 8);
@@ -346,6 +371,101 @@ void CompareSunGrid(Checks& checks, const Yard& yard, const Fog& fog, float cell
         + std::to_string(counts[2]) + " bright cubes", counts[0] > 0 && counts[1] > 0 && counts[2] > 0);
 }
 
+// The share of 64 rays, spread along a spiral over the upper half of a sphere, that end at the sky. -1 inside walls.
+double PlainSkyShare(const TestMap& map, Vec point) {
+    constexpr int Rays = 64;
+    constexpr double GoldenAngle = 2.399963229728653;
+    if (map.ContentsAt(point) == SolidContents) {
+        return -1.0;
+    }
+    int seen = 0;
+    for (int ray = 0; ray < Rays; ++ray) {
+        const double height = (ray + 0.5) / Rays;
+        const double level = std::sqrt(1.0 - height * height);
+        const Vec direction = {level * std::cos(ray * GoldenAngle), level * std::sin(ray * GoldenAngle), height};
+        seen += map.SeesSky(point, direction, false) ? 1 : 0;
+    }
+    return static_cast<double>(seen) / Rays;
+}
+
+// One round: the mean of the open cubes around each wall, weighted by 1/distance.
+std::vector<double> PlainFill(const Grid& grid, const std::vector<double>& values) {
+    std::vector<double> filled = values;
+    for (int cube = 0; cube < static_cast<int>(values.size()); ++cube) {
+        if (values[cube] >= 0.0) {
+            continue;
+        }
+        double sum = 0.0;
+        double weights = 0.0;
+        for (int other = 0; other < static_cast<int>(values.size()); ++other) {
+            const int x = other % grid.size[0] - cube % grid.size[0];
+            const int y = other / grid.size[0] % grid.size[1] - cube / grid.size[0] % grid.size[1];
+            const int z = other / grid.size[0] / grid.size[1] - cube / grid.size[0] / grid.size[1];
+            if (std::max({std::abs(x), std::abs(y), std::abs(z)}) != 1 || values[other] < 0.0) {
+                continue;
+            }
+            const double weight = 1.0 / std::sqrt(static_cast<double>(x * x + y * y + z * z));
+            sum += weight * values[other];
+            weights += weight;
+        }
+        if (weights > 0.0) {
+            filled[cube] = sum / weights;
+        }
+    }
+    return filled;
+}
+
+// 1-2-1 along all axes at once. A cube at the edge stands in for its missing neighbor.
+double PlainSmooth(const Grid& grid, const std::vector<double>& values, int x, int y, int z) {
+    double sum = 0.0;
+    for (int shiftZ = -1; shiftZ <= 1; ++shiftZ) {
+        for (int shiftY = -1; shiftY <= 1; ++shiftY) {
+            for (int shiftX = -1; shiftX <= 1; ++shiftX) {
+                const double weight = (2 - std::abs(shiftX)) * (2 - std::abs(shiftY)) * (2 - std::abs(shiftZ)) / 64.0;
+                sum += weight * values[IndexOf(grid, std::clamp(x + shiftX, 0, grid.size[0] - 1),
+                    std::clamp(y + shiftY, 0, grid.size[1] - 1), std::clamp(z + shiftZ, 0, grid.size[2] - 1))];
+            }
+        }
+    }
+    return sum;
+}
+
+void CompareSkyGrid(Checks& checks, const Yard& yard, const Fog& fog) {
+    // The middle of the first cube is the corner of the box, so the box must not begin at a face. A larger one also
+    // brings in walls that are more than two cubes thick.
+    const Box box = {{yard.open.mins.x - 40.0, yard.open.mins.y - 40.0, yard.open.mins.z - 150.0}, yard.open.maxs};
+    const std::shared_ptr<const FogMap> made = Bake(yard.map.Copy(box), fog, SunCell);
+    const Grid& grid = made->skyGrid;
+    checks.True("sky: size", grid.cell == 64.0f && grid.size[0] == 15 && grid.size[1] == 12 && grid.size[2] == 8
+        && grid.origin[0] == -475.0f && grid.origin[1] == -373.0f && grid.origin[2] == -179.0f);
+    std::vector<double> plain;
+    for (int z = 0; z < grid.size[2]; ++z) {
+        for (int y = 0; y < grid.size[1]; ++y) {
+            for (int x = 0; x < grid.size[0]; ++x) {
+                plain.push_back(PlainSkyShare(yard.map, {grid.origin[0] + (x + 0.5) * grid.cell,
+                    grid.origin[1] + (y + 0.5) * grid.cell, grid.origin[2] + (z + 0.5) * grid.cell}));
+            }
+        }
+    }
+    const std::ptrdiff_t walls = std::count(plain.begin(), plain.end(), -1.0);
+    checks.True("sky: " + std::to_string(walls) + " cubes in walls", walls > 0);
+    plain = PlainFill(grid, PlainFill(grid, plain));
+    for (double& value : plain) {
+        value = std::max(value, 0.0);
+    }
+    double largest = 0.0;
+    for (int z = 0; z < grid.size[2]; ++z) {
+        for (int y = 0; y < grid.size[1]; ++y) {
+            for (int x = 0; x < grid.size[0]; ++x) {
+                const double expected = 255.0 * PlainSmooth(grid, plain, x, y, z);
+                largest = std::max(largest, std::fabs(grid.values[IndexOf(grid, x, y, z)] - expected));
+            }
+        }
+    }
+    // Half a level is lost by rounding.
+    checks.AtMost("sky: levels between any cube and plain traces, filled and smoothed", largest, 0.501);
+}
+
 void OpenCubes(Checks& checks) {
     const Yard yard = MakeYard();
     const Fog fog = SunFrom(27, -52);
@@ -358,7 +478,7 @@ void OpenCubes(Checks& checks) {
     // The sun stands toward (-0.55, -0.28, 0.79): the pillar is between it and the place behind.
     checks.True("behind the pillar", ValueAt(made->sunGrid, {15.0, -70.0, 60.0}) < 128);
 
-    // The sky: the share of 64 rays, before smoothing, cannot be read back. Two rules can be checked in the open.
+    CompareSkyGrid(checks, yard, fog);
     checks.True("the middle of the yard sees much sky, the room little",
         ValueAt(made->skyGrid, {250.0, 0.0, 200.0}) > 150 && ValueAt(made->skyGrid, {-300.0, 200.0, 60.0}) < 60);
 }
@@ -383,6 +503,37 @@ void CubeSizes(Checks& checks) {
     const std::shared_ptr<const FogMap> made = Bake(tunnel.Copy(open), fog, 16.0f);
     checks.True("cubes grow on a map that is too long", made && made->sunGrid.cell == 32.0f
         && made->sunGrid.size[0] == 1032 && made->sunGrid.size[1] == 4 && made->skyGrid.cell == 64.0f);
+
+    // Here each edge would fit, but 1024*1024*34 cubes of 16 units are more than 2^25. Nearly all of it is solid,
+    // which keeps the test fast.
+    TestMap wide;
+    const Box room = {{8000.0, 8000.0, 0.0}, {8320.0, 8320.0, 480.0}};
+    wide.Paint(room, OpenContents);
+    wide.Paint({{8000.0, 8000.0, 480.0}, {8320.0, 8320.0, 544.0}}, SkyContents);
+    const std::shared_ptr<const FogMap> large =
+        Bake(wide.Copy({{0.0, 0.0, 0.0}, {16320.0, 16320.0, 480.0}}), SunFrom(0, -90), 16.0f);
+    checks.True("cubes grow on a map with too many of them", large && large->sunGrid.cell == 32.0f
+        && large->sunGrid.size[0] == 512 && large->sunGrid.size[1] == 512 && large->sunGrid.size[2] == 17
+        && ValueAt(large->sunGrid, {8160.0, 8160.0, 200.0}) == 255);
+}
+
+// The sky of a large map is far away. Only a few cubes at the place that is looked at are worked out.
+void CheckFarSky(Checks& checks) {
+    constexpr double Edge = 8192.0;
+    constexpr double Middle = Edge / 2.0;
+    TestMap map;
+    map.Paint({{-64.0, -64.0, 0.0}, {Edge + 64.0, Edge + 64.0, Edge + 64.0}}, SkyContents);
+    map.Paint({{0.0, 0.0, 0.0}, {Edge, Edge, Edge}}, OpenContents);
+
+    // From one corner to the opposite one, about 14,100 units.
+    const std::shared_ptr<const FogMap> corner =
+        Bake(map.Copy({{32.0, 32.0, 32.0}, {96.0, 96.0, 96.0}}), SunFrom(225, -35), SunCell);
+    checks.InRange("the sun across the whole map", ValueAt(corner->sunGrid, {64.0, 64.0, 64.0}), 255, 255);
+
+    // All around the middle of the floor is sky, between 4,000 and 10,000 units away.
+    const std::shared_ptr<const FogMap> center = Bake(
+        map.Copy({{Middle, Middle, 32.0}, {Middle + 64.0, Middle + 64.0, 96.0}}), SunFrom(0, -90), SunCell);
+    checks.InRange("the sky all around", ValueAt(center->skyGrid, {Middle, Middle, 64.0}), 255, 255);
 }
 
 // Values inside walls and smoothing, worked out by hand. The sun stands straight above, all faces lie between cubes.
@@ -453,6 +604,21 @@ void Smoothing(Checks& checks) {
     checks.InRange("above the border: 1/4", value(Edge / 2.0 + 32.0), 64, 64);
     checks.InRange("two cubes above the border", value(Edge / 2.0 + 96.0), 0, 0);
 
+    // A floor of four cubes below the sky. Two rounds fill the first two with 1, and smoothing comes after that:
+    // 1 1 1 | 1 1 0 0 becomes 1 1 1 | 1 3/4 1/4 0. Without filling, the first cube would only have 1/4.
+    TestMap ground;
+    ground.Paint(all, SkyContents);
+    const std::shared_ptr<const FogMap> filled =
+        Bake(ground.Copy({{-32.0, -32.0, -224.0}, box.maxs}), SunFrom(0, -90), SunCell);
+    const auto inFloor = [&](double depth) {
+        return static_cast<double>(ValueAt(filled->skyGrid, {Edge / 2.0, Edge / 2.0, -depth}));
+    };
+    checks.InRange("sky above a floor", inFloor(-32.0), 255, 255);
+    checks.InRange("first cube of the floor", inFloor(32.0), 255, 255);
+    checks.InRange("second cube of the floor: 3/4", inFloor(96.0), 191, 191);
+    checks.InRange("third cube of the floor: 1/4", inFloor(160.0), 64, 64);
+    checks.InRange("fourth cube of the floor", inFloor(224.0), 0, 0);
+
     // The world only: a roof that is an entity does not hide the sky.
     TestMap roofed;
     roofed.Paint({{0.0, 0.0, 0.0}, {2048.0, 2048.0, 128.0}}, OpenContents);
@@ -475,6 +641,8 @@ void Smoothing(Checks& checks) {
     const std::shared_ptr<const FogMap> seen =
         Bake(hole.Copy({{0.0, 0.0, 0.0}, {4096.0, 4096.0, 1024.0}}), SunFrom(0, -90), 64.0f);
     checks.InRange("half of the sky", ValueAt(seen->skyGrid, {Middle, Middle, 16.0}) / 255.0, 0.45, 0.55);
+
+    CheckFarSky(checks);
 }
 
 void NoSun(Checks& checks) {
