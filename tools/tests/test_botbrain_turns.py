@@ -1,6 +1,7 @@
 """Check the converter of networks that draw whole turns: what it reads, what it writes and what it refuses."""
 from contextlib import redirect_stderr
 import io
+import math
 from pathlib import Path
 import re
 import struct
@@ -20,6 +21,7 @@ import botbrain_turns as turns  # noqa: E402
 np = trainer.np
 WIDTH, PITCH_WIDTH = 5, 3
 KNOWN = turns.input_count(turns.Settings())
+TOLD = turns.Settings(seconds=0.03125, speeds=8, sums=(4, 8, 16))
 
 
 def shapes(inputs, width=WIDTH, pitch_width=PITCH_WIDTH):
@@ -43,8 +45,14 @@ class TurnsTest(unittest.TestCase):
         self.weights.write_bytes(b''.join(part.tobytes() for part in parts or self.parts))
         self.standardize.write_bytes(self.std.tobytes())
 
-    def read(self):
-        return turns.read_weights(self.weights, self.standardize, width=WIDTH, pitch_width=PITCH_WIDTH)
+    def read(self, settings=turns.Settings()):
+        return turns.read_weights(self.weights, self.standardize, settings, width=WIDTH, pitch_width=PITCH_WIDTH)
+
+    def told(self):
+        """A network that is told speeds and sums too, and the weights of those inputs."""
+        further = np.random.default_rng(3).normal(size=(WIDTH, 22)).astype('<f4')
+        self.write([np.concatenate([self.parts[0], further], 1), *self.parts[1:]])
+        return self.read(TOLD), further
 
     def test_what_the_file_holds(self):
         data = turns.serialize(self.read())
@@ -68,14 +76,56 @@ class TurnsTest(unittest.TestCase):
         source = (ROOT / 'src/botbrain/turn_network.h').read_text(encoding='utf-8')
         for name, value in (('TurnModelFileVersion', turns.MODEL_VERSION), ('TurnModelHeaderBytes', turns.HEADER_BYTES),
                             ('MaxPastTurns', turns.MAX_PAST_TURNS), ('MaxAimEdges', turns.MAX_AIM_EDGES),
-                            ('MaxPitchWidth', turns.MAX_PITCH_WIDTH)):
+                            ('MaxPitchWidth', turns.MAX_PITCH_WIDTH), ('MaxTurnSums', turns.MAX_TURN_SUMS)):
             self.assertEqual(int(re.search(rf'\b{name} = (\d+);', source)[1]), value, name)
 
-    def test_spare_inputs_are_left_out(self):
+    def test_speeds_and_sums_in_the_file(self):
         plain = turns.serialize(self.read())
-        spare = np.full((WIDTH, 5), 7.0, '<f4')
-        self.write([np.concatenate([self.parts[0], spare], 1), *self.parts[1:]])
-        self.assertEqual(turns.serialize(self.read()), plain)
+        network, further = self.told()
+        data = turns.serialize(network)
+        self.assertEqual(struct.unpack_from('<f', data, 32)[0], 0.03125)
+        self.assertEqual(data[36:176], plain[36:176])
+        self.assertEqual(struct.unpack_from('<5I', data, 176), (8, 3, 4, 8, 16))
+        self.assertEqual(data[196:256], bytes(60))
+        first = 256 + self.std.nbytes
+        self.assertEqual(struct.unpack_from('<2I', data, first), (728, WIDTH))
+        weights = np.frombuffer(data, '<f4', 728 * WIDTH, first + 8).reshape(WIDTH, 728)
+        np.testing.assert_array_equal(weights[:, 706:], further)
+
+    def test_inputs_nobody_named_are_refused(self):
+        self.told()
+        with self.assertRaisesRegex(ValueError, 'of 706 inputs but of 728: the speeds or sums differ'):
+            self.read()
+        self.write()
+        with self.assertRaisesRegex(ValueError, 'of 728 inputs but of 706'):
+            self.read(TOLD)
+
+    def test_settings_that_the_library_refuses(self):
+        network = self.told()[0]
+        for change, why in (({'speeds': 17}, 'number of speeds'), ({'speeds': -1}, 'number of speeds'),
+                            ({'sums': tuple(range(1, 10))}, 'number of speeds or sums'), ({'sums': (4, 4)}, 'rise'),
+                            ({'sums': (0, 4)}, 'rise'), ({'sums': (4, 17)}, 'rise'), ({'seconds': 0.0}, 'time'),
+                            ({'seconds': 1.0}, 'time'), ({'aim_edges': tuple(range(1, 32)), 'sums': (1, 2)}, 'room')):
+            with self.assertRaisesRegex(ValueError, why, msg=change):
+                turns.serialize(network._replace(settings=network.settings._replace(**change)))
+
+    def test_speeds_and_sums_are_the_trainers(self):
+        network = self.told()[0]
+        turned = np.zeros((2, 16, 3), np.float32)
+        # Three turns are known in the first row; in the second one sixteenth of a second went by with each.
+        turned[0, :3] = (40, -5, 0.03125), (-800, 0, 0.03125), (10, 10, 0.03125)
+        turned[1] = (16, -16, 0.0625)
+        found = turns.inputs(network, np.zeros((2, 434), np.float32), np.full((2, 6), -1), turned)[:, 706:]
+
+        def told(degrees):
+            return np.float16(math.copysign(math.log1p(abs(degrees) / 5) / 2, degrees))
+
+        way = (40 - 800 + 10) / 32, (-5 + 10) / 32
+        expected = [told(40), told(-800), told(10), *[0] * 5, told(-5), 0, told(10), *[0] * 5,
+                    *[told(2 * way[angle]) for _ in range(3) for angle in range(2)]]
+        np.testing.assert_array_equal(found[0], np.array(expected, np.float32))
+        expected = [told(16)] * 8 + [told(-16)] * 8 + [told(8), told(-8), told(16), told(-16), told(32), told(-32)]
+        np.testing.assert_array_equal(found[1], np.array(expected, np.float32))
 
     def test_logits_are_the_trainers(self):
         # The trainers' own arithmetic, a row at a time.
@@ -135,6 +185,11 @@ class TurnsTest(unittest.TestCase):
         self.assertEqual(output.read_bytes(),
                          turns.serialize(turns.read_weights(self.weights, self.standardize)))
         self.assertEqual([path.name for path in self.folder.glob('*.partial')], [])
+        self.weights.write_bytes(b''.join(bytes(4 * int(np.prod(shape))) for shape in shapes(728, 512, 64)))
+        self.assertEqual(turns.main([str(self.weights), str(self.standardize), '--output', str(output), '--seconds',
+                                     '0.03125', '--speeds', '8', '--sums', '4', '8', '16']), 0)
+        self.assertEqual(output.read_bytes(),
+                         turns.serialize(turns.read_weights(self.weights, self.standardize, TOLD)))
 
 
 if __name__ == '__main__':

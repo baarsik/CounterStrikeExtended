@@ -446,7 +446,7 @@ std::string SpeedWarning(const NavGame &game) {
     }
 
     if (game.lived > 0.0) {
-        return "slowed, " + Text(game.decisions / game.lived, 1) + " decisions a second";
+        return "slowed, " + Text(SlowDecisionsOf(game), 1) + " decisions a second";
     }
 
     return "slowed, " + Text(PerCent * game.slowStays / game.stays, 0) + "% of its stays were logged late";

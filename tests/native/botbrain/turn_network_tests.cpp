@@ -66,6 +66,9 @@ constexpr std::size_t RateEdgesAt = 48;
 constexpr std::size_t TurnsAt = 120;
 constexpr std::size_t AimEdgeCountAt = 124;
 constexpr std::size_t AimEdgesAt = 128;
+constexpr std::size_t SpeedsAt = AimEdgesAt + sizeof(AimEdges);
+constexpr std::size_t SumCountAt = SpeedsAt + sizeof(std::uint32_t);
+constexpr std::size_t SumsAt = SumCountAt + sizeof(std::uint32_t);
 constexpr std::size_t FirstLayerAt = TurnModelHeaderBytes + 2 * FeatureCount * sizeof(float);
 
 using Bytes = std::vector<std::uint8_t>;
@@ -97,6 +100,9 @@ struct Network {
     // The hidden layers, the outputs, the layer that is told the yaw and the pitch's.
     std::vector<Layer> layers;
     float seconds = Seconds;
+    // Of how many turns it is told the speed, and over how many each sum.
+    std::uint32_t speeds = 0;
+    std::vector<std::uint32_t> sums;
 };
 
 Bytes FileOf(const Network &network) {
@@ -117,6 +123,12 @@ Bytes FileOf(const Network &network) {
     Set(file, TurnsAt, Turns);
     Set(file, AimEdgeCountAt, AimEdgeCount);
     std::memcpy(file.data() + AimEdgesAt, AimEdges, sizeof(AimEdges));
+    Set(file, SpeedsAt, network.speeds);
+    Set(file, SumCountAt, static_cast<std::uint32_t>(network.sums.size()));
+    for (std::size_t sum = 0; sum < network.sums.size(); sum++) {
+        Set(file, SumsAt + sum * sizeof(std::uint32_t), network.sums[sum]);
+    }
+
     const auto append = [&file](const std::vector<float> &values) {
         for (const float value : values) {
             PutF32(file, value);
@@ -144,19 +156,22 @@ std::vector<float> RandomValues(Random &random, std::size_t count, float scale) 
 }
 
 // As made_up_network in make_turn_table.py.
-Network MadeUpNetwork(Random &random) {
+Network MadeUpNetwork(Random &random, std::uint32_t speeds = 0, const std::vector<std::uint32_t> &sums = {}) {
     constexpr std::uint32_t Width = 12;
     constexpr std::uint32_t PitchWidth = 6;
     constexpr std::size_t LargeEvery = 50;
     constexpr float LargeScale = 100.0f;
     Network network;
+    network.speeds = speeds;
+    network.sums = sums;
+    const std::uint32_t inputCount = InputCount + 2 * (speeds + static_cast<std::uint32_t>(sums.size()));
     network.mean = RandomValues(random, FeatureCount, 0.2f);
     network.scale = RandomValues(random, FeatureCount, 1.0f);
     for (std::size_t index = 0; index < network.scale.size(); index++) {
         network.scale[index] = index % LargeEvery == 0 ? LargeScale : network.scale[index] + 1.0f;
     }
 
-    const std::pair<std::uint32_t, std::uint32_t> sizes[] = { { InputCount, Width }, { Width, Width },
+    const std::pair<std::uint32_t, std::uint32_t> sizes[] = { { inputCount, Width }, { Width, Width },
         { Width, Width }, { Width, OutputCount }, { Width + RateBinCount, PitchWidth }, { PitchWidth, RateBinCount } };
     for (const auto &[inputs, outputs] : sizes) {
         Layer layer(inputs, outputs);
@@ -190,48 +205,57 @@ bool Loads(const Bytes &file) {
 
 // The library's logits are those of the trainers' arithmetic to 4 decimals, from a file with every byte
 // that the converter writes.
-void TestNumbers() {
+void TestNumbers(const Network &made, std::uint64_t digest, const float (&logits)[8][OutputCount],
+    const int (&knownTurns)[8]) {
     constexpr float Tolerance = 0.00005f;
-    constexpr int Rows = static_cast<int>(std::size(TurnLogits));
+    constexpr int Rows = 8;
+    constexpr float RateScale = 800.0f;
     constexpr float Yaws[Rows] = { 0.0f, -0.2f, 0.3f, -3.2f, 45.0f, -170.0f, 1.2f, 9.0f };
     constexpr float Pitches[Rows] = { 0.1f, -0.6f, 2.0f, 5.0f, -12.0f, 80.0f, -1.2f, 0.0f };
-    constexpr int KnownTurns[Rows] = { 0, 1, 2, 3, 3, 3, 3, 3 };
     constexpr int Nobody = 6;
-    Random weights(1);
-    const Bytes file = FileOf(MadeUpNetwork(weights));
-    CHECK(Digest(file) == TurnFileDigest);
+    const Bytes file = FileOf(made);
+    CHECK(Digest(file) == digest);
     TurnNetwork network;
     std::string error;
     CHECK(network.Load(file.data(), file.size(), error));
-    CHECK(network.Seconds() == Seconds);
+    CHECK(network.Seconds() == made.seconds);
     CHECK(network.Turns() == Turns);
+    CHECK(network.InputCount() == made.layers.front().inputs);
 
     Random random(2);
     const std::vector<float> values = RandomValues(random, static_cast<std::size_t>(Rows) * FeatureCount, 2.0f);
+    std::array<std::array<TurnBins, Turns + 1>, Rows> drawn;
+    for (std::array<TurnBins, Turns + 1> &bins : drawn) {
+        for (std::size_t turn = 0; turn < Turns; turn++) {
+            bins[turn].yaw = static_cast<int>(random.Next() % RateBinCount);
+            bins[turn].pitch = static_cast<int>(random.Next() % RateBinCount);
+        }
+
+        bins[Turns].yaw = static_cast<int>(random.Next() % RateBinCount);
+    }
+
+    const std::vector<float> rates =
+        RandomValues(random, static_cast<std::size_t>(Rows) * MaxPastTurns * 2, RateScale);
     for (int row = 0; row < Rows; row++) {
         Features features;
         std::copy_n(values.begin() + static_cast<std::ptrdiff_t>(row) * FeatureCount, FeatureCount, features.begin());
         features[PlayerOffset + PlayerPresentFeature] = row == Nobody ? 0.0f : 1.0f;
         features[PlayerOffset + PlayerAimYawFeature] = Yaws[row] / 180.0f;
         features[PlayerOffset + PlayerAimPitchFeature] = Pitches[row] / 90.0f;
-        std::array<TurnBins, Turns> drawn;
-        for (TurnBins &turn : drawn) {
-            turn.yaw = static_cast<int>(random.Next() % RateBinCount);
-            turn.pitch = static_cast<int>(random.Next() % RateBinCount);
-        }
-
-        const int yaw = static_cast<int>(random.Next() % RateBinCount);
+        const std::array<TurnBins, Turns + 1> &bins = drawn[static_cast<std::size_t>(row)];
         PastTurns past;
-        for (int turn = KnownTurns[row]; turn-- > 0;) {
-            past.Add(drawn[static_cast<std::size_t>(turn)]);
+        for (int turn = knownTurns[row]; turn-- > 0;) {
+            const auto at = static_cast<std::size_t>(turn);
+            const std::size_t rate = 2 * (static_cast<std::size_t>(row) * MaxPastTurns + at);
+            past.Add({ at < Turns ? bins[at] : TurnBins(), { rates[rate], rates[rate + 1] }, made.seconds });
         }
 
         TurnNetwork::Thought thought;
         network.Evaluate(features, past, thought);
-        network.TellYaw(yaw, thought);
+        network.TellYaw(bins[Turns].yaw, thought);
         float farthest = 0.0f;
         for (std::size_t output = 0; output < thought.outputs.size(); output++) {
-            farthest = std::max(farthest, std::fabs(thought.outputs[output] - TurnLogits[row][output]));
+            farthest = std::max(farthest, std::fabs(thought.outputs[output] - logits[row][output]));
         }
 
         CHECK(farthest < Tolerance);
@@ -244,12 +268,12 @@ void TestPastTurns() {
     CHECK(past.Count() == 0);
     constexpr int Many = 2 * static_cast<int>(MaxPastTurns);
     for (int turn = 0; turn < Many; turn++) {
-        past.Add({ turn, turn + 1 });
-        CHECK(past[0].yaw == turn && past[0].pitch == turn + 1);
+        past.Add({ { turn, turn + 1 }, {}, 0.0f });
+        CHECK(past[0].bins.yaw == turn && past[0].bins.pitch == turn + 1);
     }
 
     CHECK(past.Count() == MaxPastTurns);
-    CHECK(past[MaxPastTurns - 1].yaw == Many - static_cast<int>(MaxPastTurns));
+    CHECK(past[MaxPastTurns - 1].bins.yaw == Many - static_cast<int>(MaxPastTurns));
     past.Clear();
     CHECK(past.Count() == 0);
 }
@@ -314,8 +338,13 @@ void TestRefused() {
         CHECK(!Loads(changed(AimEdgesAt, edge)));
     }
 
-    CHECK(!Loads(changed(AimEdgesAt + sizeof(AimEdges), 1u)));
+    CHECK(!Loads(changed(SumsAt, 1u)));
     CHECK(!Loads(changed(TurnModelHeaderBytes - sizeof(std::uint32_t), 1u)));
+    // Speeds and sums that the first layer was not made for.
+    for (const std::uint32_t count : { 1u, MaxPastTurns + 1, Huge }) {
+        CHECK(!Loads(changed(SpeedsAt, count)));
+        CHECK(!Loads(changed(SumCountAt, count)));
+    }
 
     // Every layer's sizes, and a value of each that is no number.
     CHECK(!Loads(changed(TurnModelHeaderBytes, NotNumber)));
@@ -350,6 +379,37 @@ void TestRefused() {
     CHECK(model.Load(whole.data(), whole.size(), error));
     CHECK(!model.Load(longer.data(), longer.size(), error));
     CHECK(!model.Loaded());
+}
+
+// A file with speeds and sums, their numbers, and the sums' lengths, which rise from 1 to 16.
+void TestToldRefused() {
+    Random random(1);
+    const Bytes whole = FileOf(MadeUpNetwork(random, 8, { 4, 8, 16 }));
+    CHECK(Loads(whole));
+    const auto changed = [&whole](std::size_t offset, std::uint32_t value) {
+        Bytes file = whole;
+        Set(file, offset, value);
+        return file;
+    };
+    constexpr std::uint32_t Huge = std::numeric_limits<std::uint32_t>::max();
+    for (const std::uint32_t speeds : { 0u, 7u, 9u, MaxPastTurns + 1, Huge }) {
+        CHECK(!Loads(changed(SpeedsAt, speeds)));
+    }
+
+    for (const std::uint32_t sums : { 0u, 2u, 4u, MaxTurnSums + 1, Huge }) {
+        CHECK(!Loads(changed(SumCountAt, sums)));
+    }
+
+    constexpr std::size_t LastSumAt = SumsAt + 2 * sizeof(std::uint32_t);
+    for (const std::uint32_t length : { 0u, 8u, MaxPastTurns + 1, Huge }) {
+        CHECK(!Loads(changed(LastSumAt, length)));
+    }
+
+    CHECK(!Loads(changed(SumsAt, 0u)));
+    CHECK(Loads(changed(LastSumAt, 15u)));
+    // As many of either as there may be.
+    Network most = MadeUpNetwork(random, MaxPastTurns, { 1, 2, 3, 4, 5, 6, 7, 16 });
+    CHECK(Loads(FileOf(most)));
 }
 
 constexpr float Certain = 40.0f;
@@ -503,8 +563,18 @@ public:
         return command;
     }
 
+    // The game runs another command than the bot's.
+    void Overrule(const bb_command &command) {
+        bb_bot_ran(m_bot, &command);
+        m_player.view_angles = command.view_angles;
+    }
+
     std::uint32_t Decisions() const {
         return bb_bot_decisions(m_bot);
+    }
+
+    float Yaw() const {
+        return m_player.view_angles.y;
     }
 
     void SetAlive(bool alive) {
@@ -676,8 +746,115 @@ void TestToldTurns(bb_world *world) {
     expect({ true, true, false });
     constexpr float Gap = 1.0f;
     time += Gap;
-    expect({ true, true, false, false });
+    expect({ true, true, false, false, true, true });
+    // A server that is late breaks nothing off.
+    constexpr float Hitch = 2.0f * Seconds;
+    time += Hitch;
+    expect({ false, false, true });
     bot.reset();
+    bb_model_destroy(model);
+}
+
+// Where the game ran other commands than the bot's, its network is told what they did, as a recording
+// would tell it.
+void TestToldWhatRan(bb_world *world) {
+    constexpr int Drawn = RateZeroBin + 9;
+    constexpr float Start = 100.0f;
+    constexpr float CommandSeconds = 0.01f;
+    constexpr int CommandsADecision = 4;
+    constexpr float PushedRate = -100.0f;
+    constexpr std::uint16_t InDuck = 1u << 2;
+    constexpr std::uint16_t InReload = 1u << 13;
+    // As the features' names have them.
+    constexpr std::uint32_t PreviousSide = PreviousActionOffset + 5;
+    constexpr std::uint32_t PreviousButtons = PreviousActionOffset + 7;
+    // Enough of it for any speed or sum to outweigh a button's odds.
+    constexpr float Sure = 1000.0f;
+    const int pushed = RateBin(PushedRate);
+    // It turns left and presses nothing. It fires after a turn at the rate that something else turned it,
+    // ducks after a step to the right, jumps after a crouch and reloads after such a turn's sum.
+    Network network = StillNetwork(4);
+    network.sums = { 1 };
+    Layer first(InputCount + 2, 4);
+    first.Weight(0, FeatureInputs + static_cast<std::uint32_t>(pushed)) = 1.0f;
+    first.Weight(1, PreviousSide) = 1.0f;
+    first.Weight(2, PreviousButtons + ActionDuck) = 1.0f;
+    first.Weight(3, InputCount) = -1.0f;
+    network.layers[0] = first;
+    Layer &outputs = network.layers[1];
+    outputs.bias[OutputYaw + Drawn] = Certain;
+    outputs.bias[OutputPitch + RateZeroBin] = Certain;
+    const int answers[] = { ActionAttack, ActionDuck, ActionJump, ActionReload };
+    for (std::uint32_t unit = 0; unit < std::size(answers); unit++) {
+        outputs.Weight(OutputButtons + answers[unit], unit) = Sure;
+    }
+
+    bb_model *model = CreateModel(network);
+    bb_bot_desc desc {};
+    desc.model = model;
+    auto lone = std::make_unique<LoneBot>(world, desc);
+    LoneBot &bot = *lone;
+    int commands = 0;
+    // One decision's commands, each of them changed by run; returns the buttons that it drew.
+    const auto decide = [&](auto run) {
+        std::uint16_t buttons = 0;
+        const std::uint32_t before = bot.Decisions();
+        for (int index = 0; index < CommandsADecision; index++) {
+            const float yaw = bot.Yaw();
+            bb_command command = bot.Think(Start + static_cast<float>(commands) * CommandSeconds);
+            buttons = command.buttons;
+            if (run(yaw, index, command)) {
+                bot.Overrule(command);
+            }
+
+            commands++;
+        }
+
+        CHECK(bot.Decisions() == before + 1);
+        return buttons;
+    };
+    const auto asDrawn = [](float, int, bb_command &) {
+        return false;
+    };
+    CHECK(decide(asDrawn) == 0);
+    CHECK(decide(asDrawn) == 0);
+    // Told of its own commands it goes on as before.
+    CHECK(decide([](float, int, bb_command &) { return true; }) == 0);
+    CHECK(decide(asDrawn) == 0);
+
+    // Something else turns the view.
+    CHECK(decide([](float yaw, int, bb_command &command) {
+        command.view_angles.y = yaw + PushedRate * CommandSeconds;
+        return true;
+    }) == 0);
+    CHECK(decide(asDrawn) == (InAttack | InReload));
+    CHECK(decide(asDrawn) == 0);
+
+    // Keys held to the middle of the window count, and a crouch that was over before it.
+    CHECK(decide([](float, int, bb_command &command) {
+        command.side_move = 400.0f;
+        return true;
+    }) == 0);
+    CHECK(decide(asDrawn) == InDuck);
+    // The crouch that the network drew itself is told as well.
+    constexpr std::uint16_t InJump = 1u << 1;
+    CHECK(decide(asDrawn) == InJump);
+    CHECK(decide([](float, int index, bb_command &command) {
+        command.buttons = index == 0 ? InDuck : 0;
+        return true;
+    }) == 0);
+    CHECK(decide(asDrawn) == InJump);
+    // One late in the window goes to the next decision.
+    CHECK(decide([](float, int index, bb_command &command) {
+        command.buttons = index + 1 == CommandsADecision ? InDuck : 0;
+        return true;
+    }) == 0);
+    CHECK(decide([](float, int, bb_command &command) {
+        command.buttons = 0;
+        return true;
+    }) == 0);
+    CHECK(decide(asDrawn) == InJump);
+    lone.reset();
     bb_model_destroy(model);
 }
 
@@ -743,9 +920,15 @@ int main(int argumentCount, char **arguments) {
         return 2;
     }
 
-    TestNumbers();
+    Random plain(1);
+    TestNumbers(MadeUpNetwork(plain), TurnFileDigest, TurnLogits, { 0, 1, 2, 3, 3, 3, 3, 3 });
+    Random told(1);
+    Network withSums = MadeUpNetwork(told, 8, { 4, 8, 16 });
+    withSums.seconds = DecisionSeconds;
+    TestNumbers(withSums, ToldFileDigest, ToldLogits, { 0, 1, 2, 3, 5, 8, 12, 16 });
     TestPastTurns();
     TestRefused();
+    TestToldRefused();
     TestPitchFollowsYaw();
     TestClock();
     CHECK(bb_model_version(nullptr) == 0);
@@ -754,6 +937,7 @@ int main(int argumentCount, char **arguments) {
     TestBotPace(world);
     TestAsDrawn(world, arguments[1]);
     TestToldTurns(world);
+    TestToldWhatRan(world);
     TestNoHearsay(world);
     bb_world_destroy(world);
     return g_failures == 0 ? 0 : 1;

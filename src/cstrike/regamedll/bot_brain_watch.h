@@ -173,7 +173,7 @@ class RoundTally {
 public:
     // Once each server frame, before its commands.
     void Frame(float time);
-    void Command(int bot, float time, BotMover mover, bool decided, bool noWay);
+    void Command(int bot, bool terrorist, float time, BotMover mover, bool decided, bool noWay);
     void Blinded(int count);
     void Throws(int count);
     void Stay();
@@ -199,11 +199,14 @@ private:
     bool m_hasFrame = false;
     float m_frameTime = 0.0f;
     double m_lived = 0.0;
+    // Of them, the terrorists': each side may play a model with a pace of its own.
+    double m_livedT = 0.0;
     double m_game = 0.0;
     double m_noWay = 0.0;
     float m_longest = 0.0f;
     int m_frames = 0;
     int m_decisions = 0;
+    int m_decisionsT = 0;
     int m_throws = 0;
     int m_blinded = 0;
     int m_stays = 0;

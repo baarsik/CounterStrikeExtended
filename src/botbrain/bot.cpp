@@ -35,6 +35,10 @@ void SettleWithin(Bias &bias, float seconds, float settle) {
     bias.lookPassing = share * share;
 }
 
+constexpr float MillisecondsPerSecond = 1000.0f;
+// Commands further apart than this do not follow each other.
+constexpr float MaxCommandSeconds = 0.1f;
+
 // A rate as the policy could have drawn it: none below the slowest bin that turns.
 float DrawableRate(float rate) {
     return std::fabs(rate) < RateBinEdges[0] ? 0.0f : std::clamp(rate, -MaxRate, MaxRate);
@@ -204,6 +208,16 @@ void Bot::Overrule(std::uint32_t parts) {
     }
 }
 
+void Bot::Ran(const bb_command &command) {
+    if (!m_hasRun || !IsValidCommand(command)) {
+        return;
+    }
+
+    m_viewOverruled = m_viewOverruled || command.view_angles.x != m_run.view_angles.x
+        || command.view_angles.y != m_run.view_angles.y;
+    m_run = command;
+}
+
 void Bot::FinishRecord(bool end) {
     if (!m_recording) {
         return;
@@ -225,6 +239,8 @@ void Bot::Forget() {
     m_glide = TurnGlide();
     m_clock.Reset();
     m_pastTurns.Clear();
+    m_hasRun = false;
+    m_viewOverruled = false;
     m_hasDecision = false;
     m_decisionTime = 0.0f;
     m_turns.fill(0.0f);
@@ -399,42 +415,83 @@ bool Bot::EnemyCorner(const bb_player_state &self, const Vec3 &enemyFeet, float 
     return m_cornerFound;
 }
 
+bool Bot::DoneSince(Action &done, TurnBins &turn) {
+    if (!m_hasDecision) {
+        return false;
+    }
+
+    const float seconds = m_runTime - m_windowTime;
+    bb_command end = m_run;
+    const std::uint8_t buttons = m_keys.EndWindow(m_windowTime, m_runTime, end);
+    done = ActionBetween(m_windowStart, end, seconds, buttons);
+    if (m_viewOverruled) {
+        turn = { RateBin(done.yawRate), RateBin(done.pitchRate) };
+    } else {
+        done.yawRate = m_action.yawRate;
+        done.pitchRate = m_action.pitchRate;
+        turn = m_drawnTurn;
+    }
+
+    // Recordings leave out windows of more than two steps too, as they may hide a decision. Here it held all
+    // that time, however late the server was, and nothing is hidden.
+    return IsPlayersTurn(done);
+}
+
+void Bot::OpenWindow(const bb_snapshot &snapshot) {
+    if (!m_hasRun || snapshot.time < m_runTime || snapshot.time - m_runTime > MaxCommandSeconds) {
+        // The bot's first command of a life or after a gap. Of the one before it only the view is known.
+        m_run = bb_command {};
+        m_run.view_angles = snapshot.players[snapshot.self].view_angles;
+        m_runTime = snapshot.time - static_cast<float>(snapshot.fallback.msec) / MillisecondsPerSecond;
+        m_keys.Start(m_run, m_runTime);
+    }
+
+    m_windowStart = m_run;
+    m_windowTime = m_runTime;
+    m_viewOverruled = false;
+}
+
 bb_command Bot::ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snapshot) {
     if ((snapshot.players[snapshot.self].flags & BB_PLAYER_ALIVE) == 0) {
         Forget();
         return snapshot.fallback;
     }
 
+    if (m_hasRun) {
+        m_keys.Add(m_run, m_runTime);
+    }
+
     if (m_clock.Due(snapshot.time, network.Seconds())) {
-        // Recordings hold no callouts, so the trainers never showed the network an enemy known by
-        // hearsay, whose weapon is unknown: that input lies tens of deviations off all it learned
-        // from, and with callouts it was set in a third of the decisions.
-        if (!m_observer.Observe(m_world, snapshot, m_action, m_hasDecision, m_features, nullptr)) {
+        Action done;
+        TurnBins turn;
+        const bool known = DoneSince(done, turn);
+        // Recordings hold no callouts, so the trainers hardly showed the network an enemy with an
+        // unknown weapon, as one known by hearsay has. In the nearest enemy's slot that input counts
+        // ten times over, the most the trainers scaled any by; in the others it counts nothing. With
+        // callouts a slot held such an enemy in a third of the decisions.
+        if (!m_observer.Observe(m_world, snapshot, done, known, m_features, nullptr)) {
             Forget();
             return snapshot.fallback;
         }
 
         // The trainers knew of past turns only where the features have a previous decision: not at the
         // start of a life, nor after a gap.
-        constexpr float FlagSet = 0.5f;
-        const bool goesOn = m_features[static_cast<std::size_t>(PreviousActionOffset)] > FlagSet;
-        if (goesOn) {
-            m_pastTurns.Add(m_drawnTurn);
-        } else {
-            m_pastTurns.Clear();
-        }
-
+        m_pastTurns.Follow(m_features, turn);
+        const bool goesOn = m_pastTurns.Count() > 0;
         TurnNetwork::Thought thought;
         network.Evaluate(m_features, m_pastTurns, thought);
-        const Action previous = m_action;
-        m_action = DrawAction(network, thought, m_random, goesOn ? &previous : nullptr, m_drawnTurn);
+        m_action = DrawAction(network, thought, m_random, goesOn ? &done : nullptr, m_drawnTurn);
+        OpenWindow(snapshot);
         m_basis = SeesEnemy(m_features) ? BB_BASIS_ENEMY_IN_SIGHT : 0u;
         m_glide.Start({ m_action.yawRate, m_action.pitchRate }, false);
         m_hasDecision = true;
         m_decisions++;
     }
 
-    return CommandNow(snapshot);
+    m_run = CommandNow(snapshot);
+    m_runTime = snapshot.time;
+    m_hasRun = true;
+    return m_run;
 }
 
 bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Callout> *callouts, float roundStart) {
@@ -879,8 +936,6 @@ bb_command Bot::CommandNow(const bb_snapshot &snapshot) {
     // The decision's rates turn the view over the time since the last
     // command, as labels measure them; a command's msec is whole
     // milliseconds and would turn the view a little short.
-    constexpr float MillisecondsPerSecond = 1000.0f;
-    constexpr float MaxCommandSeconds = 0.1f;
     float seconds = static_cast<float>(snapshot.fallback.msec) / MillisecondsPerSecond;
     const float elapsed = snapshot.time - m_commandTime;
     if (m_hasCommandTime && elapsed > 0.0f && elapsed <= MaxCommandSeconds) {

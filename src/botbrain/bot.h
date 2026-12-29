@@ -8,6 +8,7 @@
 #include "botbrain/botbrain.h"
 #include "features.h"
 #include "hand.h"
+#include "held_keys.h"
 #include "intent.h"
 #include "model.h"
 #include "rollout.h"
@@ -135,6 +136,8 @@ public:
     // Notes bb_part bits of the decision the bot holds that the host
     // replaced, for its recorder and for how its view turns on.
     void Overrule(std::uint32_t parts);
+    // As bb_bot_ran.
+    void Ran(const bb_command &command);
     // Drops what the bot saw and decided, as after a death; a recorded
     // episode ends with the decision the bot holds.
     void Forget();
@@ -147,6 +150,13 @@ private:
     // stand: no odds are shifted, no key is held back and no look turns the view. Nor does it
     // hear callouts, of which its network knows nothing.
     bb_command ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snapshot);
+    // What the bot did in the window of the decision it holds, by the commands the game ran, as a
+    // recording of it would tell: the turn between the decision's own command and the last one, and the
+    // keys as HeldKeys tells them. What the game ran as drawn stays as drawn. False when recordings
+    // would tell the next decision nothing of it.
+    bool DoneSince(Action &done, TurnBins &turn);
+    // Begins that window with the decision just drawn.
+    void OpenWindow(const bb_snapshot &snapshot);
     // What the decision the bot holds makes of the time since its last command.
     bb_command CommandNow(const bb_snapshot &snapshot);
     // Where the known enemy standing at enemyFeet would come into sight,
@@ -183,6 +193,16 @@ private:
     DecisionClock m_clock;
     PastTurns m_pastTurns;
     TurnBins m_drawnTurn;
+    // The last command the game ran for it, and whether another than the bot's own turned its view since
+    // the last decision.
+    bool m_hasRun = false;
+    bb_command m_run {};
+    float m_runTime = 0.0f;
+    bool m_viewOverruled = false;
+    // The command before the last decision, whose window it opens, and the keys since.
+    bb_command m_windowStart {};
+    float m_windowTime = 0.0f;
+    HeldKeys m_keys;
     bool m_hasDecision = false;
     float m_decisionTime = 0.0f;
     std::uint32_t m_decisions = 0;

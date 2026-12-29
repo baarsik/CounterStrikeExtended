@@ -691,6 +691,12 @@ void bb_bot_overrule(bb_bot *bot, uint32_t parts) {
     }
 }
 
+void bb_bot_ran(bb_bot *bot, const bb_command *command) {
+    if (bot != nullptr && command != nullptr) {
+        bot->bot.Ran(*command);
+    }
+}
+
 bb_policy bb_bot_policy(const bb_bot *bot) {
     if (bot == nullptr) {
         return BB_POLICY_PASSTHROUGH;

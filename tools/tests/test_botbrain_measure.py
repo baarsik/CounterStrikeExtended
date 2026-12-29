@@ -108,7 +108,7 @@ class LogTest(unittest.TestCase):
         expected = {
             'rounds': 4, 'planted': 2, 'defused': 1, 'touched': 2, 'rescued': 1, 'out_of_time': 2, 'kills_ct': 1,
             'kills_t': 1, 'won_ct': 2, 'won_t': 2, 'lived': 400.0, 'decisions': 12700, 'stuck': 13.5, 'full': False,
-            'decision_rate': 32.0,
+            'decision_rate': 32.0, 'decision_rate_t': 32.0, 'by_side': False, 'lived_t': 0, 'decisions_t': 0,
             'bots': [10, 9], 'skills': {'ct': set(), 't': set()}, 'refused': [],
         }
         self.assertEqual(measure.read_log(EXAMPLE), expected)
@@ -116,7 +116,34 @@ class LogTest(unittest.TestCase):
 
     def test_a_model_with_a_pace_of_its_own(self):
         settings = 'bot_brain: settings de_dust2 log 1 brain 2 model-version 2 model-t-version 0 decision-rate 25\n'
-        self.assertEqual(measure.read_log(settings + EXAMPLE)['decision_rate'], 25.0)
+        counts = measure.read_log(settings + EXAMPLE)
+        self.assertEqual((counts['decision_rate'], counts['decision_rate_t']), (25.0, 25.0))
+        counts = measure.read_log(settings.replace('rate 25', 'rate 25 decision-rate-t 32') + EXAMPLE)
+        self.assertEqual((counts['decision_rate'], counts['decision_rate_t']), (25.0, 32.0))
+
+    def test_each_side_by_the_pace_of_its_model(self):
+        settings = 'bot_brain: settings de_dust2 log 1 decision-rate {} decision-rate-t {}\n'
+        line = ('bot_brain: round de_dust2 1 bots 10 lived 100.0 s game 9.0 s frames 9 longest 0.049 s decisions {} '
+                'lived-t 40.0 s decisions-t {} throws 0\n')
+
+        def check(rates, by_cts, by_terrorists):
+            measure.check_speed(measure.read_log(settings.format(*rates)
+                                                 + line.format(by_cts + by_terrorists, by_terrorists)))
+
+        # 60 s at 24.9 a second and 40 s at 31.9.
+        check((25, 32), 1494, 1276)
+        check((32, 25), 1914, 996)
+        for rates, by_cts, by_terrorists, why in (
+                ((25, 32), 1494, 1100, '27.5 decisions a second by the terrorists'),
+                ((25, 32), 1350, 1276, '22.5 decisions a second by the CTs'),
+                ((32, 25), 1494, 1276, '24.9 decisions a second by the CTs')):
+            with self.assertRaisesRegex(ValueError, why):
+                check(rates, by_cts, by_terrorists)
+        # An older log tells one rate and no sides.
+        old = 'bot_brain: settings de_dust2 log 1 decision-rate 25\n' + PLAYED
+        measure.check_speed(measure.read_log(old.replace('decisions 601', 'decisions 470')))
+        with self.assertRaisesRegex(ValueError, '22.1 decisions a second$'):
+            measure.check_speed(measure.read_log(old.replace('decisions 601', 'decisions 420')))
 
     def test_values_of_a_written_example(self):
         values = measure.log_values(measure.read_log(EXAMPLE), {'cpu_seconds': 6.0, 'game_seconds': 120.0})

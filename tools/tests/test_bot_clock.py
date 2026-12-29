@@ -13,7 +13,7 @@ from test_zbot_build import function  # noqa: E402
 
 GAME_SIDE = ROOT / 'src/cstrike/regamedll'
 # What only reads a command's msec.
-READS = ('static_cast<float>(msec)', 'ToBrainCommand(cmd, msec)', 'RecordPlay(snapshot, cmd, msec)')
+READS = ('static_cast<float>(msec)', 'ToBrainCommand(cmd, msec)', 'CommandRuns(brain, snapshot, cmd, msec)')
 EXECUTE = 'void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {'
 
 PROBE = r'''

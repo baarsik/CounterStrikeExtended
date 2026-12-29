@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "features.h"
+#include "hand.h"
 #include "model.h"
 
 namespace cse::botbrain {
@@ -17,6 +18,7 @@ constexpr std::size_t TurnModelHeaderBytes = 256;
 constexpr std::uint32_t MaxPastTurns = 16;
 constexpr std::uint32_t MaxAimEdges = 32;
 constexpr std::uint32_t MaxPitchWidth = 512;
+constexpr std::uint32_t MaxTurnSums = 8;
 // No faster than commands come, and slow enough that two decisions are one episode.
 constexpr float MinTurnDecisionSeconds = 0.01f;
 constexpr float MaxTurnDecisionSeconds = 0.5f * MaxObservationGap;
@@ -27,6 +29,14 @@ struct TurnBins {
     int pitch = RateZeroBin;
 };
 
+// A decision's turn as the next one is told of it.
+struct PastTurn {
+    TurnBins bins;
+    // Mean rates in degrees per second, and for how long.
+    TurnRates rates;
+    float seconds = 0.0f;
+};
+
 // The turns before a decision, the latest first, as far back as the bot knows them.
 class PastTurns {
 public:
@@ -34,19 +44,22 @@ public:
         m_count = 0;
     }
 
-    void Add(const TurnBins &turn);
+    void Add(const PastTurn &turn);
+    // Adds the latest one, or forgets them all, as features that hold it as the previous decision say:
+    // the trainers knew of turns only from there. bins are that turn's.
+    void Follow(const Features &features, const TurnBins &bins);
 
     std::uint32_t Count() const {
         return m_count;
     }
 
     // index is below Count().
-    const TurnBins &operator[](std::size_t index) const {
+    const PastTurn &operator[](std::size_t index) const {
         return m_turns[index];
     }
 
 private:
-    std::array<TurnBins, MaxPastTurns> m_turns {};
+    std::array<PastTurn, MaxPastTurns> m_turns {};
     std::uint32_t m_count = 0;
 };
 
@@ -69,9 +82,9 @@ private:
 };
 
 // The network of a version 2 model file: the features, the last turns and the nearest enemy's angles
-// as bins go through ReLU layers to the logits of Outputs, and a further layer that is told the yaw bin
-// drawn corrects those of the pitch. People turn both ways at once, and drawn apart the two
-// did not go together.
+// as bins, and in some files how fast and how far the view turned of late, go through ReLU layers to
+// the logits of Outputs, and a further layer that is told the yaw bin drawn corrects those of the
+// pitch. People turn both ways at once, and drawn apart the two did not go together.
 class TurnNetwork {
 public:
     // What the network made of one moment.
@@ -93,6 +106,14 @@ public:
         return m_turns;
     }
 
+    // How many values the first layer sees.
+    std::uint32_t InputCount() const {
+        return m_hidden.empty() ? 0 : m_hidden.front().inputs;
+    }
+
+    // Writes InputCount() values.
+    void Inputs(const Features &features, const PastTurns &past, float *inputs) const;
+
     void Evaluate(const Features &features, const PastTurns &past, Thought &thought) const;
     // Adds to the pitch logits what this yaw bin makes of them; call it once for each Evaluate.
     void TellYaw(int yawBin, Thought &thought) const;
@@ -104,10 +125,15 @@ private:
 
     // The bin of an angle in degrees: the middle one up to the first edge, then one more for each edge passed.
     int AimBin(float degrees) const;
+    // Writes how fast the last turns were and how far the view came in the last few.
+    void PutSpeedsAndSums(const PastTurns &past, float *inputs) const;
 
     float m_seconds = 0.0f;
     std::uint32_t m_turns = 0;
     std::vector<float> m_aimEdges;
+    // Of how many turns the network is told the speed, and over how many it is told each sum.
+    std::uint32_t m_speeds = 0;
+    std::vector<std::uint32_t> m_sums;
     std::vector<float> m_mean;
     std::vector<float> m_scale;
     std::vector<DenseLayer> m_hidden;

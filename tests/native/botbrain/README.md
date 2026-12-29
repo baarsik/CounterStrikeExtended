@@ -287,10 +287,12 @@ alone, that a short release does not start the count again and a long one does, 
 directions tried with and without a way, and that its own keys count again once it is free.
 
 `turn_network_tests` checks version 2 models: logits against `turn_table.h`, which
-`make_turn_table.py` writes with the arithmetic of `tools/botbrain_turns.py`, to 4 decimals; files cut
+`make_turn_table.py` writes with the arithmetic of `tools/botbrain_turns.py`, to 4 decimals, with and
+without speeds and sums of past turns; files cut
 short or with any wrong size, number or trailing bytes, which are refused; decisions at 60, 100, 500 and
 1000 frames a second; and that a bot holds the turn and keys drawn, with its past turns forgotten
-after a gap or a death. Its argument is a folder for the files it writes. Run `make_turn_table.py` again when the
+after a gap or a death but not when a server is late; and that a bot is told the turn that was
+really made and the keys that were really held where the game ran another command than its own. Its argument is a folder for the files it writes. Run `make_turn_table.py` again when the
 network's inputs change.
 
 `command_clock_tests` compiles `src/cstrike/regamedll/bot_brain_clock.cpp`, which makes up for

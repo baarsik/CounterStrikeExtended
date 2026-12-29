@@ -467,8 +467,9 @@ should pass over keys it does not know.
   says. A new such cvar belongs in the table of `BrainSettings` in the adapter.
   `looks`, `looks-rein` and `looks-model` are there only with `bot_brain_looks` on.
   `model-version`, `model-t-version` (`0` for no such model) and `decision-rate`, how often
-  a second the slower of the two decides, are there only when one is a [model that draws
-  turns](#models-that-draw-turns), whose bots leave out `looks`, `odds-off`, `pace`, `onset`,
+  a second the model decides, are there only when one is a [model that draws
+  turns](#models-that-draw-turns). Where the terrorists have a model of their own, theirs is
+  `decision-rate-t` and the first the CTs'. Bots of a model that draws turns leave out `looks`, `odds-off`, `pace`, `onset`,
   `hurry`, `sidestep` and `lookout`.
 - `skill` is the [skill](#skill) of a learned bot, named by its entity index, as its brain
   is made and when it changes.
@@ -547,8 +548,9 @@ should pass over keys it does not know.
   the freeze period: the learned `bots`, how long they `lived` together, the `game`'s
   time, its server `frames`, whether or not a bot sent a command in them, and the
   `longest` of them, without the time in which the log or the brain was off, the policy's `decisions` (32 a second
-  while a bot lives, or the `decision-rate` of the settings, fewer when the server is too slow), planned `throws`, flashes that
-  hit, bot-seconds with a destination and `noway` there, and `stays`. The `movers` are
+  while a bot lives, or the `decision-rate` of the settings, fewer when the server is too
+  slow), of these two the terrorists' `lived-t` and `decisions-t`, planned `throws`, flashes
+  that hit, bot-seconds with a destination and `noway` there, and `stays`. The `movers` are
   who moved the bots, for how long and how often each took over:
   - `policy`, also as it steps around a teammate; `hurry`, the keys set to run through a
     quiet place; `edge`, held back from a pit;
@@ -665,8 +667,9 @@ little. `--map` takes one map only.
 
 Its warnings name what makes numbers doubtful: games or sets with other settings, another
 graph or other learned ways, damaged or full logs, and games whose server was too slow, in
-which bots react late and stand more. Those have fewer than 30 decisions a second, or than the same share, 94 per cent, of the
-`decision-rate` in their settings, or in older logs over 5% of at least 20 stays told of after more than 5.0 s; with fewer stays
+which bots react late and stand more. Those have fewer than 30 decisions a second, or than the
+same share, 94 per cent, of the `decision-rate` in their settings, each side by its own model's; or
+in older logs over 5% of at least 20 stays told of after more than 5.0 s; with fewer stays
 the speed is unknown. `--no-slow` leaves slowed games out.
 
 An export holds the map's geometry, which belongs to the map's author. Keep
@@ -3499,7 +3502,9 @@ A `.bbtrain` file is little-endian:
 Known gaps between demos and the server:
 
 - The freeze period is not detected in demos (its round time counts down the
-  freeze instead). Round time is whole seconds on both sides; servers with
+  freeze instead). Round time runs on in demos from the last message; bots of version 1 are
+  told whole seconds, up to one less, those that [draw turns](#models-that-draw-turns) the same as
+  demos. Servers with
   `show_bomb_timer` send the bomb's countdown after a plant, which bots never
   see.
 - The bomb counts as planted until the next round in demos, also after a
@@ -3709,7 +3714,7 @@ that was trained to give whole turns, not only the next step of one. Its bots do
 the rules above, which shift the odds of version 1, do not apply to them, and most of the
 adapter's do not either. Version 1 models play as before.
 
-Besides the observer's features the network is told two things as bins, one input for each,
+Besides the observer's features the network is told two things as bins, one input for each bin,
 of which one is 1 and the others 0:
 
 - the yaw and pitch rate bins of its last three decisions, all 0 where there were none: at the
@@ -3718,13 +3723,26 @@ of which one is 1 and the others 0:
   25 bins each with edges at 0.25°, 0.5°, 1°, 1.5°, 2.5°, 4°, 6°, 10°, 16°, 30°, 60° and 120° on
   both sides, all 0 with no enemy visible.
 
-With the 434 features those are 706 inputs. Three layers of 512 give the 87 logits of version 1.
+With the 434 features those are 706 inputs. A file can ask for more, which show slow and long
+turns better than three bins do:
+
+- the log speeds of the last few decisions, up to 16, first in yaw and then in pitch;
+- the sums: how far the view came in its last few decisions, in yaw and pitch, for up to 8
+  numbers of decisions of at most 16. A decision counts with its rate times the seconds since the
+  one before it.
+
+Both are 0.5 × ln(1 + |x| / 5) with the sign of x, in degrees a second, or for a sum in twice its
+degrees, and rounded to 16-bit floats, as the trainers kept them. What is not known counts as 0. The
+networks with 8 speeds and the sums of 4, 8 and 16 decisions have 728 inputs. They decide every
+1/32 s, like version 1.
+
+Three layers of 512 give the 87 logits of version 1.
 The yaw bin is drawn first; a small layer that is told it then corrects the pitch logits,
 since players turn both ways at once.
 
-The bot decides every 0.04 s (the file says how often) on a clock that runs on: at 60 frames a
-second single decisions come up to a frame late, but there are 25 a second at any frame rate from
-60 to 1000. Between decisions the view turns at the rates drawn, without the glide of version 1, and
+The bot decides as often as the file says, every 0.04 s or every 1/32 s, on a clock that runs on:
+at 60 frames a second single decisions come up to a frame late, but there are 25 or 32 a second at
+any frame rate from 60 to 1000. Between decisions the view turns at the rates drawn, without the glide of version 1, and
 the keys stay as drawn. The choices are drawn at the odds the network gives, and the rate inside its bin as in
 version 1, near the last one if that was in the same bin. So `temperature`,
 `onset`, `odds_off` and `pace` change nothing, nor do [looks](#looks) and the [hand](#the-hand). Of
@@ -3732,9 +3750,37 @@ a [skill](#skill) only `reaction` counts. The bots write no [rollout](#rollout-f
 format has no place for the new inputs.
 
 The network is not told of enemies that only its team saw or heard. Recordings hold no callouts, so
-it never learned from an enemy whose weapon is unknown, and that input lies tens of deviations off
-the rest. With callouts such an enemy filled a slot in a third of the decisions. The coordinator
-still sends the bots by what the team knows.
+it hardly ever saw an enemy whose weapon is unknown while it learned. In the slot of the nearest
+enemy that input counts ten times over, which is the most the trainers scaled any input by. In the
+other four slots it counts nothing. With callouts such an enemy filled a slot in a third of the
+decisions. The coordinator still sends the bots by what the team knows.
+
+#### What really happened
+
+The game does not always run what the network drew. The planner has the view and the trigger
+during a throw, the route on a ladder and in a jump, ZBot while it plants or defuses, and the
+runs to the bomb or a hostage have the keys. A recording holds what a player did, whoever
+decided it, so the network must be told the same. After every command the server calls
+`bb_bot_ran` with what it ran. At the next decision the network is then told
+
+- the movement keys, walk, attack, jump and the rest that were really held, by the rules of the
+  [training samples](#training-samples): keys at the middle of the decision, buttons at any time in it;
+- the turn that the view really made, as a rate and as its bin, if another view than the bot's
+  own was run. Otherwise the rates and bins it drew stay, to the last digit.
+
+Walk without a movement key counts as none, as in recordings, also when the network drew it so.
+In half an hour of games on three maps 3.5% of the decisions had other movement keys, buttons or
+turns than were drawn, 1.6% another turn. Of the 3.5% the route's moves and the grenade throws made
+a quarter each, the runs to the bomb and hostages as much, and planting and defusing an eighth;
+several can fall in one decision.
+
+A server that is late breaks nothing off. The export leaves out windows of more than two
+decisions, since one may be missing there; a bot held its decision all that time and knows
+what it did. Before this 1.5 to 2.4% of the decisions in games at four times the speed were told of
+no past at all.
+
+The timer runs on for these bots, as it does in recordings. Bots of version 1 are told whole
+seconds, as before.
 
 What the adapter still does, since the network knows nothing of it or the game needs it:
 
@@ -3771,22 +3817,26 @@ people simply stand and press.
 
 | Record | Bytes | Layout |
 | --- | --- | --- |
-| Header | 256 | As version 1 up to the rate edges at offset 48, with version 2, header size 256 and as layer count the layers up to the logits (4); at 120 u32 past turns (up to 16), u32 aim edge count (up to 32), f32 aim edges in degrees from 128; the rest is 0 |
+| Header | 256 | As version 1 up to the rate edges at offset 48, with version 2, header size 256 and as layer count the layers up to the logits (4); at 120 u32 past turns (up to 16), u32 aim edge count (up to 32), f32 aim edges in degrees from 128; right after them u32 number of log speeds (up to 16), u32 number of sums (up to 8), and for each sum u32 over how many decisions it goes (rising, from 1 to 16); the rest is 0. A file without speeds and sums has 0 there |
 | Normalization | 8 × features | f32 mean, then f32 scale; a scaled feature is held within ±30 |
 | Layers | 8 + 4 × (in × out + out) each | As version 1: the ReLU layers and the one to the logits, then the two of the pitch: from the last ReLU layer's outputs and the 37 yaw bins to a ReLU layer (at most 512 wide), and from there to the 37 pitch logits |
 
 Loading refuses what version 1 refuses, and also a decision interval outside 0.01 to 0.125 s, aim edges that
-do not rise, layers of the wrong size and a header whose rest is not 0. Every size is checked
-before it is used.
+do not rise, too many speeds or sums, sums whose lengths do not rise, layers of the wrong size
+and a header whose rest is not 0. Every size is checked before it is used.
 
 The trainers of these networks keep plain files of 32-bit floats.
 [`tools/botbrain_turns.py`](../tools/botbrain_turns.py) makes a model of them:
 
 ```sh
 python3 tools/botbrain_turns.py weights.f32 std.f32 --output policy.bbmodel
+python3 tools/botbrain_turns.py weights.f32 std.f32 --output policy.bbmodel \
+    --seconds 0.03125 --speeds 8 --sums 4 8 16
 ```
 
-It leaves out inputs that a trainer added after the 706 and never told the network anything with.
+The first is for networks of 706 inputs that decide every 0.04 s, the second for those of 728 that
+decide every 1/32 s. The trainers' files do not say which they are: weights with another number
+of inputs than the options ask for are refused, but a wrong `--seconds` is not noticed.
 
 ### Skill
 
@@ -4102,7 +4152,8 @@ Equal files say nothing about:
 - what the replay never calls: `bb_world_new_round`, `bb_world_set_players`,
   `bb_world_set_brushes`, `bb_route_push` and `bb_route_rest_lookout`, and with them
   turns on ladders, breakables, lifts and blocked ways; nor `bb_bot_overrule`, after which
-  a view the host turned does not glide on. It loads no learned ways,
+  a view the host turned does not glide on, nor `bb_bot_ran`, which tells a bot that draws turns
+  what the game made of its commands. It loads no learned ways,
   and asks for a lookout point in every frame, where a server asks seldom;
 - the bot's own view: a server shows the bot the view its last command left it
   with, the replay the recorder's;

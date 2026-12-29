@@ -722,14 +722,15 @@ bb_player_state DescribePlayer(CBasePlayer *player) {
     return state;
 }
 
-bb_round_state DescribeRound() {
+// The timer of a snapshot runs on as the recordings' does, or stands at whole seconds, as the bots of
+// version 1 have always been told it.
+bb_round_state DescribeRound(bool runningTimer) {
     bb_round_state round {};
 
     CHalfLifeMultiplay *rules = CSGameRules();
     if (rules != nullptr) {
-        // As the RoundTime message the demos carry it: whole seconds of the
-        // real remaining time, never negative.
-        round.time_remaining = std::max(0.0f, std::floor(rules->GetRoundRemainingTimeReal()));
+        const float remaining = std::max(0.0f, rules->GetRoundRemainingTimeReal());
+        round.time_remaining = runningTimer ? remaining : std::floor(remaining);
 
         if (rules->IsFreezePeriod()) {
             round.flags |= BB_ROUND_FREEZE_PERIOD;
@@ -2529,13 +2530,15 @@ void ForgetPlaces(BrainSlot &slot) {
     slot.placeCount = 0;
 }
 
-// The bot has no view of its own to turn from: it died or was put elsewhere.
+// The bot has no view of its own to turn from: it died or was put elsewhere. Nor did it press
+// against anything there.
 void ForgetView(BrainSlot &slot) {
     ForgetPlaces(slot);
     slot.hasView = false;
     slot.watching = false;
     slot.pending = 0;
     slot.turnLimit.Reset();
+    slot.blockTest.Reset();
 }
 
 void ApplyBrainCommand(const bb_command &command, usercmd_t &cmd, byte &msec) {
@@ -2687,11 +2690,19 @@ cse::botbrain_watch::LogPairs BrainSettings() {
     if (version > 1 || versionT > 1) {
         settings.emplace_back("model-version", std::to_string(version));
         settings.emplace_back("model-t-version", std::to_string(versionT));
-        // How often a second the slower of them decides, by which a slow server shows.
-        const float slowest = std::max(bb_model_decision_seconds(g_model), bb_model_decision_seconds(g_modelT));
-        char value[MaxValueLength];
-        std::snprintf(value, sizeof(value), "%g", static_cast<double>(1.0f / slowest));
-        settings.emplace_back("decision-rate", value);
+        // How often a second each of them decides, by which a slow server shows.
+        const std::pair<const char *, const bb_model *> models[] = {
+            { "decision-rate", g_model },
+            { "decision-rate-t", g_modelT },
+        };
+        for (const auto &[key, model] : models) {
+            const float seconds = bb_model_decision_seconds(model);
+            if (seconds > 0.0f) {
+                char value[MaxValueLength];
+                std::snprintf(value, sizeof(value), "%g", static_cast<double>(1.0f / seconds));
+                settings.emplace_back(key, value);
+            }
+        }
     }
 
     // Only while bots hold looks, as those of version 1 do.
@@ -2765,6 +2776,14 @@ void RecordPlay(const bb_snapshot &snapshot, const usercmd_t &cmd, byte msec) {
 
     const bb_command command = ToBrainCommand(cmd, msec);
     bb_play_record_add(g_playRecord, &snapshot, &command);
+}
+
+// What the game runs of a learned bot, after every rule: for the play record, and for the past
+// that the bot is shown.
+void CommandRuns(bb_bot *brain, const bb_snapshot &snapshot, const usercmd_t &cmd, byte msec) {
+    const bb_command command = ToBrainCommand(cmd, msec);
+    bb_bot_ran(brain, &command);
+    RecordPlay(snapshot, cmd, msec);
 }
 
 CBasePlayer *PlayerOf(CBaseEntity *entity) {
@@ -3430,7 +3449,7 @@ void UpdateCoordinators(const bb_player_state *players, uint32_t count) {
     }
 
     g_coordinatorTime = now;
-    const bb_round_state round = DescribeRound();
+    const bb_round_state round = DescribeRound(false);
     TellHostages();
     TellNoticed();
     for (bb_coordinator *coordinator : g_coordinators) {
@@ -4311,7 +4330,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
     snapshot.players = players.data();
     snapshot.player_count = playerCount;
     snapshot.self = self;
-    snapshot.round = DescribeRound();
+    snapshot.round = DescribeRound(PlaysAsDrawn(slot));
     snapshot.fallback = ToBrainCommand(cmd, msec);
     if (CSGameRules()->IsFreezePeriod()) {
         if (g_liveSince >= 0.0f) {
@@ -4373,7 +4392,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
     if (bb_bot_think(brain, &snapshot, &command) != BB_OK) {
         if (learned) {
             // The game runs ZBot's command.
-            RecordPlay(snapshot, cmd, msec);
+            CommandRuns(brain, snapshot, cmd, msec);
         }
 
         return;
@@ -4607,8 +4626,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         }
     }
 
-    // After every rule, the command is what the game runs.
     if (learned) {
-        RecordPlay(snapshot, cmd, msec);
+        CommandRuns(brain, snapshot, cmd, msec);
     }
 }

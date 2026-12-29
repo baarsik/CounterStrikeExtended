@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "half.h"
+#include "held_keys.h"
 #include "play_record.h"
 #include "world.h"
 
@@ -20,11 +21,6 @@ constexpr std::size_t FlushThresholdBytes = 1 << 20;
 constexpr float MaxWindowSeconds = 2.0f * DecisionSeconds;
 // The shortest window that a frame ahead of its time may leave.
 constexpr float MinEarlyWindowSeconds = 0.5f * DecisionSeconds;
-// Command times are 32-bit seconds: an hour into a demo they are a quarter of a
-// millisecond apart.
-constexpr float ClockSlackSeconds = 0.0005f;
-// View rates beyond this are server-set view changes, not a player turning.
-constexpr float MaxLabelRate = 5000.0f;
 
 void PutU8(std::vector<std::uint8_t> &out, std::uint8_t value) {
     out.push_back(value);
@@ -191,64 +187,6 @@ public:
 private:
     float m_last = 0.0f;
     float m_due = 0.0f;   // the next tick
-};
-
-// Tells each decision the keys to hold. A key goes down or up somewhere between
-// two decisions; the change belongs to the nearer of them. Told by the decision
-// before, as it was once, shots came .0225 s before the turn that aimed them.
-class HeldKeys {
-public:
-    // The command an episode begins with.
-    void Start(const bb_command &command, float time) {
-        m_commands.clear();
-        m_held = command;
-        m_told = ActionButtonsOf(command);
-        m_lastTime = time;
-    }
-
-    // Every later command, in order; one passed again is left out.
-    void Add(const bb_command &command, float time) {
-        if (time <= m_lastTime) {
-            return;
-        }
-
-        // What changed since the command before changed halfway, for all we know.
-        m_commands.push_back({ 0.5f * (m_lastTime + time), command });
-        m_lastTime = time;
-    }
-
-    // Ends the window from start to end. Changes after its middle wait for the
-    // next one. A window that is a single command long shows a change at its
-    // very middle, and that goes to its start: told at the end, the decision to
-    // fire could follow the shot. moves takes the movement keys held at the
-    // middle; returns the buttons. A press or a pause that is over before the
-    // middle still counts, for a jump or a second shot may be one command long.
-    std::uint8_t EndWindow(float start, float end, bb_command &moves) {
-        const float middle = 0.5f * (start + end) + ClockSlackSeconds;
-        std::uint8_t changed = static_cast<std::uint8_t>(ActionButtonsOf(m_held) ^ m_told);
-        std::size_t passed = 0;
-        for (; passed < m_commands.size() && m_commands[passed].changed <= middle; passed++) {
-            m_held = m_commands[passed].command;
-            changed = static_cast<std::uint8_t>(changed | (ActionButtonsOf(m_held) ^ m_told));
-        }
-
-        m_commands.erase(m_commands.begin(), m_commands.begin() + static_cast<std::ptrdiff_t>(passed));
-        moves.forward_move = m_held.forward_move;
-        moves.side_move = m_held.side_move;
-        m_told = static_cast<std::uint8_t>(m_told ^ changed);
-        return m_told;
-    }
-
-private:
-    struct Command {
-        float changed = 0.0f;   // when it began to differ from the one before
-        bb_command command {};
-    };
-
-    std::vector<Command> m_commands;
-    bb_command m_held {};       // the last command before those waiting
-    std::uint8_t m_told = 0;    // buttons of the last decision
-    float m_lastTime = 0.0f;
 };
 
 } // namespace
@@ -600,8 +538,7 @@ bool TrainingExporter::Run(SnapshotReader &reader, TrainingWriter &writer, Expor
             bb_command windowEnd = previousCommand.command;
             const std::uint8_t windowButtons = keys.EndWindow(decisionTime, commandTime, windowEnd);
             const Action label = ActionBetween(decisionCommand, windowEnd, seconds, windowButtons);
-            const bool labelled = !firstDecision && seconds <= MaxWindowSeconds + ClockSlackSeconds
-                && std::fabs(label.yawRate) <= MaxLabelRate && std::fabs(label.pitchRate) <= MaxLabelRate;
+            const bool labelled = !firstDecision && seconds <= MaxWindowSeconds + ClockSlackSeconds && IsPlayersTurn(label);
             open = false;
             if (labelled) {
                 sample.action = label;
