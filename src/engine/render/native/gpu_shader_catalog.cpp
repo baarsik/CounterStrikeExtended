@@ -91,6 +91,10 @@
     SHADER(SmokeCompositeSamples, SoftSmoke, FRAGMENT, 7, 1) \
     SHADER(SmokeCompositeUsualSamples, SoftSmoke, FRAGMENT, 7, 1) \
     SHADER(SmokeCompositeSingle, SoftSmoke, FRAGMENT, 7, 1) \
+    SHADER(SmokeVolumeFog, SoftSmoke, FRAGMENT, 5, 1) \
+    SHADER(SmokeCompositeSamplesFog, SoftSmoke, FRAGMENT, 9, 2) \
+    SHADER(SmokeCompositeUsualSamplesFog, SoftSmoke, FRAGMENT, 9, 2) \
+    SHADER(SmokeCompositeSingleFog, SoftSmoke, FRAGMENT, 9, 2) \
     SHADER(FogSkyVertex, VolumetricFog, VERTEX, 0, 1) \
     SHADER(FogSkyDepth, VolumetricFog, FRAGMENT, 0, 0) \
     SHADER(FogVertex, VolumetricFog, VERTEX, 0, 0) \

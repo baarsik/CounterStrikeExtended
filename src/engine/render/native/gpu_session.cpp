@@ -1741,6 +1741,10 @@ void GpuSession::SetSceneFog(const SceneFog& fog) {
     impl_->fog = fog.grid && fog.sampler && PrepareSceneFog(ignored) ? fog : SceneFog{};
 }
 
+const SceneFog& GpuSession::CurrentSceneFog() const {
+    return impl_->fog;
+}
+
 const GpuBackendTraits& GpuSession::Traits() const {
     return *impl_->traits;
 }

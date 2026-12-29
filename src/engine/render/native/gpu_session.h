@@ -203,6 +203,8 @@ public:
     // Applies to the marked draws of every following Render until the next call. The caller owns texture and sampler
     // and keeps them until then. If the shaders cannot be created, marked draws look like unmarked ones.
     void SetSceneFog(const SceneFog& fog);
+    // What the last SetSceneFog left, without a grid if marked draws look like unmarked ones.
+    const SceneFog& CurrentSceneFog() const;
     // Encodes a scaled color copy outside any pass and counts its render pass. GpuBlit::Blit explains the arguments.
     bool Blit(const SDL_GPUBlitInfo& info, unsigned sourceWidth, unsigned sourceHeight,
         SDL_GPUTextureFormat destinationFormat, std::string& error);

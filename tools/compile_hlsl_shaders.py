@@ -45,7 +45,8 @@ FAMILIES = {
     'blit': ['BlitVertex', 'BlitFragment'],
     'soft_smoke': ['SmokeVertex', 'SmokeDepthRangeSamples', 'SmokeDepthRangeUsualSamples', 'SmokeDepthRangeSingle',
                    'SmokeDepthRangeReduce', 'SmokeVolume', 'SmokeCompositeSamples', 'SmokeCompositeUsualSamples',
-                   'SmokeCompositeSingle'],
+                   'SmokeCompositeSingle', 'SmokeVolumeFog', 'SmokeCompositeSamplesFog',
+                   'SmokeCompositeUsualSamplesFog', 'SmokeCompositeSingleFog'],
     'volumetric_fog': ['FogSkyVertex', 'FogSkyDepth', 'FogVertex', 'FogLight', 'FogSum'],
 }
 

@@ -1,10 +1,16 @@
 // The passes of soft smoke in the order in which soft_smoke_renderer.cpp draws them. shared/soft_smoke.h has the
 // formulas. Every small target holds the viewport from its upper left corner on.
+// Where a view has fog, the entries that end in Fog take the place of the others. They cover the scene in the same way
+// and only calculate the light of the smoke differently.
 #include "bindings.hlsli"
 #include "../shared/soft_smoke.h"
 
 cbuffer SmokeFragmentConstants : register(b0, space3) {
     SmokeConstants u;
+};
+
+cbuffer SmokeFogFragmentConstants : register(b1, space3) {
+    SmokeFogConstants fog;
 };
 
 // One triangle that covers the target; the scissor selects the part.
@@ -93,16 +99,19 @@ float4 PuffTexel(uint puff, uint index) {
 struct PuffSums {
     float4 taus;
     SmokeFront front;
+    float4 visible; // Before the first two distances, only in fog
 };
 
-// All puffs of the tile at a place in the viewport, in pixels: tau before each distance, and the visible front.
-PuffSums SumPuffs(float2 place, float3 direction, float4 distances) {
+// All puffs of the tile at a place in the viewport, in pixels: tau before each distance, and the visible front. In fog
+// the puffs lie in the list from far to near.
+PuffSums SumPuffs(float2 place, float3 direction, float4 distances, bool inFog) {
     const int2 tile = min(int2(place / u.tiles.w), int2(u.tiles.xy) - 1);
     const uint words = uint(u.tiles.z);
     const uint firstWord = uint(tile.y * int(u.tiles.x) + tile.x) * words;
     PuffSums sums;
     sums.taus = float4(0.0f, 0.0f, 0.0f, 0.0f);
     sums.front = SmokeNoPuffs();
+    sums.visible = SmokeNothingVisible();
     [loop] for (uint word = 0u; word < words; ++word) {
         uint bits = PuffBits(firstWord + word);
         [loop] while (bits != 0u) {
@@ -112,12 +121,17 @@ PuffSums SumPuffs(float2 place, float3 direction, float4 distances) {
             const float4 uAxis = PuffTexel(puff, 1);
             const float4 vAxis = PuffTexel(puff, 2);
             const float along = dot(centre.xyz, direction);
+            const float3 size = PuffTexel(puff, 3).xyz;
             const float2 spritePlace = SmokeSpritePlace(direction, uAxis.xyz, vAxis.xyz);
             if (SmokeInSprite(spritePlace)) {
                 const float alpha = Sprite.SampleLevel(SpriteSampler, float3(spritePlace, uAxis.w), 0.0f).r;
-                sums.taus += SmokeDensity(centre.w * alpha, along, distances);
+                const float4 taus = SmokeDensity(centre.w * alpha, along, distances);
+                sums.taus += taus;
+                if (inFog) {
+                    sums.visible = SmokeAddVisible(sums.visible, taus.xy, along, size);
+                }
             }
-            sums.front = SmokeAddPuff(sums.front, along, vAxis.w, PuffTexel(puff, 3).xyz);
+            sums.front = SmokeAddPuff(sums.front, along, vAxis.w, size);
         }
     }
     return sums;
@@ -146,8 +160,13 @@ float2 TexelRange(int2 texel) {
     return DepthRange.Load(int3(clamp(texel, int2(0, 0), int2(u.texels.xy) - 1), 0)).xy;
 }
 
-float4 SmokeVolume(float4 position : SV_Position) : SV_Target0 {
-    const int2 texel = int2(position.xy);
+struct SmokeTexels {
+    float4 smoke : SV_Target0;
+    float2 visible : SV_Target1; // SmokeVisibleDepths before the nearest and the farthest depth, only in fog
+};
+
+SmokeTexels TexelsAt(float2 position, bool inFog) {
+    const int2 texel = int2(position);
     const float2 own = TexelRange(texel);
     float2 around = own;
     float bend = 0.0f;
@@ -162,15 +181,26 @@ float4 SmokeVolume(float4 position : SV_Position) : SV_Target0 {
         slope += index < 2 ? 0.5f * abs(after.x - before.x) : 0.0f;
     }
 
-    const float2 place = position.xy * u.forward.w;
+    const float2 place = position * u.forward.w;
     const float3 ray = SmokeRay(place, u);
     const float rayLength = length(ray);
     const float3 direction = ray / rayLength;
-    const PuffSums sums = SumPuffs(place, direction, float4(own, around) * rayLength);
+    const PuffSums sums = SumPuffs(place, direction, float4(own, around) * rayLength, inFog);
     const bool isFlat = SmokeOnPlane(own, bend, slope, sums.taus.xy, u.limits) ||
         around.y - around.x <= kSmokeOneDepth || SmokeShown(sums.taus.z, sums.taus.w) <= kSmokeUnseen;
     const float2 shading = ShadeFront(direction, sums.front);
-    return SmokeTexel(sums.taus.xy, shading.x, shading.y, isFlat);
+    SmokeTexels texels;
+    texels.smoke = SmokeTexel(sums.taus.xy, shading.x, shading.y, isFlat);
+    texels.visible = SmokeVisibleDepths(sums.visible, rayLength);
+    return texels;
+}
+
+float4 SmokeVolume(float4 position : SV_Position) : SV_Target0 {
+    return TexelsAt(position.xy, false).smoke;
+}
+
+SmokeTexels SmokeVolumeFog(float4 position : SV_Position) {
+    return TexelsAt(position.xy, true);
 }
 
 // Composite -----------------------------------------------------------------------------------------------------------
@@ -178,6 +208,8 @@ float4 SmokeVolume(float4 position : SV_Position) : SV_Target0 {
 CSE_TEXTURE_TYPED(Texture2D<float4>, Smoke, 5, space2);
 CSE_TEXTURE_TYPED(Texture2DMS<float>, PixelDepthSamples, 6, space2);
 CSE_TEXTURE_TYPED(Texture2D<float>, PixelDepth, 6, space2);
+CSE_TEXTURE_TYPED(Texture2D<float4>, Visible, 7, space2);
+CSE_TEXTURE_TYPED(Texture3D<float4>, FogGrid, 8, space2);
 
 // place is that of the pixel in the viewport.
 SmokeCorners ReadCorners(float2 place) {
@@ -196,28 +228,69 @@ SmokeCorners ReadCorners(float2 place) {
     return corners;
 }
 
+// The depth of the visible smoke between the texels that ReadCorners takes.
+float VisibleDepthBetween(float2 place, SmokeCorners corners, float4 shares, float depth) {
+    const int2 corner = int2(floor(place / u.forward.w - 0.5f));
+    SmokeVisibleCorners visible;
+    [unroll] for (int index = 0; index < 4; ++index) {
+        const int2 texel = clamp(corner + int2(index & 1, index >> 1), int2(0, 0), int2(u.texels.xy) - 1);
+        visible.depths[index] = Visible.Load(int3(texel, 0)).xy;
+    }
+    return SmokeVisibleDepth(corners, shares, visible, depth);
+}
+
+SmokeHaze HazeBefore(float visibleDepth, float2 place) {
+    float4 grid = float4(0.0f, 0.0f, 0.0f, 1.0f);
+    if (fog.kind.x != kSmokeFlatFog) {
+        const float3 gridPlace = float3(FogViewPlace(place + u.viewport.xy, fog.viewport),
+            FogDepthCoordinate(visibleDepth));
+        grid = FogGrid.SampleLevel(FogGridSampler, gridPlace, 0.0f);
+    }
+    return SmokeHazeAt(visibleDepth, grid, fog);
+}
+
 // What the smoke puts over the scene at a depth: from the texels around the pixel or, where they do not know enough,
 // from the puffs.
-float4 SmokeBefore(float depth, float2 place) {
+float4 SmokeBefore(float depth, float2 place, bool inFog) {
     const SmokeCorners corners = ReadCorners(place);
     const SmokeKnown known = SmokeKnownTau(corners, depth, u.texels.z, u.limits);
     float tau = known.tau;
     float2 shading = SmokeShading(corners);
+    float visibleDepth = 0.0f;
+    if (inFog) {
+        visibleDepth = VisibleDepthBetween(place, corners, known.shares, depth);
+    }
     if (!known.enough) {
         const float3 ray = SmokeRay(place, u);
         const float rayLength = length(ray);
         const float3 direction = ray / rayLength;
         const float distance = depth * rayLength;
-        const PuffSums sums = SumPuffs(place, direction, float4(distance, distance, distance, distance));
+        const PuffSums sums = SumPuffs(place, direction, float4(distance, distance, distance, distance), inFog);
         tau = sums.taus.x;
         shading = ShadeFront(direction, sums.front);
+        visibleDepth = SmokeVisibleDepths(sums.visible, rayLength).x;
     }
-    return SmokeOverScene(SmokeTransmission(tau, shading.y), shading);
+    const float transmission = SmokeTransmission(tau, shading.y);
+    float4 color;
+    if (inFog) {
+        color = SmokeOverFoggedScene(transmission, shading, HazeBefore(visibleDepth, place));
+    } else {
+        color = SmokeOverScene(transmission, shading);
+    }
+    return color;
+}
+
+float4 CoverPixel(float2 position, bool inFog) {
+    const float depth = SmokeEyeDepth(PixelDepth.Load(int3(position, 0)), u.depthRange);
+    return SmokeBefore(depth, position - u.viewport.xy, inFog);
 }
 
 float4 SmokeCompositeSingle(float4 position : SV_Position) : SV_Target0 {
-    const float depth = SmokeEyeDepth(PixelDepth.Load(int3(position.xy, 0)), u.depthRange);
-    return SmokeBefore(depth, position.xy - u.viewport.xy);
+    return CoverPixel(position.xy, false);
+}
+
+float4 SmokeCompositeSingleFog(float4 position : SV_Position) : SV_Target0 {
+    return CoverPixel(position.xy, true);
 }
 
 struct SmokeSamples {
@@ -227,7 +300,7 @@ struct SmokeSamples {
 
 // Each draw covers one sample. Where all samples of a pixel lie on one surface, the first draw covers them all with the
 // smoke before their mean depth and the others leave the pixel alone.
-SmokeSamples CoverSamples(float2 position, int samples) {
+SmokeSamples CoverSamples(float2 position, int samples, bool inFog) {
     const int own = int(u.texels.w);
     float2 range = float2(u.depthRange.w, 0.0f);
     float sum = 0.0f;
@@ -246,16 +319,25 @@ SmokeSamples CoverSamples(float2 position, int samples) {
     if (together && own > 0) {
         discard;
     } else {
-        output.color = SmokeBefore(together ? sum / float(samples) : ownDepth, position - u.viewport.xy);
+        output.color = SmokeBefore(together ? sum / float(samples) : ownDepth, position - u.viewport.xy,
+            inFog);
         output.coverage = together ? (1u << uint(samples)) - 1u : 1u << uint(own);
     }
     return output;
 }
 
 SmokeSamples SmokeCompositeSamples(float4 position : SV_Position) {
-    return CoverSamples(position.xy, int(u.right.w));
+    return CoverSamples(position.xy, int(u.right.w), false);
 }
 
 SmokeSamples SmokeCompositeUsualSamples(float4 position : SV_Position) {
-    return CoverSamples(position.xy, kSmokeUsualSamples);
+    return CoverSamples(position.xy, kSmokeUsualSamples, false);
+}
+
+SmokeSamples SmokeCompositeSamplesFog(float4 position : SV_Position) {
+    return CoverSamples(position.xy, int(u.right.w), true);
+}
+
+SmokeSamples SmokeCompositeUsualSamplesFog(float4 position : SV_Position) {
+    return CoverSamples(position.xy, kSmokeUsualSamples, true);
 }

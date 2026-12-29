@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <numeric>
 #include <optional>
 #include <utility>
 
@@ -31,6 +32,11 @@ double LensShare(double t) {
 double BallShare(double x) {
     x = Clamp(x, -1.0, 1.0);
     return 0.5 + (x * std::sqrt(1.0 - x * x) + std::asin(x)) / Pi;
+}
+
+// How far the front of a round puff lies before its middle, in half sides.
+double FrontShare(double k2) {
+    return 0.6 * std::sqrt(std::max(k2, 0.0));
 }
 
 double FrontDensity(const Sprite& sprite, int frame, int alpha) {
@@ -213,26 +219,51 @@ ReferenceSmoke::ReferenceSmoke(const std::vector<Puff>& puffs, const Sprite& pic
         lens.frame = puff.frame;
         lenses.push_back(lens);
     }
+    fromNearest.resize(lenses.size());
+    std::iota(fromNearest.begin(), fromNearest.end(), std::size_t{0});
+    std::stable_sort(fromNearest.begin(), fromNearest.end(), [this](std::size_t first, std::size_t second) {
+        return lenses[first].distance < lenses[second].distance;
+    });
+}
+
+double ReferenceSmoke::OpticalDepth(const Lens& lens, Vec direction, double distance) const {
+    const double a = Dot(lens.centre, direction);
+    const double x = lens.distance * Dot(direction, lens.across) / lens.side;
+    const double y = Dot(direction, lens.upward) / lens.side;
+    const double u = 0.5 + x * lens.cosRoll - y * lens.sinRoll;
+    const double v = 0.5 - x * lens.sinRoll - y * lens.cosRoll;
+    if (u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0) {
+        return 0.0;
+    }
+    const double thickness = Clamp(0.16 * a, 16.0, 48.0);
+    const double share = LensShare((distance - a) / thickness + 0.3) - LensShare((NearPlane - a) / thickness - 0.3);
+    return share > 0.0 ? DensityOf(lens.alpha * sprite.Sample(lens.frame, u, v)) * share : 0.0;
 }
 
 double ReferenceSmoke::OpticalDepth(Vec direction, double distance) const {
     double tau = 0.0;
     for (const Lens& lens : lenses) {
-        const double a = Dot(lens.centre, direction);
-        const double x = lens.distance * Dot(direction, lens.across) / lens.side;
-        const double y = Dot(direction, lens.upward) / lens.side;
-        const double u = 0.5 + x * lens.cosRoll - y * lens.sinRoll;
-        const double v = 0.5 - x * lens.sinRoll - y * lens.cosRoll;
-        if (u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0) {
-            continue;
-        }
-        const double thickness = Clamp(0.16 * a, 16.0, 48.0);
-        const double share = LensShare((distance - a) / thickness + 0.3) - LensShare((NearPlane - a) / thickness - 0.3);
-        if (share > 0.0) {
-            tau += DensityOf(lens.alpha * sprite.Sample(lens.frame, u, v)) * share;
-        }
+        tau += OpticalDepth(lens, direction, distance);
     }
     return tau;
+}
+
+double ReferenceSmoke::VisibleFront(Vec direction, double distance) const {
+    double visible = 1.0;
+    double sum = 0.0;
+    for (const std::size_t index : fromNearest) {
+        const Lens& lens = lenses[index];
+        const double through = std::exp(-OpticalDepth(lens, direction, distance));
+        if (through >= 1.0) {
+            continue;
+        }
+        const double radius = lens.side / 2.0;
+        const double a = Dot(lens.centre, direction);
+        const double k2 = 1.02 - 0.5 * (lens.distance * lens.distance - a * a) / (radius * radius);
+        sum += visible * (1.0 - through) * std::max(0.0, a - FrontShare(k2) * radius);
+        visible *= through;
+    }
+    return visible < 1.0 ? sum / (1.0 - visible) : 0.0;
 }
 
 Shade ReferenceSmoke::ShadeOf(Vec direction, double time, const ReferenceNoise& noise) const {
@@ -254,7 +285,7 @@ Shade ReferenceSmoke::ShadeOf(Vec direction, double time, const ReferenceNoise& 
         if (amount <= 0.0) {
             continue;
         }
-        const double front = std::max(0.0, a - 0.6 * radius * k);
+        const double front = std::max(0.0, a - FrontShare(k2) * radius);
         if (!nearest) {
             nearest = front;
         } else if (front < *nearest) {
@@ -293,6 +324,31 @@ Shade ReferenceSmoke::ShadeOf(Vec direction, double time, const ReferenceNoise& 
     shade.folds = (0.5 - 0.5 * x / std::sqrt(1.0 + x * x)) * (1.0 - std::exp(-1.5 * total))
         * Clamp(shade.front / 128.0, 0.3, 1.0);
     return shade;
+}
+
+double BrightnessOf(const std::array<double, 3>& color) {
+    return 0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2];
+}
+
+std::array<double, 3> LightInFog(const Shade& shade, const FrontFog& fog, bool foldsFade) {
+    constexpr double LargestOffset = 48.0;
+    const double light = shade.grey * (1.0 - FoldStrength * shade.folds * (foldsFade ? fog.share : 1.0));
+    const double brightness = BrightnessOf(fog.color);
+    std::array<double, 3> offsets{};
+    // One factor for all channels, so that the hue stays that of the fog and the brightness that of the smoke.
+    double factor = 1.0;
+    for (std::size_t channel = 0; channel < offsets.size(); ++channel) {
+        offsets[channel] = (1.0 - fog.share) * (fog.color[channel] - brightness);
+        const double room = std::min(LargestOffset, offsets[channel] > 0.0 ? ByteMaximum - light : light);
+        if (std::fabs(offsets[channel]) > room) {
+            factor = std::min(factor, room / std::fabs(offsets[channel]));
+        }
+    }
+    std::array<double, 3> result{};
+    for (std::size_t channel = 0; channel < result.size(); ++channel) {
+        result[channel] = light + factor * offsets[channel];
+    }
+    return result;
 }
 
 double ReferenceSmoke::Darkening(const Shade& shade) {

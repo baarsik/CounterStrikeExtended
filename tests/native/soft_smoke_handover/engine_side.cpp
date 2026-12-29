@@ -9,10 +9,12 @@
 #include "pm_defs.h"
 #include "render.h"
 #include "sys.h"
+#include "cse_client_features.h"
 #include "cse_feature_drawing.h"
 #include "engine_side.h"
 #include "interface.h"
 #include "soft_smoke.h"
+#include "volumetric_fog.h"
 #include "render/backend.h"
 #include "render/native/frame_stream.h"
 #include "render/native/gpu_device.h"
@@ -49,6 +51,9 @@ void AddEvent(const std::string& event) {
 std::string console;
 bool allowed = true;
 bool highQuality = true;
+cse::fog::Fog fogLine;
+bool hasFogLine = false;
+bool viewInGrid = false;
 SDL_GPUSampleCount sceneSamples = SDL_GPU_SAMPLECOUNT_4;
 bool depthProvided = true;
 bool singleSampleDepthProvided = true;
@@ -191,6 +196,14 @@ bool SoftSmoke_Allowed() {
 
 bool CL_HighEffectQuality() {
     return highQuality;
+}
+
+const cse::fog::Fog* CL_CseFog() {
+    return hasFogLine ? &fogLine : nullptr;
+}
+
+bool VolumetricFog_InView() {
+    return viewInGrid;
 }
 
 // The engine's own function, with a stand-in for the call into the graphics API. ------
@@ -394,6 +407,10 @@ void Start(Threading threading) {
     drawFails = false;
     developerOverview = false;
     scene = {kSceneWidth, kSceneHeight};
+    g_bUserFogOn = FALSE;
+    hasFogLine = false;
+    viewInGrid = false;
+    cl.waterlevel = 0;
     r_drawentities.value = 1.0f;
     recorder = std::make_unique<cse::render::FrameRecorder>();
     cse::render::FrameInfo info;
@@ -560,6 +577,20 @@ void Allow(bool isAllowed) {
 
 void ChooseHighQuality(bool high) {
     highQuality = high;
+}
+
+void SetFog(const ViewFog& fog) {
+    g_bUserFogOn = fog.on ? TRUE : FALSE;
+    cl.waterlevel = fog.waterLevel;
+    hasFogLine = fog.line != ViewFog::Line::None;
+    fogLine = {};
+    fogLine.kind = fog.line == ViewFog::Line::Free ? cse::fog::Kind::Free : cse::fog::Kind::Matched;
+    viewInGrid = fog.inGrid;
+    if (fog.on) {
+        SubmitValues(Op::FogMode, {}, static_cast<std::uint32_t>(cse::render::FogMode::ExponentialSquared));
+        SubmitValues(Op::FogDensity, {fog.density});
+        SubmitValues(Op::FogColor, {fog.color[0], fog.color[1], fog.color[2]});
+    }
 }
 
 void SetSamples(SDL_GPUSampleCount samples) {

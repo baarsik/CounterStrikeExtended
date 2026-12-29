@@ -268,20 +268,22 @@ target_link_libraries(soft_smoke PUBLIC gpu_session)
 target_include_directories(soft_smoke PUBLIC "${CSE_ROOT}/src/engine")
 cse_fixture_policy(soft_smoke)
 find_package(Threads REQUIRED)
+# Smoke in fog reads the grid that the renderer of the fog fills, so both take part.
+set(fog_reference "${CSE_ROOT}/tests/native/volumetric_fog")
 cse_add_fixture(gpu_smoke_tests SOURCES smoke_tests.cpp sdl_probe.cpp "${smoke_reference}/reference.cpp"
   "${smoke_reference}/sprite.cpp" "${smoke_reference}/todays_smoke.cpp" "${smoke_reference}/views.cpp"
-  LIBRARIES soft_smoke Threads::Threads)
-target_include_directories(gpu_smoke_tests PRIVATE "${smoke_reference}")
+  "${fog_reference}/fog_reference.cpp" "${fog_reference}/test_map.cpp"
+  LIBRARIES soft_smoke volumetric_fog Threads::Threads)
+target_include_directories(gpu_smoke_tests PRIVATE "${smoke_reference}" "${fog_reference}")
 if(APPLE)
   cse_add_fixture_metal(gpu_smoke_tests "${CMAKE_CURRENT_SOURCE_DIR}/shaders/metal/depth_read.metal" kMetalDepthRead)
 endif()
 foreach(case single multisample passes random-views players floors sample-counts sizes many-puffs depth-ranges scene-continues
-    no-puffs lifetime)
+    no-puffs lifetime fog fog-edges fog-cover fog-changes)
   cse_add_driver_test(smoke-${case} COMMAND gpu_smoke_tests ${case})
 endforeach()
 
 # Draws in volumetric fog and the passes that fill its grid, with the reference of ../volumetric_fog.
-set(fog_reference "${CSE_ROOT}/tests/native/volumetric_fog")
 cse_add_fixture(gpu_fog_shader_tests SOURCES fog_shader_tests.cpp sdl_probe.cpp "${fog_reference}/fog_reference.cpp"
   LIBRARIES gpu_session)
 target_include_directories(gpu_fog_shader_tests PRIVATE "${fog_reference}" "${smoke_reference}"

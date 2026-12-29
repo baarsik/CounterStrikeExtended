@@ -15,6 +15,7 @@ LEGACY_FRAGMENT_BYTES = 240
 EFFECT_BYTES = 208
 BLIT_BYTES = 16
 SMOKE_BYTES = 144
+SMOKE_FOG_BYTES = 48
 FOG_SURFACE_BYTES = 64
 FOG_FILL_BYTES = 224
 
@@ -66,7 +67,7 @@ def uniform_blocks(entry):
             return [LEGACY_VERTEX_BYTES]
         return [LEGACY_FRAGMENT_BYTES, FOG_SURFACE_BYTES] if entry.endswith('Fog') else [LEGACY_FRAGMENT_BYTES]
     if entry.startswith('Smoke'):
-        return [SMOKE_BYTES]
+        return [SMOKE_BYTES, SMOKE_FOG_BYTES]
     if entry.startswith('Fog'):
         return [FOG_FILL_BYTES]
     return [BLIT_BYTES] if entry.startswith('Blit') else [EFFECT_BYTES]
@@ -280,6 +281,8 @@ def check_common(entry, info, row, combined):
     assert info['blocks'] == uniform_blocks(entry)[:uniforms], (entry, info['blocks'])
     if entry.startswith(('Legacy', 'Fog')):
         assert info['dimensions'] == expected_dimensions(entry, samplers), (entry, info['dimensions'])
+    if entry.startswith('SmokeComposite') and entry.endswith('Fog'):
+        assert info['dimensions'][-1] == '3D', (entry, info['dimensions'])
 
 
 def check_locations(entry, elements, expected):
@@ -340,7 +343,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.parse_args()
     rows = catalog()
-    assert len(rows) == 51, 'could not read the catalog'
+    assert len(rows) == 55, 'could not read the catalog'
     print('PASS', verify_dxbc(rows), 'DXBC and', verify_spirv(rows), 'SPIR-V modules match the catalog')
 
 

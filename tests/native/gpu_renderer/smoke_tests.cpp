@@ -3,12 +3,15 @@
 #include "depth_read.h"
 #include "session_fixture.h"
 #include "soft_smoke_renderer.h"
+#include "volumetric_fog_renderer.h"
 
 #include "check.h"
+#include "fog_reference.h"
 #include "random.h"
 #include "reference.h"
 #include "soft_smoke_shape.h"
 #include "sprite.h"
+#include "test_map.h"
 #include "todays_smoke.h"
 #include "views.h"
 
@@ -17,6 +20,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -194,6 +198,7 @@ struct Camera {
     int height = 0;
     softsmoke::SmokeViewport viewport;
     std::array<double, 2> depthRange{{0, 1}};
+    double farPlane = kFarPlane;
     double time = 12.75;
 
     // Toward a place in the viewport in pixels, one unit long along the view direction.
@@ -206,7 +211,7 @@ struct Camera {
     // The distance along the view direction, 0 for the sky.
     double EyeDepth(double stored) const {
         const double share = (stored - depthRange[0]) / (depthRange[1] - depthRange[0]);
-        return share >= 1 ? 0 : kFarPlane * kNearPlane / (kFarPlane - share * (kFarPlane - kNearPlane));
+        return share >= 1 ? 0 : farPlane * kNearPlane / (farPlane - share * (farPlane - kNearPlane));
     }
 };
 
@@ -238,7 +243,8 @@ DrawPacket DrawFace(const Face& face, const Camera& camera) {
     for (std::size_t index = 0; index < face.corners.size(); ++index) {
         const Vec line = face.corners[index] - camera.eye;
         const double w = Dot(line, camera.axes.forward);
-        const double z = ((kFarPlane + kNearPlane) * w - 2 * kFarPlane * kNearPlane) / (kFarPlane - kNearPlane);
+        const double farPlane = camera.farPlane;
+        const double z = ((farPlane + kNearPlane) * w - 2 * farPlane * kNearPlane) / (farPlane - kNearPlane);
         draw.vertices[index].position = {{static_cast<float>(Dot(line, camera.axes.right) / camera.tanHalfWidth),
             static_cast<float>(Dot(line, camera.axes.up) / camera.tanHalfHeight), static_cast<float>(z),
             static_cast<float>(w)}};
@@ -265,7 +271,8 @@ FrameSnapshot DrawScene(const std::vector<Face>& faces, const Camera& camera, bo
     return frame;
 }
 
-softsmoke::SoftSmokeFrame MakeFrame(const std::vector<smoke_test::Puff>& puffs, const Camera& camera, int quality) {
+softsmoke::SoftSmokeFrame MakeFrame(const std::vector<smoke_test::Puff>& puffs, const Camera& camera, int quality,
+    const softsmoke::SmokeFog& fog = {}) {
     const auto copy = [](const Vec& from, float (&to)[3]) {
         to[0] = static_cast<float>(from.x);
         to[1] = static_cast<float>(from.y);
@@ -279,12 +286,13 @@ softsmoke::SoftSmokeFrame MakeFrame(const std::vector<smoke_test::Puff>& puffs, 
     copy(camera.axes.up, frame.up);
     frame.tanHalfWidth = static_cast<float>(camera.tanHalfWidth);
     frame.tanHalfHeight = static_cast<float>(camera.tanHalfHeight);
-    frame.farPlane = static_cast<float>(kFarPlane);
+    frame.farPlane = static_cast<float>(camera.farPlane);
     frame.depthRange[0] = static_cast<float>(camera.depthRange[0]);
     frame.depthRange[1] = static_cast<float>(camera.depthRange[1]);
     frame.viewport = camera.viewport;
     frame.time = static_cast<float>(camera.time);
     frame.quality = quality;
+    frame.fog = fog;
 
     softsmoke::SpriteDensity density;
     density.Build(frame.sprite->pixels.data(), smoke_test::Sprite::Size * smoke_test::Sprite::Size,
@@ -301,6 +309,9 @@ softsmoke::SoftSmokeFrame MakeFrame(const std::vector<smoke_test::Puff>& puffs, 
         if (softsmoke::MakePuffConstants(puff, frame.eye, density, constants)) {
             frame.puffs.push_back(constants);
         }
+    }
+    if (fog.kind != softsmoke::SmokeFogKind::None) {
+        softsmoke::SortFromFar(frame.puffs);
     }
     softsmoke::View view{};
     std::copy(std::begin(frame.forward), std::end(frame.forward), view.forward);
@@ -448,10 +459,17 @@ SampleColors ColorsOfSamples(const std::vector<Face>& faces, const Camera& camer
     return colors;
 }
 
+// The fog of a view, as the frame gets it and as the reference calculates it: before a depth, along a ray that is one
+// unit long along the view direction.
+struct FogOfView {
+    softsmoke::SmokeFog frame;
+    std::function<smoke_test::FrontFog(Vec ray, double depth)> before;
+};
+
 // Calculates the picture for one pixel in each block of blockSize x blockSize, from the depth samples of the scene.
 std::vector<Expected> Calculate(const std::vector<Face>& faces, const Camera& camera,
     const std::vector<smoke_test::Puff>& puffs, const std::vector<float>& depths, std::uint32_t samples,
-    int blockSize) {
+    int blockSize, const FogOfView* fog = nullptr) {
     const smoke_test::ReferenceSmoke smoke(puffs, TestSprite(), camera.eye);
     const auto& noise = TestNoise();
     const auto& viewport = camera.viewport;
@@ -469,7 +487,6 @@ std::vector<Expected> Calculate(const std::vector<Face>& faces, const Camera& ca
             const double rayLength = Length(ray);
             const Vec direction = ray * (1.0 / rayLength);
             const smoke_test::Shade shade = smoke.ShadeOf(direction, camera.time, noise);
-            const double light = shade.grey * smoke_test::ReferenceSmoke::Darkening(shade);
             const float* stored = &depths[expected.pixel * kSamplesPerTexel];
             const SampleColors colors = ColorsOfSamples(faces, camera, column, row, stored, samples);
             std::array<double, 3> sums{};
@@ -477,13 +494,17 @@ std::vector<Expected> Calculate(const std::vector<Face>& faces, const Camera& ca
             for (std::uint32_t sample = 0; sample < samples; ++sample) {
                 const double depth = camera.EyeDepth(stored[sample]);
                 // The sky counts as the far plane.
-                const double distance = (depth > 0 ? depth : kFarPlane) * rayLength;
+                const double distance = (depth > 0 ? depth : camera.farPlane) * rayLength;
                 const double transmission = smoke_test::ReferenceSmoke::Transmission(
                     smoke.OpticalDepth(direction, distance), shade);
+                const std::array<double, 3> light = smoke_test::LightInFog(shade,
+                    fog ? fog->before(ray, smoke.VisibleFront(direction, distance) / rayLength) :
+                        smoke_test::FrontFog{});
                 for (std::size_t channel = 0; channel < sums.size(); ++channel) {
                     const double background = colors[sample][channel];
                     backgrounds[channel] += background / samples;
-                    sums[channel] += std::round(background * transmission + light * (1 - transmission)) / samples;
+                    sums[channel] += std::round(background * transmission + light[channel] * (1 - transmission)) /
+                        samples;
                 }
             }
             for (std::size_t channel = 0; channel < sums.size(); ++channel) {
@@ -887,6 +908,7 @@ struct Sight {
     double tanHalfWidth;
     std::vector<Vec> grenades;
     double seconds;
+    std::vector<smoke_test::Brush> figures = {};
 };
 
 constexpr double kStanding = 53;
@@ -1936,12 +1958,520 @@ void OtherSampleCounts() {
     session.Shutdown();
 }
 
+// Fog -----------------------------------------------------------------------------------------------------------------
+
+// The scene itself stays plain here: what the smoke puts over it does not depend on what is behind it, and the fog of
+// the scene has tests of its own.
+
+using cse::fog::Fog;
+using cse::fog::Kind;
+using cse::volfog::VolumetricFogRenderer;
+using softsmoke::SmokeFogKind;
+
+Fog ServerFog(Kind kind, std::array<int, 3> color, int density) {
+    Fog fog;
+    fog.kind = kind;
+    fog.color = color;
+    fog.density = density;
+    return fog;
+}
+
+// Colors that push the smoke in different directions; the last one is limited by white.
+const Fog kBlueFog = ServerFog(Kind::Matched, {{120, 140, 200}}, 2000);
+const Fog kOrangeFog = ServerFog(Kind::Matched, {{255, 170, 60}}, 3000);
+const Fog kFreeFog = ServerFog(Kind::Free, {{150, 190, 140}}, 1000);
+
+// The light of the yard in the afternoon, with room for eyes far away from it.
+std::shared_ptr<const cse::volfog::FogMap> BakeYard() {
+    static constexpr fog_test::Box kOpen{{-5700, -1700, 0}, {1700, 1700, 700}};
+    constexpr double kBorder = 64;
+    constexpr float kCubes = 32;
+    fog_test::TestMap map;
+    map.Paint({kOpen.mins - Vec{kBorder, kBorder, 0}, kOpen.maxs + Vec{kBorder, kBorder, kBorder}},
+        cse::volfog::SkyContents);
+    map.Paint(kOpen, fog_test::OpenContents);
+    map.Paint({{420, -700, 0}, {440, 700, 260}}, cse::volfog::SolidContents);
+    map.Paint({{-10, 60, 0}, {6, 420, 200}}, cse::volfog::SolidContents);
+    // A roof beside the smoke, so that the sun reaches only a part of it.
+    map.Paint({{-160, -400, 300}, {120, -40, 320}}, cse::volfog::SolidContents);
+    auto copy = map.Copy(kOpen);
+    copy.entities = R"({
+"classname" "light_environment"
+"angle" "70"
+"pitch" "-48"
+"_light" "255 226 170 150"
+})";
+    // Its ceiling is enough of a sky for the smoke, which reads no layer of the sky.
+    const auto corner = [&copy](double x, double y) {
+        for (const double value : {x, y, kOpen.maxs.z}) {
+            copy.skyTriangles.push_back(static_cast<float>(value));
+        }
+    };
+    corner(kOpen.mins.x, kOpen.mins.y);
+    corner(kOpen.maxs.x, kOpen.mins.y);
+    corner(kOpen.maxs.x, kOpen.maxs.y);
+    corner(kOpen.mins.x, kOpen.mins.y);
+    corner(kOpen.maxs.x, kOpen.maxs.y);
+    corner(kOpen.mins.x, kOpen.maxs.y);
+    cse::volfog::FogBake bake(std::move(copy), Fog{}, kCubes, 0);
+    auto result = bake.Wait();
+    Require(result && result->sun.usable, "The light of the yard was not calculated");
+    return result;
+}
+
+const std::shared_ptr<const cse::volfog::FogMap>& YardLight() {
+    static const std::shared_ptr<const cse::volfog::FogMap> light = BakeYard();
+    return light;
+}
+
+// As the engine describes it to the smoke. Without the grid it is the flat fog that takes its place.
+softsmoke::SmokeFog DescribeFog(const Fog& fog, bool inGrid) {
+    const auto flat = cse::fog::ToFlatFog(fog);
+    softsmoke::SmokeFog described;
+    described.kind = !inGrid ? SmokeFogKind::Flat : fog.kind == Kind::Free ? SmokeFogKind::Free :
+        SmokeFogKind::Matched;
+    for (std::size_t channel = 0; channel < flat.color.size(); ++channel) {
+        described.color[channel] = static_cast<float>(flat.color[channel]);
+    }
+    described.density = flat.density;
+    return described;
+}
+
+FogOfView MakeFlatFog(const Fog& fog) {
+    FogOfView view;
+    view.frame = DescribeFog(fog, false);
+    view.before = [flat = cse::fog::ToFlatFog(fog)](Vec, double depth) {
+        return smoke_test::FrontFog{fog_test::FlatShare(flat.density, depth),
+            {{double(flat.color[0]), double(flat.color[1]), double(flat.color[2])}}};
+    };
+    return view;
+}
+
+FogOfView MakeGridFog(const Fog& fog, const Camera& camera) {
+    FogOfView view;
+    view.frame = DescribeFog(fog, true);
+    view.before = [fog, eye = camera.eye, reference = fog_test::FogReference(fog, *YardLight())](Vec ray,
+        double depth) {
+        const double length = Length(ray);
+        const auto column = reference.MakeColumn({eye, ray * (1.0 / length), 1.0 / length});
+        const fog_test::Haze haze = fog_test::FogReference::ReadColumn(column, depth);
+        constexpr double kSmallest = 0.001;
+        const bool isFree = fog.kind == Kind::Free;
+        const double share = isFree ? haze.share :
+            fog_test::FlatShare(fog.density / double(cse::fog::kDensityScale), depth);
+        const double scale = isFree ? 1.0 / std::max(1.0 - haze.share, kSmallest) : 1.0;
+        return smoke_test::FrontFog{share, {{haze.light.r * scale, haze.light.g * scale, haze.light.b * scale}}};
+    };
+    return view;
+}
+
+void FillGrid(GpuSession& session, VolumetricFogRenderer& renderer, const Fog& fog, const Camera& camera,
+    int quality) {
+    cse::volfog::FogViewFrame frame;
+    frame.fog = fog;
+    const softsmoke::SoftSmokeFrame view = MakeFrame({}, camera, quality);
+    std::copy(std::begin(view.eye), std::end(view.eye), frame.eye);
+    std::copy(std::begin(view.forward), std::end(view.forward), frame.forward);
+    std::copy(std::begin(view.right), std::end(view.right), frame.right);
+    std::copy(std::begin(view.up), std::end(view.up), frame.up);
+    frame.tanHalfWidth = view.tanHalfWidth;
+    frame.tanHalfHeight = view.tanHalfHeight;
+    frame.viewport = {camera.viewport.x, camera.height - camera.viewport.y - camera.viewport.height,
+        camera.viewport.width, camera.viewport.height};
+    frame.quality = quality;
+    Require(renderer.Fill(session, frame, error), "The grid was not filled: " + error);
+}
+
+// The same without its fog. Its puffs keep the order that they have in fog, because rounding depends on it.
+softsmoke::SoftSmokeFrame WithoutFog(softsmoke::SoftSmokeFrame frame) {
+    frame.fog = {};
+    return frame;
+}
+
+void PrepareFog(GpuSession& session, VolumetricFogRenderer& renderer) {
+    CHECK(renderer.Prepare(session, error));
+    CHECK(renderer.SetMap(session, YardLight(), error));
+}
+
+struct FogCase {
+    const char* name;
+    Fog fog;
+    bool inGrid;
+    bool strong = false; // Colors smoke clearly at a short distance too.
+};
+
+const std::vector<FogCase> kFogCases{{"flat", kOrangeFog, false, true}, {"matched", kBlueFog, true},
+    {"matched-orange", kOrangeFog, true, true}, {"free", kFreeFog, true}};
+
+// A cloud over the rim of another one far behind it.
+const Sight kTwoClouds{"two-clouds", {-1900, 0, kStanding}, {0, 0, 60}, 0.25, {{0, 0, 0.03}, {-1400, 300, 0.03}}, 7.5};
+
+// Players close together between two clouds, through a narrow view. Beside their edges the composite reads texels that
+// show only the ground far behind them. Those know the depth of the far cloud, which must not color the near one.
+Sight FiguresBetweenClouds() {
+    constexpr double kRow = -750;
+    constexpr double kStagger = 20;
+    constexpr double kStep = 22;
+    constexpr int kFiguresAtEachSide = 4;
+    Sight sight{"figures-between-clouds", {-1600, 0, kStanding}, {0, 0, 55}, 0.09, {{0, 0, 0.03}, {-1350, 140, 0.03}},
+        7.5};
+    for (int figure = -kFiguresAtEachSide; figure <= kFiguresAtEachSide; ++figure) {
+        const bool turned = figure % 2 != 0;
+        AddFigure(sight.figures, turned ? kRow + kStagger : kRow, kStep * figure, turned);
+    }
+    return sight;
+}
+
+// The smoke in every kind of fog against the calculated one, with the limits that it has without fog.
+void PicturesInFog() {
+    constexpr int kWidth = 960;
+    constexpr int kHeight = 540;
+    // Levels by which the fog has to change some pixel of the views from far away, so that the case checks something.
+    // Close to the eye there is little fog before the smoke.
+    constexpr int kVisible = 20;
+    constexpr double kFar = 1000;
+    constexpr softsmoke::SmokeViewport kPart{301, 57, 601, 401};
+    constexpr std::size_t kParts = 4;
+    std::vector<Sight> sights;
+    for (const Sight& sight : kSights) {
+        if (sight.name == "edge" || sight.name == "inside" || sight.name == "far-zoomed" || sight.name == "above") {
+            sights.push_back(sight);
+        }
+    }
+    // Where the grid ends the smoke still has the fog of its last slice.
+    sights.push_back({"beyond-the-grid", {-5200, 60, kStanding}, {0, 0, 50}, 0.05, kOneSmoke, 7.5});
+    sights.push_back(kTwoClouds);
+    sights.push_back(FiguresBetweenClouds());
+    // The first ones again in a part of the picture that starts at no edge. There the light of the fog differs enough
+    // across the view to show a grid that is read at the wrong place.
+    const std::size_t wholePictures = sights.size();
+    for (std::size_t index = 0; index < kParts; ++index) {
+        Sight part = sights[index];
+        part.name += "-in-a-part";
+        sights.push_back(part);
+    }
+    const auto brushes = YardWithWires();
+    GpuSession session;
+    CHECK(OpenSession(session, nullptr, error));
+    softsmoke::SoftSmokeRenderer renderer;
+    VolumetricFogRenderer fogRenderer;
+    bool close = true;
+    for (const std::uint32_t samples : {1u, kMultisample}) {
+        CHECK(session.Resize(kWidth, kHeight, samples, error));
+        CHECK(session.SampleCount() == samples);
+        CHECK(Prepare(renderer, session));
+        PrepareFog(session, fogRenderer);
+        for (std::size_t view = 0; view < sights.size(); ++view) {
+            const Sight& sight = sights[view];
+            auto visible = brushes;
+            visible.insert(visible.end(), sight.figures.begin(), sight.figures.end());
+            const auto faces = FacesOf(visible);
+            Camera camera = MakeCamera(sight.eye, sight.target, sight.tanHalfWidth, kWidth, kHeight);
+            if (view >= wholePictures) {
+                camera = MakeCamera(sight.eye, sight.target, sight.tanHalfWidth, kPart.width, kPart.height);
+                camera.width = kWidth;
+                camera.height = kHeight;
+                camera.viewport = kPart;
+            }
+            camera.farPlane = 2 * kFarPlane;
+            const auto puffs = Smoke(brushes, sight.grenades, sight.seconds);
+            CHECK(session.Render(DrawScene(faces, camera), error));
+            const std::vector<float> depths = ReadDepthSamples(session, error);
+            const Picture scene = ReadPicture(session);
+            for (const FogCase& fogCase : kFogCases) {
+                // The near cloud before the figures takes too little from the other fogs to show a wrong depth.
+                if (!sight.figures.empty() && !fogCase.strong) {
+                    continue;
+                }
+                const std::string name = std::to_string(samples) + "x-" + sight.name + "-" + fogCase.name;
+                const FogOfView fog = fogCase.inGrid ? MakeGridFog(fogCase.fog, camera) : MakeFlatFog(fogCase.fog);
+                auto calculated = Calculate(faces, camera, puffs, depths, samples, BlockSize(), &fog);
+                KeepKnownPixels(name, calculated, scene, 5);
+                SaveCalculated(calculated, camera, name + "-calculated");
+                for (const int quality : {softsmoke::SmokeQualityHigh, softsmoke::SmokeQualityLow}) {
+                    if (fogCase.inGrid) {
+                        FillGrid(session, fogRenderer, fogCase.fog, camera, quality);
+                    }
+                    const Picture plain = DrawSmoke(session, renderer, faces, camera,
+                        MakeFrame(puffs, camera, quality));
+                    const Picture picture = DrawSmoke(session, renderer, faces, camera,
+                        MakeFrame(puffs, camera, quality, fog.frame));
+                    Save(picture, camera, name + "-" + QualityName(quality));
+                    CheckOutside(name, calculated, scene, picture, Limit(quality));
+                    int changed = 0;
+                    for (std::size_t index = 0; index < picture.size(); ++index) {
+                        changed = std::max(changed, std::abs(int(picture[index]) - int(plain[index])));
+                    }
+                    const Difference difference = Compare(calculated, picture);
+                    const bool passes = difference.usual <= Limit(quality) && difference.most <= kMostLevels &&
+                        (changed >= kVisible || Length(sight.eye) < kFar);
+                    std::printf("%s %s, %s: %zu pixels, mean %.3f, 99.9 %% %d of %d, most %d of %d, fog changes %d\n",
+                        passes ? "  ok" : "FAIL", name.c_str(), QualityName(quality), difference.pixels,
+                        difference.mean, difference.usual, Limit(quality), difference.most, kMostLevels, changed);
+                    close = close && passes;
+                }
+            }
+        }
+    }
+    renderer.Release();
+    fogRenderer.Release(session);
+    session.Shutdown();
+    Require(close, "The smoke in fog differs too much from the calculated one");
+}
+
+// At the rim of a cloud its outermost puffs hide nothing yet. Fog must not make them visible as an edge on a cloud far
+// behind them, so a step between two neighbouring pixels may hardly be larger than without fog.
+void EdgesInFog() {
+    constexpr int kWidth = 1280;
+    constexpr int kHeight = 720;
+    constexpr std::size_t kColors = 3;
+    constexpr int kLargestStep = 5; // Levels
+    const Fog sand = ServerFog(Kind::Matched, {{200, 190, 170}}, 1000);
+    const Fog blue = ServerFog(Kind::Matched, {{120, 140, 200}}, 1000);
+    const Fog freeBlue = ServerFog(Kind::Free, {{120, 140, 200}}, 800);
+    const std::vector<FogCase> fogCases{{"flat-sand", sand, false}, {"matched-sand", sand, true},
+        {"matched-blue", blue, true}, {"free-blue", freeBlue, true}};
+    // Nothing but the floor, so that all edges are those of the smoke.
+    const std::vector<smoke_test::Brush> brushes{{smoke_test::MakePlane({0, 0, 1}, 0)}};
+    const auto faces = FacesOf(brushes);
+    const Camera camera = MakeCamera(kTwoClouds.eye, kTwoClouds.target, kTwoClouds.tanHalfWidth, kWidth, kHeight);
+    const auto puffs = Smoke(brushes, kTwoClouds.grenades, kTwoClouds.seconds);
+    GpuSession session;
+    CHECK(OpenSession(session, nullptr, error));
+    softsmoke::SoftSmokeRenderer renderer;
+    VolumetricFogRenderer fogRenderer;
+    bool smooth = true;
+    for (const std::uint32_t samples : {1u, kMultisample}) {
+        CHECK(session.Resize(kWidth, kHeight, samples, error));
+        CHECK(Prepare(renderer, session));
+        PrepareFog(session, fogRenderer);
+        for (const int quality : {softsmoke::SmokeQualityHigh, softsmoke::SmokeQualityLow}) {
+            const Picture plain = DrawSmoke(session, renderer, faces, camera, MakeFrame(puffs, camera, quality));
+            for (const FogCase& fogCase : fogCases) {
+                if (fogCase.inGrid) {
+                    FillGrid(session, fogRenderer, fogCase.fog, camera, quality);
+                }
+                const Picture picture = DrawSmoke(session, renderer, faces, camera,
+                    MakeFrame(puffs, camera, quality, DescribeFog(fogCase.fog, fogCase.inGrid)));
+                const std::string name = std::to_string(samples) + "x-edges-" + fogCase.name + "-" +
+                    QualityName(quality);
+                Save(picture, camera, name);
+                int largest = 0;
+                for (std::size_t row = 0; row < kHeight; ++row) {
+                    for (std::size_t column = 1; column < kWidth; ++column) {
+                        const std::size_t pixel = (row * kWidth + column) * kChannels;
+                        for (std::size_t channel = pixel; channel < pixel + kColors; ++channel) {
+                            const int step = std::abs(int(picture[channel]) - int(picture[channel - kChannels]));
+                            const int before = std::abs(int(plain[channel]) - int(plain[channel - kChannels]));
+                            largest = std::max(largest, step - before);
+                        }
+                    }
+                }
+                std::printf("%s %s: fog adds at most %d levels to a step, limit %d\n",
+                    largest <= kLargestStep ? "  ok" : "FAIL", name.c_str(), largest, kLargestStep);
+                smooth = smooth && largest <= kLargestStep;
+            }
+        }
+    }
+    renderer.Release();
+    fogRenderer.Release(session);
+    session.Shutdown();
+    Require(smooth, "Fog shows the invisible rim of a cloud");
+}
+
+// The smoke covers the same with fog as without. Smoke without light of its own shows only its cover, and fog gives it
+// no light, because a hue needs brightness. So the pictures are the same. Only offsets below a ten-thousandth of a
+// level pass the limits of the rule, and one of them can tip a value that lies just between two levels to the upper
+// one.
+void CoverInFog() {
+    constexpr std::size_t kTippedPerMillion = 10;
+    constexpr int kWidth = 960;
+    constexpr int kHeight = 540;
+    const auto brushes = YardWithWires();
+    auto faces = FacesOf(brushes);
+    for (Face& face : faces) {
+        face.color = {{1, 1, 1}};
+    }
+    GpuSession session;
+    CHECK(OpenSession(session, nullptr, error));
+    softsmoke::SoftSmokeRenderer renderer;
+    VolumetricFogRenderer fogRenderer;
+    std::size_t covered = 0;
+    for (const std::uint32_t samples : {1u, kMultisample}) {
+        CHECK(session.Resize(kWidth, kHeight, samples, error));
+        CHECK(Prepare(renderer, session));
+        PrepareFog(session, fogRenderer);
+        for (const Sight& sight : kSights) {
+            const Camera camera = MakeCamera(sight.eye, sight.target, sight.tanHalfWidth, kWidth, kHeight);
+            auto puffs = Smoke(brushes, sight.grenades, sight.seconds);
+            for (smoke_test::Puff& puff : puffs) {
+                puff.grey = 0;
+            }
+            CHECK(session.Render(DrawScene(faces, camera), error));
+            const Picture scene = ReadPicture(session);
+            for (const int quality : {softsmoke::SmokeQualityHigh, softsmoke::SmokeQualityLow}) {
+                const Picture without = DrawSmoke(session, renderer, faces, camera,
+                    WithoutFog(MakeFrame(puffs, camera, quality, DescribeFog(kBlueFog, false))));
+                for (std::size_t index = 0; index < scene.size(); ++index) {
+                    covered += scene[index] != without[index];
+                }
+                for (const FogCase& fogCase : kFogCases) {
+                    if (fogCase.inGrid) {
+                        FillGrid(session, fogRenderer, fogCase.fog, camera, quality);
+                    }
+                    const Picture with = DrawSmoke(session, renderer, faces, camera,
+                        MakeFrame(puffs, camera, quality, DescribeFog(fogCase.fog, fogCase.inGrid)));
+                    std::size_t tipped = 0;
+                    for (std::size_t index = 0; index < with.size(); ++index) {
+                        const int brighter = int(with[index]) - int(without[index]);
+                        Require(brighter == 0 || brighter == 1, "The fog changes how much the smoke covers");
+                        tipped += brighter != 0;
+                    }
+                    Require(tipped * 1000000 <= with.size() * kTippedPerMillion, std::to_string(samples) + "x-" +
+                        sight.name + "-" + fogCase.name + ", " + QualityName(quality) +
+                        ": the fog changes the cover in " + std::to_string(tipped) + " values");
+                }
+            }
+        }
+    }
+    std::printf("%zu values with cover, the same in every fog\n", covered);
+    Require(covered > std::size_t{kWidth} * kHeight * kChannels, "The smoke covers too little for this test");
+    renderer.Release();
+    fogRenderer.Release(session);
+    session.Shutdown();
+}
+
+// Everything that can change around the smoke while there is fog.
+void ChangesInFog() {
+    constexpr int kWidth = 400;
+    constexpr int kHeight = 300;
+    const auto brushes = Yard();
+    const auto faces = FacesOf(brushes);
+    const auto puffs = Smoke(brushes, kOneSmoke, 7.5);
+    const Camera camera = MakeCamera({-260, -20, kStanding}, {400, 30, 50}, 1.0, kWidth, kHeight);
+    const auto matched = DescribeFog(kBlueFog, true);
+    const auto flat = DescribeFog(kBlueFog, false);
+    for (const std::uint32_t samples : {1u, kMultisample}) {
+        GpuSession session;
+        CHECK(OpenSession(session, nullptr, error));
+        CHECK(session.Resize(kWidth, kHeight, samples, error));
+        session.EnableDiagnostics(true);
+        softsmoke::SoftSmokeRenderer renderer;
+        CHECK(Prepare(renderer, session));
+        VolumetricFogRenderer fogRenderer;
+        const auto draw = [&](const softsmoke::SmokeFog& fog, int quality = softsmoke::SmokeQualityHigh) {
+            return DrawSmoke(session, renderer, faces, camera, MakeFrame(puffs, camera, quality, fog));
+        };
+        const auto passesOf = [&](const softsmoke::SmokeFog& fog, int quality) {
+            const Activity before = ActivityOf(session);
+            CHECK(renderer.Draw(session, session.EffectAccess(), MakeFrame(puffs, camera, quality, fog), error));
+            return ActivityOf(session).passes - before.passes;
+        };
+        // How many textures a draw creates.
+        const auto texturesOf = [&](const softsmoke::SmokeFog& fog) {
+            constexpr unsigned kMany = 100;
+            presentationProbe = {};
+            presentationProbe.active = true;
+            presentationProbe.allocationsUntilFailure = kMany;
+            CHECK(renderer.Draw(session, session.EffectAccess(),
+                MakeFrame(puffs, camera, softsmoke::SmokeQualityHigh, fog), error));
+            const unsigned created = kMany - presentationProbe.allocationsUntilFailure;
+            presentationProbe = {};
+            return created;
+        };
+
+        // The first fog adds one target and no pass. It goes with the fog, and the smoke is as it was.
+        const Picture plain = draw({});
+        Require(texturesOf({}) == 0, "Smoke without fog creates a texture");
+        Require(texturesOf(flat) == 1, "Smoke in fog needs one texture more");
+        Require(texturesOf(flat) == 0, "The texture for fog stays");
+        for (const int quality : {softsmoke::SmokeQualityHigh, softsmoke::SmokeQualityLow}) {
+            Require(passesOf(flat, quality) == passesOf({}, quality), "Fog adds a pass");
+        }
+        Require(texturesOf(flat) == 1, "A view without fog does not keep the texture");
+        const Picture flatPicture = draw(flat);
+        Require(flatPicture != plain, "Flat fog does not show");
+        Require(draw({}) == plain, "Smoke without fog changed after fog");
+
+        // Without puffs fog creates and draws nothing.
+        presentationProbe = {};
+        presentationProbe.active = true;
+        presentationProbe.allocationsUntilFailure = 1;
+        const Activity before = ActivityOf(session);
+        CHECK(renderer.Draw(session, session.EffectAccess(),
+            MakeFrame({}, camera, softsmoke::SmokeQualityHigh, flat), error));
+        const Activity after = ActivityOf(session);
+        Require(presentationProbe.allocationsUntilFailure == 1 && after.passes == before.passes &&
+            after.copies == before.copies, "Fog without puffs does something");
+        // A failure of the texture for fog only costs the smoke its hue, as long as it lasts.
+        const Picture withoutTexture = draw(flat);
+        Require(presentationProbe.allocationsUntilFailure == 0, "The texture for fog did not fail");
+        presentationProbe = {};
+        const Picture withoutHue = DrawSmoke(session, renderer, faces, camera,
+            WithoutFog(MakeFrame(puffs, camera, softsmoke::SmokeQualityHigh, flat)));
+        Require(withoutTexture == withoutHue, "Smoke without the texture for fog should look as without fog");
+        Require(draw(flat) == flatPicture, "A failure changes the next frame");
+
+        // A grid that is not there yet, that comes, that changes with the quality and that goes with the map.
+        Require(draw(matched) == flatPicture, "Without a grid there should be flat fog");
+        PrepareFog(session, fogRenderer);
+        Require(draw(matched) == flatPicture, "An empty grid should not count");
+        std::array<Picture, 2> pictures;
+        for (const int quality : {softsmoke::SmokeQualityLow, softsmoke::SmokeQualityHigh}) {
+            FillGrid(session, fogRenderer, kBlueFog, camera, quality);
+            pictures[static_cast<std::size_t>(quality)] = draw(matched, quality);
+            Require(pictures[static_cast<std::size_t>(quality)] != draw(flat, quality), "The grid does not show");
+        }
+        FillGrid(session, fogRenderer, kBlueFog, camera, softsmoke::SmokeQualityLow);
+        Require(draw(matched, softsmoke::SmokeQualityLow) == pictures[softsmoke::SmokeQualityLow],
+            "Another quality of the fog changes the picture");
+        CHECK(fogRenderer.SetMap(session, nullptr, error));
+        Require(draw(matched) == flatPicture, "A map without fog keeps the grid");
+        CHECK(fogRenderer.SetMap(session, YardLight(), error));
+
+        // Two views side by side in one picture, each with its own fog.
+        const auto half = [&](const Camera& whole, int left) {
+            Camera part = whole;
+            part.viewport = {left, 0, kWidth / 2, kHeight};
+            return part;
+        };
+        const Camera left = half(camera, 0);
+        const Camera right = half(MakeCamera({90, -10, kStanding}, {400, 40, 60}, 1.0, kWidth, kHeight), kWidth / 2);
+        const auto drawBoth = [&](bool finishBetween) {
+            FillGrid(session, fogRenderer, kBlueFog, left, softsmoke::SmokeQualityHigh);
+            CHECK(session.Render(DrawScene(faces, left), error));
+            CHECK(renderer.Draw(session, session.EffectAccess(),
+                MakeFrame(puffs, left, softsmoke::SmokeQualityHigh, matched), error));
+            if (finishBetween) {
+                CHECK(session.Finish(error));
+            }
+            FillGrid(session, fogRenderer, kFreeFog, right, softsmoke::SmokeQualityLow);
+            CHECK(session.Render(DrawScene(faces, right, false), error));
+            CHECK(renderer.Draw(session, session.EffectAccess(),
+                MakeFrame(puffs, right, softsmoke::SmokeQualityLow, DescribeFog(kFreeFog, true)), error));
+            return ReadPicture(session);
+        };
+        const Picture apart = drawBoth(true);
+        Require(drawBoth(false) == apart, "The fog of a second view changes the smoke of the first");
+
+        // Another size and back, in fog.
+        CHECK(session.Resize(kWidth / 2 + 1, kHeight / 2 + 1, samples, error));
+        const Camera small = MakeCamera({-260, -20, kStanding}, {400, 30, 50}, 1.0, kWidth / 2 + 1, kHeight / 2 + 1);
+        DrawSmoke(session, renderer, faces, small, MakeFrame(puffs, small, softsmoke::SmokeQualityLow, flat));
+        CHECK(session.Resize(kWidth, kHeight, samples, error));
+        Require(draw(flat) == flatPicture, "Another size changes the smoke in fog");
+        renderer.Release();
+        fogRenderer.Release(session);
+        session.Shutdown();
+    }
+}
+
 struct Mode {
     const char* name;
     void (*run)();
 };
 
-constexpr std::array<Mode, 13> kModes{{
+constexpr std::array<Mode, 17> kModes{{
     {"single", SinglePicture},
     {"multisample", MultisamplePicture},
     {"sample-counts", OtherSampleCounts},
@@ -1955,6 +2485,10 @@ constexpr std::array<Mode, 13> kModes{{
     {"scene-continues", SceneContinues},
     {"no-puffs", NoPuffs},
     {"lifetime", Lifetime},
+    {"fog", PicturesInFog},
+    {"fog-edges", EdgesInFog},
+    {"fog-cover", CoverInFog},
+    {"fog-changes", ChangesInFog},
 }};
 
 }

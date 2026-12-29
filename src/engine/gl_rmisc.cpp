@@ -11,9 +11,11 @@
 #include "ivideomode.h"
 #include "render.h"
 #include "sys.h"
+#include "vid.h"
 #include "volumetric_fog.h"
 #include "zone.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 
@@ -302,6 +304,7 @@ void R_Init()
 	Cvar_RegisterVariable( &gl_fog );
 	Cvar_RegisterVariable( &gl_use_shaders );
     Cvar_RegisterVariable(&gl_shaders_supported);
+    Cvar_RegisterVariable(&gl_envmapsize);
     R_InitShaders();
 	Cvar_RegisterVariable( &gl_reduce_shader_changes );
 	Cvar_RegisterVariable( &gl_display_lists );
@@ -402,11 +405,13 @@ void R_Envmap_f()
 		Con_Printf( "No map loaded\n" );
 		return;
 	}
-	if ( gl_envmapsize.value <= 0.0f )
-	{
-		Con_Printf( "Invalid gl_envmapsize value\n" );
-		return;
-	}
+    // The pictures are read from the window, so they have to fit into it. glwidth and glheight are no measure for it,
+    // because they keep the size of the last picture until the next frame.
+    const int largestSize = static_cast<int>((std::min)(vid.width, vid.height));
+    if (!(gl_envmapsize.value >= 1.0f && gl_envmapsize.value <= static_cast<float>(largestSize))) {
+        Con_Printf("Invalid gl_envmapsize value, use 1 to %d in this window\n", largestSize);
+        return;
+    }
 
 	if ( cl.num_entities && cl_entities[0].model )
 		COM_FileBase( cl_entities[0].model->name, base );

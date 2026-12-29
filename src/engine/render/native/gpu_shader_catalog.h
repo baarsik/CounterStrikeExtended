@@ -54,6 +54,11 @@ enum class GpuShaderId : std::uint8_t {
     SmokeCompositeSamples,
     SmokeCompositeUsualSamples,
     SmokeCompositeSingle,
+    // The same for a view in fog.
+    SmokeVolumeFog,
+    SmokeCompositeSamplesFog,
+    SmokeCompositeUsualSamplesFog,
+    SmokeCompositeSingleFog,
     FogSkyVertex,
     FogSkyDepth,
     FogVertex,

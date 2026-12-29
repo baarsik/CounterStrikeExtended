@@ -523,6 +523,113 @@ void TestQuality() {
     StopGame();
 }
 
+// The smoke gets the fog of the view that it is drawn in, also when the fog changes while the render thread waits.
+void TestFog() {
+    using cse::softsmoke::SmokeFogKind;
+    using Line = engine::ViewFog::Line;
+    constexpr std::array<float, 3> kColor{0.2f, 0.4f, 0.8f};
+    constexpr std::array<float, 3> kBytes{51.0f, 102.0f, 204.0f};
+    constexpr float kDensity = 0.0015f;
+    struct Case {
+        const char* name;
+        engine::ViewFog fog;
+        SmokeFogKind expected;
+    };
+    const std::vector<Case> cases{
+        {"no fog", {}, SmokeFogKind::None},
+        {"fog of the map", {true, kColor, kDensity, Line::None, false, 0}, SmokeFogKind::Flat},
+        {"matched fog", {true, kColor, kDensity, Line::Matched, true, 0}, SmokeFogKind::Matched},
+        {"free fog", {true, kColor, kDensity, Line::Free, true, 0}, SmokeFogKind::Free},
+        {"matched fog without its grid", {true, kColor, kDensity, Line::Matched, false, 0}, SmokeFogKind::Flat},
+        {"free fog without its grid", {true, kColor, kDensity, Line::Free, false, 0}, SmokeFogKind::Flat},
+        // A line that goes while the grid still counts for the view.
+        {"a grid without a line", {true, kColor, kDensity, Line::None, true, 0}, SmokeFogKind::Flat},
+        {"wading", {true, kColor, kDensity, Line::Matched, true, 2}, SmokeFogKind::Matched},
+        {"under water", {true, kColor, kDensity, Line::Matched, false, 3}, SmokeFogKind::None},
+        {"under water on a map with fog", {true, kColor, kDensity, Line::None, false, 3}, SmokeFogKind::None},
+        {"a line whose fog the player turned off", {false, kColor, kDensity, Line::Matched, false, 0},
+            SmokeFogKind::None},
+        {"fog without a density", {true, kColor, 0.0f, Line::None, false, 0}, SmokeFogKind::None},
+        {"no fog again", {}, SmokeFogKind::None},
+    };
+    constexpr float kTolerance = 1.0e-4f;
+    for (const Threading threading : {Threading::Inline, Threading::Threaded}) {
+        StartGame(threading);
+        client::AddPuff(PuffAt(engine::LoadSprite(0, {}), 500.0f));
+        ClearRecords();
+        if (threading == Threading::Threaded) {
+            engine::Hold();
+        }
+        for (const Case& view : cases) {
+            engine::SetFog(view.fog);
+            engine::DrawView();
+        }
+        engine::Release();
+        const std::vector<engine::Drawn> draws = engine::TakeDraws();
+        Require(draws.size() == cases.size(), "fog does not keep the smoke from being drawn");
+        for (std::size_t index = 0; index < cases.size(); ++index) {
+            const std::string name = cases[index].name;
+            const cse::softsmoke::SmokeFog& fog = draws[index].frame.fog;
+            Require(fog.kind == cases[index].expected, name + ": the kind is " +
+                std::to_string(static_cast<int>(fog.kind)));
+            if (fog.kind == SmokeFogKind::None) {
+                continue;
+            }
+            Require(fog.density == kDensity, name + ": the density");
+            for (std::size_t channel = 0; channel < kBytes.size(); ++channel) {
+                Require(std::fabs(fog.color[channel] - kBytes[channel]) < kTolerance, name + ": the color");
+            }
+        }
+        // An overview has no soft smoke, with fog or without.
+        engine::SetFog(cases[2].fog);
+        ClearRecords();
+        RequirePictures("overview in fog", ViewKind::ClientOverview);
+        StopGame();
+    }
+
+    // Without a depth that can be read, the pictures stay and get no fog, as before.
+    engine::ProvideDepth(true);
+    StartGame();
+    engine::ProvideDepth(false);
+    engine::StopSmokeService();
+    engine::StartSmokeService();
+    AddMixedPuffs(engine::LoadSprite(0, {}));
+    engine::SetFog(cases[1].fog);
+    engine::DrawView();
+    ClearRecords();
+    RequirePictures("fog without a readable depth");
+    StopGame();
+}
+
+// The client sorts puffs by their distance to the player. In fog the renderer needs them from far to near for the eye,
+// also where the player is elsewhere, as for a spectator.
+void TestFogOrder() {
+    constexpr std::array<float, 4> kDistances{300.0f, 420.0f, 560.0f, 700.0f};
+    for (const Threading threading : {Threading::Inline, Threading::Threaded}) {
+        StartGame(threading);
+        const SpritePixels pixels;
+        const model_s* sprite = engine::LoadSprite(0, pixels);
+        const SpriteDensity density = DensityOf(pixels);
+        // The player stands behind the smoke and looks at the eye.
+        Camera player;
+        player.eye = {1000.0f, 0.0f, 0.0f};
+        player.angles = {0.0f, 180.0f, 0.0f};
+        client::SetView(player);
+        std::vector<PuffConstants> fromNear;
+        for (const float distance : kDistances) {
+            client::AddPuff(PuffAt(sprite, distance));
+            fromNear.push_back(Expected(PuffAt(sprite, distance), {}, density));
+        }
+        const std::vector<PuffConstants> fromFar(fromNear.rbegin(), fromNear.rend());
+        ClearRecords();
+        RequirePuffs(DrawSoftSmoke("order without fog").frame, fromNear, "from far to near for the player");
+        engine::SetFog({true, {0.2f, 0.4f, 0.8f}, 0.0015f, engine::ViewFog::Line::None, false, 0});
+        ClearRecords();
+        RequirePuffs(DrawSoftSmoke("order in fog").frame, fromFar, "from far to near for the eye");
+        StopGame();
+    }
+}
+
 void TestOrder() {
     for (const Threading threading : {Threading::Inline, Threading::Threaded}) {
         StartGame(threading);
@@ -1817,7 +1924,7 @@ void TestRestart() {
 int main(int argc, char** argv) {
     const std::map<std::string, void (*)()> cases{{"layout", TestLayout}, {"rounding", TestRounding},
         {"stock", TestStock}, {"missing-service", TestMissingService}, {"unavailable", TestUnavailable},
-        {"support", TestSupport}, {"quality", TestQuality},
+        {"support", TestSupport}, {"quality", TestQuality}, {"fog", TestFog}, {"fog-order", TestFogOrder},
         {"order", TestOrder}, {"weather", TestWeather}, {"weather-clouds", TestWeatherClouds},
         {"weather-random", TestWeatherRandom},
         {"weather-pictures", TestWeatherPictures}, {"weather-views", TestWeatherViews},

@@ -7,6 +7,7 @@
 #include "render/native/soft_smoke_renderer.h"
 #include "soft_smoke.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -26,6 +27,21 @@ struct Drawn {
 void Allow(bool allowed);
 // cl_effect_quality.
 void ChooseHighQuality(bool high);
+// The fog of the views from now on.
+struct ViewFog {
+    // As R_RenderFinalFog leaves it: whether the game has fog, and how it looks. The world is drawn before, so it does
+    // not matter that the engine turns the fog off for the smoke.
+    bool on = false;
+    std::array<float, 3> color{};
+    float density = 0.0f;
+    // The server's fog line, or none for fog of the game itself.
+    enum class Line { None, Matched, Free };
+    Line line = Line::None;
+    // Whether the view uses the grid of volumetric fog.
+    bool inGrid = false;
+    int waterLevel = 0;
+};
+void SetFog(const ViewFog& fog);
 // The scene of a renderer that starts from now on.
 void SetSamples(SDL_GPUSampleCount samples);
 void ProvideDepth(bool provided);

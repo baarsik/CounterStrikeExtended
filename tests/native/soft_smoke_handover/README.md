@@ -22,6 +22,10 @@ while the game goes on. A fault there can also show as a hang, so the suite has 
 `support` checks what servers learn about the renderer: no answer before there is a scene, one that a minimized window
 does not change, a failure that stays until the next renderer, and whether antialiasing is the reason.
 
+`fog` checks which fog the renderer is told of: that of the map, matched or free fog, flat fog while a server's fog has
+no grid in the view, and none under water or when the player turned it off. `fog-order` checks that puffs in fog go to
+the renderer from far to near for the eye, even if the player is elsewhere.
+
 `weather`, `weather-clouds`, `weather-random`, `weather-pictures` and `weather-views` check rain, snow, grass, wind,
 ripples and splashes. Those behind all smoke are drawn before it. The others are drawn after it, as weak as the nearer
 puffs of today's smoke would have left them, and the smoke itself does not change. Views without soft smoke keep their

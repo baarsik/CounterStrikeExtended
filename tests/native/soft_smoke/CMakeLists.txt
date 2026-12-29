@@ -10,8 +10,13 @@ add_library(soft_smoke_reference STATIC reference.cpp sprite.cpp todays_smoke.cp
 target_include_directories(soft_smoke_reference PUBLIC "${CMAKE_CURRENT_LIST_DIR}")
 add_executable(soft_smoke_cover_tests cover_tests.cpp)
 add_executable(soft_smoke_shape_tests shape_tests.cpp)
+# Smoke in fog, with the fog of the reference of ../volumetric_fog.
+add_executable(soft_smoke_fog_tests fog_tests.cpp "${CMAKE_CURRENT_LIST_DIR}/../volumetric_fog/fog_reference.cpp")
+target_include_directories(soft_smoke_fog_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../volumetric_fog"
+    "${CSE_ROOT}/src/public")
 
-foreach(target soft_smoke_shape soft_smoke_reference soft_smoke_cover_tests soft_smoke_shape_tests)
+foreach(target soft_smoke_shape soft_smoke_reference soft_smoke_cover_tests soft_smoke_shape_tests
+        soft_smoke_fog_tests)
     target_compile_features(${target} PRIVATE cxx_std_17)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /WX /EHsc)
@@ -21,12 +26,15 @@ foreach(target soft_smoke_shape soft_smoke_reference soft_smoke_cover_tests soft
         target_compile_options(${target} PRIVATE -Wall -Wextra -Werror -ffp-contract=off)
     endif()
 endforeach()
-foreach(target soft_smoke_cover_tests soft_smoke_shape_tests)
+foreach(target soft_smoke_cover_tests soft_smoke_shape_tests soft_smoke_fog_tests)
     target_link_libraries(${target} PRIVATE soft_smoke_shape soft_smoke_reference Threads::Threads)
 endforeach()
 
 foreach(case cover far-away any-ray windows)
     add_test(NAME soft-smoke-${case} COMMAND soft_smoke_cover_tests ${case})
+endforeach()
+foreach(case brightness offset two-clouds against-today)
+    add_test(NAME soft-smoke-fog-${case} COMMAND soft_smoke_fog_tests ${case})
 endforeach()
 foreach(case constants density invisible-puffs tiles puffs-around-eye many-puffs turning noise noise-sample)
     add_test(NAME soft-smoke-${case} COMMAND soft_smoke_shape_tests ${case})

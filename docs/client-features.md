@@ -110,6 +110,9 @@ There are two kinds of volumetric fog:
 | `sun` | free | 0 to 400 | 300 |
 | `sun_angle` | both | `[yaw, pitch]`, whole degrees, -360 to 360 and -90 to 90 | from the map |
 
+Of free fog `color` sets only the brightness. Its hue comes from the sunlight of the map, so blue and red of the same
+brightness look alike. Players who see the flat replacement get the hue of `color`, darker.
+
 `light`, `sky_color`, `sky_brightness`, `tint` and `sun` are percentages. `light` is how much sun and shade may change
 the brightness of the fog, and `sun` how strongly the sun lights it. `base` is the height above which the fog gets
 thinner, `"spawns"` that of the feet at the player spawns, and `falloff` how fast: 0 keeps the same density everywhere.
@@ -162,8 +165,8 @@ Rain, snow, grass and splashes in and around a cloud are about as visible as wit
 stay clear, those inside it fade, and those behind it are hidden. Near a cloud and inside it rain and blown mist can be
 somewhat fainter, because soft smoke hides more there.
 
-Soft smoke is always grey. If the game folder has its own `sprites/gas_puff_01.spr` with other colors, the player sees
-the usual smoke with those pictures, even if the server requires soft smoke.
+Without fog soft smoke is always grey. If the game folder has its own `sprites/gas_puff_01.spr` with other colors, the
+player sees the usual smoke with those pictures, even if the server requires soft smoke.
 
 Inside fog the cloud takes on the color of the fog, but hides as much as without it.
 
