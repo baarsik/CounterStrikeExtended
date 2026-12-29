@@ -76,6 +76,12 @@ struct PuffValues {
     const model_s* sprite = nullptr;
 };
 
+// The particles of rain, snow, grass and wind.
+enum class Weather { Rain, Snow, Grass, Wind, Ripple, Splash };
+
+// What appears in a view, in order: the frame of each sprite that the client draws, or this for all the soft smoke.
+constexpr int kSoftSmoke = -1;
+
 using Color = std::array<std::uint8_t, 4>;
 
 // Every call of the triangle API with all its values, one after another.
@@ -105,6 +111,10 @@ void MoveNewestPuff(const std::array<float, 3>& origin);
 void AddDyingPuff(const PuffValues& values);
 // A particle of another kind with the same picture.
 void AddOtherParticle(const PuffValues& values);
+// A particle of the weather. A raindrop is a long streak above its place.
+void AddWeather(Weather kind, const PuffValues& values);
+// All particles go, as when the game starts a round.
+void RemoveParticles();
 void SetView(const Camera& camera);
 // What the client library does in a view.
 void DrawTransparentTriangles();
@@ -114,6 +124,8 @@ void DrawPuffsAsPictures();
 CallBytes TakeCalls();
 // Takes the colors among them, as the triangle API got them.
 std::vector<std::array<float, 4>> TakeColors();
+void NoteSoftSmoke();
+std::vector<int> TakeOrder();
 int PuffsAlive();
 void CheckLayout();
 // Whether the particle library draws the newest puff: as the game sets it up, and with the box test it had before.
@@ -137,6 +149,12 @@ struct SpritePixels {
     std::uint8_t seed = 40;
     // The last frame is wider than the others.
     bool uneven = false;
+    // The color of the last frame. The others are white.
+    std::array<std::uint8_t, 3> color{255, 255, 255};
+    // That frame is opaque instead, like that of a sprite without an alpha channel.
+    bool opaque = false;
+    // Its color is only in pixels that nobody sees.
+    bool hiddenColor = false;
 };
 
 // The alpha of a pixel, counted from the upper left one.
@@ -160,11 +178,14 @@ void StopService();
 // Fills one of the model slots, whose addresses stay the same, and removes what was in it.
 const model_s* LoadSprite(int slot, const SpritePixels& pixels);
 void RemoveSprite(int slot);
+// Makes a sprite white behind the engine's back, so only somebody who looks again notices.
+void WhitenUnnoticed(int slot);
 void SetTime(double time);
 void SetCamera(const Camera& camera);
 // Draws one view with the engine's own function for transparent things.
 void DrawView(ViewKind kind = ViewKind::Normal);
 void GetMatrix(int name, float* matrix);
+void GetView(float* origin, float* up, float* right, float* forward);
 // The bytes that the engine makes of a color from the client.
 Color TriangleColor(float red, float green, float blue, float alpha);
 void* CreateInterface(const char* name, int* result);

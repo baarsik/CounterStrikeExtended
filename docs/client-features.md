@@ -125,6 +125,12 @@ The game draws a smoke grenade as flat pictures, which end in a straight line wh
 each of them has thickness and fades out in front of the surface. The cloud also has gentle folds, at most 12 % darker
 than the usual grey and never brighter. Position, size and timing of the smoke stay the same.
 
+Rain, snow, grass and splashes in front of a cloud stay visible, and the smoke covers those behind it. If they have
+smoke in front of them and behind them, both cover them.
+
+Soft smoke is always grey. If the game folder has its own `sprites/gas_puff_01.spr` with other colors, the player sees
+the usual smoke with those pictures, even if the server requires soft smoke.
+
 **Fairness.** Through the whole cloud soft smoke hides practically the same as the usual smoke. At the edge of the cloud
 and from inside it hides clearly more. In a few views it is clearer: in calculated views from random places 1.5 % showed
 more than 2 % more of the background, in the worst case about 40 %. Those are mostly players beside the cloud whom a

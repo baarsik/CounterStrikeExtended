@@ -43,8 +43,9 @@ enum class Drawing {
     OnlyWithoutAntialiasing,
 };
 
-// Asked for the current map, with its fog or null.
-using DrawingCheck = Drawing (*)(const cse::fog::Fog* fog);
+// Asked for the current map, with its fog or null. Without mayCreate this player does not get to see the feature. The
+// check then creates nothing, and answers Full if it does not know yet.
+using DrawingCheck = Drawing (*)(const cse::fog::Fog* fog, bool mayCreate);
 
 // Whether cl_effect_quality changes how the renderer draws a feature. Also asked outside a game, when nobody may need
 // the feature, so the answer should cost nothing.

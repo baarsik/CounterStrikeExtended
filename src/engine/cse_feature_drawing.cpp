@@ -14,7 +14,11 @@ constexpr char kSoftSmoke[] = "soft_smoke";
 cvar_t cl_effect_quality = {const_cast<char*>("cl_effect_quality"), const_cast<char*>("1"),
     FCVAR_ARCHIVE | FCVAR_PRIVILEGED, 0.0f, nullptr};
 
-Drawing DrawingOfSoftSmoke(const cse::fog::Fog*) {
+Drawing DrawingOfSoftSmoke(const cse::fog::Fog*, bool mayCreate) {
+    if (!mayCreate && SoftSmoke_MayDraw()) {
+        return Drawing::Full;
+    }
+    // Creates nothing either if the renderer is known to be unable.
     switch (SoftSmoke_Support()) {
         case SoftSmokeSupport::Yes:
         // Nothing speaks against it, and a server must not refuse a player only because of that.

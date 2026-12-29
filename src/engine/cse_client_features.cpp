@@ -106,12 +106,14 @@ const NamedCheck* FindCheck(std::string_view name) {
     return nullptr;
 }
 
-Drawing DrawingOf(const Feature& feature) {
-    const NamedCheck* named = FindCheck(feature.name);
+Drawing DrawingOf(const ClientFeature& feature) {
+    const NamedCheck* named = FindCheck(feature.known->name);
     if (named == nullptr || named->check == nullptr) {
         return Drawing::Full;
     }
-    return named->check(decision.fog ? &*decision.fog : nullptr);
+    // The options page and cse_status also ask about a feature that this player has turned off.
+    const bool mayCreate = feature.required || !feature.turnedOff;
+    return named->check(decision.fog ? &*decision.fog : nullptr, mayCreate);
 }
 
 bool UsesEffectQuality(const Feature& feature) {
@@ -128,7 +130,7 @@ Status StatusOf(const ClientFeature& feature) {
         const bool lostThroughHltv = decision.throughHltv && !feature.known->hltv && feature.offered != 0;
         return lostThroughHltv ? Status::Hltv : Status::Prohibited;
     }
-    if (DrawingOf(*feature.known) != Drawing::Full) {
+    if (DrawingOf(feature) != Drawing::Full) {
         return feature.known->fog && decision.fog ? Status::RendererFlatFog : Status::Renderer;
     }
     if (!feature.required) {
@@ -147,7 +149,7 @@ Status StatusOf(const ClientFeature& feature) {
 
 int VersionInUse(const ClientFeature& feature) {
     if (!feature.required && feature.turnedOff) {
-        // Without asking the renderer, which would create what it needs to draw the feature.
+        // Also if the player has turned it on since the map started.
         return 0;
     }
     switch (StatusOf(feature)) {
@@ -201,7 +203,7 @@ std::string RequirementProblem(int number, const Choice& choice) {
         return "This server requires an old version of " + name +
             " that your game no longer supports. The server needs to be updated.";
     }
-    switch (DrawingOf(*feature->known)) {
+    switch (DrawingOf(*feature)) {
         case Drawing::Full:
         case Drawing::Flat:
             break;
@@ -284,7 +286,7 @@ void PrintFeature(const ClientFeature& feature) {
             break;
         case Status::Renderer:
             text = "this renderer cannot draw it";
-            if (DrawingOf(*feature.known) == Drawing::OnlyWithoutAntialiasing) {
+            if (DrawingOf(feature) == Drawing::OnlyWithoutAntialiasing) {
                 text += " with this antialiasing, -nomsaa turns antialiasing off";
             }
             break;

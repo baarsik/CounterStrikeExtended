@@ -21,7 +21,7 @@ include("${CSE_ROOT}/tests/native/CMakeInventoryDependencies.cmake")
 cse_fixture_inventory_dependencies("${CSE_ROOT}" "${particles}/manifest_sources.py")
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS extract.py ../client_messages/extract.py
-  "${sources}/engine/r_triangle.cpp" "${sources}/cstrike/cl_dll/tri.cpp")
+  "${sources}/engine/r_triangle.cpp" "${sources}/cstrike/cl_dll/tri.cpp" "${sources}/cstrike/cl_dll/z_weather.cpp")
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/extract.py"
   "${sources}/engine" "${CMAKE_CURRENT_BINARY_DIR}" COMMAND_ERROR_IS_FATAL ANY)
 
@@ -75,7 +75,8 @@ endif()
 handover_policy(soft_smoke_handover_tests)
 
 enable_testing()
-foreach(case layout rounding stock missing-service unavailable support quality order full dead pause views camera
-    sprites map-change ownership nothing-to-draw leftovers culling resize failure restart)
+foreach(case layout rounding stock missing-service unavailable support quality order weather weather-clouds
+    weather-random weather-views full dead pause views camera sprites colored-sprites map-change ownership
+    nothing-to-draw leftovers culling resize failure restart)
   add_test(NAME soft-smoke-handover-${case} COMMAND soft_smoke_handover_tests ${case})
 endforeach()

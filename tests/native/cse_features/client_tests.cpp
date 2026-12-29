@@ -46,11 +46,12 @@ bool serverActive = false;
 Drawing smokeDrawing = Drawing::Full;
 Drawing matchedFogDrawing = Drawing::Full;
 Drawing freeFogDrawing = Drawing::Full;
+// Only those that may create something.
 int smokeChecks = 0;
 bool smokeUsesQuality = false;
 
-Drawing DrawSmoke(const cse::fog::Fog*) {
-    ++smokeChecks;
+Drawing DrawSmoke(const cse::fog::Fog*, bool mayCreate) {
+    smokeChecks += mayCreate ? 1 : 0;
     return smokeDrawing;
 }
 
@@ -59,7 +60,7 @@ bool SmokeUsesQuality() {
 }
 
 // Like volumetric fog: matched fog can always be replaced, and without fog there is nothing to draw.
-Drawing DrawFog(const cse::fog::Fog* fog) {
+Drawing DrawFog(const cse::fog::Fog* fog, bool) {
     if (fog == nullptr) {
         return Drawing::Full;
     }
@@ -311,6 +312,13 @@ void TestRendererIsAskedEarly() {
     // Each view asks for the version.
     checks("1,2", 0.0f);
     RequireVersions(0, 0, 0);
+    // So do the options page and cse_status, also when the player has turned it on for the next map.
+    RequireState(kSmoke, Status::TurnedOff, 0, false);
+    assert(CseStatus().find("  example_smoke: turned off by cl_cse_example_smoke\n") != std::string::npos);
+    Set(kSmoke, 1.0f);
+    RequireState(kSmoke, Status::Changed, 0, false);
+    assert(CseStatus().find("  example_smoke: off, cl_cse_example_smoke has changed and applies from the next map\n") !=
+        std::string::npos);
     assert(smokeChecks == 0);
 
     StartMap();

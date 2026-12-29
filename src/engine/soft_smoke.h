@@ -39,7 +39,8 @@ bool SoftSmoke_MayDraw();
 
 // Around the client library's transparent triangles in each view. Between the two calls the service takes puffs.
 void SoftSmoke_BeginView();
-// Draws the puffs over what the view shows so far. Does nothing without any on the screen.
+// Draws the puffs over what the view shows so far. Does nothing without any on the screen, or if the client library has
+// already asked for it.
 void SoftSmoke_DrawView();
 #else
 // OpenGL draws the puffs as pictures, and the service does not exist.

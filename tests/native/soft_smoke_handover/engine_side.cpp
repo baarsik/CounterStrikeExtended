@@ -256,6 +256,7 @@ FrameRecorder* BackendRecorder() {
 
 void FlushBackend(bool) {
     AddEvent("flush");
+    handover::client::NoteSoftSmoke();
 }
 
 } // namespace render
@@ -366,9 +367,15 @@ std::uint32_t UploadFrame(const SpritePixels& pixels, int frame, int width) {
     image.upload.width = width;
     image.upload.height = pixels.height;
     constexpr std::uint8_t kWhite = 255;
+    constexpr std::uint8_t kOpaque = 255;
+    const bool last = frame == pixels.frames - 1;
     for (int pixel = 0; pixel < width * pixels.height; ++pixel) {
-        image.upload.bytes.insert(image.upload.bytes.end(), {kWhite, kWhite, kWhite,
-            SpriteAlpha(pixels, frame, pixel)});
+        const std::uint8_t alpha = last && pixels.opaque ? kOpaque : SpriteAlpha(pixels, frame, pixel);
+        const bool colored = last && (!pixels.hiddenColor || alpha == 0);
+        for (const std::uint8_t channel : pixels.color) {
+            image.upload.bytes.push_back(colored ? channel : kWhite);
+        }
+        image.upload.bytes.push_back(alpha);
     }
     Submit(image);
     return names[0];
@@ -468,6 +475,20 @@ const model_s* LoadSprite(int slot, const SpritePixels& pixels) {
     return &sprite.model;
 }
 
+void WhitenUnnoticed(int slot) {
+    constexpr std::size_t kChannels = 4;
+    constexpr std::size_t kAlpha = 3;
+    constexpr std::uint8_t kWhite = 255;
+    for (const std::uint32_t name : sprites[slot].textures) {
+        auto& image = const_cast<cse::render::TextureImage&>(*recorder->Textures().Find(name)->levels.at(0));
+        for (std::size_t byte = 0; byte < image.pixels.size(); ++byte) {
+            if (byte % kChannels != kAlpha) {
+                image.pixels[byte] = kWhite;
+            }
+        }
+    }
+}
+
 void SetTime(double time) {
     cl.time = time;
 }
@@ -515,6 +536,13 @@ void GetMatrix(int name, float* matrix) {
     const MatrixMode mode = name == kProjectionMatrixName ? MatrixMode::Projection : MatrixMode::ModelView;
     const std::array<float, 16> values = recorder->State().Matrix(mode).values;
     std::copy(values.begin(), values.end(), matrix);
+}
+
+void GetView(float* origin, float* up, float* right, float* forward) {
+    VectorCopy(r_origin, origin);
+    VectorCopy(vup, up);
+    VectorCopy(vright, right);
+    VectorCopy(vpn, forward);
 }
 
 Color TriangleColor(float red, float green, float blue, float alpha) {

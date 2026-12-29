@@ -33,6 +33,9 @@ constexpr char kRequired[] = "1,!1";
 std::map<std::string, cvar_t*> variables;
 SoftSmokeSupport support = SoftSmokeSupport::Yes;
 bool mayDraw = true;
+// The question creates what soft smoke needs, if that is still open.
+int supportQuestions = 0;
+xcommand_t printStatus = nullptr;
 void (*shutdownCallback)() = nullptr;
 std::vector<std::string> calls;
 
@@ -135,6 +138,35 @@ void TestAllowed() {
     assert(SoftSmoke_Allowed());
 }
 
+// The options page asks all the time, and cse_status whenever the player likes.
+void TestTurnedOffCreatesNothing() {
+    supportQuestions = 0;
+    Join("1,1", SoftSmokeSupport::Yes, 0.0f);
+    RequireStatus(Status::TurnedOff);
+    printStatus();
+    // For the next map.
+    variables.at("cl_cse_soft_smoke")->value = 1.0f;
+    RequireStatus(Status::Changed);
+    printStatus();
+    assert(supportQuestions == 0);
+
+    // What is already known still comes first, and the question creates nothing then.
+    mayDraw = false;
+    for (const SoftSmokeSupport missing : {SoftSmokeSupport::No, SoftSmokeSupport::OnlyWithoutAntialiasing}) {
+        Join("1,1", missing, 0.0f);
+        RequireStatus(Status::Renderer);
+    }
+    mayDraw = true;
+
+    // A player who sees soft smoke waits while the map loads.
+    supportQuestions = 0;
+    Join("1,1", SoftSmokeSupport::Yes);
+    assert(supportQuestions > 0);
+    supportQuestions = 0;
+    Join(kRequired, SoftSmokeSupport::Yes, 0.0f);
+    assert(supportQuestions > 0);
+}
+
 void TestRequired() {
     Join(kRequired, SoftSmokeSupport::Yes, 0.0f);
     RequireStatus(Status::Required);
@@ -168,6 +200,7 @@ void TestRendererLifetime() {
 }
 
 SoftSmokeSupport SoftSmoke_Support() {
+    ++supportQuestions;
     return support;
 }
 
@@ -210,7 +243,9 @@ void Cvar_RegisterVariable(cvar_t* variable) {
     assert(added);
 }
 
-void Cmd_AddCommand(char*, xcommand_t) {
+void Cmd_AddCommand(char* name, xcommand_t function) {
+    assert(std::string(name) == "cse_status");
+    printStatus = function;
 }
 
 void Con_Printf(const char*, ...) {
@@ -221,6 +256,7 @@ int main() {
     TestDefaults();
     TestVariables();
     TestAllowed();
+    TestTurnedOffCreatesNothing();
     TestRequired();
     TestEffectQuality();
     TestRendererLifetime();

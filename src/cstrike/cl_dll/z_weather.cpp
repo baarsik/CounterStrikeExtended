@@ -443,7 +443,7 @@ void CPartRainDrop::Touch( Vector, Vector normal, int )
 	Vector point;
 	if ( WaterEntryPoint( &trace, start, point ) )
 	{
-		CBaseParticle* ripple = new CBaseParticle;
+		CPartWeather* ripple = new CPartWeather;
 		if ( !ripple )
 			return;
 		ripple->InitializeSprite( point, rippleAngles, g_Environment.GetRippleSprite(), 15, 110 );
@@ -458,7 +458,7 @@ void CPartRainDrop::Touch( Vector, Vector normal, int )
 	else
 	{
 		float time = gEngfuncs.GetClientTime();
-		CBaseParticle* splash = new CBaseParticle;
+		CPartWeather* splash = new CPartWeather;
 		if ( !splash )
 			return;
 		float size = gEngfuncs.pfnRandomLong( 20, 25 );

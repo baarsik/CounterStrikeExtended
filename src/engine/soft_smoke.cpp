@@ -15,6 +15,7 @@
 #include "render/native/gpu_session.h"
 #include "render/native/render_thread.h"
 #include "render/native/soft_smoke_renderer.h"
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -101,11 +102,12 @@ public:
         if (!FindFrames(model, textures)) {
             return false;
         }
-        if (!sprite || current != wanted) {
+        // Also remembers a sprite that it refused.
+        if (current != wanted) {
             Convert();
             current = wanted;
         }
-        return true;
+        return sprite != nullptr;
     }
 
     const std::shared_ptr<const SmokeSprite>& Sprite() const {
@@ -162,7 +164,28 @@ private:
             (images.empty() || (image.width == images.front()->width && image.height == images.front()->height));
     }
 
+    // The renderer reads only the alpha, and the smoke's grey takes the place of the color. That is the same as the
+    // picture if its visible pixels are white. The game's sprite has one color for all pixels, the last of its palette,
+    // which is white. Every gamma keeps white exactly, and so does a change of the size, so there is no tolerance.
+    static bool IsWhite(const render::TextureImage& image) {
+        constexpr std::uint8_t kWhite = 255;
+        for (std::size_t pixel = 0; pixel < image.pixels.size(); pixel += kChannels) {
+            const std::uint8_t* const rgba = &image.pixels[pixel];
+            if (rgba[kAlphaChannel] != 0 && std::any_of(rgba, rgba + kAlphaChannel,
+                [](std::uint8_t value) { return value != kWhite; })) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Leaves no sprite if a frame has a color of its own.
     void Convert() {
+        sprite.reset();
+        if (!std::all_of(images.begin(), images.end(),
+            [](const render::TextureImage* image) { return IsWhite(*image); })) {
+            return;
+        }
         const render::TextureImage& first = *images.front();
         const std::size_t pixelsPerFrame = first.pixels.size() / kChannels;
         auto converted = std::make_shared<SmokeSprite>();
@@ -180,6 +203,7 @@ private:
     }
 
     std::vector<Identity> current;
+    // Null if soft smoke cannot use the current textures.
     std::shared_ptr<const SmokeSprite> sprite;
     SpriteDensity density;
     // Valid only during Load.
@@ -193,6 +217,8 @@ struct Collection {
     bool open = false;
     // The sprite of the first puff.
     const model_s* sprite = nullptr;
+    // The last sprite that soft smoke cannot use, so that only its first puff looks at all frames.
+    const model_s* refused = nullptr;
     SoftSmokeFrame frame;
 };
 Collection collection;
@@ -293,7 +319,11 @@ bool CSE_ABI_CALL Submit(const DrawnPuff* drawn) {
     }
     SoftSmokeFrame& frame = collection.frame;
     if (!frame.sprite) {
+        if (drawn->sprite && drawn->sprite == collection.refused) {
+            return false;
+        }
         if (!pictures.Load(drawn->sprite, render::BackendRecorder()->Textures())) {
+            collection.refused = drawn->sprite;
             return false;
         }
         collection.sprite = drawn->sprite;
@@ -320,7 +350,11 @@ bool CSE_ABI_CALL Submit(const DrawnPuff* drawn) {
     return true;
 }
 
-SoftSmokeApi api{sizeof(SoftSmokeApi), SoftSmokeVersion, Available, Submit};
+void CSE_ABI_CALL DrawTaken() {
+    SoftSmoke_DrawView();
+}
+
+SoftSmokeApi api{sizeof(SoftSmokeApi), SoftSmokeVersion, Available, Submit, DrawTaken};
 
 void* CreateSoftSmoke() {
     return &api;
@@ -388,6 +422,7 @@ void SoftSmoke_BeginView() {
         return;
     }
     collection.sprite = nullptr;
+    collection.refused = nullptr;
     collection.frame = {};
     collection.open = DescribeView(collection.frame);
 }

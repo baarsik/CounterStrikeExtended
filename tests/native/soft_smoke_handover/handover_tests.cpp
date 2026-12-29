@@ -7,10 +7,13 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <functional>
 #include <map>
 #include <new>
+#include <random>
+#include <stdexcept>
 #include <thread>
 
 namespace {
@@ -72,6 +75,7 @@ void StartGame(Threading threading = Threading::Inline, Factory factory = engine
 void ClearRecords() {
     client::TakeCalls();
     client::TakeColors();
+    client::TakeOrder();
     engine::TakeEvents();
     engine::TakeDraws();
     engine::TakeConsoleText();
@@ -251,6 +255,12 @@ bool CSE_ABI_CALL TestSubmit(const DrawnPuff*) {
     return testTakes;
 }
 
+int testDraws = 0;
+
+void CSE_ABI_CALL TestDraw() {
+    ++testDraws;
+}
+
 // The pictures without any service, for every sort of puff and other particles between them.
 void TestStock() {
     StartGame(Threading::Inline, nullptr);
@@ -265,7 +275,7 @@ void TestStock() {
     client::AddOtherParticle(other);
     engine::DrawView();
     const CallBytes withoutService = client::TakeCalls();
-    testApi = {sizeof(SoftSmokeApi), cse::softsmoke::SoftSmokeVersion, TestAvailable, TestSubmit};
+    testApi = {sizeof(SoftSmokeApi), cse::softsmoke::SoftSmokeVersion, TestAvailable, TestSubmit, TestDraw};
     testTakes = false;
     client::UseFactory(TestFactory);
     engine::DrawView();
@@ -274,17 +284,20 @@ void TestStock() {
 }
 
 void TestMissingService() {
-    const SoftSmokeApi good{sizeof(SoftSmokeApi), cse::softsmoke::SoftSmokeVersion, TestAvailable, TestSubmit};
+    const SoftSmokeApi good{sizeof(SoftSmokeApi), cse::softsmoke::SoftSmokeVersion, TestAvailable, TestSubmit,
+        TestDraw};
     struct Service {
         const char* name;
         SoftSmokeApi api;
     };
     std::vector<Service> services{{"no interface", {}}, {"smaller interface", good}, {"other version", good},
-        {"no Available", good}, {"no Submit", good}};
-    services[1].api.size = sizeof(SoftSmokeApi) - 1;
+        {"no Available", good}, {"no Submit", good}, {"no Draw", good}};
+    // The interface as it was before it got Draw.
+    services[1].api.size = offsetof(SoftSmokeApi, Draw);
     services[2].api.version = cse::softsmoke::SoftSmokeVersion + 1;
     services[3].api.Available = nullptr;
     services[4].api.Submit = nullptr;
+    services[5].api.Draw = nullptr;
     testTakes = true;
     for (const Service& service : services) {
         testApi = service.api;
@@ -401,6 +414,9 @@ void TestUnavailable() {
     // Outside a view nobody would draw the puff.
     DrawnPuff puff{};
     Require(!Service()->Submit(&puff) && !Service()->Submit(nullptr), "no puff is taken outside a view");
+    ClearRecords();
+    Service()->Draw();
+    RequireNoSoftSmoke("outside a view");
     StopGame();
 }
 
@@ -533,6 +549,321 @@ void TestOrder() {
     }
 }
 
+PuffValues WeatherAt(const model_s* sprite, int frame, float distance, float left = 0.0f, float up = 0.0f) {
+    PuffValues values = PuffAt(sprite, distance, left, up);
+    values.side = 2.0f;
+    values.frame = frame;
+    return values;
+}
+
+void RequireOrder(const std::vector<int>& expected, const std::string& what) {
+    const std::vector<int> order = client::TakeOrder();
+    std::string text;
+    for (const int entry : order) {
+        text += entry == kSoftSmoke ? " smoke" : " " + std::to_string(entry);
+    }
+    Require(order == expected, what + ": the order is" + text);
+}
+
+// Weather behind the smoke is drawn before it and weather in front of it after it, and the smoke does not change.
+void TestWeather() {
+    constexpr int kBehind = 10;
+    constexpr int kBetween = 11;
+    constexpr int kInFront = 12;
+    const Weather kinds[] = {Weather::Rain, Weather::Snow, Weather::Grass, Weather::Wind, Weather::Ripple,
+        Weather::Splash};
+    for (const Threading threading : {Threading::Inline, Threading::Threaded}) {
+        for (const Weather kind : kinds) {
+            const std::string name = "weather " + std::to_string(static_cast<int>(kind));
+            StartGame(threading);
+            const SpritePixels pixels;
+            const model_s* sprite = engine::LoadSprite(0, pixels);
+            client::AddWeather(kind, WeatherAt(sprite, kInFront, 300.0f));
+            client::AddWeather(kind, WeatherAt(sprite, kBehind, 900.0f));
+            ClearRecords();
+            engine::DrawView();
+            const CallBytes alone = client::TakeCalls();
+            RequireOrder({kBehind, kInFront}, name + " without smoke");
+            RequireNoSoftSmoke(name + " without smoke");
+
+            const PuffValues far = PuffAt(sprite, 700.0f);
+            const PuffValues near = PuffAt(sprite, 500.0f);
+            client::AddPuff(near);
+            client::AddPuff(far);
+            const std::vector<PuffConstants> smoke{Expected(far, {}, DensityOf(pixels)),
+                Expected(near, {}, DensityOf(pixels))};
+            for (int view = 0; view < 2; ++view) {
+                ClearRecords();
+                engine::DrawView();
+                Require(client::TakeCalls() == alone, name + ": every call and value is as without smoke");
+                RequireOrder({kBehind, kSoftSmoke, kInFront}, name);
+                const std::vector<engine::Drawn> draws = engine::TakeDraws();
+                Require(draws.size() == 1, name + ": the smoke is drawn once");
+                RequirePuffs(draws[0].frame, smoke, name);
+            }
+
+            client::AddWeather(kind, WeatherAt(sprite, kBetween, 600.0f));
+            ClearRecords();
+            engine::DrawView();
+            RequireOrder({kBehind, kBetween, kSoftSmoke, kInFront}, name + " in the cloud");
+            RequirePuffs(engine::TakeDraws().at(0).frame, smoke, name + " in the cloud");
+            StopGame();
+        }
+    }
+
+    // Without weather in front the engine draws the smoke at the end, as ever.
+    StartGame();
+    const model_s* sprite = engine::LoadSprite(0, {});
+    client::AddPuff(PuffAt(sprite, 700.0f));
+    client::AddWeather(Weather::Rain, WeatherAt(sprite, kBehind, 900.0f));
+    ClearRecords();
+    engine::DrawView();
+    RequireOrder({kBehind, kSoftSmoke}, "only weather behind");
+    // Particles of other kinds do not wait.
+    PuffValues other = PuffAt(sprite, 300.0f);
+    other.frame = kInFront;
+    client::AddOtherParticle(other);
+    engine::DrawView();
+    RequireOrder({kBehind, kInFront, kSoftSmoke}, "another particle");
+    StopGame();
+}
+
+// Weather can be in front of one cloud and beside or behind a nearer one.
+void TestWeatherClouds() {
+    constexpr int kFarBehind = 10;
+    constexpr int kBeforeLeft = 11;
+    constexpr int kBehindRight = 12;
+    constexpr int kNear = 13;
+    constexpr int kStreak = 14;
+    StartGame();
+    const model_s* sprite = engine::LoadSprite(0, {});
+    client::AddPuff(PuffAt(sprite, 900.0f, 500.0f));
+    client::AddPuff(PuffAt(sprite, 400.0f, -300.0f));
+    client::AddWeather(Weather::Snow, WeatherAt(sprite, kFarBehind, 1100.0f, 610.0f));
+    client::AddWeather(Weather::Snow, WeatherAt(sprite, kBeforeLeft, 524.0f, 291.0f));
+    client::AddWeather(Weather::Snow, WeatherAt(sprite, kBehindRight, 560.0f, -420.0f));
+    client::AddWeather(Weather::Snow, WeatherAt(sprite, kNear, 200.0f, -150.0f));
+    ClearRecords();
+    engine::DrawView();
+    RequireOrder({kFarBehind, kBehindRight, kSoftSmoke, kBeforeLeft, kNear}, "two clouds");
+    Require(engine::TakeDraws().at(0).frame.puffs.size() == 2, "both clouds are drawn at once");
+
+    // Only the upper end of the streak is behind the right cloud.
+    client::AddWeather(Weather::Rain, WeatherAt(sprite, kStreak, 560.0f, -420.0f, -290.0f));
+    engine::DrawView();
+    RequireOrder({kFarBehind, kStreak, kBehindRight, kSoftSmoke, kBeforeLeft, kNear}, "a long raindrop");
+
+    // The eye counts, not the player, whom a chasing camera looks at. From here the right cloud hides the weather that
+    // was in front of the left one.
+    Camera chase;
+    chase.eye = {338.0f, -594.0f, 0.0f};
+    chase.angles = {0.0f, 78.0f, 0.0f};
+    engine::SetCamera(chase);
+    engine::DrawView();
+    const std::vector<int> order = client::TakeOrder();
+    const auto smoke = std::find(order.begin(), order.end(), kSoftSmoke);
+    Require(smoke != order.end() && std::find(order.begin(), smoke, kBeforeLeft) != smoke,
+        "a camera beside the player");
+    StopGame();
+}
+
+// Whether the ray from the eye goes through the picture of the puff, which soft smoke turns towards the eye.
+bool Hits(const PuffConstants& puff, std::array<float, 3> ray) {
+    const float length = std::sqrt(ray[0] * ray[0] + ray[1] * ray[1] + ray[2] * ray[2]);
+    float distance = 0.0f;
+    float u = 0.0f;
+    float v = 0.0f;
+    for (std::size_t axis = 0; axis < ray.size(); ++axis) {
+        ray[axis] /= length;
+        distance += ray[axis] * puff.centre[axis];
+        u += ray[axis] * puff.uAxis[axis];
+        v += ray[axis] * puff.vAxis[axis];
+    }
+    return distance > 0.0f && std::fabs(u) < 0.5f && std::fabs(v) < 0.5f;
+}
+
+// Random clouds and weather: nothing behind a puff appears in front of the smoke, and nothing clearly beside all nearer
+// puffs is lost.
+void TestWeatherRandom() {
+    constexpr int kScenes = 300;
+    constexpr int kPuffs = 8;
+    constexpr int kDrops = 60;
+    constexpr int kFirstFrame = 100;
+    const SpritePixels pixels;
+    const SpriteDensity density = DensityOf(pixels);
+    std::mt19937 random(7);
+    const auto between = [&random](float low, float high) {
+        return low + (high - low) * static_cast<float>(random() % 100000) / 100000.0f;
+    };
+    const auto square = [](const PuffValues& values) {
+        return values.origin[0] * values.origin[0] + values.origin[1] * values.origin[1] +
+            values.origin[2] * values.origin[2];
+    };
+    int inFront = 0;
+    int hidden = 0;
+    for (int scene = 0; scene < kScenes; ++scene) {
+        StartGame();
+        const model_s* sprite = engine::LoadSprite(0, pixels);
+        std::vector<PuffValues> puffs;
+        std::vector<PuffValues> drops;
+        for (int index = 0; index < kPuffs; ++index) {
+            const float distance = between(250.0f, 1200.0f);
+            PuffValues puff = PuffAt(sprite, distance, distance * between(-0.8f, 0.8f),
+                distance * between(-0.5f, 0.5f));
+            puff.roll = between(0.0f, 360.0f);
+            puffs.push_back(puff);
+            client::AddPuff(puff);
+        }
+        for (int index = 0; index < kDrops; ++index) {
+            const float distance = between(100.0f, 1300.0f);
+            drops.push_back(WeatherAt(sprite, kFirstFrame + index, distance, distance * between(-0.8f, 0.8f),
+                distance * between(-0.5f, 0.5f)));
+            client::AddWeather(Weather::Snow, drops.back());
+        }
+        ClearRecords();
+        engine::DrawView();
+        const std::vector<int> order = client::TakeOrder();
+        Require(order.size() == kDrops + 1, "all the weather and the smoke are drawn");
+        const auto smoke = std::find(order.begin(), order.end(), kSoftSmoke);
+        for (const PuffValues& drop : drops) {
+            const bool after = std::find(smoke, order.end(), drop.frame) != order.end();
+            bool behindPuff = false;
+            bool closeToNearer = false;
+            bool beforePuff = false;
+            for (const PuffValues& puff : puffs) {
+                const PuffConstants constants = Expected(puff, {}, density);
+                const bool hits = Hits(constants, drop.origin);
+                const bool nearer = square(puff) < square(drop);
+                beforePuff = beforePuff || (hits && !nearer);
+                behindPuff = behindPuff || (hits && nearer);
+                // From the puff's middle to the ray, against the corner of its picture and some room.
+                constexpr float kRoom = 5.0f;
+                float along = 0.0f;
+                for (std::size_t axis = 0; axis < drop.origin.size(); ++axis) {
+                    along += puff.origin[axis] * drop.origin[axis];
+                }
+                const float gap = std::sqrt(std::max(0.0f, square(puff) - along * along / square(drop)));
+                closeToNearer = closeToNearer || (nearer && gap < puff.side * 0.7072f + kRoom);
+            }
+            Require(!after || !behindPuff, "weather behind a puff stays covered");
+            Require(after || closeToNearer || !beforePuff, "weather in front of the smoke stays visible");
+            inFront += after && beforePuff ? 1 : 0;
+            hidden += behindPuff ? 1 : 0;
+        }
+        StopGame();
+    }
+    std::printf("Weather: %d particles in front of smoke, %d behind it\n", inFront, hidden);
+    Require(inFront > kScenes && hidden > kScenes, "the scenes cover both cases");
+}
+
+SoftSmokeApi* realService = nullptr;
+
+bool CSE_ABI_CALL DrawAfterFirst(const DrawnPuff* puff) {
+    const bool taken = realService->Submit(puff);
+    realService->Draw();
+    return taken;
+}
+
+bool CSE_ABI_CALL FailAtSecond(const DrawnPuff*) {
+    ++testSubmits;
+    if (testSubmits == 2) {
+        throw std::runtime_error("the view ends here");
+    }
+    return true;
+}
+
+void TestWeatherViews() {
+    constexpr int kBehind = 10;
+    constexpr int kInFront = 11;
+    // Where soft smoke is not taken, everything keeps its place.
+    StartGame();
+    const model_s* sprite = engine::LoadSprite(0, {});
+    client::AddPuff(PuffAt(sprite, 700.0f));
+    client::AddPuff(PuffAt(sprite, 600.0f));
+    client::AddWeather(Weather::Rain, WeatherAt(sprite, kInFront, 300.0f));
+    client::AddWeather(Weather::Rain, WeatherAt(sprite, kBehind, 900.0f));
+    ClearRecords();
+    const std::vector<int> pictures{kBehind, 0, 0, kInFront};
+    const std::vector<int> soft{kBehind, kSoftSmoke, kInFront};
+    engine::DrawView();
+    RequireOrder(soft, "normal view");
+    for (const ViewKind kind : {ViewKind::ClientOverview, ViewKind::DeveloperOverview, ViewKind::EnvironmentMap}) {
+        engine::DrawView(kind);
+        RequireOrder(pictures, "view without soft smoke");
+        engine::DrawView();
+        RequireOrder(soft, "normal view after it");
+    }
+    engine::Allow(false);
+    engine::DrawView();
+    RequireOrder(pictures, "not allowed");
+    engine::Allow(true);
+
+    // The other direction has weather and no smoke.
+    Camera back;
+    back.angles = {0.0f, 180.0f, 0.0f};
+    UseCamera(back);
+    ClearRecords();
+    engine::DrawView();
+    RequireOrder({kBehind, kInFront}, "a view without smoke");
+    RequireNoSoftSmoke("a view without smoke");
+    UseCamera({});
+    engine::DrawView();
+    RequireOrder(soft, "the first direction again");
+    StopGame();
+
+    // The client draws a puff with another sprite itself, and the weather behind that comes first.
+    StartGame();
+    sprite = engine::LoadSprite(0, {});
+    client::AddPuff(PuffAt(sprite, 900.0f));
+    PuffValues other = PuffAt(engine::LoadSprite(1, {}), 500.0f);
+    other.frame = 1;
+    client::AddPuff(other);
+    client::AddWeather(Weather::Rain, WeatherAt(sprite, kBehind, 700.0f));
+    client::AddWeather(Weather::Rain, WeatherAt(sprite, kInFront, 300.0f));
+    ClearRecords();
+    engine::DrawView();
+    RequireOrder({kBehind, 1, kSoftSmoke, kInFront}, "a puff that stays a picture");
+    StopGame();
+
+    // After Draw the client keeps the rest of the puffs, so none is lost.
+    StartGame();
+    realService = Service();
+    testApi = {sizeof(SoftSmokeApi), cse::softsmoke::SoftSmokeVersion, TestAvailable, DrawAfterFirst, TestDraw};
+    client::UseFactory(TestFactory);
+    sprite = engine::LoadSprite(0, {});
+    client::AddPuff(PuffAt(sprite, 900.0f));
+    client::AddPuff(PuffAt(sprite, 500.0f));
+    ClearRecords();
+    engine::DrawView();
+    RequireOrder({kSoftSmoke, 0}, "a puff after Draw");
+    Require(engine::TakeDraws().size() == 1, "the engine draws the smoke only once");
+    StopGame();
+
+    // An error leaves the view while weather waits. The particles can be gone in the next one.
+    testApi.Submit = FailAtSecond;
+    testSubmits = 0;
+    testDraws = 0;
+    StartGame(Threading::Inline, TestFactory);
+    sprite = engine::LoadSprite(0, {});
+    client::AddPuff(PuffAt(sprite, 900.0f));
+    client::AddPuff(PuffAt(sprite, 500.0f));
+    client::AddWeather(Weather::Rain, WeatherAt(sprite, kBehind, 700.0f));
+    ClearRecords();
+    bool failed = false;
+    try {
+        engine::DrawView();
+    } catch (const std::runtime_error&) {
+        failed = true;
+    }
+    Require(failed && client::TakeOrder().empty(), "the view ends while the weather waits");
+    client::RemoveParticles();
+    client::AddWeather(Weather::Rain, WeatherAt(sprite, kInFront, 700.0f));
+    engine::DrawView();
+    RequireOrder({kInFront}, "the view after an error");
+    Require(testDraws == 0, "the view after an error has no smoke");
+    StopGame();
+}
+
 void TestFull() {
     constexpr int kPuffs = 1875;
     constexpr std::size_t kWords = (kPuffs + 31) / 32;
@@ -579,7 +910,7 @@ void TestDead() {
     Require(client::PuffsAlive() == 1, "dead puffs leave the particle library");
 
     // The normal drawing leaves out a puff that ends right now. So must this one, with a service that takes all.
-    testApi = {sizeof(SoftSmokeApi), cse::softsmoke::SoftSmokeVersion, TestAvailable, TestSubmit};
+    testApi = {sizeof(SoftSmokeApi), cse::softsmoke::SoftSmokeVersion, TestAvailable, TestSubmit, TestDraw};
     testTakes = true;
     testSubmits = 0;
     client::UseFactory(TestFactory);
@@ -786,6 +1117,45 @@ void TestSprites() {
     }
 }
 
+// The smoke's grey takes the place of the picture's color, so only a white picture can become soft smoke.
+void TestColoredSprites() {
+    SpritePixels colored;
+    colored.color = {120, 220, 120};
+    SpritePixels nearlyWhite;
+    nearlyWhite.color = {255, 255, 254};
+    SpritePixels opaque;
+    opaque.color = {90, 90, 90};
+    opaque.opaque = true;
+    for (const SpritePixels& pixels : {colored, nearlyWhite, opaque}) {
+        StartGame();
+        AddMixedPuffs(engine::LoadSprite(0, pixels));
+        ClearRecords();
+        RequirePictures("a colored sprite");
+        // Each view finds the same textures, so it does not look at all their pixels again.
+        engine::WhitenUnnoticed(0);
+        RequirePictures("the same sprite in the next view");
+        // A map change brings other textures.
+        AddMixedPuffs(engine::LoadSprite(0, {}));
+        RequireSprite(DrawSoftSmoke("a white sprite in its place").frame, {}, "a white sprite in its place");
+        engine::LoadSprite(0, pixels);
+        ClearRecords();
+        RequirePictures("the colored sprite again");
+        StopGame();
+    }
+
+    StartGame();
+    SpritePixels hidden;
+    hidden.color = {0, 0, 0};
+    hidden.hiddenColor = true;
+    // The last pixel of the last frame is invisible.
+    hidden.seed = 38;
+    Require(SpriteAlpha(hidden, hidden.frames - 1, hidden.width * hidden.height - 1) == 0, "an invisible pixel");
+    AddMixedPuffs(engine::LoadSprite(0, hidden));
+    ClearRecords();
+    RequireSprite(DrawSoftSmoke("color that nobody sees").frame, hidden, "color that nobody sees");
+    StopGame();
+}
+
 void TestMapChange() {
     StartGame(Threading::Threaded);
     SpritePixels pixels;
@@ -919,19 +1289,10 @@ bool Shows(const PuffConstants& puff) {
     for (int row = 0; row <= kRays; ++row) {
         for (int column = 0; column <= kRays; ++column) {
             // The camera looks along x, and y points to the left.
-            float ray[3] = {1.0f, camera.tanHalfWidth * (1.0f - 2.0f * static_cast<float>(column) / kRays),
+            const std::array<float, 3> ray{1.0f,
+                camera.tanHalfWidth * (1.0f - 2.0f * static_cast<float>(column) / kRays),
                 camera.tanHalfHeight * (1.0f - 2.0f * static_cast<float>(row) / kRays)};
-            const float length = std::sqrt(ray[0] * ray[0] + ray[1] * ray[1] + ray[2] * ray[2]);
-            float distance = 0.0f;
-            float u = 0.0f;
-            float v = 0.0f;
-            for (int axis = 0; axis < 3; ++axis) {
-                ray[axis] /= length;
-                distance += ray[axis] * puff.centre[axis];
-                u += ray[axis] * puff.uAxis[axis];
-                v += ray[axis] * puff.vAxis[axis];
-            }
-            if (distance > 0.0f && std::fabs(u) < 0.5f && std::fabs(v) < 0.5f) {
+            if (Hits(puff, ray)) {
                 return true;
             }
         }
@@ -1067,9 +1428,12 @@ int main(int argc, char** argv) {
     const std::map<std::string, void (*)()> cases{{"layout", TestLayout}, {"rounding", TestRounding},
         {"stock", TestStock}, {"missing-service", TestMissingService}, {"unavailable", TestUnavailable},
         {"support", TestSupport}, {"quality", TestQuality},
-        {"order", TestOrder}, {"full", TestFull}, {"dead", TestDead}, {"pause", TestPause}, {"views", TestViews},
-        {"camera", TestCamera}, {"sprites", TestSprites}, {"map-change", TestMapChange},
-        {"ownership", TestOwnership}, {"nothing-to-draw", TestNothingToDraw}, {"leftovers", TestLeftovers},
+        {"order", TestOrder}, {"weather", TestWeather}, {"weather-clouds", TestWeatherClouds},
+        {"weather-random", TestWeatherRandom}, {"weather-views", TestWeatherViews},
+        {"full", TestFull}, {"dead", TestDead}, {"pause", TestPause}, {"views", TestViews},
+        {"camera", TestCamera}, {"sprites", TestSprites}, {"colored-sprites", TestColoredSprites},
+        {"map-change", TestMapChange}, {"ownership", TestOwnership}, {"nothing-to-draw", TestNothingToDraw},
+        {"leftovers", TestLeftovers},
         {"culling", TestCulling}, {"resize", TestResize}, {"failure", TestFailure}, {"restart", TestRestart}};
     const auto selected = argc == 2 ? cases.find(argv[1]) : cases.end();
     Require(selected != cases.end(), "the first argument names a case");
