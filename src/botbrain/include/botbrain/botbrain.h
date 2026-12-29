@@ -364,6 +364,13 @@ typedef struct bb_nade_place {
 int bb_world_nade_places(const bb_world *world, int team, bb_vec3 origin, float round_seconds, int planted,
     bb_nade_place *out_places, int capacity);
 
+// Gives the world where people look and where enemies come into sight there (a .bbplaces
+// file built for the same map), for models that know places; as bb_world_load_presence.
+// Without it such models go by the shape of a place.
+bb_result bb_world_load_places(bb_world *world, const uint8_t *data, uint32_t size);
+// Whether the world was given that.
+int bb_world_has_places(const bb_world *world);
+
 // Models are learned policies, independent of maps. Destroy every bot that
 // uses a model before the model.
 bb_result bb_model_create(const uint8_t *data, uint32_t size, bb_model **out_model);
@@ -372,10 +379,19 @@ void bb_model_destroy(bb_model *model);
 // plays as it was drawn: its bots decide at the model's own pace and turn evenly from one
 // decision to the next, and of bb_bot_desc only the seed and the skill's reaction
 // apply to them. A recorder gets nothing from them: a rollout has no room for what
-// they go by.
+// they go by. Such a file can hold three parts more, each on its own:
+// - networks that tell the shape of places, with which its bots are told of places
+//   (bb_model_knows_places) by the world's table (bb_world_load_places) or, without one,
+//   by that shape;
+// - people's habits, of which a bot draws one person's for each life, by its seed;
+// - the numbers of a coordinator that goes by its bots' ways, which only
+//   bb_coordinator_plan_by_course reads.
 uint32_t bb_model_version(const bb_model *model);
 // The seconds from one decision of the model's bots to the next; 0 for a null model.
 float bb_model_decision_seconds(const bb_model *model);
+// Whether the model is told of the places its bots are at; 0 for a null model. For any other
+// model a table of places is of no use.
+int bb_model_knows_places(const bb_model *model);
 
 // Reads a file of held looks (.bbintent, tools/botbrain_intent.py), which fits
 // every map. Destroy every bot that uses it first. It remembers what can be seen
@@ -505,6 +521,11 @@ bb_result bb_play_record_add(bb_play_record *record, const bb_snapshot *snapshot
 bb_result bb_coordinator_create(bb_world *world, const uint8_t *model_data, uint32_t model_size, int team,
     uint64_t seed, bb_coordinator **out_coordinator);
 void bb_coordinator_destroy(bb_coordinator *coordinator);
+// From now on the coordinator goes by its bots' own ways too, if the model holds the numbers
+// for that: for each bot it weighs every region by how much of the bot's last 2 s of way led
+// there. They are copied. Returns whether it does; with another model, or null, it goes by its
+// own file alone again, as at first. Leaves alone what it tells of people.
+int bb_coordinator_plan_by_course(bb_coordinator *coordinator, const bb_model *model);
 // Tells the coordinator where every player is, at the server time in
 // seconds; call it often (ten times a second) and in time order.
 void bb_coordinator_update(bb_coordinator *coordinator, const bb_player_state *players, uint32_t player_count,
@@ -527,8 +548,11 @@ int bb_coordinator_destination(const bb_coordinator *coordinator, int entity_ind
 // Where the bot with entity_index should go to back up a teammate in a fight
 // or trade one who fell in the last few seconds, as a feet position in
 // out_feet: the two nearest bots within 1200 units of each are sent, each to
-// the nearest it is wanted at, and not while it fights itself. Returns 0,
-// leaving out_feet alone, when it is not needed. Works without a model.
+// the nearest it is wanted at, and not while it is in a fight itself. A player,
+// bot or person, is in a fight when it fires (BB_PLAYER_FIRING) and itself saw an
+// enemy within the last second; a shot at nothing calls nobody and holds nobody
+// back. Returns 0, leaving out_feet alone, when it is not needed. Works without a
+// model.
 int bb_coordinator_support(const bb_coordinator *coordinator, int entity_index, bb_vec3 *out_feet);
 typedef enum bb_bomb_role {
     BB_BOMB_ROLE_NONE = 0,

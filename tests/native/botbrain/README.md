@@ -223,7 +223,8 @@ rules had to go by, and checks that the coordinator is heard though the recordin
 an enemy out, and that recording the rollout changes nothing. The synthetic map and navigation
 builders live in `map_fixture.h`.
 
-`features_tests` also asks for replays whose output or rollout is each file the replay
+`features_tests` also has a coordinator go by where its bots went: it sends a bot on the way it runs, lets
+one that stood stay, and leaves people and a coordinator without the numbers as they were. It asks for replays whose output or rollout is each file the replay
 reads, spelled otherwise and over links, or the other output: all are refused with every
 file left as it was. `output_check_tests` checks the comparison of paths behind that, for
 files that are there and that are not.
@@ -288,11 +289,14 @@ directions tried with and without a way, and that its own keys count again once 
 
 `turn_network_tests` checks version 2 models: logits against `turn_table.h`, which
 `make_turn_table.py` writes with the arithmetic of `tools/botbrain_turns.py`, to 4 decimals, with and
-without speeds and sums of past turns; files cut
+without speeds and sums of past turns, and with places told by a table and by their shape; files cut
 short or with any wrong size, number or trailing bytes, which are refused; decisions at 60, 100, 500 and
 1000 frames a second; and that a bot holds the turn and keys drawn, with its past turns forgotten
 after a gap or a death but not when a server is late; and that a bot is told the turn that was
-really made and the keys that were really held where the game ran another command than its own. Its argument is a folder for the files it writes. Run `make_turn_table.py` again when the
+really made and the keys that were really held where the game ran another command than its own, but not
+of a view that the game set. It checks what a table of places says around the crosshair, standing and running, which
+such files are refused, that only a world with one for its own map goes by it, and that a bot
+keeps one row of habits for a life and draws another for the next. Its argument is a folder for the files it writes. Run `make_turn_table.py` again when the
 network's inputs change.
 
 `command_clock_tests` compiles `src/cstrike/regamedll/bot_brain_clock.cpp`, which makes up for
@@ -328,6 +332,10 @@ every platform. Expert must give a reaction of 0, a settle time of 0.1 s and no 
 the last bit for every bot, and the library must take the skill of every bot under every
 valid line. It also checks which level a team plays at and that a line is told of once until it
 changes.
+
+`bot_seed_tests` compiles `src/cstrike/regamedll/bbot_seed.cpp`, which makes the seeds of bots whose
+model draws whole turns, without GameDLL code. The seeds must be the same on every platform, those of the
+bots of many starts of a server must all differ, and so must the numbers that two starts take from the clock.
 
 `sight_tests` compiles `src/cstrike/regamedll/bbot_sight.cpp`, which tells which enemies ZBot
 must overlook under a bot with a reaction, without GameDLL code. Only one the library lists as

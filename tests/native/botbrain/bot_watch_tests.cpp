@@ -597,9 +597,12 @@ void TestMoveLines() {
     const LogPairs settings = { { "log", "2" }, { "model", "1a2b3c4d" }, { "temperature", "0.85" } };
     const std::string set = SettingsLine("de_dust2", settings);
     CHECK(set == "settings de_dust2 log 2 model 1a2b3c4d temperature 0.85");
+    constexpr std::uint32_t LargestStart = 16777216;
+    const std::string start = StartLine("de_dust2", LargestStart);
+    CHECK(start == "start de_dust2 seed 16777216");
     bool read = false;
     const navtool::NavGame game =
-        ReadLines("de_dust2", { set, inAir, low, fellShort, landed, waited, noWay }, read);
+        ReadLines("de_dust2", { set, start, inAir, low, fellShort, landed, waited, noWay }, read);
     CHECK(game.stats.malformed == 0 && game.settings == settings && !game.settingsChanged && game.landings);
     const auto moves = game.moves.find(move);
     CHECK(moves != game.moves.end());

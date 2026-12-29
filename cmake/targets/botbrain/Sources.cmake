@@ -22,6 +22,7 @@ set(CSE_BOTBRAIN_SOURCES
   "${CSE_SDK_DIR}/botbrain/map/ways.cpp"
   "${CSE_SDK_DIR}/botbrain/model.cpp"
   "${CSE_SDK_DIR}/botbrain/nade_places.cpp"
+  "${CSE_SDK_DIR}/botbrain/places.cpp"
   "${CSE_SDK_DIR}/botbrain/play_record.cpp"
   "${CSE_SDK_DIR}/botbrain/presence.cpp"
   "${CSE_SDK_DIR}/botbrain/rollout.cpp"

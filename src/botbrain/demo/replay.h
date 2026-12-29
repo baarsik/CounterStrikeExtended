@@ -21,7 +21,8 @@ struct ReplayInput {
     // "looks.bbintent" beside it are used when they are there, as servers use them.
     std::string modelPath;
     std::string snapshotPath;
-    // Holds <map>.bsp, <map>.nav and optionally <map>.bbthreat.
+    // Holds <map>.bsp, <map>.nav and optionally <map>.bbthreat and <map>.bbplaces, the table of places, which
+    // is read only for a model that is told of them.
     std::string mapsDirectory;
     // The bot's; the coordinators keep their own.
     std::uint32_t seed = 1;
@@ -37,6 +38,9 @@ struct ReplayStats {
     bool hasThreats = false;
     bool hasCoordinatorModel = false;
     bool hasLooks = false;
+    // Whether the policy is told of places, and whether by the map's table rather than by the shape of each.
+    bool knowsPlaces = false;
+    bool hasPlaces = false;
     std::uint64_t frames = 0;
     std::uint64_t decisions = 0;
     // Decisions for which the bot had a threat place to watch, saw an enemy,

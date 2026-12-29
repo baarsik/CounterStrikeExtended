@@ -468,9 +468,15 @@ should pass over keys it does not know.
   `looks`, `looks-rein` and `looks-model` are there only with `bot_brain_looks` on.
   `model-version`, `model-t-version` (`0` for no such model) and `decision-rate`, how often
   a second the model decides, are there only when one is a [model that draws
-  turns](#models-that-draw-turns). Where the terrorists have a model of their own, theirs is
-  `decision-rate-t` and the first the CTs'. Bots of a model that draws turns leave out `looks`, `odds-off`, `pace`, `onset`,
+  turns](#models-that-draw-turns), and `seed` only then and with `bot_brain_seed` set. Without it the
+  line `start` has the seed. Where the terrorists have a model of their own, theirs is
+  `decision-rate-t` and the first the CTs'. `places` is there only when one is told of
+  [places](#places): `table`, or `shape` on a map without a table. `course-plan` is there, as `1`, only
+  when a coordinator goes by [where its bots went](#where-its-bots-went). Bots of a model that draws turns leave out `looks`, `odds-off`, `pace`, `onset`,
   `hurry`, `sidestep` and `lookout`.
+- `start` comes once a map, after `settings`, where a model [draws turns](#models-that-draw-turns) and
+  `bot_brain_seed` is `0`. `seed` is the number that the server took from the clock as it started: given to
+  `bot_brain_seed`, it brings back the habits of the bots' first lives. Only the log tells it.
 - `skill` is the [skill](#skill) of a learned bot, named by its entity index, as its brain
   is made and when it changes.
 - `failed` and `landed` give a move's takeoff and landing as feet positions, its
@@ -825,11 +831,31 @@ against 5 of 48 before: too few to tell apart.
 
 Players back each other up: when one fights, a teammate nearby moves up to
 help, and when one falls, a teammate trades the killer. The coordinator
-notes where a player of its team fires and where one dies, and for 4 s sends
+notes where a player of its team fights and where one dies, and for 4 s sends
 the two nearest of its bots within 1200 units (and 250 units of height) that
 are not fighting themselves there, each to the nearest place it is wanted,
-and none already within 200 units (`bb_coordinator_support`). The adapter
-leads a bot sent there before the coordinator's plan, with `bot_brain_lookout 1`
+and none already within 200 units (`bb_coordinator_support`). A player fights when it
+fires and itself saw an enemy within the last second, by the test of the
+[coordinator](#coordinator)'s memory. That goes for the one who calls and for the one who
+might come: a shot at nothing calls nobody, and a bot that fires one on its way goes on to
+its teammate. Of a person the test knows only what lay in its view and in a clear line, not
+whether it took note.
+
+Before, any shot counted for both. About half of the calls of bots that draw their turns were
+then for shots at nothing, and a helper's own ones turned it back to the plan for a moment. The
+frames of played games were put through the coordinator with each rule:
+
+| Of a bot's life | Any shot | Only callers judged by sight | Callers and helpers |
+| --- | --- | --- | --- |
+| 36 games of bots that draw their turns: sent to a teammate | 23 to 26 % | 10 % | 10 to 11 % |
+| turned back by a shot of its own at nothing, an hour | 51 to 71 times | 17 to 22 | 0.5 |
+| 12 games of version 1 bots: sent to a teammate | 11.9 % | 11.5 % | 11.5 % |
+| turned back by a shot of its own at nothing, an hour | 0.1 times | 0.0 | 0 |
+
+These figures are rebuilt, not measured: shots and views come from the play records, on a grid of
+0.1 s, and the bots of those games did not act on the changed calls.
+
+The adapter leads a bot sent there before the coordinator's plan, with `bot_brain_lookout 1`
 its lookout on the enemy its team called; ZBot keeps its way to the region. Before it,
 terrorists won 22 of 28 rounds of learned bots on de_dust2, nearly all by
 killing every counter-terrorist; with it (and the lookout, and in 27 of them
@@ -1704,14 +1730,23 @@ spectator would see it, to tell them from people: each map writes
 the server runs in, and `n` counts the files since the server started, which
 replace those of an earlier run with the same names. Every 0.043 s of a living
 bot's play gives a row, from its first steps after a spawn on: where it
-was and looked, how it moved, the keys it held, and the nearest enemy and
-wall. View and keys are those the game ran, after every rule, not those the
+was and looked, how it moved, the keys it held, the nearest enemy and
+wall, and the weapon in its hand. View and keys are those the game ran, after every rule, not those the
 policy chose. A person's rows stop while a match is paused, when the server's
 clock stands still. [`play_record.h`](../src/botbrain/play_record.h) has the
 columns. Changing the value starts another file and emptying it ends the
 recording; neither touches how bots play. A server stopped without shutting
 down can leave the last row cut short. A bot that copies a player with `bot_mimic`
 is not recorded meanwhile.
+
+The weapon is the last column, new in version 2 of the file: the game's `WEAPON_*` number of
+what the player held as the row began. A press of the attack key with 29 is a stab, with 4, 9 or 25 it
+pulls the pin of an explosive, a smoke or a flash, with 6 it plants, and the rest are guns; 0 is
+nothing, or a person's recording that does not tell. Every tool still reads version 1. `read_play(path)` in
+[`botbrain_detect.py`](../tools/botbrain_detect.py) gives the same 27 columns for both versions, so
+what is counted of old and new games is alike and no score knows the weapon; `read_play(path, weapons=True)`
+adds the column `weapon`, -1 throughout for a file of version 1. A reader of its own must take the
+number of columns from the header (offset 16).
 
 A file of 128 bytes is only the header, without rows: no learned bot walked while
 it was open, because none played, all copied a player, or the map or the value
@@ -1851,8 +1886,8 @@ Some counts need care:
   out, since that shot answers nothing, and counted in `firing at first sight`. In sight
   means a clear line, even outside the view, as for `first sight`; counting only enemies
   in view made medians up to 0.01 s shorter. A row lasts 0.043 s, so true times are about
-  one row longer, for bots and people alike. The record does not name the weapon:
-  pulling a grenade's pin and a stab count as shots.
+  one row longer, for bots and people alike. The weapon is not looked at, which older
+  records do not name: pulling a grenade's pin and a stab count as shots.
 - `aim off at first shot` is how many units the crosshair passes the enemy's head by, at
   his distance, halfway between the row of the shot and the next. The head is the point
   17 units above the middle of a standing player, 12 of a crouched one: his eyes. In
@@ -3068,6 +3103,61 @@ terrorists and then for counter-terrorists. A cell has a byte per bin, the share
 last bin holds everything from 100 s on. Files of another CRC, area count or size are
 refused.
 
+### Places
+
+Where to look depends on the place, and walls alone do not tell it. A table of places holds what
+people did at each place of a map: where they looked, and where enemies came into their sight. A
+[model that draws turns](#models-that-draw-turns) can ask to be told of it, in 30 numbers around its
+crosshair:
+
+- 1 where the table knows the place, 0.5 where its shape stands in for a table, and 0, like all the
+  other numbers, where nobody of the recordings was;
+- how much people look into each of 13 sectors around the crosshair, with edges at 5, 15, 30, 50, 80,
+  120 and 180° on both sides: 0.5 × ln(share / share of the circle + 0.1);
+- the same for the directions from which enemies come into sight;
+- twice the share of each of the two within 30° of the crosshair;
+- twice the share of the looks that goes where people look less than at the crosshair.
+
+A table has cells of 100 × 100 units on the ground and 90 in height, by the top of a standing player's head:
+36 units above a player's origin, also when it crouches.
+Each cell has for either team ten rows: the looks of those who stand, those of players who run each of
+eight ways of the world, and the sights. A row is a circle of 36 directions of 10°, anticlockwise from
+yaw 0, whose shares add up to 1. The bot is told what lies between the middles of the four cells around
+it, between the two ways nearest its own, and between standing (up to 40 units a second) and running
+(from 100). Everything it needs for that is in the features, so recordings and play are read alike.
+
+On other maps two small networks in the model file stand in for the table, one for the looks and one
+for the sights. They give a score to each of the 16 directions around the bot in which the features
+measure walls, from how far it sees there and beside it, its own way, the route's next steps and the
+goal. The same 30 numbers are then made of the shares.
+
+[`tools/botbrain_places.py`](../tools/botbrain_places.py) makes the files from the trainers' table of all
+their maps, which holds no checksums: the folder must have the very maps that the recordings were
+made on. It refuses a map whose world has another size.
+
+```sh
+python3 tools/botbrain_places.py places.bin --maps maps/ --output maps/
+```
+
+The server and a [replay](#replaying-a-recording) read `maps/<map>.bbplaces`. A file for another version of
+the map is refused, the console says so, and the bots go by the shape of places. The file is
+little-endian ("BBPLACES", version 2; version 1 is the trainers' own):
+
+| Record | Bytes | Layout |
+| --- | --- | --- |
+| Header | 64 | The magic (0), then u32: version (8), map CRC (12), number of cells (16), rows a cell (20: 20), directions (24: 36), units a cell (28: 100) and in height (32: 90); i32[3] the grid's first cell (36), u32[3] its cells each way (48), at most 1024; 0 (60) |
+| Cells | 4 each | u32 where in the grid the cell lies, x first, then y and z, rising |
+| Rows | 720 a cell | For terrorists and then for counter-terrorists the looks standing, the looks running at 0°, 45° and so on, and the sights; a byte for each direction |
+
+Files of the wrong size, with cells out of order or outside the grid, or with an empty row are refused, and
+so are those whose grid reaches more than two cells past the map's box on any side. The box is reckoned from
+its middle and half size, as features are, in the library and in the tool alike.
+A byte is the root of a share, 255 for the largest of its row, and the reader makes the rows add up to 1
+again. On 1,600 rows from recordings of the four maps this moved the 30 numbers by 0.0007 on average and by
+0.06 at most; bytes that hold the shares themselves would move them by 0.0026. The chance of a yaw bin, as
+three networks gave it, moved by 0.0001 in all on average and by 0.0023 at most. The four files have 0.9 to
+1.9 MB.
+
 ### People's grenade places
 
 ```sh
@@ -3416,6 +3506,24 @@ rather than 40 (players 48), first after a median of 50 s rather than 76
 0.49 through the first minute). Counter-terrorists it led still stood at
 their spawn for most of the first 10 s, where players run out.
 
+#### Where its bots went
+
+The coordinator's network knows where a player stands, not where it came from. A
+[model that draws turns](#the-file) can bring 15 numbers by which the coordinator of its team weighs what its
+own network says. Before a bot's destination is kept or drawn, the score of each region becomes the
+network's score times the first number, plus one of the others:
+
+| Number | For |
+| --- | --- |
+| 2 | another region, when the bot stood: it came less than 60 units in the last 2 s |
+| 3, 4 | the region it is in, when it moved and when it stood |
+| 5 to 15 | another region, by how much of the bot's way of the last 2 s led there: from all of it away, in 11 equal steps, to all of it toward |
+
+How much of the way led there is how much shorter the walk to the region has become, as a share of how far
+the bot came. A region that the bot could not walk to then or cannot now counts like one the way did not
+lead to. The way starts anew with each round and life. People are weighed as before, and so is every bot
+of a team whose model has no such numbers.
+
 ### Training samples
 
 `demo2snap --train` samples a snapshot file the way a live bot decides and
@@ -3737,13 +3845,19 @@ degrees, and rounded to 16-bit floats, as the trainers kept them. What is not kn
 networks with 8 speeds and the sums of 4, 8 and 16 decisions have 728 inputs. They decide every
 1/32 s, like version 1.
 
+Last, a file can ask for the 30 numbers of [places](#places), which go in as they are. With them the
+networks have 758 inputs. A bot of such a model goes by the map's table if there is one, otherwise by the
+shape of each place.
+
 Three layers of 512 give the 87 logits of version 1.
 The yaw bin is drawn first; a small layer that is told it then corrects the pitch logits,
 since players turn both ways at once.
 
 The bot decides as often as the file says, every 0.04 s or every 1/32 s, on a clock that runs on:
 at 60 frames a second single decisions come up to a frame late, but there are 25 or 32 a second at
-any frame rate from 60 to 1000. Between decisions the view turns at the rates drawn, without the glide of version 1, and
+any frame rate from 60 to 1000. Loading refuses a model that decides less often than every 1/16 s: the
+network is never told of [more than two steps](#what-really-happened) of 1/32 s since its last decision, so
+it would hear a wrong time at each one. Between decisions the view turns at the rates drawn, without the glide of version 1, and
 the keys stay as drawn. The choices are drawn at the odds the network gives, and the rate inside its bin as in
 version 1, near the last one if that was in the same bin. So `temperature`,
 `onset`, `odds_off` and `pace` change nothing, nor do [looks](#looks) and the [hand](#the-hand). Of
@@ -3755,6 +3869,20 @@ it hardly ever saw an enemy whose weapon is unknown while it learned. In the slo
 enemy that input counts ten times over, which is the most the trainers scaled any input by. In the
 other four slots it counts nothing. With callouts such an enemy filled a slot in a third of the
 decisions. The coordinator still sends the bots by what the team knows.
+
+**Habits.** People differ: one turns more than another, stops more often or ducks more. A model file can
+bring a table with a row of numbers for each of many people, and the features that hold them. The trainers
+measured them in each recording and showed them to the network beside what its player did. At the first
+decision of a life the bot draws one row and keeps it until it dies, so it plays that life in one person's
+ways. The rows are drawn with the bot's own random numbers. A server numbers its bots from 1 at each start, so
+by that number alone the first bots of every start would be the same people. The seed is therefore mixed
+from the bot's number and one that the server takes from the clock as it starts
+([`bbot_seed.h`](../src/cstrike/regamedll/bbot_seed.h)), which its [log](#looking-at-it) tells.
+`bot_brain_seed` (default `0`) sets that number to any from 1 to 16777216, and then the same bots have the
+same habits in their first life each time; what comes later depends on how they play. It counts for bots
+that join after it is set, and only for models of version 2: the seed of the others is the bot's number, as
+before. The numbers go into features that are always 0 otherwise. A model without a table draws nothing and
+leaves the features as they are.
 
 #### What really happened
 
@@ -3771,7 +3899,11 @@ decided it, so the network must be told the same. After every command the server
   ends at 89°, the steepest there is, is told as the view went, for it may have been drawn to go on.
 
 If the server gave the bot a moment it cannot use, the game ran ZBot's command, and the network is
-told of that one, at its own time.
+told of that one, at its own time. The bot then turns on from there.
+
+A view that the game sets, rather than turns, is no turn: the difference between the view that was run
+last and the one that the next snapshot shows is left out. Before this it was left out only as long as
+no other command was run in the same decision, or the jump was told as a turn.
 
 Walk without a movement key counts as none, as in recordings, also when the network drew it so.
 In half an hour of games on three maps 3.5% of the decisions had other movement keys, buttons or
@@ -3836,12 +3968,14 @@ people simply stand and press.
 
 | Record | Bytes | Layout |
 | --- | --- | --- |
-| Header | 256 | As version 1 up to the rate edges at offset 48, with version 2, header size 256 and as layer count the layers up to the logits (4); at 120 u32 past turns (up to 16), u32 aim edge count (up to 32), f32 aim edges in degrees from 128; right after them u32 number of log speeds (up to 16), u32 number of sums (up to 8), and for each sum u32 over how many decisions it goes (rising, from 1 to 16); the rest is 0. A file without speeds and sums has 0 there |
+| Header | 256 | As version 1 up to the rate edges at offset 48, with version 2, header size 256 and as layer count the layers up to the logits (4); at 120 u32 past turns (up to 16), u32 aim edge count (up to 32), f32 aim edges in degrees from 128; right after them u32 number of log speeds (up to 16), u32 number of sums (up to 8), and for each sum u32 over how many decisions it goes (rising, from 1 to 16); then u32 number of inputs of places (0 or 30), u32 number of [habits](#models-that-draw-turns) (up to 8), for each u32 the feature that holds it (rising), u32 rows of habits (up to 65,536, 0 without habits) and u32 numbers for the [coordinator](#where-its-bots-went) (0 or 15); the rest is 0. A file without any of these has 0 there, so older files load as before |
 | Normalization | 8 × features | f32 mean, then f32 scale; a scaled feature is held within ±30 |
-| Layers | 8 + 4 × (in × out + out) each | As version 1: the ReLU layers and the one to the logits, then the two of the pitch: from the last ReLU layer's outputs and the 37 yaw bins to a ReLU layer (at most 512 wide), and from there to the 37 pitch logits |
+| Layers | 8 + 4 × (in × out + out) each | As version 1: the ReLU layers and the one to the logits, then the two of the pitch: from the last ReLU layer's outputs and the 37 yaw bins to a ReLU layer (at most 512 wide), and from there to the 37 pitch logits. With inputs of places six more: for the looks and then for the sights two ReLU layers (from 20 inputs, at most 64 wide) and one to a single score |
+| Habits | 4 × habits × rows | f32, one row after another |
+| Coordinator | 60 or none | f32[15] |
 
-Loading refuses what version 1 refuses, and also a decision interval outside 0.01 to 0.125 s, aim edges that
-do not rise, too many speeds or sums, sums whose lengths do not rise, layers of the wrong size
+Loading refuses what version 1 refuses, and also a decision interval outside 0.01 to 0.0625 s, aim edges that
+do not rise, too many speeds, sums or habits, sums or habits' features that do not rise, layers of the wrong size
 and a header whose rest is not 0. Every size is checked before it is used.
 
 The trainers of these networks keep plain files of 32-bit floats.
@@ -3851,10 +3985,15 @@ The trainers of these networks keep plain files of 32-bit floats.
 python3 tools/botbrain_turns.py weights.f32 std.f32 --output policy.bbmodel
 python3 tools/botbrain_turns.py weights.f32 std.f32 --output policy.bbmodel \
     --seconds 0.03125 --speeds 8 --sums 4 8 16
+python3 tools/botbrain_turns.py weights.f32 std.f32 --output policy.bbmodel \
+    --seconds 0.03125 --speeds 8 --sums 4 8 16 --shape shape.bin \
+    --habits habits.f32 --habit-features 14 300 328 356 384
 ```
 
 The first is for networks of 706 inputs that decide every 0.04 s, the second for those of 728 that
-decide every 1/32 s. The trainers' files do not say which they are: weights with another number
+decide every 1/32 s, and the third for those of 758 that are told of places, with five habits: how much a
+person turns, how often they change the forward and the side keys, how much they duck and how much they stand
+still. `--plan` adds the numbers for the coordinator. The trainers' files do not say which they are: weights with another number
 of inputs than the options ask for are refused, but a wrong `--seconds` is not noticed.
 
 ### Skill
@@ -4136,8 +4275,11 @@ about 40 MB for a match, and recording it changes nothing of what the bot does.
 The bot has the temperature, the onset, the rules left out and the mode of looks that servers give it by default,
 and its route their default movement flags. The maps directory is the one `--train` takes. The coordinators use
 the model `coordinator.bbteam` in the policy's folder, and the bot the looks in `looks.bbintent` there. To replay an
-older policy without looks, keep it in a folder without that file. The tool says whether it
-found those and the map's threats, and for how many decisions the bot had a
+older policy without looks, keep it in a folder without that file. A model that is told of [places](#places)
+gets the map's table, `<map>.bbplaces`, from the maps directory if it is there; one that does not fit the map
+ends the replay. For other models that file is not read. The tool says whether it
+found those and the map's threats, whether the model was told of places `by table` or `by shape` (or `not
+used`), and for how many decisions the bot had a
 threat place to watch, an enemy in sight, one it had just lost, one it knew of,
 a lookout point, a way to where the coordinator sent it, a teammate to support
 and a bomb site to rotate to: files that are equal
@@ -4152,7 +4294,8 @@ Each frame is one line:
 Numbers after the first are hexadecimal, times, angles, moves and points the bits
 of 32-bit floats. `d` marks a new decision, a command of `none` a frame without
 the recorder, and a point of `-` that there is none. The last two are the
-coordinator's answers, which the bot of a replay does not follow.
+coordinator's answers, which the bot of a replay does not follow. A replay's coordinators go by their own
+model alone, not by [where bots went](#where-its-bots-went).
 
 It is no test of how well a bot plays, since what the bot does leads nowhere: in
 the next frame it stands and looks where the recorder did. Both coordinators
@@ -5537,19 +5680,19 @@ through `botbrain/botbrain.h`, a C interface. To move it:
   `cmake/PlatformDefaults.cmake` and `cmake/MSVCDefaults.cmake`: copy those
   two as well. Copied this way into an empty folder, the fixture built and
   passed, `demo2snap` built, and the Python tests passed with NumPy. Since then
-  the fixture has eleven tests of the game side, `grenade_rules_tests` (with `fake_game`, a
+  the fixture has twelve tests of the game side, `grenade_rules_tests` (with `fake_game`, a
   stand-in for the little of the game that `bot_brain_grenades.cpp` and
   `bot_brain_grenade_log.cpp` need), `weapon_choice_tests`,
   `fire_line_tests`, `turn_limit_tests`, `beside_tests`, `blocked_tests`, `command_clock_tests`, `bot_watch_tests`,
-  `bot_type_tests`, `skill_tests` and `sight_tests`, which compile `bot_brain_weapons.cpp`, `bot_brain_fire.cpp`, `bot_brain_turn.cpp`,
-  `bot_brain_beside.cpp`, `bot_brain_blocked.cpp`, `bot_brain_clock.cpp`, `bot_brain_watch.cpp`, `bbot_type.cpp`, `bbot_skill.cpp` and `bbot_sight.cpp` of
+  `bot_type_tests`, `skill_tests`, `bot_seed_tests` and `sight_tests`, which compile `bot_brain_weapons.cpp`, `bot_brain_fire.cpp`, `bot_brain_turn.cpp`,
+  `bot_brain_beside.cpp`, `bot_brain_blocked.cpp`, `bot_brain_clock.cpp`, `bot_brain_watch.cpp`, `bbot_type.cpp`, `bbot_skill.cpp`, `bbot_seed.cpp` and `bbot_sight.cpp` of
   `src/cstrike/regamedll`: leave them out with their lines in the fixture's `CMakeLists.txt`.
 - Leave the game side here: `src/cstrike/regamedll/bot_brain_adapter.*`,
   `bot_brain_grenades.*`, `bot_brain_grenade_log.*`, `bot_brain_nav.*`, `bot_brain_senses.*`,
   `bot_brain_watch.*`,
   `bot_brain_weapons.*`, `bot_brain_fire.*`, `bot_brain_turn.*`, `bot_brain_beside.*`, `bot_brain_blocked.*`,
   `bot_brain_clock.*`,
-  `bbot_type.*`, `bbot_skill.*`, `bbot_sight.*`, the tests `test_bot_type.py`, `test_bot_clock.py`,
+  `bbot_type.*`, `bbot_skill.*`, `bbot_seed.*`, `bbot_sight.*`, the tests `test_bot_type.py`, `test_bot_clock.py`,
   `test_bot_beside.py`,
   `test_bbot_silence.py`, `test_bbot_sight.py` and
   `test_bbot_hurt.py` in `tools/tests`, the hooks in

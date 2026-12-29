@@ -311,6 +311,21 @@ bb_result bb_world_load_presence(bb_world *world, const uint8_t *data, uint32_t 
     });
 }
 
+bb_result bb_world_load_places(bb_world *world, const uint8_t *data, uint32_t size) {
+    if (world == nullptr || data == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([world, data, size]() {
+        std::string error;
+        return world->world.LoadPlaces(data, size, error) ? BB_OK : BB_INVALID_MAP_DATA;
+    });
+}
+
+int bb_world_has_places(const bb_world *world) {
+    return world != nullptr && world->world.Places().Loaded() ? 1 : 0;
+}
+
 int bb_world_enemy_share(const bb_world *world, int team, bb_vec3 point, float round_seconds, float *out_share) {
     if (world == nullptr || !world->world.Presence().Loaded() || !Finite(point) || out_share == nullptr) {
         return 0;
@@ -507,6 +522,11 @@ float bb_model_decision_seconds(const bb_model *model) {
 
     const cse::botbrain::TurnNetwork *network = model->model.GetTurnNetwork();
     return network != nullptr ? network->Seconds() : cse::botbrain::DecisionSeconds;
+}
+
+int bb_model_knows_places(const bb_model *model) {
+    const cse::botbrain::TurnNetwork *network = model != nullptr ? model->model.GetTurnNetwork() : nullptr;
+    return network != nullptr && network->KnowsPlaces() ? 1 : 0;
 }
 
 bb_result bb_looks_create(const uint8_t *data, uint32_t size, bb_looks **out_looks) {
@@ -849,6 +869,17 @@ void bb_coordinator_update(bb_coordinator *coordinator, const bb_player_state *p
             time);
         return BB_OK;
     });
+}
+
+int bb_coordinator_plan_by_course(bb_coordinator *coordinator, const bb_model *model) {
+    if (coordinator == nullptr) {
+        return 0;
+    }
+
+    const cse::botbrain::TurnNetwork *network = model != nullptr ? model->model.GetTurnNetwork() : nullptr;
+    const cse::botbrain::CoursePlan *plan = network != nullptr ? network->Plan() : nullptr;
+    coordinator->coordinator.PlanByCourse(plan);
+    return plan != nullptr ? 1 : 0;
 }
 
 void bb_coordinator_set_noticed(bb_coordinator *coordinator, int spotter, uint32_t enemies) {

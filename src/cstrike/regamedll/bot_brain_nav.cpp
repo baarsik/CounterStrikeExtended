@@ -82,11 +82,14 @@ NoWays g_noWays;
 RoundTally g_tally;
 // Rounds whose line was printed.
 int g_rounds = 0;
-// The world of the map under way, and what gives its settings; null without a map.
+// The world of the map under way, and what gives its settings and the number of the server's start; null
+// without a map.
 const bb_world *g_world = nullptr;
 LogPairs (*g_settings)() = nullptr;
-// The settings last printed.
+uint32_t (*g_start)() = nullptr;
+// The settings last printed, and whether the start was.
 std::string g_settingsLine;
+bool g_startLogged = false;
 // The map's name as the log writes it. As a map ends the game may already have the
 // next one's.
 std::string g_mapName;
@@ -116,7 +119,8 @@ void PrintLine(const std::string &line) {
     g_logLines++;
 }
 
-// Prints the settings if they are not those last printed.
+// Prints the settings if they are not those last printed, and once the number of the start. That has a line of
+// its own, or no two games would have the same settings.
 void LogSettings() {
     if (g_settings == nullptr) {
         return;
@@ -126,6 +130,12 @@ void LogSettings() {
     if (line != g_settingsLine) {
         g_settingsLine = line;
         PrintLine(line);
+    }
+
+    const uint32_t start = g_startLogged ? 0 : g_start();
+    if (start != 0) {
+        g_startLogged = true;
+        PrintLine(StartLine(g_mapName, start));
     }
 }
 
@@ -361,10 +371,11 @@ void BotBrainNav_RegisterCVars() {
     CVAR_REGISTER(&cv_bot_brain_nav_ways);
 }
 
-void BotBrainNav_Start(bb_world *world, LogPairs (*settings)()) {
+void BotBrainNav_Start(bb_world *world, LogPairs (*settings)(), uint32_t (*start)()) {
     BotBrainNav_Stop();
     g_world = world;
     g_settings = settings;
+    g_start = start;
     g_mapName = LogWord(STRING(gpGlobals->mapname));
     g_mapCrc = bb_world_map_crc(world);
     g_ways = bb_world_ways(world);
@@ -407,7 +418,9 @@ void BotBrainNav_Stop() {
     g_rounds = 0;
     g_world = nullptr;
     g_settings = nullptr;
+    g_start = nullptr;
     g_settingsLine.clear();
+    g_startLogged = false;
     g_mapName.clear();
     g_brushes.clear();
     g_brushStates.clear();

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -10,6 +11,7 @@
 #include "map/nav.h"
 #include "model.h"
 #include "vec3.h"
+#include "course_plan.h"
 
 namespace cse::botbrain {
 
@@ -39,6 +41,8 @@ constexpr float TeamHorizonSeconds = 40.0f;
 // The coordinator reconsiders its team's destinations this often; training
 // data is sampled at the same interval.
 constexpr float TeamDecisionSeconds = 2.0f;
+// How much of a bot's way tells where it is going, for a plan that goes by it.
+constexpr float CourseSeconds = 2.0f;
 
 // Features of the whole round and of the player being sent, the same for
 // every region.
@@ -87,6 +91,7 @@ constexpr int TeamEntityCount = 33;
 class TeamMemory {
 public:
     explicit TeamMemory(int team = BB_TEAM_TERRORIST) : m_team(team) {
+        m_sawEnemyAt.fill(NeverSaw);
     }
 
     void Reset();
@@ -134,6 +139,11 @@ public:
     // round and in the last seconds before time. Hearing one does not count.
     bool SawEnemyNear(const Vec3 &point, float reach, float seconds, float time) const;
 
+    // Whether this player of the team itself saw a live enemy this round, in the last seconds before time. For a
+    // person as for a bot that is what lay in its view and in a clear line, not whether it took note, which the
+    // host tells of slow bots alone (SetNoticed).
+    bool SawEnemy(int spotter, float seconds, float time) const;
+
 private:
     struct Sighting {
         bool known = false;
@@ -166,6 +176,9 @@ private:
     // Where players of the team heard enemies fire; kept apart from what
     // they saw, which the coordinator's model learned from.
     std::array<Sighting, TeamEntityCount> m_heard {};
+    // When each player of the team last saw an enemy itself.
+    static constexpr float NeverSaw = -std::numeric_limits<float>::infinity();
+    std::array<float, TeamEntityCount> m_sawEnemyAt {};
     static_assert(TeamEntityCount - 1 <= 32, "a mask has a bit for every entity but 0");
     // Of the players told to notice late: which they are, bit entity - 1, and
     // the enemies each has noticed.
@@ -230,12 +243,17 @@ public:
     void Update(const World &world, const TeamModel &model, const bb_player_state *players, std::uint32_t count,
         const bb_round_state &round, float time);
 
+    // From now on weighs the regions for the bots it sends by these numbers too: by how much of a bot's last
+    // CourseSeconds of way led to each. Null to go by its model alone again, as at first.
+    void PlanByCourse(const CoursePlan *plan);
+
     // The region the bot with this entity index is sent to, the region a
     // person is taken to be heading for, or -1.
     int Destination(int entity) const;
 
     // Where the bot with this entity index goes to back up a teammate in a
-    // fight, or to trade one who just fell: false when it is not needed.
+    // fight, or to trade one who just fell: false when it is not needed. A
+    // teammate fights when it fires and saw an enemy within the last second.
     bool Support(int entity, Vec3 &feet) const;
 
     // Late in a round with the bomb not down, a terrorist coordinator sends
@@ -278,12 +296,23 @@ public:
     }
 
 private:
-    // Where a player of the team fights or fell, and when.
+    // Where a player of the team fought or fell, and when.
     struct Trouble {
         int entity = 0;
         Vec3 feet;
         float time = 0.0f;
     };
+
+    // Where a bot was, and when.
+    struct CoursePoint {
+        float time = 0.0f;
+        Vec3 feet;
+    };
+
+    // Goes on with the way of a live bot of the team.
+    void FollowCourse(int entity, const Vec3 &feet, float time);
+    // Weighs the logits of each region for this bot by its way.
+    void WeighByCourse(const World &world, int entity, const Vec3 &feet, std::vector<float> &logits) const;
 
     void AssignSupport(const bb_player_state *players, std::uint32_t count, float time);
     void PlanExecute(const World &world, const bb_player_state *players, std::uint32_t count,
@@ -377,6 +406,10 @@ private:
     std::vector<HostageWalk> m_hostageWalks;
     PathField m_rescuePaths;
     std::array<Errand, TeamEntityCount> m_errands {};
+    // The numbers of PlanByCourse, and the last CourseSeconds of each bot's way, the oldest point first.
+    bool m_plansByCourse = false;
+    CoursePlan m_coursePlan {};
+    std::array<std::vector<CoursePoint>, TeamEntityCount> m_courses;
     // The team's live players at the last update: entity index and feet.
     std::vector<std::pair<int, Vec3>> m_teamFeet;
 };

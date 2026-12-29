@@ -57,8 +57,8 @@ bool LoadModel(const std::string &path, ModelHandle &model, std::string &error) 
 }
 
 // As LoadWorld, over the C interface.
-bool CreateWorld(const std::string &mapsDirectory, const SnapshotFileHeader &header, WorldHandle &world,
-    std::string &error) {
+bool CreateWorld(const std::string &mapsDirectory, const SnapshotFileHeader &header, bool knowsPlaces,
+    WorldHandle &world, std::string &error) {
     constexpr bool NeedsNav = true;
     MapFiles files;
     if (!ReadMapFiles(mapsDirectory, header.mapName, NeedsNav, files, error)) {
@@ -93,6 +93,19 @@ bool CreateWorld(const std::string &mapsDirectory, const SnapshotFileHeader &hea
 
     if (hasThreats && bb_world_has_threats(created) == 0) {
         error = files.base + ".bbthreat: damaged, or made for another map or navigation file";
+        return false;
+    }
+
+    // As a server does.
+    if (!knowsPlaces) {
+        return true;
+    }
+
+    std::vector<std::uint8_t> places;
+    std::string noPlaces;
+    if (ReadWholeFile(files.base + ".bbplaces", places, noPlaces)
+        && bb_world_load_places(created, places.data(), static_cast<std::uint32_t>(places.size())) != BB_OK) {
+        error = files.base + ".bbplaces: damaged, or made for another version of the map";
         return false;
     }
 
@@ -173,13 +186,18 @@ private:
 
 bool Replayer::Create(const ReplayInput &input, const SnapshotFileHeader &header, ReplayStats &stats,
     std::string &error) {
-    if (!LoadModel(input.modelPath, m_model, error) || !CreateWorld(input.mapsDirectory, header, m_world, error)
+    if (!LoadModel(input.modelPath, m_model, error)) {
+        return false;
+    }
+
+    stats.knowsPlaces = bb_model_knows_places(m_model.get()) != 0;
+    if (!CreateWorld(input.mapsDirectory, header, stats.knowsPlaces, m_world, error)
         || !LoadLooks(LooksPath(input), m_looks, error)) {
         return false;
     }
 
     stats.hasLooks = m_looks != nullptr;
-
+    stats.hasPlaces = bb_world_has_places(m_world.get()) != 0;
     stats.hasThreats = bb_world_has_threats(m_world.get()) != 0;
     const std::string teamPath = TeamPath(input);
     std::vector<std::uint8_t> teamModel;
@@ -499,7 +517,7 @@ bool IsNamedAsMapFile(const std::string &path) {
     std::string extension = dot == std::string::npos ? std::string() : path.substr(dot);
     std::transform(extension.begin(), extension.end(), extension.begin(),
         [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
-    return extension == ".bsp" || extension == ".nav" || extension == ".bbthreat";
+    return extension == ".bsp" || extension == ".nav" || extension == ".bbthreat" || extension == ".bbplaces";
 }
 
 // As RemoveOutputs, when no recording tells which map's files are read: any map's

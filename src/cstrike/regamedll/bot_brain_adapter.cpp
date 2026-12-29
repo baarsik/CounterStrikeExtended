@@ -11,6 +11,7 @@
 
 #include <botbrain/botbrain.h>
 
+#include "bbot_seed.h"
 #include "bbot_sight.h"
 #include "bbot_skill.h"
 #include "bbot_type.h"
@@ -184,6 +185,12 @@ char g_botBrainAnyWeaponCVarName[] = "bot_brain_any_weapon";
 char g_botBrainAnyWeaponCVarDefault[] = "0";
 cvar_t cv_bot_brain_any_weapon = { g_botBrainAnyWeaponCVarName, g_botBrainAnyWeaponCVarDefault, FCVAR_SERVER, 0.0f,
     nullptr };
+
+// The number of the server's start that goes into the seeds of bots whose model draws whole turns: 0 for one of
+// its own at each start, or the same bots join with the same habits as often as it is given.
+char g_botBrainSeedCVarName[] = "bot_brain_seed";
+char g_botBrainSeedCVarDefault[] = "0";
+cvar_t cv_bot_brain_seed = { g_botBrainSeedCVarName, g_botBrainSeedCVarDefault, 0, 0.0f, nullptr };
 
 // Learned bots record their decisions, and what came of them, for learning
 // from play (tools/botbrain_rl.py) while this holds a path prefix: each map
@@ -378,6 +385,8 @@ bb_recorder *g_recorder = nullptr;
 // The coordinators of the terrorists and the counter-terrorists, when the map
 // has a coordinator file, and when they last heard where everyone is.
 std::array<bb_coordinator *, 2> g_coordinators {};
+// Whether one of them goes by where its bots went, as some models have it.
+bool g_planByCourse = false;
 float g_coordinatorTime = 0.0f;
 // When the freeze period of the round under way ended; negative during it.
 float g_liveSince = -1.0f;
@@ -588,6 +597,35 @@ float LooksRein() {
     return std::isfinite(setting) ? std::clamp(setting, MinRein, MaxRein) : MaxRein;
 }
 
+// What bot_brain_seed gives, or 0.
+uint32_t WantedStart() {
+    constexpr float Largest = static_cast<float>(cse::bbot::LargestStart);
+    const float setting = cv_bot_brain_seed.value;
+    return std::isfinite(setting) && setting >= 1.0f ? static_cast<uint32_t>(std::min(setting, Largest)) : 0;
+}
+
+// The number that this start of the server took from the clock.
+uint32_t OwnStart() {
+    static const uint32_t Number = cse::bbot::StartNumber();
+    return Number;
+}
+
+// OwnStart where the seeds of bots hold it, else 0: with it in bot_brain_seed the same bots begin the same way.
+uint32_t StartInUse() {
+    const bool drawsTurns = bb_model_version(g_model) > 1 || bb_model_version(g_modelT) > 1;
+    return drawsTurns && WantedStart() == 0 ? OwnStart() : 0;
+}
+
+// The seed of a bot's brain. Those of version 1 go by the id alone, as they always did.
+uint32_t SeedFor(unsigned int botId, const bb_model *model) {
+    if (bb_model_version(model) <= 1) {
+        return botId;
+    }
+
+    const uint32_t wanted = WantedStart();
+    return cse::bbot::BrainSeed(wanted != 0 ? wanted : OwnStart(), botId);
+}
+
 // Returns the brain of the bot in this slot, recreating it when another bot
 // took the slot or the mode, model, temperature, onset, odds or looks changed since the
 // last command. A new one gets the skill kept for the bot.
@@ -613,7 +651,7 @@ bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     bb_bot_desc desc {};
     desc.policy = mode == BotBrainLearned ? BB_POLICY_LEARNED : BB_POLICY_PASSTHROUGH;
     desc.model = model;
-    desc.seed = botId;
+    desc.seed = SeedFor(botId, model);
     desc.temperature = temperature;
     desc.onset = onset;
     desc.odds_off = oddsOff;
@@ -2572,6 +2610,11 @@ bb_model *ReadModel(const std::string &path, uint32_t &id) {
     return loaded;
 }
 
+// The model that bots of this team play.
+const bb_model *ModelOf(int team) {
+    return g_modelT != nullptr && team == TERRORIST ? g_modelT : g_model;
+}
+
 // Loads the models bot_brain_model and bot_brain_model_t name, after every
 // brain using the current ones is gone.
 void LoadModel() {
@@ -2586,6 +2629,10 @@ void LoadModel() {
     g_modelTPath = CVarString(cv_bot_brain_model_t);
     g_model = ReadModel(g_modelPath, g_modelId);
     g_modelT = ReadModel(g_modelTPath, g_modelTId);
+    // Some models have their team's coordinator go by where its bots went too.
+    const bool terrorists = bb_coordinator_plan_by_course(g_coordinators[0], ModelOf(TERRORIST)) != 0;
+    const bool counterTerrorists = bb_coordinator_plan_by_course(g_coordinators[1], ModelOf(CT)) != 0;
+    g_planByCourse = terrorists || counterTerrorists;
 }
 
 // Loads the models again when one of their settings names another file.
@@ -2703,6 +2750,20 @@ cse::botbrain_watch::LogPairs BrainSettings() {
                 settings.emplace_back(key, value);
             }
         }
+
+        // One of the server's own would make every game's settings differ, and has a line of its own.
+        if (WantedStart() != 0) {
+            settings.emplace_back("seed", std::to_string(WantedStart()));
+        }
+    }
+
+    // Only where one of the models is told of places: by the map's table, or by the shape of each place.
+    if (bb_model_knows_places(g_model) != 0 || bb_model_knows_places(g_modelT) != 0) {
+        settings.emplace_back("places", bb_world_has_places(g_world) != 0 ? "table" : "shape");
+    }
+
+    if (g_planByCourse) {
+        settings.emplace_back("course-plan", "1");
     }
 
     // Only while bots hold looks, as those of version 1 do.
@@ -2717,11 +2778,6 @@ cse::botbrain_watch::LogPairs BrainSettings() {
     }
 
     return settings;
-}
-
-// The model that bots of this team play.
-const bb_model *ModelOf(int team) {
-    return g_modelT != nullptr && team == TERRORIST ? g_modelT : g_model;
 }
 
 // Opens a rollout file for bot_brain_rollout, after every brain recording to
@@ -3797,6 +3853,7 @@ void BotBrain_RegisterCVars() {
     CVAR_REGISTER(&cv_bot_brain_place_costs);
     CVAR_REGISTER(&cv_bot_brain_beside_cost);
     CVAR_REGISTER(&cv_bot_brain_any_weapon);
+    CVAR_REGISTER(&cv_bot_brain_seed);
     BotBrainNav_RegisterCVars();
     BotBrainSenses_RegisterCVars();
     BotBrainGrenades_RegisterCVars();
@@ -3804,16 +3861,16 @@ void BotBrain_RegisterCVars() {
 
 namespace {
 
-// What bots know of grenades from recordings of the map. A file that does not
-// fit it is refused, and the bots play as without it.
-void LoadGrenadeTables(const std::string &mapName) {
+// What bots know of the map from its recordings: of grenades, and of where to look. A file that does
+// not fit it is refused, and the bots play as without it.
+void LoadMapTables(const std::string &mapName) {
     if (!g_worldHasMap) {
         return;
     }
 
     using LoadTable = bb_result (*)(bb_world *, const uint8_t *, uint32_t);
     const std::pair<const char *, LoadTable> tables[] = { { ".bbpresence", bb_world_load_presence },
-        { ".bbnadeplaces", bb_world_load_nade_places } };
+        { ".bbnadeplaces", bb_world_load_nade_places }, { ".bbplaces", bb_world_load_places } };
     for (const auto &[extension, load] : tables) {
         const std::string path = "maps/" + mapName + extension;
         const GameFile file(path);
@@ -3878,8 +3935,8 @@ void ReadMap() {
         CONSOLE_ECHO("bot_brain: maps/%s.bbways was built for another version of the map\n", mapName.c_str());
     }
 
-    LoadGrenadeTables(mapName);
-    BotBrainNav_Start(g_world, BrainSettings);
+    LoadMapTables(mapName);
+    BotBrainNav_Start(g_world, BrainSettings, StartInUse);
     BotBrainSenses_Reset();
     LoadCoordinators(mapName);
     LoadModel();
@@ -4393,6 +4450,10 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         if (learned) {
             // The game runs ZBot's command.
             CommandRuns(brain, snapshot, cmd, msec);
+            if (PlaysAsDrawn(slot) && bot->IsAlive()) {
+                // The bot turns on from there. From its own last view it would jump back.
+                slot.view = cmd.viewangles;
+            }
         }
 
         return;

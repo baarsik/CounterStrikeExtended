@@ -244,6 +244,8 @@ std::uint32_t Checksum(const std::uint8_t *data, std::size_t size);
 // The lines, without the "bot_brain: " before them. map is a LogWord.
 std::string MapLine(const std::string &map, std::uint32_t crc, int ways, std::uint32_t graph);
 std::string SettingsLine(const std::string &map, const LogPairs &settings);
+// The number that the server took from the clock for the seeds of its bots.
+std::string StartLine(const std::string &map, std::uint32_t start);
 std::string StuckLine(const std::string &map, const BotStay &stay, const StayFacts &facts);
 std::string UnstuckLine(const std::string &map, const StayNews &news);
 std::string MoveLine(const std::string &map, const bb_route_event &event, bool enemy);

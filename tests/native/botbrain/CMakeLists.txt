@@ -26,7 +26,7 @@ add_executable(features_tests features_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_B
 # Held looks, against what tools/botbrain_intent.py makes of the same input (make_intent_table.py).
 add_executable(intent_tests intent_tests.cpp ${CSE_BOTBRAIN_SOURCES})
 # Models of version 2, against what tools/botbrain_turns.py makes of the same input (make_turn_table.py).
-add_executable(turn_network_tests turn_network_tests.cpp ${CSE_BOTBRAIN_SOURCES})
+add_executable(turn_network_tests turn_network_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
 # Which files the tools may write.
 add_executable(output_check_tests output_check_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
 # What bots and people did, as a spectator would see it.
@@ -60,6 +60,8 @@ target_include_directories(bot_watch_tests PRIVATE "${CSE_ROOT}/tools")
 add_executable(bot_type_tests bot_type_tests.cpp "${CSE_SDK_DIR}/cstrike/regamedll/bbot_type.cpp")
 # What a server's skill lines say of a bot; the library must take whatever they give.
 add_executable(skill_tests skill_tests.cpp "${CSE_SDK_DIR}/cstrike/regamedll/bbot_skill.cpp" ${CSE_BOTBRAIN_SOURCES})
+# That the bots of two starts of a server are not the same people.
+add_executable(bot_seed_tests bot_seed_tests.cpp "${CSE_SDK_DIR}/cstrike/regamedll/bbot_seed.cpp")
 # Which enemies ZBot overlooks under a bot that has not noticed them.
 add_executable(sight_tests sight_tests.cpp "${CSE_SDK_DIR}/cstrike/regamedll/bbot_sight.cpp")
 # When and where learned bots throw grenades: the server's rules, with a stand-in for the game.
@@ -74,7 +76,7 @@ foreach(test_target botbrain_tests map_tests ladder_turn_tests demo_container_te
     grenade_set_tests grenade_tables_tests features_tests intent_tests turn_network_tests
     output_check_tests play_record_tests nav_tool_tests way_audit_tests weapon_choice_tests
     fire_line_tests turn_limit_tests blocked_tests beside_tests bot_watch_tests bot_type_tests skill_tests sight_tests
-    command_clock_tests grenade_rules_tests nav_bench)
+    command_clock_tests bot_seed_tests grenade_rules_tests nav_bench)
   target_compile_features(${test_target} PRIVATE cxx_std_17)
   target_include_directories(${test_target} PRIVATE "${CSE_BOTBRAIN_INCLUDE_DIR}" "${CSE_SDK_DIR}")
   if(MSVC)
@@ -128,6 +130,7 @@ add_test(NAME command_clock COMMAND command_clock_tests)
 add_test(NAME bot_watch COMMAND bot_watch_tests "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME bot_type COMMAND bot_type_tests)
 add_test(NAME skill COMMAND skill_tests)
+add_test(NAME bot_seed COMMAND bot_seed_tests)
 add_test(NAME sight COMMAND sight_tests)
 add_test(NAME grenade_rules COMMAND grenade_rules_tests)
 # The logic of the viewer's page, without a browser.

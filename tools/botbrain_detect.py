@@ -48,7 +48,7 @@ import botbrain_train as policy  # noqa: E402  (the policy's rate bins and butto
 
 # Mirrored from src/botbrain/play_record.h: the header, and the columns.
 PLAY_MAGIC = b'BBPLAY\0\0'
-PLAY_VERSION = 1
+PLAY_VERSION = 2
 PLAY_HEADER_BYTES = 128
 PLAY_SPACING = 0.043
 PLAY_MAP_NAME = slice(24, 88)
@@ -58,6 +58,12 @@ PLAY_COLUMNS = ['time', 'entity', 'episode', 'x', 'y', 'z', 'velForward', 'velLe
                 'ducking', 'pitch', 'yawRate', 'pitchRate', 'forward', 'side', 'walk', 'buttons', 'enemyVisible',
                 'enemyInView', 'enemyYaw', 'enemyPitch', 'enemyFineYaw', 'enemyFinePitch', 'enemyDistance',
                 'wallNearest']
+# The last column of version 2, which version 1 lacks: read_play gives it only when asked.
+WEAPON_COLUMN = 'weapon'
+# How many columns each version has.
+PLAY_VERSIONS = {1: len(PLAY_COLUMNS), PLAY_VERSION: len(PLAY_COLUMNS) + 1}
+# The weapon in rows of a file that does not name it.
+UNKNOWN_WEAPON = -1.0
 # What each score is told.
 GROUPS = {
     'movement': MOVEMENT,
@@ -100,20 +106,33 @@ STD_FLOOR = 1e-3
 LOGIT_LIMIT = 80.0
 
 
-def read_play(path):
-    """The map, in lower case, and the rows of a .bbplay file. A last row cut off by a killed server is left out."""
+def read_play(path, weapons=False):
+    """The map, in lower case, and the rows of a .bbplay file. A last row cut off by a killed server is left out.
+
+    The rows have PLAY_COLUMNS, whatever the file's version. With weapons they have WEAPON_COLUMN too, the WEAPON_*
+    number of what the player held, 0 for nothing; it is UNKNOWN_WEAPON throughout for a file of version 1.
+    """
     data = Path(path).read_bytes()
     if len(data) < PLAY_HEADER_BYTES or data[:len(PLAY_MAGIC)] != PLAY_MAGIC:
         raise ValueError(f'{path}: not a play record')
     version, header_bytes, columns, spacing = struct.unpack_from('<3If', data, len(PLAY_MAGIC))
-    for field, value, known in (('version', version, PLAY_VERSION), ('header bytes', header_bytes, PLAY_HEADER_BYTES),
-                                ('columns', columns, len(PLAY_COLUMNS)), ('spacing', spacing, PLAY_SPACING)):
+    if version not in PLAY_VERSIONS:
+        known = ' and '.join(str(each) for each in PLAY_VERSIONS)
+        raise ValueError(f'{path}: a play record with version {version}, this tool reads {known}')
+    for field, value, known in (('header bytes', header_bytes, PLAY_HEADER_BYTES),
+                                ('columns', columns, PLAY_VERSIONS[version]), ('spacing', spacing, PLAY_SPACING)):
         if np.float32(value) != np.float32(known):
             raise ValueError(f'{path}: a play record with {field} {value:.6g}, this tool reads {known}')
-    row = np.dtype([(name, '<f4') for name in PLAY_COLUMNS])
-    rows = np.frombuffer(data, row, (len(data) - PLAY_HEADER_BYTES) // row.itemsize, PLAY_HEADER_BYTES)
-    if not np.isfinite(rows.view('<f4')).all():
+    count = (len(data) - PLAY_HEADER_BYTES) // (4 * columns)
+    values = np.frombuffer(data, '<f4', count * columns, PLAY_HEADER_BYTES).reshape(count, columns)
+    if not np.isfinite(values).all():
         raise ValueError(f'{path}: damaged, holds values that are no numbers')
+    names = PLAY_COLUMNS + [WEAPON_COLUMN] if weapons else PLAY_COLUMNS
+    rows = np.empty(count, [(name, '<f4') for name in names])
+    if weapons:
+        rows[WEAPON_COLUMN] = UNKNOWN_WEAPON
+    for index, name in enumerate(names[:columns]):
+        rows[name] = values[:, index]
     return data[PLAY_MAP_NAME].split(b'\0', 1)[0].decode('utf-8', 'replace').lower(), rows
 
 

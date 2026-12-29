@@ -27,6 +27,7 @@
 #include "lookout.h"
 #include "map_fixture.h"
 #include "model.h"
+#include "places.h"
 #include "rollout.h"
 #include "smoke.h"
 #include "team.h"
@@ -5745,6 +5746,20 @@ void TestKnownEnemies() {
     bb_bot_destroy(follower);
 }
 
+// A file of places with a single cell, where people look everywhere alike.
+std::vector<std::uint8_t> OnePlaceFile(std::uint32_t mapCrc) {
+    constexpr char Magic[8] = { 'B', 'B', 'P', 'L', 'A', 'C', 'E', 'S' };
+    std::vector<std::uint8_t> file(Magic, Magic + sizeof(Magic));
+    for (const std::uint32_t value : { PlaceFileVersion, mapCrc, 1u, static_cast<std::uint32_t>(PlaceTeams * PlaceRows),
+             static_cast<std::uint32_t>(PlaceBins), static_cast<std::uint32_t>(PlaceCellUnits),
+             static_cast<std::uint32_t>(PlaceCellHeight), 0u, 0u, 0u, 1u, 1u, 1u, 0u, 0u }) {
+        botbrain_fixture::PutS32(file, static_cast<std::int32_t>(value));
+    }
+
+    file.resize(file.size() + PlaceCellBytes, 1);
+    return file;
+}
+
 // A coordinator file: one layer of zeros, every region as likely.
 std::vector<std::uint8_t> TeamModelFile(std::uint32_t featureVersion = TeamFeatureVersion) {
     constexpr char Magic[8] = { 'B', 'B', 'T', 'E', 'A', 'M', '\0', '\0' };
@@ -6205,6 +6220,16 @@ void TestReplay(const std::string &directory) {
     CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
     CHECK(ReadFile(secondPath).empty() && ReadFile(secondRollout).empty());
     std::remove((mapBase + ".bbthreat").c_str());
+    // A table of places is nothing to a model that is not told of them, right or wrong.
+    CHECK(ReplayRecording(input, secondPath, again, error));
+    const std::vector<std::uint8_t> placeless = ReadFile(secondPath);
+    for (const std::uint32_t crc : { room.MapCrc(), room.MapCrc() + 1 }) {
+        CHECK(WriteFile(mapBase + ".bbplaces", OnePlaceFile(crc)));
+        CHECK(ReplayRecording(input, secondPath, again, error) && error.empty());
+        CHECK(!again.knowsPlaces && !again.hasPlaces && placeless == ReadFile(secondPath));
+    }
+
+    std::remove((mapBase + ".bbplaces").c_str());
     CHECK(WriteFile(teamPath, garbage));
     CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
     std::remove(teamPath.c_str());
@@ -6246,13 +6271,14 @@ void TestReplayKeepsInputs(const std::string &parent) {
     CHECK(WriteFile(mapBase + ".bsp", bsp));
     CHECK(WriteFile(mapBase + ".nav", NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()))));
     CHECK(WriteFile(mapBase + ".bbthreat", ThreatMap::Serialize(room.MapCrc(), 1, cells)));
+    CHECK(WriteFile(mapBase + ".bbplaces", OnePlaceFile(room.MapCrc())));
     CHECK(WriteFile(input.modelPath, ConstantModel()));
     CHECK(WriteFile(teamPath, TeamModelFile()));
     CHECK(WriteFile(looksPath, IntentFile(law, still, still)));
     CHECK(WriteReplayRecording(input.snapshotPath, room.MapCrc(), 0.0f, error));
 
     const std::vector<std::string> files = { input.modelPath, input.snapshotPath, teamPath, looksPath,
-        mapBase + ".bsp", mapBase + ".nav", mapBase + ".bbthreat" };
+        mapBase + ".bsp", mapBase + ".nav", mapBase + ".bbthreat", mapBase + ".bbplaces" };
     std::vector<std::vector<std::uint8_t>> contents;
     for (const std::string &path : files) {
         contents.push_back(ReadFile(path));
@@ -6323,7 +6349,7 @@ void TestReplayKeepsInputs(const std::string &parent) {
     const std::string snapshotPath = input.snapshotPath;
     input.snapshotPath = directory + "/missing.bbsnap";
     ReplayStats stats;
-    for (const char *extension : { ".bsp", ".nav", ".bbthreat" }) {
+    for (const char *extension : { ".bsp", ".nav", ".bbthreat", ".bbplaces" }) {
         const std::vector<std::uint8_t> before = ReadFile(mapBase + extension);
         CHECK(WriteFile(rolloutPath, earlier));
         input.rolloutPath = rolloutPath;
@@ -7570,6 +7596,219 @@ void TestSupport() {
     CHECK(coordinator.Support(SelfEntity, feet) && Near(feet.x, -400.0f));
 }
 
+// A person who shoots, a bot of its team that could help it, and two enemies: one the shooter looks at when it
+// looks along x and one behind the bot, so that the round goes on when the first one falls.
+struct ShooterRound {
+    static constexpr int HelperEntity = SelfEntity;
+    static constexpr int EnemyAheadEntity = EnemyEntity;
+    static constexpr int ShooterEntity = 3;
+    static constexpr int OtherEnemyEntity = 4;
+    static constexpr float Toward = 0.0f;
+    static constexpr float Away = 180.0f;
+    static constexpr std::size_t Helper = 0;
+    static constexpr std::size_t EnemyAhead = 1;
+    static constexpr std::size_t Shooter = 2;
+
+    explicit ShooterRound(const World &map) : world(map) {
+        constexpr float FreezeLeft = 5.0f;
+        constexpr float RoundLeft = 115.0f;
+        constexpr std::uint32_t Bot = BB_PLAYER_ALIVE | BB_PLAYER_BOT;
+        // The helper looks away from both enemies: what it sees must not count for the shooter.
+        players = { Player(HelperEntity, BB_TEAM_TERRORIST, 100.0f, -400.0f, Bot),
+            Player(EnemyAheadEntity, BB_TEAM_CT, 400.0f, 300.0f, BB_PLAYER_ALIVE),
+            Player(ShooterEntity, BB_TEAM_TERRORIST, -400.0f, 300.0f, BB_PLAYER_ALIVE),
+            Player(OtherEnemyEntity, BB_TEAM_CT, 450.0f, -400.0f, BB_PLAYER_ALIVE) };
+        players[Helper].view_angles.y = Away;
+        players[Shooter].view_angles.y = Away;
+        round.time_remaining = FreezeLeft;
+        Update();
+        round.time_remaining = RoundLeft;
+        Update();
+    }
+
+    // The next update of the coordinator, a tenth of a second on.
+    void Update(int times = 1) {
+        for (int index = 0; index < times; index++) {
+            time += 0.1f;
+            coordinator.Update(world, model, players.data(), static_cast<std::uint32_t>(players.size()), round, time);
+        }
+    }
+
+    void Look(float yaw) {
+        players[Shooter].view_angles.y = yaw;
+    }
+
+    // Whether the bot is sent to the shooter once that one has fired.
+    bool CalledByShot() {
+        players[Shooter].flags |= BB_PLAYER_FIRING;
+        Update();
+        players[Shooter].flags &= ~static_cast<std::uint32_t>(BB_PLAYER_FIRING);
+        return Called();
+    }
+
+    bool Called() const {
+        Vec3 feet;
+        return coordinator.Support(HelperEntity, feet) && Near(feet.x, players[Shooter].origin.x);
+    }
+
+    const World &world;
+    Coordinator coordinator { BB_TEAM_TERRORIST };
+    const TeamModel model;
+    std::vector<bb_player_state> players;
+    bb_round_state round {};
+    float time = 1.0f;
+};
+
+// A shot calls teammates only if the one who fired saw an enemy within the last second.
+void TestShotsAtNothing() {
+    World world("room");
+    CHECK(LoadRoom(world));
+
+    // With the enemies behind it a shot is at nothing, with one in sight it is a fight.
+    {
+        ShooterRound game(world);
+        CHECK(!game.CalledByShot());
+        game.Look(ShooterRound::Toward);
+        CHECK(game.CalledByShot());
+    }
+
+    // It counts whom it saw before it fired, for a second.
+    for (const int updates : { 8, 12 }) {
+        ShooterRound game(world);
+        game.Look(ShooterRound::Toward);
+        game.Update();
+        CHECK(!game.Called());
+        game.Look(ShooterRound::Away);
+        game.Update(updates - 1);
+        CHECK(game.CalledByShot() == (updates < 10));
+    }
+
+    // The enemy it has just killed was one it saw.
+    {
+        ShooterRound game(world);
+        game.Look(ShooterRound::Toward);
+        game.Update();
+        game.players[ShooterRound::EnemyAhead].flags = 0;
+        CHECK(game.CalledByShot());
+    }
+
+    // What a teammate sees is not what the shooter saw, though the team knows of it.
+    {
+        ShooterRound game(world);
+        game.players[ShooterRound::Helper].view_angles.y = 0.0f;
+        CHECK(!game.CalledByShot());
+        constexpr float Reach = 50.0f;
+        constexpr float Lately = 1.0f;
+        const bb_vec3 &enemy = game.players.back().origin;
+        CHECK(game.coordinator.Memory().SawEnemyNear(Vec3(enemy.x, enemy.y, 0.0f), Reach, Lately, game.time));
+    }
+
+    // Nor does one see that a flash has blinded.
+    {
+        ShooterRound game(world);
+        game.Look(ShooterRound::Toward);
+        game.players[ShooterRound::Shooter].flags |= BB_PLAYER_BLIND;
+        CHECK(!game.CalledByShot());
+    }
+
+    // A bot with a reaction has seen whom it has noticed; of a person nobody tells that.
+    for (const bool noticed : { false, true }) {
+        ShooterRound game(world);
+        game.players[ShooterRound::Shooter].flags |= BB_PLAYER_BOT;
+        const std::uint32_t enemies = noticed ? 1u << (ShooterRound::EnemyAheadEntity - 1) : 0u;
+        game.coordinator.SetNoticed(ShooterRound::ShooterEntity, enemies);
+        game.Look(ShooterRound::Toward);
+        CHECK(game.CalledByShot() == noticed);
+    }
+
+    // Two who see the same enemy are both in a fight.
+    {
+        ShooterRound game(world);
+        game.players[ShooterRound::Helper].origin.y = 100.0f;
+        game.players[ShooterRound::Helper].view_angles.y = 0.0f;
+        game.Look(ShooterRound::Toward);
+        CHECK(game.CalledByShot());
+    }
+
+    // A death calls whatever the fallen saw.
+    {
+        ShooterRound game(world);
+        CHECK(!game.CalledByShot());
+        game.players[ShooterRound::Shooter].flags = 0;
+        game.Update();
+        CHECK(game.Called());
+    }
+
+    // A new round forgets who saw whom.
+    {
+        ShooterRound game(world);
+        game.Look(ShooterRound::Toward);
+        game.Update();
+        game.Look(ShooterRound::Away);
+        const float left = game.round.time_remaining;
+        game.round.flags = BB_ROUND_FREEZE_PERIOD;
+        game.Update();
+        game.round.flags = 0;
+        game.round.time_remaining = left;
+        CHECK(!game.CalledByShot());
+    }
+}
+
+// A helper is left out only while it is in a fight of its own, by the test that a call goes by.
+void TestHelpersThatFire() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr float TowardOtherEnemy = 0.0f;
+    constexpr int FightUpdates = 40;
+    // How often the helper fires, and for how long.
+    constexpr int ShotsApart = 8;
+    constexpr int ShotUpdates = 3;
+
+    // The teammate fights all the time. The helper sees no enemy and fires at a wall now and then: it keeps its
+    // errand throughout, and the place it is sent to.
+    {
+        ShooterRound game(world);
+        game.Look(ShooterRound::Toward);
+        game.players[ShooterRound::Shooter].flags |= BB_PLAYER_FIRING;
+        int sent = 0;
+        for (int update = 0; update < FightUpdates; update++) {
+            std::uint32_t &flags = game.players[ShooterRound::Helper].flags;
+            flags &= ~static_cast<std::uint32_t>(BB_PLAYER_FIRING);
+            if (update % ShotsApart < ShotUpdates) {
+                flags |= BB_PLAYER_FIRING;
+            }
+
+            game.Update();
+            sent += game.Called() ? 1 : 0;
+        }
+
+        CHECK(sent == FightUpdates);
+    }
+
+    // With an enemy in its own sight the same shot is a fight, and it stays out until that is over a second ago.
+    {
+        ShooterRound game(world);
+        game.Look(ShooterRound::Toward);
+        CHECK(game.CalledByShot());
+        game.players[ShooterRound::Helper].view_angles.y = TowardOtherEnemy;
+        game.players[ShooterRound::Helper].flags |= BB_PLAYER_FIRING;
+        CHECK(!game.CalledByShot());
+        game.players[ShooterRound::Helper].view_angles.y = ShooterRound::Away;
+        game.Update(8);
+        CHECK(!game.CalledByShot());
+        game.Update(2);
+        CHECK(game.CalledByShot());
+    }
+
+    // To see one without firing is no fight.
+    {
+        ShooterRound game(world);
+        game.Look(ShooterRound::Toward);
+        game.players[ShooterRound::Helper].view_angles.y = TowardOtherEnemy;
+        CHECK(game.CalledByShot());
+    }
+}
+
 // With 45 s left, the bomb not down and a terrorist carrying it, the
 // terrorists take the bomb site; not earlier, not without a carrier, not
 // once it is planted, and never the counter-terrorists.
@@ -8056,6 +8295,103 @@ void TestHostagePlaces() {
     CHECK(moved);
 }
 
+// A coordinator that goes by where its bots went sends one on the way it runs, and lets one that stood stay. What it
+// makes of people is as before, and so is all of it once it goes by its model alone again.
+void TestPlanByCourse() {
+    constexpr float Width = 448.0f;
+    constexpr int Regions = 4;
+    std::vector<TestArea> areas;
+    for (int index = 0; index < Regions; index++) {
+        const auto id = static_cast<std::uint32_t>(index + 1);
+        const float west = static_cast<float>(index - Regions / 2) * Width;
+        areas.push_back({ id, west, -Width * 0.5f, west + Width, Width * 0.5f, 0.0f, { id - 1, id + 1 } });
+    }
+
+    World world("room");
+    std::string error;
+    const std::vector<std::uint8_t> bsp = RoomMap();
+    const std::vector<std::uint8_t> nav = NavFile(areas, static_cast<std::uint32_t>(bsp.size()));
+    CHECK(world.LoadMap(bsp.data(), bsp.size(), nav.data(), nav.size(), error));
+    CHECK(world.RegionCount() == Regions);
+    TeamModel model;
+    const std::vector<std::uint8_t> file = TeamModelFile();
+    CHECK(model.Load(file.data(), file.size(), error));
+
+    constexpr int BotEntity = 3;
+    constexpr int PersonEntity = 4;
+    constexpr int EnemyBotEntity = 6;
+    constexpr float UpdateSeconds = 0.1f;
+    constexpr float Sure = 40.0f;
+    constexpr int StoodHere = 3;
+    constexpr int Seeds = 20;
+    const auto regionAt = [&world](float x) {
+        return world.RegionFor(Vec3(x, 0.0f, 0.0f));
+    };
+    // The model does not count, and all of a way toward a region, or a stand in it, makes it certain.
+    CoursePlan plan {};
+    plan[StoodHere] = Sure;
+    plan.back() = Sure;
+    // From the second area from the west: a run to the third, then a stand there.
+    constexpr float Start = -300.0f;
+    constexpr float Run = 400.0f;
+    int strayed = 0;
+    for (int seed = 1; seed <= Seeds; seed++) {
+        for (const float side : { 1.0f, -1.0f }) {
+            Coordinator told(BB_TEAM_CT, static_cast<std::uint64_t>(seed));
+            Coordinator plain(BB_TEAM_CT, static_cast<std::uint64_t>(seed));
+            Coordinator again(BB_TEAM_CT, static_cast<std::uint64_t>(seed));
+            told.PlanByCourse(&plan);
+            again.PlanByCourse(&plan);
+            again.PlanByCourse(nullptr);
+            std::vector<bb_player_state> players = {
+                Player(BotEntity, BB_TEAM_CT, side * Start, 0.0f, BB_PLAYER_ALIVE | BB_PLAYER_BOT),
+                Player(PersonEntity, BB_TEAM_CT, side * Start, 50.0f, BB_PLAYER_ALIVE),
+                Player(EnemyBotEntity, BB_TEAM_TERRORIST, 450.0f, 0.0f, BB_PLAYER_ALIVE | BB_PLAYER_BOT) };
+            bb_round_state round {};
+            round.time_remaining = 5.0f;
+            float time = 1.0f;
+            const auto update = [&](float x) {
+                players[0].origin.x = side * x;
+                players[1].origin.x = side * x;
+                for (Coordinator *coordinator : { &told, &plain, &again }) {
+                    coordinator->Update(world, model, players.data(), static_cast<std::uint32_t>(players.size()), round,
+                        time);
+                }
+
+                CHECK(told.Destination(PersonEntity) == plain.Destination(PersonEntity));
+                CHECK(again.Destination(BotEntity) == plain.Destination(BotEntity));
+                time += UpdateSeconds;
+            };
+            update(Start);
+            round.time_remaining = 300.0f;
+            constexpr int RunUpdates = 21;
+            for (int step = 0; step <= RunUpdates; step++) {
+                update(Start + Run * static_cast<float>(step) / static_cast<float>(RunUpdates));
+            }
+
+            const float end = Start + Run;
+            const int there = regionAt(side * end);
+            const int beyond = regionAt(side * (end + Width));
+            CHECK(there != regionAt(side * Start) && there != beyond);
+            const auto ahead = [&](int region) {
+                return region == there || region == beyond;
+            };
+            CHECK(ahead(told.Destination(BotEntity)));
+            strayed += ahead(plain.Destination(BotEntity)) ? 0 : 1;
+            constexpr int StandUpdates = 50;
+            for (int step = 0; step < StandUpdates; step++) {
+                update(end);
+            }
+
+            CHECK(told.Destination(BotEntity) == there);
+            strayed += plain.Destination(BotEntity) == there ? 0 : 1;
+        }
+    }
+
+    // By its model alone every region is as likely.
+    CHECK(strayed > Seeds);
+}
+
 // Who leads hostages waits for one that fell far behind until it is near again, but
 // not without an end.
 void TestHostageWaits() {
@@ -8164,6 +8500,8 @@ int main(int argc, char **argv) {
     TestCallouts();
     TestCalloutsUnseen();
     TestSupport();
+    TestShotsAtNothing();
+    TestHelpersThatFire();
     TestExecute();
     TestRetake();
     TestRotate();
@@ -8258,6 +8596,7 @@ int main(int argc, char **argv) {
     TestHurtByNobody();
     TestRotateKinds();
     TestTeam();
+    TestPlanByCourse();
     TestReplay(directory);
     TestReplayKeepsInputs(directory);
 

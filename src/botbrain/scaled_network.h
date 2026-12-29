@@ -43,6 +43,11 @@ private:
     bool m_short = false;
 };
 
+// Reads a layer of so many inputs and, if outputs is not 0, of so many outputs. Returns null, or what
+// is wrong.
+const char *ReadLayer(ValueReader &reader, std::uint32_t inputs, std::uint32_t outputs, std::uint32_t mostOutputs,
+    DenseLayer &layer);
+
 // A multilayer perceptron with what its inputs are standardized by, as in a file of looks (.bbintent).
 class ScaledNetwork {
 public:

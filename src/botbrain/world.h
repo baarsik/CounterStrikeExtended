@@ -12,6 +12,7 @@
 #include "map/nav.h"
 #include "map/navgraph.h"
 #include "nade_places.h"
+#include "places.h"
 #include "presence.h"
 #include "smoke.h"
 #include "threats.h"
@@ -86,6 +87,14 @@ public:
 
     const PresenceMap &Presence() const {
         return m_presence;
+    }
+
+    // Loads where people look and enemies come into sight, built for the loaded map; without
+    // map data or on failure there is no such table and error says why.
+    bool LoadPlaces(const std::uint8_t *data, std::size_t size, std::string &error);
+
+    const PlaceTable &Places() const {
+        return m_places;
     }
 
     // Loads where people throw grenades, recorded on the loaded map; without map
@@ -190,6 +199,7 @@ private:
     std::vector<int> m_areaRegions;
     ThreatMap m_threats;
     PresenceMap m_presence;
+    PlaceTable m_places;
     NadePlaces m_nadePlaces;
 };
 

@@ -16,12 +16,15 @@ import botbrain_train as trainer  # noqa: E402
 if trainer.np is None:
     raise unittest.SkipTest('numpy is required')
 
+import botbrain_places as places  # noqa: E402
 import botbrain_turns as turns  # noqa: E402
 
 np = trainer.np
 WIDTH, PITCH_WIDTH = 5, 3
 KNOWN = turns.input_count(turns.Settings())
 TOLD = turns.Settings(seconds=0.03125, speeds=8, sums=(4, 8, 16))
+PLACED = TOLD._replace(places=True)
+SHAPE_WIDTH = 4
 
 
 def shapes(inputs, width=WIDTH, pitch_width=PITCH_WIDTH):
@@ -54,6 +57,60 @@ class TurnsTest(unittest.TestCase):
         self.write([np.concatenate([self.parts[0], further], 1), *self.parts[1:]])
         return self.read(TOLD), further
 
+    def write_shape(self):
+        """The networks of a place's shape as the trainers keep them, and their layers."""
+        rng, path, layers = np.random.default_rng(4), self.folder / 'shape.bin', []
+        data = struct.pack('<2i', 20, SHAPE_WIDTH)
+        for _ in range(2):
+            first, second = rng.normal(size=(20, SHAPE_WIDTH)), rng.normal(size=(SHAPE_WIDTH, SHAPE_WIDTH))
+            biases, last = rng.normal(size=(2, SHAPE_WIDTH)), rng.normal(size=SHAPE_WIDTH)
+            for part in (first, biases[0], second, biases[1], last):
+                data += part.astype('<f4').tobytes()
+            layers.append([(first.T, biases[0]), (second.T, biases[1]), (last[None], np.zeros(1))])
+        path.write_bytes(data)
+        return path, layers
+
+    def test_places_habits_and_a_plan_in_the_file(self):
+        further = np.random.default_rng(5).normal(size=(WIDTH, 52)).astype('<f4')
+        self.write([np.concatenate([self.parts[0], further], 1), *self.parts[1:]])
+        path, layers = self.write_shape()
+        shape = places.read_shape(path)
+        for found, wanted in zip(sum(shape, []), sum(layers, [])):
+            np.testing.assert_array_equal(found[0], wanted[0].astype('<f4'))
+            np.testing.assert_array_equal(found[1], wanted[1].astype('<f4'))
+        rows = np.arange(6, dtype='<f4')
+        (self.folder / 'habits.f32').write_bytes(rows.tobytes())
+        plan = np.arange(15, dtype='<f4') / 4
+        (self.folder / 'plan.f32').write_bytes(plan.tobytes())
+        network = self.read(PLACED)._replace(shape=shape)
+        bare = turns.serialize(network)
+        self.assertEqual(struct.unpack_from('<9I', bare, 176), (8, 3, 4, 8, 16, 30, 0, 0, 0))
+        network = network._replace(habits=turns.read_habits(self.folder / 'habits.f32', [14, 300]),
+                                   plan=turns.read_plan(self.folder / 'plan.f32'))
+        data = turns.serialize(network)
+        self.assertEqual(struct.unpack_from('<11I', data, 176), (8, 3, 4, 8, 16, 30, 2, 14, 300, 3, 15))
+        self.assertEqual(data[220:256], bytes(36))
+        # The networks of the shape follow the others, then the habits and the plan.
+        self.assertEqual(data[256:len(bare)], bare[256:])
+        self.assertEqual(data[len(bare):], rows.tobytes() + plan.tobytes())
+        offset = len(bare)
+        for inputs, width in ((SHAPE_WIDTH, 1), (SHAPE_WIDTH, SHAPE_WIDTH), (20, SHAPE_WIDTH)) * 2:
+            offset -= 8 + 4 * (inputs + 1) * width
+            self.assertEqual(struct.unpack_from('<2I', bare, offset), (inputs, width))
+        for habits, why in ((turns.Habits((14, 14), rows.reshape(3, 2)), 'habits'),
+                            (turns.Habits((14, 434), rows.reshape(3, 2)), 'habits'),
+                            (turns.Habits(tuple(range(9)), np.zeros((1, 9))), 'habits'),
+                            (turns.Habits((14, 300), np.zeros((0, 2))), 'habits')):
+            with self.assertRaisesRegex(ValueError, why):
+                turns.serialize(network._replace(habits=habits))
+        with self.assertRaisesRegex(ValueError, 'shape'):
+            turns.serialize(network._replace(shape=None))
+        for read, wrong in ((lambda: turns.read_habits(self.folder / 'habits.f32', [1, 2, 3, 4]), 'rows of 4 habits'),
+                            (lambda: turns.read_plan(self.folder / 'habits.f32'), 'numbers of a plan'),
+                            (lambda: places.read_shape(self.folder / 'habits.f32'), 'shape')):
+            with self.assertRaisesRegex(ValueError, wrong):
+                read()
+
     def test_what_the_file_holds(self):
         data = turns.serialize(self.read())
         self.assertEqual(data[:8], b'BBMODEL\0')
@@ -76,7 +133,8 @@ class TurnsTest(unittest.TestCase):
         source = (ROOT / 'src/botbrain/turn_network.h').read_text(encoding='utf-8')
         for name, value in (('TurnModelFileVersion', turns.MODEL_VERSION), ('TurnModelHeaderBytes', turns.HEADER_BYTES),
                             ('MaxPastTurns', turns.MAX_PAST_TURNS), ('MaxAimEdges', turns.MAX_AIM_EDGES),
-                            ('MaxPitchWidth', turns.MAX_PITCH_WIDTH), ('MaxTurnSums', turns.MAX_TURN_SUMS)):
+                            ('MaxPitchWidth', turns.MAX_PITCH_WIDTH), ('MaxTurnSums', turns.MAX_TURN_SUMS),
+                            ('MaxHabits', turns.MAX_HABITS), ('MaxHabitRows', turns.MAX_HABIT_ROWS)):
             self.assertEqual(int(re.search(rf'\b{name} = (\d+);', source)[1]), value, name)
 
     def test_speeds_and_sums_in_the_file(self):
@@ -94,7 +152,7 @@ class TurnsTest(unittest.TestCase):
 
     def test_inputs_nobody_named_are_refused(self):
         self.told()
-        with self.assertRaisesRegex(ValueError, 'of 706 inputs but of 728: the speeds or sums differ'):
+        with self.assertRaisesRegex(ValueError, 'of 706 inputs but of 728: the speeds, the sums or the places'):
             self.read()
         self.write()
         with self.assertRaisesRegex(ValueError, 'of 728 inputs but of 706'):
@@ -105,7 +163,8 @@ class TurnsTest(unittest.TestCase):
         for change, why in (({'speeds': 17}, 'number of speeds'), ({'speeds': -1}, 'number of speeds'),
                             ({'sums': tuple(range(1, 10))}, 'number of speeds or sums'), ({'sums': (4, 4)}, 'rise'),
                             ({'sums': (0, 4)}, 'rise'), ({'sums': (4, 17)}, 'rise'), ({'seconds': 0.0}, 'time'),
-                            ({'seconds': 1.0}, 'time'), ({'aim_edges': tuple(range(1, 32)), 'sums': (1, 2)}, 'room')):
+                            ({'seconds': 0.0626}, 'time'),
+                            ({'aim_edges': tuple(range(1, 32)), 'sums': (1, 2)}, 'room')):
             with self.assertRaisesRegex(ValueError, why, msg=change):
                 turns.serialize(network._replace(settings=network.settings._replace(**change)))
 
@@ -190,6 +249,20 @@ class TurnsTest(unittest.TestCase):
                                      '0.03125', '--speeds', '8', '--sums', '4', '8', '16']), 0)
         self.assertEqual(output.read_bytes(),
                          turns.serialize(turns.read_weights(self.weights, self.standardize, TOLD)))
+        # One told of places, with habits.
+        self.weights.write_bytes(b''.join(bytes(4 * int(np.prod(shape))) for shape in shapes(758, 512, 64)))
+        shape = self.write_shape()[0]
+        (self.folder / 'habits.f32').write_bytes(np.arange(4, dtype='<f4').tobytes())
+        self.assertEqual(turns.main([str(self.weights), str(self.standardize), '--output', str(output), '--seconds',
+                                     '0.03125', '--speeds', '8', '--sums', '4', '8', '16', '--shape', str(shape),
+                                     '--habits', str(self.folder / 'habits.f32'), '--habit-features', '14', '300']), 0)
+        network = turns.read_weights(self.weights, self.standardize, PLACED)
+        habits = turns.Habits((14, 300), np.arange(4, dtype='<f4').reshape(2, 2))
+        self.assertEqual(output.read_bytes(),
+                         turns.serialize(network._replace(shape=places.read_shape(shape), habits=habits)))
+        with redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(turns.main([str(self.weights), str(self.standardize), '--output', str(output),
+                                         '--habit-features', '14']), 1)
 
 
 if __name__ == '__main__':

@@ -198,6 +198,7 @@ void PlayTrack::Begin(const World &world, const bb_snapshot &snapshot, const bb_
     m_row.enemyDistance = enemy(PlayerDistanceFeature);
     const auto rays = features.begin() + GeometryOffset + EyeRayAheadFeature;
     m_row.wallNearest = *std::min_element(rays, rays + RayDirections);
+    m_row.weapon = static_cast<float>(self.weapon_id);
 }
 
 PlayWriter::~PlayWriter() {
