@@ -26,31 +26,6 @@ constexpr float FlagSet = 0.5f;
 // The trainers cut the standardized features here.
 constexpr float MaxScaledFeature = 30.0f;
 
-// Reads a layer of so many inputs and, if outputs is not 0, of so many outputs. Returns null, or what
-// is wrong.
-const char *ReadLayer(ValueReader &reader, std::uint32_t inputs, std::uint32_t outputs, std::uint32_t mostOutputs,
-    DenseLayer &layer) {
-    layer.inputs = reader.U32();
-    layer.outputs = reader.U32();
-    if (reader.Short()) {
-        return "truncated model layer";
-    }
-
-    if (layer.inputs != inputs || layer.outputs == 0 || layer.outputs > mostOutputs
-        || (outputs != 0 && layer.outputs != outputs)) {
-        return "model layer sizes do not chain";
-    }
-
-    std::vector<float> rows;
-    if (!reader.Floats(rows, static_cast<std::size_t>(layer.inputs) * layer.outputs)
-        || !reader.Floats(layer.bias, layer.outputs)) {
-        return "truncated or non-finite model weights";
-    }
-
-    layer.SetWeights(rows);
-    return nullptr;
-}
-
 // A rate, or an angle, so that slow turns differ as much as fast ones: about 0 to 3 up to 2000. Rounded
 // as the trainers kept it.
 float LogSpeed(float degrees) {
@@ -183,6 +158,31 @@ bool TurnNetwork::Load(const std::uint8_t *data, std::size_t size, std::string &
         shorter = sum;
     }
 
+    // All 0 in files from before places, habits and plans.
+    const std::uint32_t placeInputs = header.U32();
+    const std::uint32_t habitCount = header.U32();
+    if ((placeInputs != 0 && placeInputs != static_cast<std::uint32_t>(PlaceInputs)) || habitCount > MaxHabits) {
+        return fail("unsupported number of the model's place inputs or habits");
+    }
+
+    std::vector<std::uint32_t> habitFeatures(habitCount);
+    for (std::size_t index = 0; index < habitFeatures.size(); index++) {
+        habitFeatures[index] = header.U32();
+        if (habitFeatures[index] >= featureCount || (index > 0 && habitFeatures[index] <= habitFeatures[index - 1])) {
+            return fail("the features of the model's habits do not rise");
+        }
+    }
+
+    const std::uint32_t habitRows = header.U32();
+    if (habitRows > MaxHabitRows || (habitRows == 0) != (habitCount == 0)) {
+        return fail("unsupported number of people's habits in the model");
+    }
+
+    const std::uint32_t planSize = header.U32();
+    if (planSize != 0 && planSize != CoursePlanSize) {
+        return fail("unsupported size of the model's plan");
+    }
+
     // Whatever a later file puts there would be left out of what the bot does.
     const std::uint8_t *headerEnd = data + TurnModelHeaderBytes;
     if (std::any_of(header.Next(), headerEnd, [](std::uint8_t byte) {
@@ -201,16 +201,21 @@ bool TurnNetwork::Load(const std::uint8_t *data, std::size_t size, std::string &
     m_aimEdges = std::move(aimEdges);
     m_speeds = speeds;
     m_sums = std::move(sums);
+    m_knowsPlaces = placeInputs != 0;
+    m_habitFeatures = std::move(habitFeatures);
+    m_habitRows = habitRows;
+    m_hasPlan = planSize != 0;
     ValueReader reader(data + TurnModelHeaderBytes, size - TurnModelHeaderBytes);
     if (!reader.Floats(m_mean, FeatureCount) || !reader.Floats(m_scale, FeatureCount)) {
         return fail("truncated or non-finite model normalization");
     }
 
     constexpr std::uint32_t MostInputs =
-        FeatureCount + MaxPastTurns * 2 * RateBinCount + 2 * (2 * MaxAimEdges + 1) + 2 * (MaxPastTurns + MaxTurnSums);
+        FeatureCount + MaxPastTurns * 2 * RateBinCount + 2 * (2 * MaxAimEdges + 1) + 2 * (MaxPastTurns + MaxTurnSums)
+        + PlaceInputs;
     static_assert(MostInputs <= MaxModelWidth);
     std::uint32_t inputs = static_cast<std::uint32_t>(FeatureCount) + m_turns * 2 * RateBinCount
-        + 2 * static_cast<std::uint32_t>(AimBinCount()) + 2 * (m_speeds + sumCount);
+        + 2 * static_cast<std::uint32_t>(AimBinCount()) + 2 * (m_speeds + sumCount) + placeInputs;
     const char *wrong = nullptr;
     m_hidden.clear();
     for (std::uint32_t index = 0; index + 1 < layerCount && wrong == nullptr; index++) {
@@ -232,8 +237,17 @@ bool TurnNetwork::Load(const std::uint8_t *data, std::size_t size, std::string &
         wrong = ReadLayer(reader, m_told.outputs, RateBinCount, RateBinCount, m_pitch);
     }
 
+    if (wrong == nullptr && m_knowsPlaces) {
+        wrong = m_shape.Read(reader);
+    }
+
     if (wrong != nullptr) {
         return fail(wrong);
+    }
+
+    if (!reader.Floats(m_habits, static_cast<std::size_t>(habitRows) * habitCount)
+        || (m_hasPlan && !reader.Floats(m_plan.data(), m_plan.size()))) {
+        return fail("truncated or non-finite habits or plan of the model");
     }
 
     return reader.AtEnd() || fail("unexpected data after the model");
@@ -270,7 +284,16 @@ void TurnNetwork::PutSpeedsAndSums(const PastTurns &past, float *inputs) const {
     }
 }
 
-void TurnNetwork::Inputs(const Features &features, const PastTurns &past, float *inputs) const {
+void TurnNetwork::PutHabits(std::uint32_t row, Features &features) const {
+    assert(row < m_habitRows);
+    const float *habits = m_habits.data() + static_cast<std::size_t>(row) * m_habitFeatures.size();
+    for (std::size_t index = 0; index < m_habitFeatures.size(); index++) {
+        features[m_habitFeatures[index]] = habits[index];
+    }
+}
+
+void TurnNetwork::Inputs(const Features &features, const PastTurns &past, const PlaceTable *places,
+    float *inputs) const {
     std::fill(inputs, inputs + InputCount(), 0.0f);
     for (std::size_t index = 0; index < features.size(); index++) {
         inputs[index] =
@@ -297,17 +320,29 @@ void TurnNetwork::Inputs(const Features &features, const PastTurns &past, float 
         flag(offset + static_cast<std::size_t>(AimBinCount() + AimBin(enemy(PlayerAimPitchFeature) * AimPitchScale)));
     }
 
-    PutSpeedsAndSums(past, inputs + offset + static_cast<std::size_t>(2) * static_cast<std::size_t>(AimBinCount()));
+    offset += static_cast<std::size_t>(2) * static_cast<std::size_t>(AimBinCount());
+    PutSpeedsAndSums(past, inputs + offset);
+    if (!m_knowsPlaces) {
+        return;
+    }
+
+    offset += 2 * (m_speeds + m_sums.size());
+    if (places != nullptr) {
+        places->Put(features, inputs + offset);
+    } else {
+        m_shape.Put(features, inputs + offset);
+    }
 }
 
-void TurnNetwork::Evaluate(const Features &features, const PastTurns &past, Thought &thought) const {
+void TurnNetwork::Evaluate(const Features &features, const PastTurns &past, const PlaceTable *places,
+    Thought &thought) const {
     assert(!m_hidden.empty());
     // Two layers' worth of activations, at most 32 KiB of stack.
     std::array<float, MaxModelWidth> first;
     std::array<float, MaxModelWidth> second;
     float *current = first.data();
     float *next = second.data();
-    Inputs(features, past, current);
+    Inputs(features, past, places, current);
     for (const DenseLayer &layer : m_hidden) {
         Sum(layer, current, next);
         for (std::size_t output = 0; output < layer.outputs; output++) {

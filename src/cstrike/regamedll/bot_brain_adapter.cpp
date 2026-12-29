@@ -378,6 +378,8 @@ bb_recorder *g_recorder = nullptr;
 // The coordinators of the terrorists and the counter-terrorists, when the map
 // has a coordinator file, and when they last heard where everyone is.
 std::array<bb_coordinator *, 2> g_coordinators {};
+// Whether one of them goes by where its bots went, as some models have it.
+bool g_planByCourse = false;
 float g_coordinatorTime = 0.0f;
 // When the freeze period of the round under way ended; negative during it.
 float g_liveSince = -1.0f;
@@ -2572,6 +2574,11 @@ bb_model *ReadModel(const std::string &path, uint32_t &id) {
     return loaded;
 }
 
+// The model that bots of this team play.
+const bb_model *ModelOf(int team) {
+    return g_modelT != nullptr && team == TERRORIST ? g_modelT : g_model;
+}
+
 // Loads the models bot_brain_model and bot_brain_model_t name, after every
 // brain using the current ones is gone.
 void LoadModel() {
@@ -2586,6 +2593,10 @@ void LoadModel() {
     g_modelTPath = CVarString(cv_bot_brain_model_t);
     g_model = ReadModel(g_modelPath, g_modelId);
     g_modelT = ReadModel(g_modelTPath, g_modelTId);
+    // Some models have their team's coordinator go by where its bots went too.
+    const bool terrorists = bb_coordinator_plan_by_course(g_coordinators[0], ModelOf(TERRORIST)) != 0;
+    const bool counterTerrorists = bb_coordinator_plan_by_course(g_coordinators[1], ModelOf(CT)) != 0;
+    g_planByCourse = terrorists || counterTerrorists;
 }
 
 // Loads the models again when one of their settings names another file.
@@ -2705,6 +2716,15 @@ cse::botbrain_watch::LogPairs BrainSettings() {
         }
     }
 
+    // Only where one of the models is told of places: by the map's table, or by the shape of each place.
+    if (bb_model_knows_places(g_model) != 0 || bb_model_knows_places(g_modelT) != 0) {
+        settings.emplace_back("places", bb_world_has_places(g_world) != 0 ? "table" : "shape");
+    }
+
+    if (g_planByCourse) {
+        settings.emplace_back("course-plan", "1");
+    }
+
     // Only while bots hold looks, as those of version 1 do.
     const bool mayLook = version == 1 || versionT == 1;
     if (mayLook && g_looks != nullptr && WantedLooks() != BB_LOOKS_OFF) {
@@ -2717,11 +2737,6 @@ cse::botbrain_watch::LogPairs BrainSettings() {
     }
 
     return settings;
-}
-
-// The model that bots of this team play.
-const bb_model *ModelOf(int team) {
-    return g_modelT != nullptr && team == TERRORIST ? g_modelT : g_model;
 }
 
 // Opens a rollout file for bot_brain_rollout, after every brain recording to
@@ -3804,16 +3819,16 @@ void BotBrain_RegisterCVars() {
 
 namespace {
 
-// What bots know of grenades from recordings of the map. A file that does not
-// fit it is refused, and the bots play as without it.
-void LoadGrenadeTables(const std::string &mapName) {
+// What bots know of the map from its recordings: of grenades, and of where to look. A file that does
+// not fit it is refused, and the bots play as without it.
+void LoadMapTables(const std::string &mapName) {
     if (!g_worldHasMap) {
         return;
     }
 
     using LoadTable = bb_result (*)(bb_world *, const uint8_t *, uint32_t);
     const std::pair<const char *, LoadTable> tables[] = { { ".bbpresence", bb_world_load_presence },
-        { ".bbnadeplaces", bb_world_load_nade_places } };
+        { ".bbnadeplaces", bb_world_load_nade_places }, { ".bbplaces", bb_world_load_places } };
     for (const auto &[extension, load] : tables) {
         const std::string path = "maps/" + mapName + extension;
         const GameFile file(path);
@@ -3878,7 +3893,7 @@ void ReadMap() {
         CONSOLE_ECHO("bot_brain: maps/%s.bbways was built for another version of the map\n", mapName.c_str());
     }
 
-    LoadGrenadeTables(mapName);
+    LoadMapTables(mapName);
     BotBrainNav_Start(g_world, BrainSettings);
     BotBrainSenses_Reset();
     LoadCoordinators(mapName);
@@ -4393,6 +4408,10 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         if (learned) {
             // The game runs ZBot's command.
             CommandRuns(brain, snapshot, cmd, msec);
+            if (PlaysAsDrawn(slot) && bot->IsAlive()) {
+                // The bot turns on from there. From its own last view it would jump back.
+                slot.view = cmd.viewangles;
+            }
         }
 
         return;

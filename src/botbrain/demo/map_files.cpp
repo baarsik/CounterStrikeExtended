@@ -73,6 +73,7 @@ std::vector<std::string> MapFilePaths(const std::string &mapsDirectory, const st
         paths.push_back(base + ".nav");
         if (withThreats) {
             paths.push_back(base + ".bbthreat");
+            paths.push_back(base + ".bbplaces");
         }
     }
 

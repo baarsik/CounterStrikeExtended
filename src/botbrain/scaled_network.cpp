@@ -49,6 +49,29 @@ bool ValueReader::Take(std::size_t values) {
     return !m_short;
 }
 
+const char *ReadLayer(ValueReader &reader, std::uint32_t inputs, std::uint32_t outputs, std::uint32_t mostOutputs,
+    DenseLayer &layer) {
+    layer.inputs = reader.U32();
+    layer.outputs = reader.U32();
+    if (reader.Short()) {
+        return "truncated model layer";
+    }
+
+    if (layer.inputs != inputs || layer.outputs == 0 || layer.outputs > mostOutputs
+        || (outputs != 0 && layer.outputs != outputs)) {
+        return "model layer sizes do not chain";
+    }
+
+    std::vector<float> rows;
+    if (!reader.Floats(rows, static_cast<std::size_t>(layer.inputs) * layer.outputs)
+        || !reader.Floats(layer.bias, layer.outputs)) {
+        return "truncated or non-finite model weights";
+    }
+
+    layer.SetWeights(rows);
+    return nullptr;
+}
+
 const char *ScaledNetwork::Read(ValueReader &reader, std::uint32_t inputs, std::uint32_t outputs) {
     m_layers.clear();
     if (!reader.Floats(m_mean, inputs) || !reader.Floats(m_scale, inputs)) {

@@ -96,6 +96,15 @@ bool CreateWorld(const std::string &mapsDirectory, const SnapshotFileHeader &hea
         return false;
     }
 
+    // As a server does, for models that know places.
+    std::vector<std::uint8_t> places;
+    std::string noPlaces;
+    if (ReadWholeFile(files.base + ".bbplaces", places, noPlaces)
+        && bb_world_load_places(created, places.data(), static_cast<std::uint32_t>(places.size())) != BB_OK) {
+        error = files.base + ".bbplaces: damaged, or made for another version of the map";
+        return false;
+    }
+
     return true;
 }
 
@@ -499,7 +508,7 @@ bool IsNamedAsMapFile(const std::string &path) {
     std::string extension = dot == std::string::npos ? std::string() : path.substr(dot);
     std::transform(extension.begin(), extension.end(), extension.begin(),
         [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
-    return extension == ".bsp" || extension == ".nav" || extension == ".bbthreat";
+    return extension == ".bsp" || extension == ".nav" || extension == ".bbthreat" || extension == ".bbplaces";
 }
 
 // As RemoveOutputs, when no recording tells which map's files are read: any map's

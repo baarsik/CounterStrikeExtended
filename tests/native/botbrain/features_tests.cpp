@@ -27,6 +27,7 @@
 #include "lookout.h"
 #include "map_fixture.h"
 #include "model.h"
+#include "places.h"
 #include "rollout.h"
 #include "smoke.h"
 #include "team.h"
@@ -5745,6 +5746,20 @@ void TestKnownEnemies() {
     bb_bot_destroy(follower);
 }
 
+// A file of places with a single cell, where people look everywhere alike.
+std::vector<std::uint8_t> OnePlaceFile(std::uint32_t mapCrc) {
+    constexpr char Magic[8] = { 'B', 'B', 'P', 'L', 'A', 'C', 'E', 'S' };
+    std::vector<std::uint8_t> file(Magic, Magic + sizeof(Magic));
+    for (const std::uint32_t value : { PlaceFileVersion, mapCrc, 1u, static_cast<std::uint32_t>(PlaceTeams * PlaceRows),
+             static_cast<std::uint32_t>(PlaceBins), static_cast<std::uint32_t>(PlaceCellUnits),
+             static_cast<std::uint32_t>(PlaceCellHeight), 0u, 0u, 0u, 1u, 1u, 1u, 0u, 0u }) {
+        botbrain_fixture::PutS32(file, static_cast<std::int32_t>(value));
+    }
+
+    file.resize(file.size() + PlaceCellBytes, 1);
+    return file;
+}
+
 // A coordinator file: one layer of zeros, every region as likely.
 std::vector<std::uint8_t> TeamModelFile(std::uint32_t featureVersion = TeamFeatureVersion) {
     constexpr char Magic[8] = { 'B', 'B', 'T', 'E', 'A', 'M', '\0', '\0' };
@@ -6205,6 +6220,9 @@ void TestReplay(const std::string &directory) {
     CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
     CHECK(ReadFile(secondPath).empty() && ReadFile(secondRollout).empty());
     std::remove((mapBase + ".bbthreat").c_str());
+    CHECK(WriteFile(mapBase + ".bbplaces", OnePlaceFile(room.MapCrc() + 1)));
+    CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
+    std::remove((mapBase + ".bbplaces").c_str());
     CHECK(WriteFile(teamPath, garbage));
     CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
     std::remove(teamPath.c_str());
@@ -6246,13 +6264,14 @@ void TestReplayKeepsInputs(const std::string &parent) {
     CHECK(WriteFile(mapBase + ".bsp", bsp));
     CHECK(WriteFile(mapBase + ".nav", NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()))));
     CHECK(WriteFile(mapBase + ".bbthreat", ThreatMap::Serialize(room.MapCrc(), 1, cells)));
+    CHECK(WriteFile(mapBase + ".bbplaces", OnePlaceFile(room.MapCrc())));
     CHECK(WriteFile(input.modelPath, ConstantModel()));
     CHECK(WriteFile(teamPath, TeamModelFile()));
     CHECK(WriteFile(looksPath, IntentFile(law, still, still)));
     CHECK(WriteReplayRecording(input.snapshotPath, room.MapCrc(), 0.0f, error));
 
     const std::vector<std::string> files = { input.modelPath, input.snapshotPath, teamPath, looksPath,
-        mapBase + ".bsp", mapBase + ".nav", mapBase + ".bbthreat" };
+        mapBase + ".bsp", mapBase + ".nav", mapBase + ".bbthreat", mapBase + ".bbplaces" };
     std::vector<std::vector<std::uint8_t>> contents;
     for (const std::string &path : files) {
         contents.push_back(ReadFile(path));
@@ -6323,7 +6342,7 @@ void TestReplayKeepsInputs(const std::string &parent) {
     const std::string snapshotPath = input.snapshotPath;
     input.snapshotPath = directory + "/missing.bbsnap";
     ReplayStats stats;
-    for (const char *extension : { ".bsp", ".nav", ".bbthreat" }) {
+    for (const char *extension : { ".bsp", ".nav", ".bbthreat", ".bbplaces" }) {
         const std::vector<std::uint8_t> before = ReadFile(mapBase + extension);
         CHECK(WriteFile(rolloutPath, earlier));
         input.rolloutPath = rolloutPath;
@@ -8056,6 +8075,103 @@ void TestHostagePlaces() {
     CHECK(moved);
 }
 
+// A coordinator that goes by where its bots went sends one on the way it runs, and lets one that stood stay. What it
+// makes of people is as before, and so is all of it once it goes by its model alone again.
+void TestPlanByCourse() {
+    constexpr float Width = 448.0f;
+    constexpr int Regions = 4;
+    std::vector<TestArea> areas;
+    for (int index = 0; index < Regions; index++) {
+        const auto id = static_cast<std::uint32_t>(index + 1);
+        const float west = static_cast<float>(index - Regions / 2) * Width;
+        areas.push_back({ id, west, -Width * 0.5f, west + Width, Width * 0.5f, 0.0f, { id - 1, id + 1 } });
+    }
+
+    World world("room");
+    std::string error;
+    const std::vector<std::uint8_t> bsp = RoomMap();
+    const std::vector<std::uint8_t> nav = NavFile(areas, static_cast<std::uint32_t>(bsp.size()));
+    CHECK(world.LoadMap(bsp.data(), bsp.size(), nav.data(), nav.size(), error));
+    CHECK(world.RegionCount() == Regions);
+    TeamModel model;
+    const std::vector<std::uint8_t> file = TeamModelFile();
+    CHECK(model.Load(file.data(), file.size(), error));
+
+    constexpr int BotEntity = 3;
+    constexpr int PersonEntity = 4;
+    constexpr int EnemyBotEntity = 6;
+    constexpr float UpdateSeconds = 0.1f;
+    constexpr float Sure = 40.0f;
+    constexpr int StoodHere = 3;
+    constexpr int Seeds = 20;
+    const auto regionAt = [&world](float x) {
+        return world.RegionFor(Vec3(x, 0.0f, 0.0f));
+    };
+    // The model does not count, and all of a way toward a region, or a stand in it, makes it certain.
+    CoursePlan plan {};
+    plan[StoodHere] = Sure;
+    plan.back() = Sure;
+    // From the second area from the west: a run to the third, then a stand there.
+    constexpr float Start = -300.0f;
+    constexpr float Run = 400.0f;
+    int strayed = 0;
+    for (int seed = 1; seed <= Seeds; seed++) {
+        for (const float side : { 1.0f, -1.0f }) {
+            Coordinator told(BB_TEAM_CT, static_cast<std::uint64_t>(seed));
+            Coordinator plain(BB_TEAM_CT, static_cast<std::uint64_t>(seed));
+            Coordinator again(BB_TEAM_CT, static_cast<std::uint64_t>(seed));
+            told.PlanByCourse(&plan);
+            again.PlanByCourse(&plan);
+            again.PlanByCourse(nullptr);
+            std::vector<bb_player_state> players = {
+                Player(BotEntity, BB_TEAM_CT, side * Start, 0.0f, BB_PLAYER_ALIVE | BB_PLAYER_BOT),
+                Player(PersonEntity, BB_TEAM_CT, side * Start, 50.0f, BB_PLAYER_ALIVE),
+                Player(EnemyBotEntity, BB_TEAM_TERRORIST, 450.0f, 0.0f, BB_PLAYER_ALIVE | BB_PLAYER_BOT) };
+            bb_round_state round {};
+            round.time_remaining = 5.0f;
+            float time = 1.0f;
+            const auto update = [&](float x) {
+                players[0].origin.x = side * x;
+                players[1].origin.x = side * x;
+                for (Coordinator *coordinator : { &told, &plain, &again }) {
+                    coordinator->Update(world, model, players.data(), static_cast<std::uint32_t>(players.size()), round,
+                        time);
+                }
+
+                CHECK(told.Destination(PersonEntity) == plain.Destination(PersonEntity));
+                CHECK(again.Destination(BotEntity) == plain.Destination(BotEntity));
+                time += UpdateSeconds;
+            };
+            update(Start);
+            round.time_remaining = 300.0f;
+            constexpr int RunUpdates = 21;
+            for (int step = 0; step <= RunUpdates; step++) {
+                update(Start + Run * static_cast<float>(step) / static_cast<float>(RunUpdates));
+            }
+
+            const float end = Start + Run;
+            const int there = regionAt(side * end);
+            const int beyond = regionAt(side * (end + Width));
+            CHECK(there != regionAt(side * Start) && there != beyond);
+            const auto ahead = [&](int region) {
+                return region == there || region == beyond;
+            };
+            CHECK(ahead(told.Destination(BotEntity)));
+            strayed += ahead(plain.Destination(BotEntity)) ? 0 : 1;
+            constexpr int StandUpdates = 50;
+            for (int step = 0; step < StandUpdates; step++) {
+                update(end);
+            }
+
+            CHECK(told.Destination(BotEntity) == there);
+            strayed += plain.Destination(BotEntity) == there ? 0 : 1;
+        }
+    }
+
+    // By its model alone every region is as likely.
+    CHECK(strayed > Seeds);
+}
+
 // Who leads hostages waits for one that fell far behind until it is near again, but
 // not without an end.
 void TestHostageWaits() {
@@ -8258,6 +8374,7 @@ int main(int argc, char **argv) {
     TestHurtByNobody();
     TestRotateKinds();
     TestTeam();
+    TestPlanByCourse();
     TestReplay(directory);
     TestReplayKeepsInputs(directory);
 

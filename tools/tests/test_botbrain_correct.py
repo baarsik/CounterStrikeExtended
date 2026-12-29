@@ -241,7 +241,7 @@ class CorrectTest(unittest.TestCase):
         built = subprocess.run(['c++', '-std=c++17', '-O1', '-I' + str(ROOT / 'src/botbrain'),
                                 '-I' + str(ROOT / 'src/botbrain/include'), '-I' + str(ROOT / 'src'),
                                 str(self.folder / 'probe.cpp'), str(ROOT / 'src/botbrain/model.cpp'),
-                                str(ROOT / 'src/botbrain/turn_network.cpp'),
+                                str(ROOT / 'src/botbrain/turn_network.cpp'), str(ROOT / 'src/botbrain/places.cpp'),
                                 str(ROOT / 'src/botbrain/scaled_network.cpp'),
                                 '-o', str(probe)], text=True, capture_output=True)
         self.assertEqual(built.returncode, 0, built.stderr)

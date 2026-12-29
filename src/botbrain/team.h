@@ -10,6 +10,7 @@
 #include "map/nav.h"
 #include "model.h"
 #include "vec3.h"
+#include "course_plan.h"
 
 namespace cse::botbrain {
 
@@ -39,6 +40,8 @@ constexpr float TeamHorizonSeconds = 40.0f;
 // The coordinator reconsiders its team's destinations this often; training
 // data is sampled at the same interval.
 constexpr float TeamDecisionSeconds = 2.0f;
+// How much of a bot's way tells where it is going, for a plan that goes by it.
+constexpr float CourseSeconds = 2.0f;
 
 // Features of the whole round and of the player being sent, the same for
 // every region.
@@ -230,6 +233,10 @@ public:
     void Update(const World &world, const TeamModel &model, const bb_player_state *players, std::uint32_t count,
         const bb_round_state &round, float time);
 
+    // From now on weighs the regions for the bots it sends by these numbers too: by how much of a bot's last
+    // CourseSeconds of way led to each. Null to go by its model alone again, as at first.
+    void PlanByCourse(const CoursePlan *plan);
+
     // The region the bot with this entity index is sent to, the region a
     // person is taken to be heading for, or -1.
     int Destination(int entity) const;
@@ -284,6 +291,17 @@ private:
         Vec3 feet;
         float time = 0.0f;
     };
+
+    // Where a bot was, and when.
+    struct CoursePoint {
+        float time = 0.0f;
+        Vec3 feet;
+    };
+
+    // Goes on with the way of a live bot of the team.
+    void FollowCourse(int entity, const Vec3 &feet, float time);
+    // Weighs the logits of each region for this bot by its way.
+    void WeighByCourse(const World &world, int entity, const Vec3 &feet, std::vector<float> &logits) const;
 
     void AssignSupport(const bb_player_state *players, std::uint32_t count, float time);
     void PlanExecute(const World &world, const bb_player_state *players, std::uint32_t count,
@@ -377,6 +395,10 @@ private:
     std::vector<HostageWalk> m_hostageWalks;
     PathField m_rescuePaths;
     std::array<Errand, TeamEntityCount> m_errands {};
+    // The numbers of PlanByCourse, and the last CourseSeconds of each bot's way, the oldest point first.
+    bool m_plansByCourse = false;
+    CoursePlan m_coursePlan {};
+    std::array<std::vector<CoursePoint>, TeamEntityCount> m_courses;
     // The team's live players at the last update: entity index and feet.
     std::vector<std::pair<int, Vec3>> m_teamFeet;
 };

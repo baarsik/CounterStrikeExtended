@@ -167,6 +167,9 @@ private:
     bool DoneSince(Action &done, TurnBins &turn, float &seconds);
     // The bot has no command for this snapshot, so the game runs the host's own.
     void RunFallback(const bb_snapshot &snapshot);
+    // The game may have set the view since the last command, as when it puts a player elsewhere. That is
+    // no turn of the bot's, and the window goes on as if the view had been there all along.
+    void FollowView(const bb_vec3 &view);
     // Begins that window with the decision just drawn.
     void OpenWindow(const bb_snapshot &snapshot);
     // What the decision the bot holds makes of the time since its last command.
@@ -205,6 +208,9 @@ private:
     DecisionClock m_clock;
     PastTurns m_pastTurns;
     TurnBins m_drawnTurn;
+    // Whose habits the bot has in this life, a row of its model's, once it has drawn them.
+    static constexpr int NoHabits = -1;
+    int m_habits = NoHabits;
     // The last command the game ran for it, and whether another than the bot's own turned its view since
     // the last decision.
     bool m_hasRun = false;

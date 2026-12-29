@@ -9,6 +9,8 @@
 #include "features.h"
 #include "hand.h"
 #include "model.h"
+#include "places.h"
+#include "course_plan.h"
 
 namespace cse::botbrain {
 
@@ -19,9 +21,19 @@ constexpr std::uint32_t MaxPastTurns = 16;
 constexpr std::uint32_t MaxAimEdges = 32;
 constexpr std::uint32_t MaxPitchWidth = 512;
 constexpr std::uint32_t MaxTurnSums = 8;
-// No faster than commands come, and slow enough that two decisions are one episode.
+// Features that a file's table of habits may set, and how many people's habits it may have.
+constexpr std::uint32_t MaxHabits = 8;
+constexpr std::uint32_t MaxHabitRows = 65536;
+// The longest time between two decisions that a network is told of, in steps of DecisionSeconds. The
+// export gives no label to a longer window, so .13 % of the training rows of professionals and .45 % of
+// public players' hold more, for what the server's clock was off the player's. Told of 4 steps rather
+// than 1, three networks turned a quarter to a third slower on recordings, and so bots went still just
+// after a hitch; at 2 it is 5 to 7 %.
+constexpr float LongestToldSteps = 2.0f;
+// No faster than commands come, and no slower than the network can be told.
 constexpr float MinTurnDecisionSeconds = 0.01f;
-constexpr float MaxTurnDecisionSeconds = 0.5f * MaxObservationGap;
+constexpr float MaxTurnDecisionSeconds = LongestToldSteps * DecisionSeconds;
+static_assert(2.0f * MaxTurnDecisionSeconds <= MaxObservationGap, "two decisions are one episode");
 // The feature that tells how long ago the previous decision was, in steps of DecisionSeconds.
 constexpr int PreviousAgeFeature = PreviousActionOffset + 1;
 
@@ -87,9 +99,10 @@ private:
 };
 
 // The network of a version 2 model file: the features, the last turns and the nearest enemy's angles
-// as bins, and in some files how fast and how far the view turned of late, go through ReLU layers to
-// the logits of Outputs, and a further layer that is told the yaw bin drawn corrects those of the
-// pitch. People turn both ways at once, and drawn apart the two did not go together.
+// as bins, and in some files how fast and how far the view turned of late and what is known of the
+// place, go through ReLU layers to the logits of Outputs, and a further layer that is told the yaw bin
+// drawn corrects those of the pitch. People turn both ways at once, and drawn apart the two did not go
+// together.
 class TurnNetwork {
 public:
     // What the network made of one moment.
@@ -116,10 +129,28 @@ public:
         return m_hidden.empty() ? 0 : m_hidden.front().inputs;
     }
 
-    // Writes InputCount() values.
-    void Inputs(const Features &features, const PastTurns &past, float *inputs) const;
+    // Whether it is told of places, by a map's table or, without one, by the shape of the place.
+    bool KnowsPlaces() const {
+        return m_knowsPlaces;
+    }
 
-    void Evaluate(const Features &features, const PastTurns &past, Thought &thought) const;
+    // Of how many people the file has the habits, 0 when bots of it have none.
+    std::uint32_t HabitRows() const {
+        return m_habitRows;
+    }
+
+    // Sets the features that tell the network of a person's habits to those of this row.
+    void PutHabits(std::uint32_t row, Features &features) const;
+
+    // How a coordinator reads its bots' ways, null when it is not to.
+    const CoursePlan *Plan() const {
+        return m_hasPlan ? &m_plan : nullptr;
+    }
+
+    // Writes InputCount() values. places is the map's table, null without one.
+    void Inputs(const Features &features, const PastTurns &past, const PlaceTable *places, float *inputs) const;
+
+    void Evaluate(const Features &features, const PastTurns &past, const PlaceTable *places, Thought &thought) const;
     // Adds to the pitch logits what this yaw bin makes of them; call it once for each Evaluate.
     void TellYaw(int yawBin, Thought &thought) const;
 
@@ -139,6 +170,14 @@ private:
     // Of how many turns the network is told the speed, and over how many it is told each sum.
     std::uint32_t m_speeds = 0;
     std::vector<std::uint32_t> m_sums;
+    bool m_knowsPlaces = false;
+    PlaceShape m_shape;
+    // The features that a row of habits sets, and the rows one after another.
+    std::vector<std::uint32_t> m_habitFeatures;
+    std::uint32_t m_habitRows = 0;
+    std::vector<float> m_habits;
+    bool m_hasPlan = false;
+    CoursePlan m_plan {};
     std::vector<float> m_mean;
     std::vector<float> m_scale;
     std::vector<DenseLayer> m_hidden;

@@ -23,6 +23,7 @@
 #include "features.h"
 #include "map_fixture.h"
 #include "model.h"
+#include "places.h"
 #include "rollout.h"
 #include "turn_network.h"
 #include "turn_table.h"
@@ -71,6 +72,7 @@ constexpr std::size_t AimEdgesAt = 128;
 constexpr std::size_t SpeedsAt = AimEdgesAt + sizeof(AimEdges);
 constexpr std::size_t SumCountAt = SpeedsAt + sizeof(std::uint32_t);
 constexpr std::size_t SumsAt = SumCountAt + sizeof(std::uint32_t);
+constexpr std::uint32_t ShapeInputCount = 20;
 constexpr std::size_t FirstLayerAt = TurnModelHeaderBytes + 2 * FeatureCount * sizeof(float);
 
 using Bytes = std::vector<std::uint8_t>;
@@ -105,6 +107,12 @@ struct Network {
     // Of how many turns it is told the speed, and over how many each sum.
     std::uint32_t speeds = 0;
     std::vector<std::uint32_t> sums;
+    // The two networks of three layers for the shape of a place; without them it is told of none.
+    std::vector<Layer> shape;
+    // The features that a row of habits sets, and the rows one after another.
+    std::vector<std::uint32_t> habitFeatures;
+    std::vector<float> habits;
+    std::vector<float> plan;
 };
 
 Bytes FileOf(const Network &network) {
@@ -131,6 +139,20 @@ Bytes FileOf(const Network &network) {
         Set(file, SumsAt + sum * sizeof(std::uint32_t), network.sums[sum]);
     }
 
+    std::size_t next = SumsAt + network.sums.size() * sizeof(std::uint32_t);
+    const auto put = [&file, &next](std::size_t value) {
+        Set(file, next, static_cast<std::uint32_t>(value));
+        next += sizeof(std::uint32_t);
+    };
+    put(network.shape.empty() ? 0 : PlaceInputs);
+    put(network.habitFeatures.size());
+    for (const std::uint32_t feature : network.habitFeatures) {
+        put(feature);
+    }
+
+    put(network.habitFeatures.empty() ? 0 : network.habits.size() / network.habitFeatures.size());
+    put(network.plan.size());
+
     const auto append = [&file](const std::vector<float> &values) {
         for (const float value : values) {
             PutF32(file, value);
@@ -138,13 +160,17 @@ Bytes FileOf(const Network &network) {
     };
     append(network.mean);
     append(network.scale);
-    for (const Layer &layer : network.layers) {
-        PutS32(file, static_cast<std::int32_t>(layer.inputs));
-        PutS32(file, static_cast<std::int32_t>(layer.outputs));
-        append(layer.weights);
-        append(layer.bias);
+    for (const std::vector<Layer> *layers : { &network.layers, &network.shape }) {
+        for (const Layer &layer : *layers) {
+            PutS32(file, static_cast<std::int32_t>(layer.inputs));
+            PutS32(file, static_cast<std::int32_t>(layer.outputs));
+            append(layer.weights);
+            append(layer.bias);
+        }
     }
 
+    append(network.habits);
+    append(network.plan);
     return file;
 }
 
@@ -158,7 +184,8 @@ std::vector<float> RandomValues(Random &random, std::size_t count, float scale) 
 }
 
 // As made_up_network in make_turn_table.py.
-Network MadeUpNetwork(Random &random, std::uint32_t speeds = 0, const std::vector<std::uint32_t> &sums = {}) {
+Network MadeUpNetwork(Random &random, std::uint32_t speeds = 0, const std::vector<std::uint32_t> &sums = {},
+    bool places = false) {
     constexpr std::uint32_t Width = 12;
     constexpr std::uint32_t PitchWidth = 6;
     constexpr std::size_t LargeEvery = 50;
@@ -166,7 +193,8 @@ Network MadeUpNetwork(Random &random, std::uint32_t speeds = 0, const std::vecto
     Network network;
     network.speeds = speeds;
     network.sums = sums;
-    const std::uint32_t inputCount = InputCount + 2 * (speeds + static_cast<std::uint32_t>(sums.size()));
+    const std::uint32_t inputCount = InputCount + 2 * (speeds + static_cast<std::uint32_t>(sums.size()))
+        + (places ? static_cast<std::uint32_t>(PlaceInputs) : 0u);
     network.mean = RandomValues(random, FeatureCount, 0.2f);
     network.scale = RandomValues(random, FeatureCount, 1.0f);
     for (std::size_t index = 0; index < network.scale.size(); index++) {
@@ -175,14 +203,85 @@ Network MadeUpNetwork(Random &random, std::uint32_t speeds = 0, const std::vecto
 
     const std::pair<std::uint32_t, std::uint32_t> sizes[] = { { inputCount, Width }, { Width, Width },
         { Width, Width }, { Width, OutputCount }, { Width + RateBinCount, PitchWidth }, { PitchWidth, RateBinCount } };
-    for (const auto &[inputs, outputs] : sizes) {
+    const auto add = [&random](std::vector<Layer> &layers, std::uint32_t inputs, std::uint32_t outputs) {
         Layer layer(inputs, outputs);
         layer.weights = RandomValues(random, layer.weights.size(), 1.0f);
         layer.bias = RandomValues(random, layer.bias.size(), 1.0f);
-        network.layers.push_back(layer);
+        layers.push_back(layer);
+    };
+    for (const auto &[inputs, outputs] : sizes) {
+        add(network.layers, inputs, outputs);
+    }
+
+    if (places) {
+        constexpr std::uint32_t ShapeWidth = 5;
+        constexpr std::size_t HabitRows = 3;
+        for (int kind = 0; kind < 2; kind++) {
+            add(network.shape, ShapeInputCount, ShapeWidth);
+            add(network.shape, ShapeWidth, ShapeWidth);
+            add(network.shape, ShapeWidth, 1);
+        }
+
+        network.habitFeatures = { 14, 300 };
+        network.habits = RandomValues(random, HabitRows * network.habitFeatures.size(), 1.0f);
+        network.plan = RandomValues(random, CoursePlanSize, 1.0f);
     }
 
     return network;
+}
+
+// The map of the table below, any checksum, and its cells.
+const Vec3 TableMins(-400.0f, -300.0f, 0.0f);
+const Vec3 TableMaxs(500.0f, 400.0f, 200.0f);
+constexpr std::uint32_t TableCrc = 0x12345678u;
+constexpr std::int32_t TableLow[] = { -4, -3, 0 };
+constexpr std::uint32_t TableSize[] = { 9, 7, 3 };
+
+// A file of places with these cells of the grid, and the bytes of their rows.
+Bytes PlaceFile(const std::vector<std::uint32_t> &cells, const std::vector<std::uint8_t> &rows) {
+    Bytes file(PlaceHeaderBytes, 0);
+    std::memcpy(file.data(), "BBPLACES", 8);
+    const std::uint32_t words[] = { PlaceFileVersion, TableCrc, static_cast<std::uint32_t>(cells.size()),
+        PlaceTeams * PlaceRows, PlaceBins, PlaceCellUnits, PlaceCellHeight };
+    std::memcpy(file.data() + 8, words, sizeof(words));
+    std::memcpy(file.data() + 8 + sizeof(words), TableLow, sizeof(TableLow));
+    std::memcpy(file.data() + 8 + sizeof(words) + sizeof(TableLow), TableSize, sizeof(TableSize));
+    for (const std::uint32_t cell : cells) {
+        PutS32(file, static_cast<std::int32_t>(cell));
+    }
+
+    file.insert(file.end(), rows.begin(), rows.end());
+    return file;
+}
+
+// As made_up_table in make_turn_table.py: four of five cells, each row with a 255.
+Bytes MadeUpPlaces(Random &random) {
+    constexpr std::uint32_t Byte = 256;
+    constexpr std::uint32_t SkippedCell = 5;
+    std::vector<std::uint32_t> cells;
+    for (std::uint32_t cell = 0; cell < TableSize[0] * TableSize[1] * TableSize[2]; cell++) {
+        if (cell % SkippedCell != 0) {
+            cells.push_back(cell);
+        }
+    }
+
+    std::vector<std::uint8_t> rows(cells.size() * PlaceCellBytes);
+    for (std::uint8_t &value : rows) {
+        value = static_cast<std::uint8_t>(random.Next() % Byte);
+    }
+
+    for (std::size_t row = 0; row * PlaceBins < rows.size(); row++) {
+        rows[row * PlaceBins + row % PlaceBins] = static_cast<std::uint8_t>(Byte - 1);
+    }
+
+    return PlaceFile(cells, rows);
+}
+
+bool LoadsPlaces(const Bytes &file, PlaceTable &table) {
+    std::string error;
+    const bool loaded = table.Load(file.data(), file.size(), TableCrc, TableMins, TableMaxs, error);
+    CHECK(loaded == table.Loaded() && loaded == error.empty());
+    return loaded;
 }
 
 // FNV-1a, as digest in make_turn_table.py.
@@ -208,7 +307,7 @@ bool Loads(const Bytes &file) {
 // The library's logits are those of the trainers' arithmetic to 4 decimals, from a file with every byte
 // that the converter writes.
 void TestNumbers(const Network &made, std::uint64_t digest, const float (&logits)[8][OutputCount],
-    const int (&knownTurns)[8]) {
+    const int (&knownTurns)[8], const PlaceTable *places = nullptr) {
     constexpr float Tolerance = 0.00005f;
     constexpr int Rows = 8;
     constexpr float RateScale = 800.0f;
@@ -253,7 +352,7 @@ void TestNumbers(const Network &made, std::uint64_t digest, const float (&logits
         }
 
         TurnNetwork::Thought thought;
-        network.Evaluate(features, past, thought);
+        network.Evaluate(features, past, places, thought);
         network.TellYaw(bins[Turns].yaw, thought);
         float farthest = 0.0f;
         for (std::size_t output = 0; output < thought.outputs.size(); output++) {
@@ -312,7 +411,7 @@ void TestRefused() {
     CHECK(!Loads(changed(VersionAt, TurnModelFileVersion + 1)));
     constexpr float NotNumber = std::numeric_limits<float>::quiet_NaN();
     constexpr float Endless = std::numeric_limits<float>::infinity();
-    for (const float seconds : { 0.0f, -Seconds, 0.009f, 0.126f, NotNumber, Endless }) {
+    for (const float seconds : { 0.0f, -Seconds, 0.009f, 0.0626f, 0.125f, NotNumber, Endless }) {
         CHECK(!Loads(changed(SecondsAt, seconds)));
     }
 
@@ -414,6 +513,213 @@ void TestToldRefused() {
     CHECK(Loads(FileOf(most)));
 }
 
+// Files that say how a place is, whose habits bots have and what a coordinator goes by.
+void TestPlacedRefused() {
+    Random random(1);
+    const Network network = MadeUpNetwork(random, 8, { 4, 8, 16 }, true);
+    const Bytes whole = FileOf(network);
+    CHECK(Loads(whole));
+    const auto changed = [&whole](std::size_t offset, auto value) {
+        Bytes file = whole;
+        Set(file, offset, value);
+        return file;
+    };
+    constexpr std::uint32_t Huge = std::numeric_limits<std::uint32_t>::max();
+    constexpr std::size_t PlacesAt = SumsAt + 3 * sizeof(std::uint32_t);
+    constexpr std::size_t HabitCountAt = PlacesAt + sizeof(std::uint32_t);
+    constexpr std::size_t HabitFeaturesAt = HabitCountAt + sizeof(std::uint32_t);
+    constexpr std::size_t HabitRowsAt = HabitFeaturesAt + 2 * sizeof(std::uint32_t);
+    constexpr std::size_t PlanAt = HabitRowsAt + sizeof(std::uint32_t);
+    for (const std::uint32_t count : { 0u, 1u, 29u, 31u, Huge }) {
+        CHECK(!Loads(changed(PlacesAt, count)));
+    }
+
+    for (const std::uint32_t count : { 0u, 1u, 3u, MaxHabits + 1, Huge }) {
+        CHECK(!Loads(changed(HabitCountAt, count)));
+    }
+
+    // Features that there are, one after the other.
+    constexpr std::size_t LastHabitAt = HabitFeaturesAt + sizeof(std::uint32_t);
+    for (const std::uint32_t feature : { 0u, 14u, FeatureInputs, Huge }) {
+        CHECK(!Loads(changed(LastHabitAt, feature)));
+    }
+
+    CHECK(Loads(changed(LastHabitAt, FeatureInputs - 1)));
+    for (const std::uint32_t rows : { 0u, 2u, 4u, MaxHabitRows + 1, Huge }) {
+        CHECK(!Loads(changed(HabitRowsAt, rows)));
+    }
+
+    for (const std::uint32_t size : { 0u, 14u, 16u, Huge }) {
+        CHECK(!Loads(changed(PlanAt, size)));
+    }
+
+    CHECK(!Loads(changed(PlanAt + sizeof(std::uint32_t), 1u)));
+    // No numbers, and an end too early, in what comes after the layers.
+    constexpr float NotNumber = std::numeric_limits<float>::quiet_NaN();
+    const std::size_t planFrom = whole.size() - network.plan.size() * sizeof(float);
+    const std::size_t habitsFrom = planFrom - network.habits.size() * sizeof(float);
+    std::size_t shapeFrom = habitsFrom;
+    for (const Layer &layer : network.shape) {
+        shapeFrom -= 2 * sizeof(std::uint32_t) + (layer.weights.size() + layer.bias.size()) * sizeof(float);
+    }
+
+    for (const std::size_t offset : { shapeFrom + 2 * sizeof(std::uint32_t), habitsFrom, planFrom }) {
+        CHECK(!Loads(changed(offset, NotNumber)));
+        CHECK(!Loads(Bytes(whole.begin(), whole.begin() + static_cast<std::ptrdiff_t>(offset))));
+    }
+
+    // The shape's layers have sizes that fit, within their limit.
+    constexpr std::uint32_t TooWide = 65;
+    for (const std::uint32_t size : { 0u, ShapeInputCount + 1, Huge }) {
+        CHECK(!Loads(changed(shapeFrom, size)));
+        CHECK(!Loads(changed(shapeFrom + sizeof(std::uint32_t), size)));
+    }
+
+    Network wide = network;
+    wide.shape[0] = Layer(ShapeInputCount, TooWide);
+    wide.shape[1] = Layer(TooWide, 1);
+    wide.shape[2] = Layer(1, 1);
+    CHECK(!Loads(FileOf(wide)));
+    wide.shape[0] = Layer(ShapeInputCount, TooWide - 1);
+    wide.shape[1] = Layer(TooWide - 1, 1);
+    CHECK(Loads(FileOf(wide)));
+
+    // Each of the three alone, and what the network makes of them.
+    Network alone = MadeUpNetwork(random);
+    Model model;
+    std::string error;
+    Bytes file = FileOf(alone);
+    CHECK(model.Load(file.data(), file.size(), error));
+    CHECK(!model.GetTurnNetwork()->KnowsPlaces() && model.GetTurnNetwork()->HabitRows() == 0);
+    CHECK(model.GetTurnNetwork()->Plan() == nullptr);
+    alone.habitFeatures = network.habitFeatures;
+    alone.habits = network.habits;
+    file = FileOf(alone);
+    CHECK(model.Load(file.data(), file.size(), error));
+    CHECK(model.GetTurnNetwork()->HabitRows() == 3);
+    Features features {};
+    model.GetTurnNetwork()->PutHabits(2, features);
+    CHECK(features[14] == network.habits[4] && features[300] == network.habits[5]);
+    alone.habitFeatures.clear();
+    alone.habits.clear();
+    alone.plan = network.plan;
+    file = FileOf(alone);
+    CHECK(model.Load(file.data(), file.size(), error));
+    const CoursePlan *plan = model.GetTurnNetwork()->Plan();
+    CHECK(plan != nullptr && std::equal(plan->begin(), plan->end(), network.plan.begin()));
+}
+
+void TestPlacesRefused() {
+    Random random(3);
+    const Bytes whole = MadeUpPlaces(random);
+    PlaceTable table;
+    CHECK(LoadsPlaces(whole, table));
+    for (std::size_t size = 0; size < PlaceHeaderBytes + PlaceCellBytes; size++) {
+        CHECK(!LoadsPlaces(Bytes(whole.begin(), whole.begin() + static_cast<std::ptrdiff_t>(size)), table));
+    }
+
+    CHECK(!LoadsPlaces(Bytes(whole.begin(), whole.end() - 1), table));
+    Bytes longer = whole;
+    longer.push_back(1);
+    CHECK(!LoadsPlaces(longer, table));
+    // Every word of the header but the grid's first cell, which may lie anywhere near.
+    constexpr std::uint32_t Huge = std::numeric_limits<std::uint32_t>::max();
+    constexpr std::size_t LowAt = 36;
+    constexpr std::size_t SizeAt = 48;
+    for (std::size_t offset = 0; offset < PlaceHeaderBytes; offset += sizeof(std::uint32_t)) {
+        for (const std::uint32_t value : { 0u, MaxPlaceGrid + 1, Huge }) {
+            Bytes file = whole;
+            Set(file, offset, value);
+            const bool low = offset >= LowAt && offset < SizeAt;
+            const bool unused = offset + sizeof(std::uint32_t) == PlaceHeaderBytes;
+            CHECK(LoadsPlaces(file, table) == ((low && value != MaxPlaceGrid + 1) || (unused && value == 0)));
+        }
+    }
+
+    // Cells out of order or out of the grid, and a row without any share.
+    const std::vector<std::uint8_t> rows(2 * PlaceCellBytes, 1);
+    CHECK(LoadsPlaces(PlaceFile({ 3, 188 }, rows), table));
+    for (const std::vector<std::uint32_t> &cells :
+        std::vector<std::vector<std::uint32_t>> { { 3, 3 }, { 4, 3 }, { 3, 189 }, { 3, Huge } }) {
+        CHECK(!LoadsPlaces(PlaceFile(cells, rows), table));
+    }
+
+    std::vector<std::uint8_t> empty = rows;
+    std::fill(empty.end() - PlaceBins, empty.end(), static_cast<std::uint8_t>(0));
+    CHECK(!LoadsPlaces(PlaceFile({ 3, 188 }, empty), table));
+    // Another version of the map, and no file at all.
+    std::string error;
+    CHECK(!table.Load(whole.data(), whole.size(), TableCrc + 1, TableMins, TableMaxs, error));
+    CHECK(!table.Load(nullptr, 0, TableCrc, TableMins, TableMaxs, error));
+}
+
+// In one cell, whose middle is at 50, 50, terrorists that stand look east and those that run north look north;
+// enemies come from the west. Counter-terrorists look everywhere alike.
+void TestPlaceNumbers() {
+    constexpr std::uint32_t Cell = 3 * 9 + 4;
+    constexpr int East = 0;
+    constexpr int West = PlaceBins / 2;
+    constexpr int North = PlaceBins / 4;
+    constexpr int NorthGait = 1 + 2;
+    constexpr int AheadLooks = 1 + 2 * PlaceSectors;
+    constexpr int AheadSights = AheadLooks + 1;
+    constexpr int Level = AheadSights + 1;
+    constexpr float Tolerance = 0.001f;
+    std::vector<std::uint8_t> rows(PlaceCellBytes, 1);
+    // Half of a row's share to either side of a direction, which is where two bins meet.
+    const auto look = [&rows](int row, int bin) {
+        const auto first = rows.begin() + static_cast<std::ptrdiff_t>(row) * PlaceBins;
+        std::fill(first, first + PlaceBins, static_cast<std::uint8_t>(0));
+        *(first + bin) = 255;
+        *(first + (bin + PlaceBins - 1) % PlaceBins) = 255;
+    };
+    for (int gait = 0; gait < PlaceGaits; gait++) {
+        look(gait, gait == NorthGait ? North : East);
+    }
+
+    look(PlaceGaits, West);
+    PlaceTable table;
+    CHECK(LoadsPlaces(PlaceFile({ Cell }, rows), table));
+    const auto told = [&table](float x, float y, float yaw, float speed, bool terrorist) {
+        constexpr float ToRadians = 3.14159265f / 180.0f;
+        Features features {};
+        // It runs north, whatever way it looks.
+        features[0] = speed / 250.0f * std::cos((90.0f - yaw) * ToRadians);
+        features[1] = speed / 250.0f * std::sin((90.0f - yaw) * ToRadians);
+        features[10] = terrorist ? 1.0f : 0.0f;
+        features[46] = std::sin(yaw * ToRadians);
+        features[47] = std::cos(yaw * ToRadians);
+        features[50] = (x - 50.0f) / 450.0f;
+        features[51] = (y - 50.0f) / 350.0f;
+        features[52] = (36.0f - 100.0f) / 100.0f;
+        std::array<float, PlaceInputs> inputs {};
+        table.Put(features, inputs.data());
+        return inputs;
+    };
+    const auto is = [&](float value, float expected) {
+        return std::fabs(value - expected) < Tolerance;
+    };
+    auto inputs = told(50.0f, 50.0f, 0.0f, 0.0f, true);
+    CHECK(inputs[0] == PlaceByTable);
+    CHECK(is(inputs[AheadLooks], 2.0f) && is(inputs[AheadSights], 0.0f) && is(inputs[Level], 1.0f));
+    // Half of it within 5 degrees of the crosshair, a quarter on either side.
+    constexpr int Middle = 1 + PlaceSectors / 2;
+    CHECK(is(inputs[Middle], std::log(0.5f * 36.0f + 0.1f) / 2.0f));
+    CHECK(is(inputs[Middle + 1], std::log(0.25f * 36.0f + 0.1f) / 2.0f) && is(inputs[Middle - 1], inputs[Middle + 1]));
+    CHECK(is(inputs[1], std::log(0.1f) / 2.0f));
+    // Looking west it sees where enemies come from and nobody looks; at speed the looks of its way count.
+    inputs = told(50.0f, 50.0f, 180.0f, 0.0f, true);
+    CHECK(is(inputs[AheadLooks], 0.0f) && is(inputs[AheadSights], 2.0f) && is(inputs[Level], 0.0f));
+    CHECK(is(told(50.0f, 50.0f, 90.0f, 0.0f, true)[AheadLooks], 0.0f));
+    CHECK(is(told(50.0f, 50.0f, 90.0f, 250.0f, true)[AheadLooks], 2.0f));
+    CHECK(is(told(50.0f, 50.0f, 90.0f, 70.0f, true)[AheadLooks], 1.0f));
+    CHECK(is(told(50.0f, 50.0f, 33.0f, 0.0f, false)[AheadLooks], 2.0f / 6.0f));
+    // The one cell counts for all as long as some of it is near, and elsewhere there is nothing.
+    CHECK(told(120.0f, 50.0f, 0.0f, 0.0f, true) == told(50.0f, 50.0f, 0.0f, 0.0f, true));
+    CHECK((told(148.0f, 50.0f, 0.0f, 0.0f, true) == std::array<float, PlaceInputs> {}));
+    CHECK((told(-300.0f, 50.0f, 0.0f, 0.0f, true) == std::array<float, PlaceInputs> {}));
+}
+
 constexpr float Certain = 40.0f;
 
 // A network with one hidden layer of so many units, no choice of which is likelier than the others but
@@ -458,7 +764,7 @@ void TestPitchFollowsYaw() {
     constexpr int Draws = 1000;
     for (int draw = 0; draw < Draws; draw++) {
         TurnNetwork::Thought thought;
-        read.Evaluate(Features {}, PastTurns(), thought);
+        read.Evaluate(Features {}, PastTurns(), nullptr, thought);
         TurnBins drawn;
         const Action action = DrawAction(read, thought, random, nullptr, drawn);
         CHECK(drawn.pitch == drawn.yaw);
@@ -879,6 +1185,25 @@ public:
         View(command.view_angles);
     }
 
+    // The game runs this command and not the bot's last one, or sets the view itself, which is no turn.
+    void Overrule(const bb_command &command) {
+        m_bot.Ran(command);
+        // A decision in this frame has been counted already.
+        m_decisionsBefore = m_bot.Decisions();
+        View(command.view_angles);
+    }
+
+    void SetView(const bb_vec3 &angles) {
+        m_player.view_angles = angles;
+    }
+
+    void Die(float seconds) {
+        bb_command command {};
+        m_player.flags = 0;
+        CHECK(m_bot.Think(NextSnapshot(seconds, false), command) == BB_OK);
+        m_player.flags = Alive;
+    }
+
     // A frame whose snapshot is of no use: the game runs the host's own command.
     void Fail(float seconds, const bb_command &fallback) {
         bb_command command {};
@@ -924,7 +1249,9 @@ private:
         snapshot.time = static_cast<float>(m_time);
         snapshot.players = &m_player;
         snapshot.player_count = 1;
-        snapshot.fallback.msec = static_cast<std::uint8_t>(static_cast<double>(seconds) * MillisecondsPerSecond + 0.5);
+        const double milliseconds = static_cast<double>(seconds) * MillisecondsPerSecond + 0.5;
+        constexpr double MostMilliseconds = std::numeric_limits<std::uint8_t>::max();
+        snapshot.fallback.msec = static_cast<std::uint8_t>(std::min(milliseconds, MostMilliseconds));
         if (useless) {
             m_player.origin.x = std::numeric_limits<float>::quiet_NaN();
         }
@@ -1179,6 +1506,162 @@ void TestToldOfFallback(const World &world) {
     }
 }
 
+// The game sets the view, before, in or after a frame in which something else turned it: what is told is how the view
+// was turned, and not that.
+void TestToldOfSetView(const World &world) {
+    constexpr float Frame = 0.01f;
+    constexpr int FramesADecision = 4;
+    constexpr int Before = 5 * FramesADecision;
+    constexpr float Pushed = 7.0f;
+    constexpr float Tolerance = 0.05f;
+    Network network = RestlessNetwork();
+    network.seconds = Seconds;
+    Model model;
+    LoadModel(network, model);
+    for (int set = 0; set < 2 * FramesADecision; set++) {
+        for (int pushed = 0; pushed < FramesADecision; pushed++) {
+            for (const bool fails : { false, true }) {
+                ToldBot bot(world, model);
+                std::uint32_t told = 0;
+                for (int frame = 0; frame < Before + 3 * FramesADecision; frame++) {
+                    const std::uint32_t before = bot.Decisions();
+                    if (frame == Before + set) {
+                        bot.SetView({ -20.0f, 170.0f, 0.0f });
+                    }
+
+                    bb_command command {};
+                    command.view_angles = bot.Angles();
+                    command.view_angles.y += Pushed;
+                    if (fails && frame == Before + pushed) {
+                        bot.Fail(Frame, command);
+                    } else {
+                        bot.Frame(Frame);
+                    }
+
+                    if (bot.Decisions() != before && bot.Told().Count() > 0) {
+                        CHECK(std::fabs(ToldAngles(bot.Told()[0]).y - bot.LastTurn().y) < Tolerance);
+                        CHECK(std::fabs(ToldAngles(bot.Told()[0]).x - bot.LastTurn().x) < Tolerance);
+                        told++;
+                    }
+
+                    if (!fails && frame == Before + pushed) {
+                        command.view_angles = bot.Angles();
+                        command.view_angles.y += Pushed;
+                        bot.Overrule(command);
+                    }
+                }
+
+                CHECK(told > 5);
+            }
+        }
+    }
+}
+
+// A bot has one person's habits for a life, and in the next one another's; without any in its model it draws none.
+void TestHabits(const World &world) {
+    constexpr std::array<int, 2> HabitFeatures = { 14, 300 };
+    constexpr int Rows = 4;
+    constexpr int Lives = 60;
+    constexpr int Frames = 30;
+    constexpr float Frame = 0.01f;
+    // Longer than two decisions of one episode are apart.
+    constexpr float Gap = 0.5f;
+    Network network = RestlessNetwork();
+    Model without;
+    LoadModel(network, without);
+    network.habitFeatures = { 14, 300 };
+    for (int row = 0; row < Rows; row++) {
+        network.habits.push_back(static_cast<float>(row + 1));
+        network.habits.push_back(static_cast<float>(-row - 1));
+    }
+
+    Model with;
+    LoadModel(network, with);
+    ToldBot plain(world, without);
+    ToldBot bot(world, with);
+    ToldBot same(world, with);
+    std::array<int, Rows + 1> drawn {};
+    for (int life = 0; life < Lives; life++) {
+        float habit = 0.0f;
+        for (int frame = 0; frame < Frames; frame++) {
+            const float seconds = frame == Frames / 2 ? Gap : Frame;
+            plain.Frame(seconds);
+            bot.Frame(seconds);
+            same.Frame(seconds);
+            habit = frame == 0 ? bot.ToldFeature(HabitFeatures[0]) : habit;
+            CHECK(bot.ToldFeature(HabitFeatures[0]) == habit && bot.ToldFeature(HabitFeatures[1]) == -habit);
+            CHECK(same.ToldFeature(HabitFeatures[0]) == habit);
+            CHECK(plain.ToldFeature(HabitFeatures[0]) == 0.0f && plain.ToldFeature(HabitFeatures[1]) == 0.0f);
+        }
+
+        drawn[static_cast<std::size_t>(habit)]++;
+        plain.Die(Frame);
+        bot.Die(Frame);
+        same.Die(Frame);
+    }
+
+    CHECK(drawn[0] == 0);
+    CHECK(std::all_of(drawn.begin() + 1, drawn.end(), [&](int count) {
+        return count > Lives / Rows / 3;
+    }));
+}
+
+// A world hands its table to the bots that know places, and takes only one of its own map.
+void TestWorldPlaces(bb_world *world) {
+    Random random(1);
+    Network soft = MadeUpNetwork(random, 8, { 4, 8, 16 }, true);
+    // So that no choice is certain and what it is told of places shows in what it draws.
+    constexpr float Softness = 0.2f;
+    for (const std::size_t layer : { 3, 5 }) {
+        for (float &weight : soft.layers[layer].weights) {
+            weight *= Softness;
+        }
+    }
+
+    bb_model *placed = CreateModel(soft);
+    bb_model *plain = CreateModel(StillNetwork());
+    CHECK(bb_model_knows_places(placed) == 1);
+    CHECK(bb_model_knows_places(plain) == 0 && bb_model_knows_places(nullptr) == 0);
+    bb_coordinator *team = nullptr;
+    CHECK(bb_coordinator_create(world, nullptr, 0, BB_TEAM_TERRORIST, 1, &team) == BB_OK);
+    CHECK(bb_coordinator_plan_by_course(team, placed) == 1);
+    CHECK(bb_coordinator_plan_by_course(team, plain) == 0 && bb_coordinator_plan_by_course(team, nullptr) == 0);
+    CHECK(bb_coordinator_plan_by_course(nullptr, placed) == 0);
+    bb_coordinator_destroy(team);
+
+    CHECK(bb_world_has_places(nullptr) == 0 && bb_world_has_places(world) == 0);
+    Bytes file = MadeUpPlaces(random);
+    const auto size = static_cast<std::uint32_t>(file.size());
+    CHECK(bb_world_load_places(nullptr, file.data(), size) == BB_INVALID_ARGUMENT);
+    CHECK(bb_world_load_places(world, nullptr, size) == BB_INVALID_ARGUMENT);
+    CHECK(bb_world_load_places(world, file.data(), size) == BB_INVALID_MAP_DATA);
+    const auto turns = [world, placed] {
+        constexpr int Frames = 1000;
+        bb_bot_desc desc {};
+        desc.model = placed;
+        LoneBot bot(world, desc);
+        std::vector<float> yaws;
+        for (int frame = 0; frame < Frames; frame++) {
+            yaws.push_back(bot.Think(100.0f + static_cast<float>(frame) * 0.01f).view_angles.y);
+        }
+
+        return yaws;
+    };
+    const std::vector<float> byShape = turns();
+    constexpr std::size_t CrcAt = 12;
+    Set(file, CrcAt, bb_world_map_crc(world));
+    CHECK(bb_world_load_places(world, file.data(), size) == BB_OK);
+    CHECK(bb_world_has_places(world) == 1);
+    CHECK(turns() != byShape);
+    // One that is refused leaves none.
+    Set(file, CrcAt, TableCrc);
+    CHECK(bb_world_load_places(world, file.data(), size) == BB_INVALID_MAP_DATA);
+    CHECK(bb_world_has_places(world) == 0);
+    CHECK(turns() == byShape);
+    bb_model_destroy(plain);
+    bb_model_destroy(placed);
+}
+
 // An enemy that only its team knows of is not shown to the network, which learned from none.
 void TestNoHearsay(bb_world *world) {
     bb_model *model = CreateModel(StillNetwork());
@@ -1247,9 +1730,22 @@ int main(int argumentCount, char **arguments) {
     Network withSums = MadeUpNetwork(told, 8, { 4, 8, 16 });
     withSums.seconds = DecisionSeconds;
     TestNumbers(withSums, ToldFileDigest, ToldLogits, { 0, 1, 2, 3, 5, 8, 12, 16 });
+    Random placed(1);
+    Network withPlaces = MadeUpNetwork(placed, 8, { 4, 8, 16 }, true);
+    withPlaces.seconds = DecisionSeconds;
+    TestNumbers(withPlaces, PlacedFileDigest, PlacedLogits, { 0, 1, 2, 3, 5, 8, 12, 16 });
+    Random cells(3);
+    const Bytes places = MadeUpPlaces(cells);
+    CHECK(Digest(places) == PlacesFileDigest);
+    PlaceTable table;
+    CHECK(LoadsPlaces(places, table));
+    TestNumbers(withPlaces, TabledFileDigest, TabledLogits, { 0, 1, 2, 3, 5, 8, 12, 16 }, &table);
     TestPastTurns();
     TestRefused();
     TestToldRefused();
+    TestPlacedRefused();
+    TestPlacesRefused();
+    TestPlaceNumbers();
     TestPitchFollowsYaw();
     TestClock();
     CHECK(bb_model_version(nullptr) == 0);
@@ -1260,6 +1756,7 @@ int main(int argumentCount, char **arguments) {
     TestToldTurns(world);
     TestToldWhatRan(world);
     TestNoHearsay(world);
+    TestWorldPlaces(world);
     World room("room");
     LoadRoom(room);
     TestToldAngles(room);
@@ -1267,6 +1764,8 @@ int main(int argumentCount, char **arguments) {
     TestToldGap(room);
     TestToldAtSteepestPitch(room);
     TestToldOfFallback(room);
+    TestToldOfSetView(room);
+    TestHabits(room);
     bb_world_destroy(world);
     return g_failures == 0 ? 0 : 1;
 }

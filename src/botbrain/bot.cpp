@@ -40,13 +40,6 @@ constexpr float MillisecondsPerSecond = 1000.0f;
 constexpr float MaxCommandSeconds = 0.1f;
 // No view goes further up or down.
 constexpr float SteepestPitch = 89.0f;
-// The longest time between two decisions that a network of version 2 is told of, in steps of
-// DecisionSeconds. The export gives no label to a longer window, so .13 % of the training rows of
-// professionals and .45 % of public players' hold more, for what the server's clock was off the
-// player's. Told of 4 steps rather than 1, three networks turned a quarter to a third slower on
-// recordings, and so bots went still just after a hitch; at 2 it is 5 to 7 %.
-constexpr float LongestToldSteps = 2.0f;
-
 // A rate as the policy could have drawn it: none below the slowest bin that turns.
 float DrawableRate(float rate) {
     return std::fabs(rate) < RateBinEdges[0] ? 0.0f : std::clamp(rate, -MaxRate, MaxRate);
@@ -244,10 +237,22 @@ void Bot::RunFallback(const bb_snapshot &snapshot) {
         m_keys.Add(m_run, m_runTime);
     }
 
+    // The snapshot may be of no use for what it says of others.
+    if (snapshot.players != nullptr && snapshot.self < snapshot.player_count
+        && IsFinite(snapshot.players[snapshot.self].view_angles)) {
+        FollowView(snapshot.players[snapshot.self].view_angles);
+    }
+
     m_run = snapshot.fallback;
     m_runTime = snapshot.time;
     m_commandTime = snapshot.time;
     m_viewOverruled = true;
+}
+
+void Bot::FollowView(const bb_vec3 &view) {
+    m_windowStart.view_angles.x += view.x - m_run.view_angles.x;
+    m_windowStart.view_angles.y += YawBetween(m_run.view_angles.y, view.y);
+    m_run.view_angles = view;
 }
 
 void Bot::FinishRecord(bool end) {
@@ -271,6 +276,7 @@ void Bot::Forget() {
     m_glide = TurnGlide();
     m_clock.Reset();
     m_pastTurns.Clear();
+    m_habits = NoHabits;
     m_hasRun = false;
     m_viewOverruled = false;
     m_hasDecision = false;
@@ -492,6 +498,7 @@ bb_command Bot::ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snap
         return snapshot.fallback;
     }
 
+    const bb_vec3 &view = snapshot.players[snapshot.self].view_angles;
     if (m_hasRun) {
         m_keys.Add(m_run, m_runTime);
     }
@@ -510,6 +517,16 @@ bb_command Bot::ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snap
             return snapshot.fallback;
         }
 
+        // A person keeps to its ways: one of the file's, drawn at the start of a life and held through it.
+        if (const std::uint32_t rows = network.HabitRows(); rows != 0) {
+            if (m_habits == NoHabits) {
+                const float drawn = m_random.Uniform() * static_cast<float>(rows);
+                m_habits = static_cast<int>(std::min(static_cast<std::uint32_t>(drawn), rows - 1));
+            }
+
+            network.PutHabits(static_cast<std::uint32_t>(m_habits), m_features);
+        }
+
         // The trainers knew of past turns only where the features have a previous decision: not at the
         // start of a life, nor after a gap.
         m_pastTurns.Follow(m_features, turn, seconds);
@@ -517,13 +534,20 @@ bb_command Bot::ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snap
         steps = std::min(steps, LongestToldSteps);
         const bool goesOn = m_pastTurns.Count() > 0;
         TurnNetwork::Thought thought;
-        network.Evaluate(m_features, m_pastTurns, thought);
+        const PlaceTable &places = m_world.Places();
+        network.Evaluate(m_features, m_pastTurns, places.Loaded() ? &places : nullptr, thought);
         m_action = DrawAction(network, thought, m_random, goesOn ? &done : nullptr, m_drawnTurn);
+        if (m_hasRun) {
+            FollowView(view);
+        }
+
         OpenWindow(snapshot);
         m_basis = SeesEnemy(m_features) ? BB_BASIS_ENEMY_IN_SIGHT : 0u;
         m_glide.Start({ m_action.yawRate, m_action.pitchRate }, false);
         m_hasDecision = true;
         m_decisions++;
+    } else if (m_hasRun) {
+        FollowView(view);
     }
 
     m_run = CommandNow(snapshot);

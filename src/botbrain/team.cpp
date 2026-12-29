@@ -109,6 +109,25 @@ float WalkDistance(const World &world, const PathField &paths, const Vec3 &feet,
     return std::isfinite(walk) ? std::max(walk, straight) : straight;
 }
 
+// The walk from feet in area to a region, to a step of a few units: from feet to the next area on the way and on
+// from there. The walk from the area's middle would stay the same while a bot crosses it.
+float WalkTo(const World &world, const Region &region, int area, const Vec3 &feet) {
+    const float walk = area >= 0 && !region.paths.Empty() ? region.paths.Distance(area) : PathField::Unreachable;
+    if (walk == PathField::Unreachable) {
+        return walk;
+    }
+
+    const int next = region.paths.NextArea(world.Navigation(), area);
+    if (next < 0) {
+        return std::min(walk, Length(region.point - feet));
+    }
+
+    const NavArea &entered = world.Navigation().Areas()[static_cast<std::size_t>(next)];
+    const float x = std::clamp(feet.x, entered.lo.x, entered.hi.x);
+    const float y = std::clamp(feet.y, entered.lo.y, entered.hi.y);
+    return region.paths.Distance(next) + std::hypot(feet.x - x, feet.y - y);
+}
+
 Vec3 ViewForward(const bb_player_state &player) {
     const float pitch = player.view_angles.x * DegreesToRadians;
     const float yaw = player.view_angles.y * DegreesToRadians;
@@ -726,6 +745,73 @@ void Coordinator::Reset() {
     m_hostages.clear();
     m_rescuePoints.clear();
     ClearErrands();
+    for (std::vector<CoursePoint> &course : m_courses) {
+        course.clear();
+    }
+}
+
+void Coordinator::PlanByCourse(const CoursePlan *plan) {
+    m_plansByCourse = plan != nullptr;
+    m_coursePlan = plan != nullptr ? *plan : CoursePlan {};
+    for (std::vector<CoursePoint> &course : m_courses) {
+        course.clear();
+    }
+}
+
+void Coordinator::FollowCourse(int entity, const Vec3 &feet, float time) {
+    // Between two updates further apart, in time or space, the bot died or was put elsewhere.
+    constexpr float MaxGapSeconds = 1.0f;
+    constexpr float MaxStep = 200.0f;
+    std::vector<CoursePoint> &course = m_courses[static_cast<std::size_t>(entity)];
+    const bool follows = !course.empty() && time >= course.back().time && time - course.back().time <= MaxGapSeconds
+        && Length(feet - course.back().feet) <= MaxStep;
+    if (!follows || !m_memory.RoundLive()) {
+        course.clear();
+    }
+
+    course.push_back({ time, feet });
+    const auto kept = std::find_if(course.begin() + 1, course.end(), [time](const CoursePoint &point) {
+        return time - point.time < CourseSeconds;
+    });
+    course.erase(course.begin(), kept - 1);
+}
+
+void Coordinator::WeighByCourse(const World &world, int entity, const Vec3 &feet, std::vector<float> &logits) const {
+    constexpr std::size_t ModelWeight = 0;
+    constexpr std::size_t Stood = 1;
+    constexpr std::size_t Here = 2;
+    constexpr std::size_t StoodHere = 3;
+    constexpr std::size_t FirstPart = 4;
+    // One that came no farther than this stood.
+    constexpr float LeastWay = 60.0f;
+    const std::vector<CoursePoint> &course = m_courses[static_cast<std::size_t>(entity)];
+    const Vec3 before = course.empty() ? feet : course.front().feet;
+    const float went = Length(feet - before);
+    const bool stood = went < LeastWay;
+    const int here = world.RegionFor(feet);
+    const int area = world.AreaFor(feet);
+    const int areaBefore = world.AreaFor(before);
+    for (std::size_t region = 0; region < logits.size(); region++) {
+        std::size_t number = Stood;
+        if (static_cast<int>(region) == here) {
+            number = stood ? StoodHere : Here;
+        } else if (!stood) {
+            const Region &there = world.RegionAt(static_cast<int>(region));
+            const float from = WalkTo(world, there, areaBefore, before);
+            const float to = WalkTo(world, there, area, feet);
+            // As good as no way where there is no course.
+            std::size_t part = CourseParts / 2;
+            if (from != PathField::Unreachable && to != PathField::Unreachable) {
+                const float share = std::clamp((from - to) / went, -1.0f, 1.0f);
+                part = std::min(static_cast<std::size_t>((share + 1.0f) / 2.0f * static_cast<float>(CourseParts)),
+                    CourseParts - 1);
+            }
+
+            number = FirstPart + part;
+        }
+
+        logits[region] = m_coursePlan[ModelWeight] * logits[region] + m_coursePlan[number];
+    }
 }
 
 void Coordinator::Update(const World &world, const TeamModel &model, const bb_player_state *players,
@@ -736,6 +822,9 @@ void Coordinator::Update(const World &world, const TeamModel &model, const bb_pl
         const bb_player_state &player = players[index];
         if (Alive(player) && player.team == m_memory.Team() && ValidEntity(player.entity_index)) {
             m_teamFeet.push_back({ player.entity_index, FeetPosition(player) });
+            if (m_plansByCourse && IsBot(player)) {
+                FollowCourse(player.entity_index, FeetPosition(player), time);
+            }
         }
     }
 
@@ -843,6 +932,10 @@ void Coordinator::Update(const World &world, const TeamModel &model, const bb_pl
 
         m_memory.Describe(world, players, count, index, assigned.data(), time, global.data(), regionFeatures.data());
         model.Evaluate(global.data(), regionFeatures.data(), regions, logits.data());
+        if (m_plansByCourse && IsBot(players[index])) {
+            WeighByCourse(world, players[index].entity_index, FeetPosition(players[index]), logits);
+        }
+
         const float largest = *std::max_element(logits.begin(), logits.end());
         float total = 0.0f;
         for (float &logit : logits) {
