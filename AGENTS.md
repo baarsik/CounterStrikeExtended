@@ -48,6 +48,16 @@
 - Run the suites that cover a change before finishing it; nothing runs them on GitHub. Repair the code or the
   outdated test when one fails. Exclude a test only when it cannot run, with the reason in `tests/suites.json`.
 
+## Processes
+
+- Record the PID when starting a background process (`cmd & echo $! > name.pid`) and stop only that PID, after
+  checking with `ps -p` that it is still the same program.
+- Stop the game with `python3 tools/playtest.py stop`. Stop a server with its `quit` console command first, and by
+  its recorded PID only if that fails.
+- For process trees, use a process group or `pkill -P <pid>`.
+- Never select processes to kill by name or command-line pattern (`pkill -f`, `killall`, `pgrep -f` into `kill`):
+  other sessions, servers and apps match too.
+
 ## Compatibility and scope
 
 - Preserve exported interfaces, calling conventions, target-specific structure layouts
