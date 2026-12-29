@@ -21,6 +21,8 @@ MAGIC, TABLES_VERSION, FILE_VERSION, HEADER_BYTES = b'BBPLACES', 1, 2, 64
 CELL, TALL, BINS, GAITS, TEAMS = 100, 90, 36, 9, 2
 # From a player's origin to the top of its head, standing: cells go by that height.
 HEAD_ABOVE = 36
+# How many cells a grid may reach past the map's box on each side.
+SPARE_CELLS = 2
 # The looks of each gait, then the sights.
 ROWS = GAITS + 1
 MAX_GRID, MAX_CELLS = 1024, 1 << 20
@@ -46,6 +48,13 @@ def map_box(path):
     return (low + high) * np.float32(0.5), (high - low) * np.float32(0.5)
 
 
+def reaches_outside(center, half, low, size):
+    """Whether the grid reaches farther past the map's box than any of its players can."""
+    units, raised = np.array([CELL, CELL, TALL]), np.array([0, 0, HEAD_ABOVE])
+    below, above = center - half + raised - SPARE_CELLS * units, center + half + raised + SPARE_CELLS * units
+    return bool((low * units < below).any() or ((low + size) * units > above).any())
+
+
 def read_tables(path):
     """The Table of each map in the trainers' file, by its name."""
     data = Path(path).read_bytes()
@@ -68,6 +77,8 @@ def read_tables(path):
         offset += 84
         if (np.abs(low) > MAX_GRID).any() or (size <= 0).any() or (size > MAX_GRID).any() or not 0 < cells <= MAX_CELLS:
             raise ValueError(f'{path}: {name} has a grid that is too large')
+        if reaches_outside(*box, low, size):
+            raise ValueError(f'{path}: {name} has a grid that reaches far outside the map')
         steps, looks, sights = int(size.prod()), cells * TEAMS * GAITS * BINS, cells * TEAMS * BINS
         if len(data) - offset < 4 * (steps + looks + sights):
             raise ValueError(f'{path}: truncated')
@@ -119,6 +130,8 @@ def read_places(path, crc, box):
     low, size = np.array(struct.unpack_from('<3i', data, 36)), np.array(struct.unpack_from('<3I', data, 48), np.int64)
     if (np.abs(low) > MAX_GRID).any() or (size < 1).any() or (size > MAX_GRID).any():
         raise ValueError(f'{path}: its grid is too large')
+    if reaches_outside(*box, low, size):
+        raise ValueError(f'{path}: its grid reaches far outside the map')
     if count == 0 or len(data) != HEADER_BYTES + count * (4 + TEAMS * ROWS * BINS):
         raise ValueError(f'{path}: has the wrong size')
     cells = np.frombuffer(data, '<u4', count, HEADER_BYTES).astype(np.int64)

@@ -3131,7 +3131,8 @@ little-endian ("BBPLACES", version 2; version 1 is the trainers' own):
 | Cells | 4 each | u32 where in the grid the cell lies, x first, then y and z, rising |
 | Rows | 720 a cell | For terrorists and then for counter-terrorists the looks standing, the looks running at 0°, 45° and so on, and the sights; a byte for each direction |
 
-Files of the wrong size, with cells out of order or outside the grid, or with an empty row are refused.
+Files of the wrong size, with cells out of order or outside the grid, or with an empty row are refused, and
+so are those whose grid reaches more than two cells past the map's box on any side.
 A byte is the root of a share, 255 for the largest of its row, and the reader makes the rows add up to 1
 again. On 1,600 rows from recordings of the four maps this moved the 30 numbers by 0.0007 on average and by
 0.06 at most; bytes that hold the shares themselves would move them by 0.0026. The chance of a yaw bin, as

@@ -38,6 +38,11 @@ constexpr double LeastWeight = 0.05;
 // How far apart two shares of a bin are told apart, for bins of 10 and of 22.5 degrees.
 constexpr double TableLevelWidth = 0.004;
 constexpr double ShapeLevelWidth = 0.009;
+// From a player's origin to the top of its head, standing: cells go by that height, in the trainers' tables too.
+constexpr double HeadAbove = 36.0;
+// How many cells a grid may reach past the map's box on each side: one that the box's edge cuts, and one to spare.
+// Those of the four maps we have reach 52 units past it at most.
+constexpr double SpareCells = 2.0;
 // The numbers' places after the sectors.
 constexpr int AheadInput = 1 + 2 * PlaceSectors;
 constexpr int LevelInput = AheadInput + 2;
@@ -157,6 +162,8 @@ bool PlaceTable::Load(const std::uint8_t *data, std::size_t size, std::uint32_t 
         return fail("the places were built for a different build of the map");
     }
 
+    const double boxLow[] = { mapMins.x, mapMins.y, mapMins.z };
+    const double boxHigh[] = { mapMaxs.x, mapMaxs.y, mapMaxs.z };
     std::uint64_t grid = 1;
     for (std::size_t axis = 0; axis < m_size.size(); axis++) {
         constexpr std::int32_t Farthest = static_cast<std::int32_t>(MaxPlaceGrid);
@@ -164,6 +171,14 @@ bool PlaceTable::Load(const std::uint8_t *data, std::size_t size, std::uint32_t 
         const std::uint32_t steps = ReadU32(data + SizeOffset + axis * sizeof(std::uint32_t));
         if (low < -Farthest || low > Farthest || steps == 0 || steps > MaxPlaceGrid) {
             return fail("the grid of the places is too large");
+        }
+
+        const double units = axis == 2 ? PlaceCellHeight : PlaceCellUnits;
+        const double raised = axis == 2 ? HeadAbove : 0.0;
+        const double spare = SpareCells * units;
+        if (low * units < boxLow[axis] + raised - spare
+            || (low + static_cast<double>(steps)) * units > boxHigh[axis] + raised + spare) {
+            return fail("the grid of the places reaches far outside the map");
         }
 
         m_low[axis] = low;
@@ -234,8 +249,6 @@ void PlaceTable::Put(const Features &features, float *inputs) const {
     const auto feature = [&features](int index) {
         return static_cast<double>(FeatureAt(features, index));
     };
-    // From a player's origin to the top of its head, standing: cells go by that height, in the trainers' tables too.
-    constexpr double HeadAbove = 36.0;
     const double x = feature(MapPlaceFeature) * m_half.x + m_center.x;
     const double y = feature(MapPlaceFeature + 1) * m_half.y + m_center.y;
     const double z = feature(MapPlaceFeature + 2) * m_half.z + m_center.z;

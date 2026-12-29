@@ -622,18 +622,43 @@ void TestPlacesRefused() {
     Bytes longer = whole;
     longer.push_back(1);
     CHECK(!LoadsPlaces(longer, table));
-    // Every word of the header but the grid's first cell, which may lie anywhere near.
+    // Every word of the header but the grid's first cell.
     constexpr std::uint32_t Huge = std::numeric_limits<std::uint32_t>::max();
     constexpr std::size_t LowAt = 36;
     constexpr std::size_t SizeAt = 48;
     for (std::size_t offset = 0; offset < PlaceHeaderBytes; offset += sizeof(std::uint32_t)) {
+        if (offset >= LowAt && offset < SizeAt) {
+            continue;
+        }
+
         for (const std::uint32_t value : { 0u, MaxPlaceGrid + 1, Huge }) {
             Bytes file = whole;
             Set(file, offset, value);
-            const bool low = offset >= LowAt && offset < SizeAt;
             const bool unused = offset + sizeof(std::uint32_t) == PlaceHeaderBytes;
-            CHECK(LoadsPlaces(file, table) == ((low && value != MaxPlaceGrid + 1) || (unused && value == 0)));
+            CHECK(LoadsPlaces(file, table) == (unused && value == 0));
         }
+    }
+
+    // The grid may reach past the map's box by two cells on each side, and a player's head by 36 units more in
+    // height: the first cell may be from Least to Most.
+    constexpr std::int32_t Least[] = { -6, -5, -1 };
+    constexpr std::int32_t Most[] = { -2, -1, 1 };
+    for (std::size_t axis = 0; axis < std::size(Least); axis++) {
+        const std::int32_t farthest = static_cast<std::int32_t>(MaxPlaceGrid) + 1;
+        const std::int32_t least = Least[axis];
+        const std::int32_t most = Most[axis];
+        for (const std::int32_t low : { -farthest, least - 1, least, most, most + 1, farthest }) {
+            Bytes file = whole;
+            Set(file, LowAt + axis * sizeof(std::uint32_t), static_cast<std::uint32_t>(low));
+            CHECK(LoadsPlaces(file, table) == (low >= least && low <= most));
+        }
+    }
+
+    // No more cells than that either, though all that are used lie within the map.
+    for (const std::uint32_t steps : { 11u, 12u }) {
+        Bytes file = whole;
+        Set(file, SizeAt, steps);
+        CHECK(LoadsPlaces(file, table) == (steps == 11));
     }
 
     // Cells out of order or out of the grid, and a row without any share.

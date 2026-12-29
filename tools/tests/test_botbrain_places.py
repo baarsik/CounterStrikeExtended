@@ -120,6 +120,31 @@ class PlacesTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, why):
                 places.read_places(path, crc, box)
 
+    def test_a_grid_far_outside_the_map_is_refused(self):
+        # The grid goes from -400, -300 and 0 to 500, 400 and 270. It may pass the box by two cells, and by a
+        # player's head in height.
+        low, high = np.array([-400.0, -300, 0]), np.array([500.0, 400, 270])
+        room = np.array([200, 200, 180])
+        head = np.array([0, 0, 36])
+        most = low + room - head, high - room - head
+        for axis in range(3):
+            for end, sign in ((0, 1), (1, -1)):
+                for beyond in (0, 1):
+                    box = [np.array(each, np.float32) for each in ((-4096,) * 3, (4096,) * 3)]
+                    box[end][axis] = most[end][axis] + sign * beyond
+                    center, half = (box[0] + box[1]) / 2, (box[1] - box[0]) / 2
+                    whole = whole_file(trainers_file(center=center, half=half)[0])
+                    path = self.folder / 'yard.bbplaces'
+                    path.write_bytes(places.serialize(self.read(whole_file(trainers_file()[0]))['yard'], 1))
+                    with self.subTest(axis=axis, end=end, beyond=beyond):
+                        if beyond:
+                            for read in (lambda: self.read(whole), lambda: places.read_places(path, 1, (center, half))):
+                                with self.assertRaisesRegex(ValueError, 'outside'):
+                                    read()
+                        else:
+                            self.read(whole)
+                            places.read_places(path, 1, (center, half))
+
     def test_what_a_table_tells(self):
         # Those that stand look east, those that run north look north, and enemies come from the west.
         shares = np.zeros((1, 2, 10, 36))
