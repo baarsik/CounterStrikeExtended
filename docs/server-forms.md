@@ -13,7 +13,7 @@ CounterStrikeExtended clients can display native VGUI2 forms provided by a Count
 
 ![The XAML showcase in Counter-Strike with a native toggle, preset list, and progress bar](images/server-forms-showcase.png)
 
-`addons/amxmodx/configs/csextended.cfg` sets `cse_forms_require_client 0` by default. Set it to `1` to reject connecting network players without the current CSE server-forms capability marker. This is an admission compatibility check. A modified client can implement or impersonate the protocol, so continue using normal server authentication and access controls. CSE players can disable server forms with `cl_cse_server_forms 0` or `cl_allowdownload 0` and reconnect to use plugin fallbacks.
+`addons/amxmodx/configs/csextended.cfg` sets `cse_forms_require_client 0` by default. Set it to `1` to reject connecting network players without the current CSE server-forms capability marker. Bots and HLTV proxies can always join. This is an admission compatibility check. A modified client can implement or impersonate the protocol, so continue using normal server authentication and access controls. CSE players can disable server forms with `cl_cse_server_forms 0` or `cl_allowdownload 0` and reconnect to use plugin fallbacks.
 
 ## Register and open forms
 
@@ -123,7 +123,7 @@ The action callback receives a one-based index in rendered declaration order. La
 
 The module validates the layout at precache and the client validates it again after download. The parser accepts only the supported elements and attributes. It rejects DTDs, custom entities, processing instructions, CDATA, code-behind, event attributes, markup extensions, and external image paths or URLs. Use XML escapes such as `&amp;` in attribute text. Forms are limited to 8 KiB, 16 levels of nesting, 128 elements, and 48 rendered controls.
 
-Convert old `.form` layouts to `.xaml` and keep using the same bare name in Pawn. Use an updated CSE client with the updated module. A client now sends the marker `*cse=1`, which includes forms version 2. It sends the marker only in games with server forms, so not in Half-Life. The module also accepts `*cseforms=2` from older clients. Servers must update the module, or new clients will not get forms. A client with a different forms version can use the stock or plugin fallback menus on a server that admits it.
+Convert old `.form` layouts to `.xaml` and keep using the same bare name in Pawn. Use an updated CSE client with the updated module. A client now sends the marker `*cse=1`, which includes forms version 2. It sends the marker to every server, also in Half-Life. The module also accepts `*cseforms=2` from older clients. Servers must update the module, or new clients will not get forms. A client with a different forms version can use the stock or plugin fallback menus on a server that admits it.
 
 ### Images
 

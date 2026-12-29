@@ -129,6 +129,12 @@ vgui2::Label* COptionsFormPage::AddNote(const char* name, const char* text) {
     return note;
 }
 
+vgui2::Label* COptionsFormPage::AddSectionNote(const char* name, const char* text) {
+    vgui2::Label* note = AddNote(name, text);
+    m_rows.back().kind = RowKind::SectionNote;
+    return note;
+}
+
 vgui2::Label* COptionsFormPage::AddNotice(const char* name, const char* text) {
     vgui2::Label* notice = CreateFormLabel(this, name, text, nullptr, true);
     notice->SetTextColorState(vgui2::Label::CS_BRIGHT);
@@ -302,6 +308,14 @@ int COptionsFormPage::Arrange(int width, int offset, const Metrics& metrics) {
             break;
         }
         case RowKind::Notice: {
+            row.top = top;
+            row.height = MeasureWrapped(row.label, width, metrics.minimumNoteHeight);
+            row.label->SetPos(metrics.inset, top - offset);
+            break;
+        }
+        case RowKind::SectionNote: {
+            // Clear of the heading's rule, as a note under a heading is.
+            top += metrics.gap / 2;
             row.top = top;
             row.height = MeasureWrapped(row.label, width, metrics.minimumNoteHeight);
             row.label->SetPos(metrics.inset, top - offset);

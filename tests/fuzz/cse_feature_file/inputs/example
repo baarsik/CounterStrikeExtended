@@ -1,0 +1,12 @@
+{
+  // "default", "off", "allow" or "require"
+  "features": {
+    "example_smoke": "allow",
+    "example_fog":   "require"
+  },
+  "fog": { "show": "on", "kind": "matched", "color": [200, 190, 170], "density": 0.0005 },
+  "maps": {
+    "cs_italy": { "fog": { "density": 0.0008 } },
+    "aim_*":    { "features": { "example_fog": "off" }, "fog": { "show": "off" } }
+  }
+}

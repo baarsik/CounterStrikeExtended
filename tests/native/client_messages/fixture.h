@@ -61,13 +61,15 @@ void DELTA_Init();
 void DELTA_FreeDescription( delta_t** description );
 void Steam_UpdateRichPresence();
 void R_KillDeadBeams( int entity );
+void SCR_EndLoadingPlaque();
 void CL_ComputePlayerOrigin( cl_entity_t* entity );
 void CL_ResetFrameStats( frame_t* frame );
 void CL_ProcessPacket( frame_t* frame );
 qboolean CL_CheckGameDirectory( char* gameDirectory );
 qboolean CL_IsPlayerIndex( int index );
-// Older reference sources do not have the header of these three.
-void CL_SetCsePolicy( const char* text );
+// Older reference sources do not have the header of these four, and some pass no fog line.
+void CL_SetCsePolicy( const char* text, const char* fogLine = "" );
+const char* CL_CseLeaveReason();
 void CL_SetCseServerinfo( const char* info );
 void CL_AllowAllCseFeatures();
 void CL_RegisterCustomization( resource_t* resource );
@@ -115,6 +117,11 @@ extern model_t* model;
 extern bool serverActive;
 extern std::vector<std::string> serverinfos;
 extern std::vector<std::string> policies;
+extern std::vector<std::string> fogLines;
+// What the features of the engine answer after the next policy. Empty means that the client stays.
+extern std::string leaveReason;
+extern std::string disconnectTitle;
+extern std::vector<std::string> disconnectTexts;
 extern int allowAllCalls;
 extern std::vector<std::string> serverCommands;
 }

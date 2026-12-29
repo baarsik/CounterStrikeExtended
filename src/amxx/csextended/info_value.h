@@ -11,4 +11,9 @@ inline std::string InfoValue(char* info, const char* key) {
     return value ? value : "";
 }
 
+// The entity's flags do not tell this before the player has entered the game.
+inline bool IsHltvProxy(char* info) {
+    return InfoValue(info, "*hltv") == "1";
+}
+
 #endif

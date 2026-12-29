@@ -1232,6 +1232,42 @@
       "exclude": "Builds with the macOS compile commands."
     }
   },
+  "native/options_video": {
+    "commands": [
+      [
+        "{python}",
+        "{root}/tests/native/server_browser_ui/build_vgui_component.py",
+        "--repo",
+        "{root}",
+        "--profile",
+        "release",
+        "--recipe-cache",
+        "{build}",
+        "--sdl-library",
+        "{sdl_library}",
+        "--sanitizers",
+        "--packet",
+        "{work}/packet",
+        "--driver",
+        "options_video"
+      ],
+      [
+        "{python}",
+        "{suite}/run.py",
+        "--packet",
+        "{work}/packet",
+        "--vgui",
+        "{runtime}/vgui2.dylib",
+        "--filesystem",
+        "{runtime}/filesystem_stdio.dylib",
+        "--output",
+        "{work}/output"
+      ]
+    ],
+    "windows": {
+      "exclude": "Builds with the macOS compile commands."
+    }
+  },
   "native/options_voice": {
     "commands": [
       [

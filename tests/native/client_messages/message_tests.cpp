@@ -1,5 +1,6 @@
 #include "fixture.h"
 #include "cse_features.h"
+#include "cse_fog.h"
 
 #include "messages.inc"
 #include "client.inc"
@@ -510,9 +511,23 @@ void ServerInfo() {
     }
 }
 
+std::string LongestFogLine() {
+    cse::fog::Fog fog;
+    fog.kind = cse::fog::Kind::Free;
+    fog.locked = true;
+    fog.density = cse::fog::kFreeDensityRange.highest;
+    fog.base = cse::fog::kBaseRange.lowest;
+    fog.falloff = cse::fog::kFalloffRange.highest;
+    fog.hasSunAngle = true;
+    fog.sunYaw = cse::fog::kSunYawRange.lowest;
+    fog.sunPitch = cse::fog::kSunPitchRange.lowest;
+    return cse::fog::WriteFogLine( fog );
+}
+
 // The policy counts from the message on. The queued command runs only after the whole buffer.
 void ServerFeatures() {
-    const std::string info = "\\hostname\\Dust 2, all day\\proxy\\10.0.0.1:27015\\cse\\1,pbr:2,hdr:1";
+    const std::string info = "\\hostname\\Dust 2, all day\\proxy\\10.0.0.1:27015\\cse\\1,1!1"
+        "\\csefog\\1 1 200 190 170 500 15 90 15 100";
     const std::string command = "fullserverinfo \"" + info + "\"\n";
     std::string message( 1, static_cast<char>( svc_stufftext ) );
     message += command;
@@ -536,14 +551,33 @@ void ServerFeatures() {
     }
 
     // The policy itself is never run as a command.
-    for ( const std::string& policy : { std::string( "1,pbr:2" ), std::string( cse::features::kMaxPolicyBytes, 'x' ) } ) {
-        const std::string text = cse::features::PolicyCommand( policy );
-        Receive( text.c_str(), static_cast<int>( text.size() + 1 ) );
-        const std::size_t queued = fixture::serverCommands.size();
-        CL_Parse_StuffText();
-        Require( fixture::policies.back() == policy, "the whole policy" );
-        Require( fixture::serverCommands.size() == queued && fixture::serverinfos.size() == 1, "nothing is queued" );
+    cse::features::Policy small{ 1, { { 1, false }, { 1, true } } };
+    cse::features::Policy largest{ 1, {} };
+    while ( cse::features::WritePolicy( largest ).size() + 2 <= cse::features::kMaxPolicyBytes ) {
+        largest.choices.push_back( { cse::features::kMaxVersion, true } );
     }
+    for ( const cse::features::Policy& policy : { small, largest } ) {
+        for ( const std::string& fogLine : { std::string(), LongestFogLine() } ) {
+            const std::string text = cse::features::PolicyCommand( policy, fogLine );
+            Receive( text.c_str(), static_cast<int>( text.size() + 1 ) );
+            const std::size_t queued = fixture::serverCommands.size();
+            CL_Parse_StuffText();
+            Require( fixture::policies.back() == cse::features::WritePolicy( policy ), "the whole policy" );
+            Require( fixture::fogLines.back() == fogLine, "the whole fog line" );
+            Require( fixture::serverCommands.size() == queued && fixture::serverinfos.size() == 1,
+                "nothing is queued" );
+        }
+    }
+    Require( fixture::disconnectTexts.empty(), "the client stays" );
+
+    // The client leaves while it reads the message, before the resource list that can follow.
+    fixture::leaveReason = "This server requires 100% of something.";
+    const std::string required = cse::features::PolicyCommand( small, "" );
+    Receive( required.c_str(), static_cast<int>( required.size() + 1 ) );
+    RequireThrows<fixture::HostEndGame>( CL_Parse_StuffText, "the client leaves" );
+    Require( fixture::disconnectTexts == std::vector<std::string>{ fixture::leaveReason }, "with the reason" );
+    Require( fixture::disconnectTitle == "#GameUI_DisconnectedFromServerExtended", "in the dialog that shows it" );
+    fixture::leaveReason.clear();
 
     // Only single-player has no server to ask.
     Connect();
@@ -562,28 +596,18 @@ void ServerFeatures() {
 }
 
 // The client drops a whole fullserverinfo with a word that its command filter blocks, and with it every other key.
-// HLTV viewers get the policy that way, so a server must not send such a feature name.
-void FeatureNames() {
-    using cse::features::MakePolicy;
-    using cse::features::PolicyResult;
-    const auto command = []( const std::string& policy ) {
-        return "fullserverinfo \"\\*gamedir\\cstrike\\cse\\" + policy + "\"\n";
-    };
+// HLTV viewers get the policy and the fog line that way, so neither may look like a blocked command.
+void FeatureCommands() {
     Connect();
-    std::string policy;
-    for ( const char* setting : { "none", "example_fog:1,example_sky:2", "color_fog:1,bloom_fog:255" } ) {
-        Require( MakePolicy( setting, policy ) == PolicyResult::Valid, setting );
-        Require( ValidStuffText( command( policy ).c_str() ), setting );
+    for ( int version = 1; version <= cse::features::kMaxVersion; ++version ) {
+        const cse::features::Policy policy{ 1, { { version, false }, { 0, false }, { version, true } } };
+        for ( const std::string& fogLine : { std::string(), LongestFogLine() } ) {
+            const auto command = cse::features::HltvServerinfoCommand( "\\*gamedir\\cstrike", policy, fogLine );
+            Require( !command.text.empty() && !command.withoutFog, "there is room" );
+            Require( ValidStuffText( command.text.c_str() ), command.text.c_str() );
+        }
     }
-    Require( !ValidStuffText( command( "1,tickrate:1" ).c_str() ), "the filter finds words inside of names" );
-
-    // Taken from the filter, so a word that is new there must also be refused as a name.
-    const char* const filterWords[] = {
-#include "filter_words.inc"
-    };
-    for ( const char* word : filterWords ) {
-        Require( MakePolicy( std::string( word ) + ":1", policy ) == PolicyResult::Invalid, word );
-    }
+    Require( !ValidStuffText( "fullserverinfo \"\\cse\\1,tickrate:1\"\n" ), "the filter finds words inside of values" );
 }
 
 void ExtraInfo() {
@@ -1021,7 +1045,7 @@ int main( int argc, char** argv ) {
         { "cs-delta-table", CounterStrikeDeltaTable }, { "sounds", Sounds }, { "kept-text", KeptText },
         { "userinfo", Userinfo }, { "pings", Pings }, { "director", Director },
         { "light-style", LightStyle }, { "server-info", ServerInfo },
-        { "server-features", ServerFeatures }, { "feature-names", FeatureNames }, { "extra-info", ExtraInfo },
+        { "server-features", ServerFeatures }, { "feature-commands", FeatureCommands }, { "extra-info", ExtraInfo },
         { "events", Events }, { "resource-batch", ResourceBatch },
         { "reserved-download", ReservedDownload }, { "reserved-map", ReservedMap },
         { "startup-sequence", StartupSequence },

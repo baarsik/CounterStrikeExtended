@@ -1,0 +1,1 @@
+{"features":{"example_radar":"default"},"fog":{"show":"map","light":5,"sky_color":6,"sky_brightness":7,"tint":8,"sun_angle":[9,-9]},"maps":{"*":{"fog":{"kind":"free","base":"spawns","falloff":5,"sun":6}},"DE_*":{"fog":{"kind":"free","base":-5}},},}

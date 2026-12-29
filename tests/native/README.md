@@ -41,14 +41,19 @@ the bar shows, how server overrides resolve each side, clock formatting and the
 bomb clock's sources. `server_hud` checks the `CseHud` message encoding and the
 AMXX module's per-player HUD state, batching and bomb handling.
 
-`cse_features` checks the feature policy: the format of an owner's setting and of the commands that carry it to players
-and to HLTV, the version choice and the client marker. It also runs the parts of the engine and of the AMXX module that
-send it; `amxx/amxxmodule.h` stands in for the AMXX SDK and the test itself for ReHLDS. `tests/fuzz/cse_policy` searches
-the two parsers and the HLTV command.
+`cse_feature_file` checks `cse_features.json`: reading it, every mistake with its place, and what a server decides for a
+map, including the fog. `cse_features` checks the commands that carry the decision to players and to HLTV, the version
+choice, the client marker and who is refused. It also runs the parts of the engine and of the AMXX module that send and
+read it; `amxx/amxxmodule.h` stands in for the AMXX SDK and the test itself for ReHLDS. `client_fog` runs the fog code of
+the client library and the engine with and without a server's fog. `tests/fuzz/cse_feature_file` and
+`tests/fuzz/cse_policy` search the parsers.
 
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the
 same through the actual dialog and its controls on macOS.
+
+`options_video` checks the features on the Video page that depend on the server: their rows, the line for each status,
+what Apply saves and that the texts fit in all ten languages. It uses the actual page and controls on macOS.
 
 For a pure component, from the repository root:
 
@@ -76,7 +81,7 @@ window and network probes are separate authorized actions, not implied by a buil
 | Bots | [bot brain interface and demo reading](botbrain/README.md), [New Game bot settings](bot_settings/), [New Game bot layout](zbot_layout/README.md), [New Game dialog](new_game/README.md) |
 | Key bindings | [button commands of a binding](key_bindings/README.md) |
 | Networked movement | [smoothed player interpolation](entity_interpolation/README.md), [client clock](client_clock/README.md) |
-| Text and UI | [text encoding](text_encoding/README.md), [localized resources](localization_text/README.md), [UI lengths](ui_lengths/README.md), [death notices](death_notice/README.md), [CS client messages](cs_client_messages/README.md), [VGUI1 Debug](vgui1_debug/README.md) |
+| Text and UI | [text encoding](text_encoding/README.md), [localized resources](localization_text/README.md), [UI lengths](ui_lengths/README.md), [death notices](death_notice/README.md), [Video options](options_video/README.md), [CS client messages](cs_client_messages/README.md), [VGUI1 Debug](vgui1_debug/README.md) |
 | Built Apple Silicon client | [actual-library UI, font and module-load checks](mac_client/README.md) |
 | Dedicated | [dedicated engine](dedicated_engine/README.md), [lifetime](software_lifetime/README.md), [dedicated host](dedicated_host/README.md), [admin](dedicated_admin/README.md), [standalone VGUI](vgui2_standalone/README.md) |
 | Browser | [model/provider](server_browser/README.md), [actual VGUI/lifetime/original-view cases](server_browser_ui/README.md) |

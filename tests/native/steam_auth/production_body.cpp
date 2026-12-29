@@ -180,14 +180,9 @@ static void NET_SendPacket(int, int length, const void* data, netadr_t) {
 constexpr std::size_t MAX_INFO_STRING = sizeof(ConnectionState::userinfo);
 // Same bounded copy as common.cpp's Q_strncpy_s.
 static void Q_strncpy_s(char* destination, const char* source, std::size_t count) {
-    std::strncpy(destination, source, count);
-    destination[count - 1] = '\0';
-}
-bool fixtureServerForms = true;
-struct FixtureServerForms {};
-static FixtureServerForms* ClientDLL_ServerForms() {
-    static FixtureServerForms forms;
-    return fixtureServerForms ? &forms : nullptr;
+    const std::size_t length = strnlen(source, count - 1);
+    std::memcpy(destination, source, length);
+    destination[length] = '\0';
 }
 // This client did not start with -headless, so no server address is refused.
 static bool CL_RefuseHeadlessPublicServer(const netadr_t&) {
@@ -209,7 +204,6 @@ void ResetFixture() {
     std::strcpy(cls.userinfo,
         "\\name\\CSE Native Auth Fixture\\rate\\25000\\cl_updaterate\\20\\cl_lw\\1\\cl_lc\\1");
     fixtureDisconnected = false;
-    fixtureServerForms = true;
     fixtureConsole.clear();
     capturedPacket.clear();
     fixturePacketSink = nullptr;

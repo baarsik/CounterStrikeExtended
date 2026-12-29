@@ -84,7 +84,7 @@ void CHud::MsgFunc_Fog( const char*, int size, void* buffer )
 	unsigned int density = (unsigned char)READ_BYTE();
 	density |= (unsigned char)READ_BYTE() << 8;
 	density |= (unsigned char)READ_BYTE() << 16;
-	density |= READ_BYTE() << 24;
+	density |= (unsigned int)(unsigned char)READ_BYTE() << 24;
 	if ( READ_OK() )
 		memcpy( &g_FogParameters.density, &density, sizeof( density ) );
 	else

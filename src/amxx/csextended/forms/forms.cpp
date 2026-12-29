@@ -25,7 +25,6 @@ using namespace cse::forms::server;
 constexpr int MaxClients = 32; // GoldSrc client slots, excluding the world entity.
 constexpr int VariableMessageSize = -1;
 constexpr int InvalidForward = -1;
-constexpr int RejectReasonBytes = 128;
 constexpr std::size_t HexDigitsPerByte = 2;
 constexpr int MaxGameCommandBytes = 127; // GoldSrc truncates commands delivered to pfnClientCommand.
 constexpr int MaxControlIndexDigits = 2;
@@ -283,7 +282,7 @@ void FormsServerDeactivate() {
     }
 }
 
-BOOL FormsClientConnect(edict_t* entity, const char*, const char*, char rejectReason[RejectReasonBytes]) {
+BOOL FormsClientConnect(edict_t* entity, const char*, const char*, char* rejectReason) {
     Player* player = GetPlayer(ENTINDEX(entity));
     if (!player) {
         RETURN_META_VALUE(MRES_IGNORED, TRUE);
@@ -295,8 +294,8 @@ BOOL FormsClientConnect(edict_t* entity, const char*, const char*, char rejectRe
     char* info = g_engfuncs.pfnGetInfoKeyBuffer(entity);
     player->capable =
         SupportsForms(InfoValue(info, cse::features::kClientKey), InfoValue(info, kLegacyCapabilityKey));
-    if (g_engfuncs.pfnCVarGetFloat(RequireClientCvar) != 0.0f && !player->capable) {
-        std::snprintf(rejectReason, RejectReasonBytes,
+    if (g_engfuncs.pfnCVarGetFloat(RequireClientCvar) != 0.0f && !player->capable && !IsHltvProxy(info)) {
+        std::snprintf(rejectReason, kRejectReasonBytes,
                       "This server requires a CounterStrikeExtended client with server forms support.");
         RETURN_META_VALUE(MRES_SUPERCEDE, FALSE);
     }

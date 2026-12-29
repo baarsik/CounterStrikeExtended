@@ -45,6 +45,7 @@
 #include "TestScriptController.h"
 #endif
 #include "../common/user_data_directory.h"
+#include "../public/cse_client_features_api.h"
 
 #ifdef GetCurrentTime
 #undef GetCurrentTime
@@ -67,6 +68,7 @@ IBaseSystem* g_pSystemWrapper;
 IBaseUI* baseuifuncs;
 IGameUIFuncs* gameuifuncs;
 vgui2::ISurface* enginesurfacefuncs;
+const cse::clientfeatures::ClientFeaturesApi* clientFeatures;
 static CBasePanel* staticPanel;
 static std::uint64_t languagePresentationRevision = 0;
 vgui2::DHANDLE<CLoadingDialog> g_hLoadingDialog;
@@ -211,6 +213,7 @@ void CGameUI::Initialize( CreateInterfaceFn* factories, int count )
 	gameuifuncs = (IGameUIFuncs*)engineFactory( "VENGINE_GAMEUIFUNCS_VERSION001", NULL );
 	enginesurfacefuncs = (vgui2::ISurface*)engineFactory( "VGUI_Surface026", NULL );
 	baseuifuncs = (IBaseUI*)engineFactory( "BaseUI001", NULL );
+	clientFeatures = cse::clientfeatures::QueryClientFeatures( engineFactory );
 	if ( clientFactory )
 		g_pGameClientExports = (IGameClientExports*)clientFactory( "GameClientExports001", NULL );
 }

@@ -54,8 +54,6 @@ struct ConnectionState {
 extern ConnectionState cls;
 extern std::vector<byte> capturedPacket;
 extern bool fixtureDisconnected;
-// Whether the client library can show server forms.
-extern bool fixtureServerForms;
 extern std::string fixtureConsole;
 extern void (*fixturePacketSink)(int, const void*);
 void ResetFixture();

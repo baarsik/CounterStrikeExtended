@@ -2,12 +2,16 @@
 #include "CvarSlider.h"
 #include "CvarToggleCheckButton.h"
 #include "GameUI_Interface.h"
+#include "ModInfo.h"
 
 #include "ComboBox.h"
 #include "Label.h"
+#include "Menu.h"
 #include "igameuifuncs.h"
 #include "modes.h"
 #include "../common/command_safe_text.h"
+#include "../public/cse_client_features_api.h"
+#include "vgui/ILocalize.h"
 #include "vgui/KeyValues.h"
 #include "vgui_controls/Controls.h"
 #include "wrect.h"
@@ -128,6 +132,43 @@ int CvarInt(const char* name) {
     return static_cast<int>(std::lround(engine->pfnGetCvarFloat(const_cast<char*>(name))));
 }
 
+// The choices for a feature that depends on the server, as its cvar holds them.
+constexpr int FeatureOff = 0;
+constexpr int FeatureIfAllowed = 1;
+
+// The engine treats every value but 0 as on.
+int SavedFeatureChoice(const std::string& cvar) {
+    return engine->pfnGetCvarFloat(const_cast<char*>(cvar.c_str())) == 0.0f ? FeatureOff : FeatureIfAllowed;
+}
+
+// The line under a feature: what this server does with it. Null for none.
+const char* FeatureStatusText(std::uint32_t status) {
+    using cse::clientfeatures::Status;
+    switch (static_cast<Status>(status)) {
+    case Status::On:
+        return "#CSEVideo_FeatureOn";
+    case Status::Required:
+        return "#CSEVideo_FeatureRequired";
+    case Status::TurnedOffFlatFog:
+        return "#CSEVideo_FeatureTurnedOffFlatFog";
+    case Status::Changed:
+        return "#CSEVideo_FeatureChanged";
+    case Status::Prohibited:
+    case Status::Hltv:
+        return "#CSEVideo_FeatureProhibited";
+    case Status::NoFog:
+        return "#CSEVideo_FeatureNoFog";
+    case Status::Renderer:
+        return "#CSEVideo_FeatureRenderer";
+    case Status::RendererFlatFog:
+        return "#CSEVideo_FeatureRendererFlatFog";
+    case Status::NoServer:
+    case Status::TurnedOff:
+        return nullptr;
+    }
+    return nullptr;
+}
+
 } // namespace
 
 COptionsSubVideo::COptionsSubVideo(vgui2::Panel* parent) : BaseClass(parent, nullptr) {
@@ -189,6 +230,7 @@ COptionsSubVideo::COptionsSubVideo(vgui2::Panel* parent) : BaseClass(parent, nul
     AddRow(nullptr, m_pWidescreenFOV);
     AddRow(nullptr, m_pUseShaders);
     m_pServerShadersNote = AddNote("ServerShadersNote", "#CSEVideo_ServerShadersNote");
+    AddServerFeatures();
 
     for (vgui2::Panel* control : std::initializer_list<vgui2::Panel*>{m_pDisplay, m_pDisplayMode, m_pMode,
              m_pScaling, m_pRenderer, m_pVsync, m_pFrameRate, m_pLowLatency, m_pShowFrameRate, m_pBrightnessSlider,
@@ -244,6 +286,7 @@ void COptionsSubVideo::OnResetData() {
     m_pWidescreenFOV->Reset();
     m_pTextureFiltering->Reset();
     m_pUseShaders->Reset();
+    ResetServerFeatures();
     UpdatePictureValues();
     UpdateRows();
 }
@@ -456,12 +499,14 @@ void COptionsSubVideo::UpdateRows() {
     SetRowShown(m_pScalingNote, fullscreen && reshaped);
     SetRowShown(m_pRestartNote, RestartPending());
     UpdateShaderRow();
+    UpdateServerFeatures();
 }
 
 void COptionsSubVideo::OnThink() {
     BaseClass::OnThink();
     // The page stays open while the player joins or leaves a server.
     UpdateShaderRow();
+    UpdateServerFeatures();
 }
 
 void COptionsSubVideo::UpdateShaderRow() {
@@ -473,6 +518,98 @@ void COptionsSubVideo::UpdateShaderRow() {
     SetRowShown(m_pUseShaders, supported);
     m_pUseShaders->SetEnabled(!serverDisallows);
     SetRowShown(m_pServerShadersNote, supported && serverDisallows);
+}
+
+void COptionsSubVideo::AddServerFeatures() {
+    if (!clientFeatures || !ModInfo()->IsCounterStrike()) {
+        return;
+    }
+    const std::uint32_t count = clientFeatures->Count();
+    if (count == 0) {
+        return;
+    }
+    AddSection("ServerSection", "#CSEVideo_SectionServer");
+    AddSectionNote("ServerNote", "#CSEVideo_ServerNote");
+    for (std::uint32_t index = 0; index < count; ++index) {
+        const char* name = clientFeatures->Name(index);
+        if (!name) {
+            continue;
+        }
+        const std::string controlName = std::string("Feature_") + name;
+        auto* choice = new vgui2::ComboBox(this, controlName.c_str(), VisibleChoiceRows, false);
+        AddChoice(choice, "#CSEVideo_FeatureOff", FeatureOff);
+        AddChoice(choice, "#CSEVideo_FeatureIfAllowed", FeatureIfAllowed);
+        choice->AddActionSignalTarget(this);
+        // A feature without a translated name shows its own.
+        const std::string token = std::string("#CSEVideo_Feature_") + name;
+        const bool translated = vgui2::localize()->Find(token.c_str()) != nullptr;
+        AddRow(translated ? token.c_str() : name, choice);
+        vgui2::Label* statusNote = AddNote((controlName + "Status").c_str(), "");
+        SetRowShown(statusNote, false);
+        m_serverFeatures.push_back({name, std::string(cse::clientfeatures::FeatureCvarPrefix) + name, choice,
+            statusNote, FeatureIfAllowed, false, nullptr});
+    }
+}
+
+void COptionsSubVideo::ResetServerFeatures() {
+    for (ServerFeature& feature : m_serverFeatures) {
+        feature.startChoice = SavedFeatureChoice(feature.cvar);
+        SelectChoice(feature.choice, feature.startChoice);
+    }
+}
+
+void COptionsSubVideo::UpdateServerFeatures() {
+    for (ServerFeature& feature : m_serverFeatures) {
+        cse::clientfeatures::FeatureState state{};
+        state.size = sizeof(state);
+        if (!clientFeatures->State(feature.name.c_str(), &state)) {
+            state = {};
+        }
+
+        const bool fixedByServer = state.fixedByServer != 0;
+        if (fixedByServer != feature.fixedByServer) {
+            feature.fixedByServer = fixedByServer;
+            feature.choice->HideMenu();
+            feature.choice->SetEnabled(!fixedByServer);
+            // A disabled list keeps the keyboard focus it had, and Enter opens every menu that is not disabled itself.
+            feature.choice->GetMenu()->SetEnabled(!fixedByServer);
+        }
+        if (fixedByServer) {
+            // The list shows the player's saved choice, which counts again on the next server, and no unapplied one.
+            feature.startChoice = SavedFeatureChoice(feature.cvar);
+            if (ChoiceValue(feature.choice, feature.startChoice) != feature.startChoice) {
+                SelectChoice(feature.choice, feature.startChoice);
+            }
+        }
+
+        const char* statusText = FeatureStatusText(state.status);
+        if (statusText != feature.statusText) {
+            feature.statusText = statusText;
+            feature.statusNote->SetText(statusText ? statusText : "");
+            // Another text can take another number of lines.
+            InvalidateLayout(false, false);
+        }
+        SetRowShown(feature.statusNote, statusText != nullptr);
+    }
+}
+
+bool COptionsSubVideo::ServerFeaturesChanged() const {
+    return std::any_of(m_serverFeatures.begin(), m_serverFeatures.end(), [](const ServerFeature& feature) {
+        return ChoiceValue(feature.choice, feature.startChoice) != feature.startChoice;
+    });
+}
+
+void COptionsSubVideo::ApplyServerFeatures() {
+    // The server may have fixed a feature since the last frame, which takes an unapplied choice back.
+    UpdateServerFeatures();
+    for (ServerFeature& feature : m_serverFeatures) {
+        const int choice = ChoiceValue(feature.choice, feature.startChoice);
+        if (choice == feature.startChoice) {
+            continue;
+        }
+        engine->Cvar_SetValue(const_cast<char*>(feature.cvar.c_str()), static_cast<float>(choice));
+        feature.startChoice = choice;
+    }
 }
 
 void COptionsSubVideo::UpdatePictureValues() {
@@ -514,8 +651,10 @@ void COptionsSubVideo::OnTextChanged(vgui2::Panel* panel) {
         PrepareResolutionList(width, height);
         PrepareFrameRateList();
     }
+    // Takes back what was typed into a list that the server has disabled.
+    UpdateServerFeatures();
     const bool changed = RestartPending() || ChoiceValue(m_pScaling, m_startScaling) != m_startScaling ||
-        ChoiceValue(m_pFrameRate, m_startFrameRate) != m_startFrameRate;
+        ChoiceValue(m_pFrameRate, m_startFrameRate) != m_startFrameRate || ServerFeaturesChanged();
     UpdateRows();
     if (changed) {
         OnDataChanged();
@@ -630,6 +769,7 @@ void COptionsSubVideo::OnApplyChanges() {
         m_startScaling = scaling;
     }
     ApplyFrameRateLimit();
+    ApplyServerFeatures();
     restart = ApplyDisplaySelection(restarting) || restart;
     ApplyVidSettings(restart);
 }

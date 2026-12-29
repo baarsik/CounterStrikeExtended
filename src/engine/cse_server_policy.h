@@ -2,22 +2,29 @@
 
 #include <string>
 
-// Tells players and HLTV which extended features this server allows, from sv_cse_features. The server's own serverinfo
-// never contains the policy.
+// Which extended features this server allows or requires, and its fog, from cse_features.json. Only for games of
+// Counter-Strike and Condition Zero with more than one player slot. The server's own serverinfo contains nothing of it.
 
-// Registers sv_cse_features.
+struct client_s;
+
+// Registers the command cse_feature_list.
 void SV_InitCsePolicy();
 
-// For a new map: forgets the policy.
+// For a new map: forgets the decision.
 void SV_ClearCsePolicy();
 
-// The first call after a clear decides for the whole map. Until then there is no policy.
+// Reads the file, decides for the whole map and gives the map its fog for other clients than ours. Call it once per map
+// when all entities are loaded and before the game library's ServerActivate: that fills the table in which the library
+// looks for env_fog when a player joins.
 void SV_DecideCsePolicy();
 
-// The command that brings the policy to a player who is joining. Empty for other clients than ours, and without a
-// policy.
+// Why this client may not join, or null. Bots, HLTV proxies and the host of a hosted game always may.
+const char* SV_CseRefusal(const client_s& client);
+
+// The command that brings the policy and the fog line to a player who is joining. Empty for other clients than ours,
+// and when there is nothing to send.
 std::string SV_CsePolicyCommand(const char* userinfo);
 
-// The "fullserverinfo" command for an HLTV proxy, with the policy added. Empty without a policy, or when it does not
-// fit. The proxy then gets the ordinary one.
+// The "fullserverinfo" command for an HLTV proxy, with the policy and the fog line added. Empty when there is nothing
+// to add or no room for it. The proxy then gets the ordinary one.
 std::string SV_CseHltvServerinfoCommand();

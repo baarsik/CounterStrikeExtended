@@ -107,7 +107,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | HTTP downloads that resume after an interruption, with parallel requests, size checks, retries with backoff and progress, speed and ETA | Client | On | `http_max_active_requests`, `http_max_requests_retries` |
 | Smoother movement of other players: curved paths between snapshots, coasting and blending through late or lost packets, with the same interpolation delay reported to lag compensation | Client | On | Options → Interface, `cl_smoothinterp` |
 | Even client clock: other players, animations and effects no longer step with the arrival of each packet. Demos and single player keep their timing | Client | On | `cl_smoothclock` |
-| Feature policy: a server chooses which extended features its players may use. No such feature exists yet | Client, server | Nothing allowed | `cse_features`, `sv_cse_features`, `cse_status` ([details](docs/client-features.md)) |
+| Feature file: a server allows, requires or turns off extended features and sets fog, also for single maps. No such feature exists yet | Client, server | No fog, nothing required | `cse_features.json`, `cse_feature_list`, `cse_status` ([details](docs/client-features.md)) |
 | Raised client limits for temporary entities, beams, visible entities, models, BSP leaves and studio model vertices | Client | Always | [Engine limits](docs/engine-limits.md) |
 
 ### Rendering and media
@@ -420,7 +420,6 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | Cvar | Default | Description |
 | --- | --- | --- |
 | `cse_extstats_auto` | `1` | Synchronize extended health and armor automatically. |
-| `cse_features` | `""` | [Extended features](docs/client-features.md) that the server allows. |
 | `cse_forms_require_client` | `0` | Reject connecting players whose client lacks server-forms support. This is a compatibility check, not authentication. |
 | `cse_hud_bomb` | `1` | Send clients that show server HUD elements the planted bomb's exact explosion time, and CTs and spectators the defuser. |
 

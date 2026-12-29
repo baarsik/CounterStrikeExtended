@@ -535,9 +535,9 @@ Release produces no debug symbols, maps or incremental-link files by default.
 
 Binary distributions require the notices and source materials described in
 [licensing](licensing.md). `CSE_STAGE_DISTRIBUTION_MATERIALS` is ON by default
-and copies the bundled source-built SDL3, mpg123 and libwebp notices and source
-archives and the ReGameDLL licenses into `licenses/` beside the runtime. AMXX
-packages include the Expat and libwebp notices without source archives. Pass
+and copies the bundled source-built SDL3, mpg123, libwebp and yyjson notices and
+source archives and the ReGameDLL licenses into `licenses/` beside the runtime. AMXX
+packages include the Expat, libwebp and yyjson notices without source archives. Pass
 `-DCSE_STAGE_DISTRIBUTION_MATERIALS=OFF` only for local builds that will not be
 redistributed; other components retain their own requirements.
 

@@ -46,7 +46,8 @@ class ZBotBuildTests(unittest.TestCase):
     def test_ui_availability_keeps_half_life_without_bot_controls(self):
         source = (ROOT / 'src/GameUI/ModInfo.cpp').read_bytes().decode('latin-1')
         self.assertIn('bool CModInfo::SupportsBots()', source)
-        body = function(source, 'bool CModInfo::SupportsBots()')
+        body = ''.join(function(source, signature) + '\n' for signature in
+                       ('bool CModInfo::IsCounterStrike()', 'bool CModInfo::SupportsBots()'))
         probe = r'''
 #include <cstring>
 #define stricmp strcmp
@@ -54,7 +55,7 @@ const char* gameDirectory = "cstrike";
 const char* GameDirectory() { return gameDirectory; }
 struct Engine { const char* (*pfnGetGameDirectory)(); } engineAPI = {GameDirectory};
 Engine* engine = &engineAPI;
-struct CModInfo { bool SupportsBots(); };
+struct CModInfo { bool IsCounterStrike(); bool SupportsBots(); };
 ''' + body + r'''
 int main() {
     CModInfo info;

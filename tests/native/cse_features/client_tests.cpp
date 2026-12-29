@@ -1,63 +1,143 @@
-// Checks which features our client uses with a server. Links the production info string functions.
+// Checks which features our client uses with a server, when it leaves, and what the client library and the options page
+// learn about it. Links the production info string functions and invented features: example_smoke (1, versions 1-2),
+// example_fog (2, decides how fog looks), example_radar (3, not through HLTV) and example_sky (8, versions 2-3).
 #include "cse_client_features.h"
 
+#include "client.h"
 #include "cmd.h"
 #include "common.h"
 #include "conprint.h"
+#include "cse_client_features_api.h"
 #include "cse_features.h"
 #include "cvar.h"
+#include "host.h"
 
 #include <cassert>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <string>
 
-namespace {
-constexpr std::size_t kConsoleLineBytes = 1024;
+client_static_t cls;
 
-constexpr cse::features::Feature kFeatures[] = {
-    {"pbr", 1, 2, false, "Test feature without HLTV support."},
-    {"fog", 1, 1, true, "Test feature with HLTV support."},
-    {"sky", 2, 3, true, "Test feature whose first version is gone."},
-};
+namespace {
+using cse::clientfeatures::ClientFeaturesApi;
+using cse::clientfeatures::FeatureState;
+using cse::clientfeatures::FogState;
+using cse::clientfeatures::Status;
+
+constexpr std::size_t kConsoleLineBytes = 1024;
+constexpr char kServerinfo[] = "\\*gamedir\\cstrike\\pmove\\1";
+constexpr char kSmoke[] = "example_smoke";
+constexpr char kFog[] = "example_fog";
+constexpr char kRadar[] = "example_radar";
+constexpr char kSky[] = "example_sky";
+constexpr char kLockedFog[] = "1 1 200 190 170 500 15 90 15 100";
+constexpr char kMapFog[] = "0 1 10 20 30 800 15 90 15 100";
+constexpr char kFreeFog[] = "1 2 200 190 170 400 -64 500 300 45 -30";
+constexpr char kUpdateGame[] = "This server requires a newer CounterStrikeExtended. Please update your game.";
 
 std::string console;
 std::map<std::string, cvar_t*> variables;
 std::map<std::string, xcommand_t> commands;
+bool serverActive = false;
+Drawing smokeDrawing = Drawing::Full;
+Drawing matchedFogDrawing = Drawing::Full;
+Drawing freeFogDrawing = Drawing::Full;
 
-void Set(const char* name, float value) {
-    variables.at(name)->value = value;
+Drawing DrawSmoke(const cse::fog::Fog*) {
+    return smokeDrawing;
 }
 
+// Like volumetric fog: matched fog can always be replaced, and without fog there is nothing to draw.
+Drawing DrawFog(const cse::fog::Fog* fog) {
+    if (fog == nullptr) {
+        return Drawing::Full;
+    }
+    return fog->kind == cse::fog::Kind::Free ? freeFogDrawing : matchedFogDrawing;
+}
+
+const ClientFeaturesApi& Api() {
+    static const ClientFeaturesApi* api = cse::clientfeatures::QueryClientFeatures(CreateInterface);
+    assert(api != nullptr);
+    return *api;
+}
+
+void Set(const char* feature, float value) {
+    variables.at(std::string("cl_cse_") + feature)->value = value;
+}
+
+// A new connection of a player whose settings and renderer allow everything.
 void StartMap() {
     CL_ResetCseFeatures();
-    Set("cl_cse_pbr", 1.0f);
-    Set("cl_cse_fog", 1.0f);
+    cls.demoplayback = false;
+    serverActive = false;
+    for (const char* feature : {kSmoke, kFog, kRadar, kSky}) {
+        Set(feature, 1.0f);
+    }
+    smokeDrawing = Drawing::Full;
+    matchedFogDrawing = Drawing::Full;
+    freeFogDrawing = Drawing::Full;
 }
 
-constexpr char kServerinfo[] = "\\*gamedir\\cstrike\\pmove\\1";
-
-// Joins a server with this policy.
-void StartMap(const char* policy) {
-    StartMap();
-    CL_SetCsePolicy(policy);
+// The server's messages, in their order.
+void Receive(const char* policy, const char* fogLine = "") {
+    CL_SetCsePolicy(policy, fogLine);
     CL_SetCseServerinfo(kServerinfo);
 }
 
-// Joins through HLTV.
-void StartHltv(const char* info) {
+void Join(const char* policy, const char* fogLine = "") {
     StartMap();
-    CL_SetCseServerinfo(info);
+    Receive(policy, fogLine);
 }
 
-void RequireVersions(int pbr, int fog) {
-    assert(CL_CseFeatureVersion("pbr") == pbr);
-    assert(CL_CseFeatureVersion("fog") == fog);
+void PlayDemo(const char* policy, const char* fogLine = "") {
+    StartMap();
+    cls.demoplayback = true;
+    Receive(policy, fogLine);
 }
 
-std::string Status() {
+void JoinHltv(const std::string& keys) {
+    StartMap();
+    CL_SetCseServerinfo(("\\proxy\\10.0.0.1:27015" + keys).c_str());
+}
+
+void RequireVersions(int smoke, int fog, int radar) {
+    assert(CL_CseFeatureVersion(kSmoke) == smoke);
+    assert(CL_CseFeatureVersion(kFog) == fog);
+    assert(CL_CseFeatureVersion(kRadar) == radar);
+}
+
+// Checks what the options page gets to know.
+void RequireState(const char* feature, Status status, int version, bool fixedByServer) {
+    FeatureState state{};
+    state.size = sizeof(state);
+    assert(Api().State(feature, &state));
+    assert(state.status == static_cast<std::uint32_t>(status));
+    assert(state.version == static_cast<std::uint32_t>(version));
+    assert(state.fixedByServer == (fixedByServer ? 1u : 0u));
+    assert(CL_CseFeatureVersion(feature) == version);
+}
+
+bool GetFog(FogState& state) {
+    state = {};
+    state.size = sizeof(state);
+    return Api().Fog(&state);
+}
+
+void RequireNoFog() {
+    FogState state;
+    assert(!GetFog(state) && !CL_IsCseFogLocked());
+}
+
+void RequireFog(bool locked) {
+    FogState state;
+    assert(GetFog(state) && state.locked == (locked ? 1u : 0u) && CL_IsCseFogLocked() == locked);
+}
+
+std::string CseStatus() {
     console.clear();
     commands.at("cse_status")();
     return console;
@@ -66,138 +146,368 @@ std::string Status() {
 // The dedicated server clears the client state too, but has no client.
 void TestBeforeInit() {
     CL_ResetCseFeatures();
-    RequireVersions(0, 0);
+    RequireVersions(0, 0, 0);
+    assert(Api().Count() == 0 && Api().Name(0) == nullptr);
+    RequireNoFog();
+    // The renderer starts before the client does.
+    CL_SetCseDrawingCheck(kSmoke, DrawSmoke);
 }
 
 void TestRegistration() {
     CL_InitCseFeatures();
-    assert(variables.size() == 3 && commands.size() == 1);
-    for (const char* name : {"cl_cse_pbr", "cl_cse_fog", "cl_cse_sky"}) {
+    CL_SetCseDrawingCheck(kFog, DrawFog);
+    assert(variables.size() == 4 && commands.size() == 1);
+    for (const char* name :
+        {"cl_cse_example_smoke", "cl_cse_example_fog", "cl_cse_example_radar", "cl_cse_example_sky"}) {
         const cvar_t* variable = variables.at(name);
         assert(std::string(variable->string) == "1");
         // A server must not turn off what the player has turned on, or the other way round.
         assert(variable->flags == (FCVAR_ARCHIVE | FCVAR_PRIVILEGED));
     }
-    RequireVersions(0, 0);
+    RequireVersions(0, 0, 0);
+}
+
+void TestService() {
+    assert(Api().Count() == 4 && std::string(Api().Name(0)) == kSmoke && std::string(Api().Name(3)) == kSky);
+    assert(Api().Name(4) == nullptr);
+
+    Join("1,2", kFreeFog);
+    FeatureState feature{};
+    feature.size = sizeof(feature);
+    assert(!Api().State("unknown", &feature) && !Api().State(nullptr, &feature) && !Api().State(kSmoke, nullptr));
+    feature.size = sizeof(feature) - 1;
+    assert(!Api().State(kSmoke, &feature) && feature.version == 0);
+
+    FogState fog{};
+    fog.size = sizeof(fog) - 1;
+    assert(!Api().Fog(&fog) && !Api().Fog(nullptr));
+    assert(GetFog(fog) && fog.locked == 1 && fog.kind == 2);
+    assert(fog.color[0] == 200 && fog.color[1] == 190 && fog.color[2] == 170 && fog.density == 0.0004f);
+    assert(fog.base == -64 && fog.falloff == 500 && fog.sun == 300);
+    assert(fog.hasSunAngle == 1 && fog.sunYaw == 45 && fog.sunPitch == -30);
+    Join("1,2", kMapFog);
+    assert(GetFog(fog) && fog.locked == 0 && fog.kind == 1 && fog.color[0] == 10 && fog.density == 0.0008f);
+    assert(fog.light == 15 && fog.skyColor == 90 && fog.skyBrightness == 15 && fog.tint == 100);
+    assert(fog.hasSunAngle == 0);
 }
 
 void TestFirstPolicyDecides() {
-    StartMap("1,pbr:9,fog:1");
-    RequireVersions(2, 1);
-    CL_SetCsePolicy("1");
+    Join("1,911", kLockedFog);
+    RequireVersions(2, 1, 1);
+    CL_SetCsePolicy("1", "");
     CL_AllowAllCseFeatures();
-    RequireVersions(2, 1);
+    RequireVersions(2, 1, 1);
+    RequireFog(true);
+    // The next server has nothing of the kind.
     CL_ResetCseFeatures();
-    RequireVersions(0, 0);
+    RequireVersions(0, 0, 0);
+    RequireNoFog();
+    CL_SetCseServerinfo(kServerinfo);
+    RequireVersions(0, 0, 0);
+    RequireNoFog();
 
-    StartMap("1");
-    CL_SetCsePolicy("1,pbr:2,fog:1");
-    RequireVersions(0, 0);
+    // Too late: the server has allowed nothing.
+    CL_SetCsePolicy("1,!2!1", kLockedFog);
+    RequireVersions(0, 0, 0);
+    RequireNoFog();
+    assert(CL_CseLeaveReason() == nullptr);
 
-    // Too late: the server has none.
-    StartHltv(kServerinfo);
-    CL_SetCsePolicy("1,pbr:2,fog:1");
-    RequireVersions(0, 0);
+    Join("1");
+    CL_SetCsePolicy("1,2", kLockedFog);
+    RequireVersions(0, 0, 0);
+    RequireNoFog();
 }
 
-void TestPlayerTurnsFeatureOff() {
+void TestPlayerSettings() {
     StartMap();
-    Set("cl_cse_pbr", 0.0f);
-    CL_SetCsePolicy("1,pbr:2,fog:1");
-    RequireVersions(0, 1);
-    Set("cl_cse_pbr", 1.0f);
-    Set("cl_cse_fog", 0.0f);
-    RequireVersions(0, 1);
+    Set(kSmoke, 0.0f);
+    Receive("1,21", kLockedFog);
+    RequireState(kSmoke, Status::TurnedOff, 0, false);
+    RequireState(kFog, Status::On, 1, false);
+    RequireState(kRadar, Status::Prohibited, 0, true);
+
+    // The value at the start of the map counts.
+    Set(kSmoke, 1.0f);
+    Set(kFog, 0.0f);
+    RequireState(kSmoke, Status::Changed, 0, false);
+    RequireState(kFog, Status::Changed, 1, false);
     CL_ResetCseFeatures();
-    CL_SetCsePolicy("1,pbr:2,fog:1");
-    RequireVersions(2, 0);
+    RequireState(kSmoke, Status::NoServer, 0, false);
+    Receive("1,21", kLockedFog);
+    RequireState(kSmoke, Status::On, 2, false);
+    RequireState(kFog, Status::TurnedOffFlatFog, 0, false);
+    // Turned off during a map without fog: there was nothing to draw before either.
+    CL_ResetCseFeatures();
+    Set(kFog, 1.0f);
+    Receive("1,21");
+    Set(kFog, 0.0f);
+    RequireState(kFog, Status::Changed, 0, false);
+    // The player can turn off the map's own fog completely.
+    CL_ResetCseFeatures();
+    Receive("1,21", kMapFog);
+    RequireState(kFog, Status::TurnedOff, 0, false);
+}
+
+void TestRequired() {
+    StartMap();
+    Set(kSmoke, 0.0f);
+    Set(kFog, 0.0f);
+    Receive("1,!2!1", kLockedFog);
+    RequireState(kSmoke, Status::Required, 2, true);
+    RequireState(kFog, Status::Required, 1, true);
+    Set(kSmoke, 1.0f);
+    RequireState(kSmoke, Status::Required, 2, true);
+    assert(CL_CseLeaveReason() == nullptr);
+    // On a map without fog.
+    Join("1,!2!1");
+    RequireState(kFog, Status::NoFog, 0, true);
+    assert(CL_CseLeaveReason() == nullptr);
+    // An older version than this client's newest.
+    Join("1,!1");
+    RequireState(kSmoke, Status::Required, 1, true);
+}
+
+void TestRenderer() {
+    StartMap();
+    smokeDrawing = Drawing::None;
+    matchedFogDrawing = Drawing::Flat;
+    Set(kSmoke, 0.0f);
+    Receive("1,21", kMapFog);
+    RequireState(kSmoke, Status::Renderer, 0, false);
+    RequireState(kFog, Status::RendererFlatFog, 0, false);
+    RequireFog(false);
+    assert(CL_CseLeaveReason() == nullptr);
+    CL_ResetCseFeatures();
+    Receive("1,01");
+    RequireState(kSmoke, Status::Prohibited, 0, true);
+    RequireState(kFog, Status::NoFog, 0, false);
+}
+
+void RequireLeave(const std::string& reason) {
+    assert(CL_CseLeaveReason() != nullptr && CL_CseLeaveReason() == reason);
+    // The reason ends with the connection.
+    CL_ResetCseFeatures();
+    assert(CL_CseLeaveReason() == nullptr);
+}
+
+void TestLeaving() {
+    // Unknown, or too new.
+    Join("1,000!1");
+    RequireLeave(kUpdateGame);
+    Join("1,!3");
+    RequireLeave(kUpdateGame);
+    // Only allowed.
+    Join("1,90090001");
+    assert(CL_CseLeaveReason() == nullptr);
+    RequireVersions(2, 0, 0);
+    RequireState(kSky, Status::Prohibited, 0, true);
+    // Only in a version that this client has dropped.
+    Join("1,0000000!1");
+    RequireLeave("This server requires an old version of example_sky that your game no longer supports. "
+        "The server needs to be updated.");
+
+    constexpr char kRendererReason[] = "This server requires example_smoke, which your renderer cannot draw. "
+        "Please choose another renderer in Options > Video.";
+    StartMap();
+    smokeDrawing = Drawing::None;
+    Receive("1,!2");
+    RequireLeave(kRendererReason);
+    StartMap();
+    smokeDrawing = Drawing::Flat;
+    Receive("1,!2");
+    assert(CL_CseLeaveReason() == nullptr);
+
+    // Matched fog can always be drawn flat, and free fog matters only on a map with fog.
+    StartMap();
+    matchedFogDrawing = Drawing::Flat;
+    freeFogDrawing = Drawing::None;
+    Receive("1,0!1", kLockedFog);
+    assert(CL_CseLeaveReason() == nullptr);
+    RequireState(kFog, Status::RendererFlatFog, 0, true);
+    CL_ResetCseFeatures();
+    Receive("1,0!1");
+    assert(CL_CseLeaveReason() == nullptr);
+    CL_ResetCseFeatures();
+    Receive("1,0!1", kFreeFog);
+    RequireLeave("This server requires example_fog, which your renderer cannot draw. "
+        "Please choose another renderer in Options > Video.");
+}
+
+void TestHostStays() {
+    StartMap();
+    serverActive = true;
+    smokeDrawing = Drawing::None;
+    Set(kFog, 0.0f);
+    console.clear();
+    Receive("1,!2!1", kLockedFog);
+    assert(CL_CseLeaveReason() == nullptr);
+    assert(console == "Warning: This server requires example_smoke, which your renderer cannot draw. "
+                      "Please choose another renderer in Options > Video.\n");
+    RequireState(kSmoke, Status::Renderer, 0, true);
+    // The rest of the policy still counts for the host.
+    RequireState(kFog, Status::Required, 1, true);
+    RequireFog(true);
+
+    // An older version is not what the server requires.
+    CL_ResetCseFeatures();
+    console.clear();
+    Receive("1,!3");
+    assert(CL_CseLeaveReason() == nullptr && console == std::string("Warning: ") + kUpdateGame + "\n");
+    RequireState(kSmoke, Status::Prohibited, 0, true);
+    assert(CseStatus().find("  example_smoke: the server requires version 3, which is too new, "
+                            "required by the server\n") != std::string::npos);
+}
+
+void TestDemos() {
+    StartMap();
+    cls.demoplayback = true;
+    smokeDrawing = Drawing::None;
+    Set(kFog, 0.0f);
+    Receive("1,!2!100!1", kLockedFog);
+    assert(CL_CseLeaveReason() == nullptr);
+    RequireState(kSmoke, Status::Renderer, 0, false);
+    RequireState(kFog, Status::TurnedOffFlatFog, 0, false);
+    RequireFog(false);
+    PlayDemo("1,!2!1", kLockedFog);
+    RequireState(kSmoke, Status::On, 2, false);
+    RequireState(kFog, Status::On, 1, false);
+    // Then a server again.
+    Join("1,!2!1", kLockedFog);
+    RequireFog(true);
 }
 
 void TestHltv() {
-    StartHltv("\\proxy\\10.0.0.1:27015\\cse\\1,pbr:2,fog:1");
-    RequireVersions(0, 1);
+    JoinHltv(std::string("\\cse\\1,!2!1!1!1\\csefog\\") + kLockedFog);
+    assert(CL_CseLeaveReason() == nullptr);
+    RequireState(kSmoke, Status::On, 2, false);
+    RequireState(kFog, Status::On, 1, false);
+    RequireState(kRadar, Status::Hltv, 0, true);
+    RequireFog(false);
+    // Without room for the fog line, the game's own fog message counts.
+    JoinHltv("\\cse\\1,21");
+    RequireState(kFog, Status::NoFog, 0, false);
+    RequireState(kRadar, Status::Prohibited, 0, true);
+    RequireNoFog();
+    // A fog line alone means nothing.
+    JoinHltv(std::string("\\csefog\\") + kLockedFog);
+    RequireNoFog();
     // The next map without HLTV.
-    StartMap("1,pbr:2,fog:1");
-    RequireVersions(2, 1);
+    Join("1,211", kMapFog);
+    RequireVersions(2, 1, 1);
 }
 
 void TestNoPolicy() {
-    for (const char* policy : {"", "pbr:2", "1,pbr:2,", "1,pbr:2,PBR:1"}) {
-        StartMap(policy);
-        RequireVersions(0, 0);
-        StartHltv((std::string("\\proxy\\10.0.0.1:27015\\cse\\") + policy).c_str());
-        RequireVersions(0, 0);
+    for (const char* policy : {"", "1,", "1,20", "example_smoke:2", "1,2,", "1,!0", "1,!"}) {
+        Join(policy, kLockedFog);
+        RequireVersions(0, 0, 0);
+        RequireNoFog();
+        JoinHltv(std::string("\\cse\\") + policy + "\\csefog\\" + kLockedFog);
+        RequireVersions(0, 0, 0);
+        RequireNoFog();
+        assert(CL_CseLeaveReason() == nullptr);
     }
     // Only HLTV brings the policy in serverinfo.
-    for (const char* info : {"", kServerinfo, "\\cse\\1,pbr:2,fog:1"}) {
-        StartHltv(info);
-        RequireVersions(0, 0);
+    for (const char* info : {"", kServerinfo, "\\cse\\1,!2!1\\csefog\\1 1 200 190 170 500 15 90 15 100"}) {
+        StartMap();
+        CL_SetCseServerinfo(info);
+        RequireVersions(0, 0, 0);
+        RequireNoFog();
+        assert(CL_CseLeaveReason() == nullptr);
+    }
+}
+
+void TestFogLines() {
+    // A server can set fog and allow nothing.
+    Join("1", kLockedFog);
+    RequireFog(true);
+    RequireState(kFog, Status::Prohibited, 0, true);
+    for (const char* line : {"1", "1 1 200 190 170 500 15 90 15", "1 1 200 190 170 500 15 90 15 100 1",
+             "1 1 256 190 170 500 15 90 15 100", "1 3 200 190 170 500 15 90 15 100", "2 1 200 190 170 500 15 90 15 100",
+             "1 1 200 190 170 500 15 90 15 100 "}) {
+        console.clear();
+        Join("1,2", line);
+        RequireNoFog();
+        assert(console == "The server's fog settings are not valid and are ignored.\n");
+        // The policy is a value of its own.
+        RequireVersions(2, 0, 0);
     }
 }
 
 void TestSinglePlayer() {
     StartMap();
+    Set(kRadar, 0.0f);
     CL_AllowAllCseFeatures();
-    RequireVersions(2, 1);
+    RequireState(kSmoke, Status::On, 2, false);
+    // A map's own fog stays flat.
+    RequireState(kFog, Status::NoFog, 0, false);
+    RequireState(kRadar, Status::TurnedOff, 0, false);
+    RequireNoFog();
     assert(CL_CseFeatureVersion("unknown") == 0 && CL_CseFeatureVersion("") == 0);
-    CL_SetCsePolicy("1");
+    CL_SetCsePolicy("1", kLockedFog);
     CL_SetCseServerinfo(kServerinfo);
-    RequireVersions(2, 1);
-
-    StartMap();
-    Set("cl_cse_pbr", 0.0f);
-    CL_AllowAllCseFeatures();
-    RequireVersions(0, 1);
+    RequireVersions(2, 0, 0);
+    RequireNoFog();
 }
 
 void TestStatus() {
     StartMap();
-    assert(Status() == "No server has told this client its features yet.\n");
+    assert(CseStatus() == "No server has told this client its features yet.\n");
 
+    constexpr char kNothingAllowed[] = "  example_smoke: not allowed by the server\n"
+                                       "  example_fog: not allowed by the server\n"
+                                       "  example_radar: not allowed by the server\n"
+                                       "  example_sky: not allowed by the server\n";
     CL_SetCseServerinfo("\\pmove\\1");
-    assert(Status() == "The server has no feature policy, so no features are in use.\n");
-
-    StartMap("1,PBR:1");
-    assert(Status() == "The server's feature policy is not valid, so no features are in use.\n");
-
-    StartMap("3");
-    assert(Status() == "Server feature level: 3\nThe server allows no features.\n");
-
-    StartMap();
-    Set("cl_cse_fog", 0.0f);
-    CL_SetCsePolicy("1,pbr:9,fog:1,sky:1,hdr:1");
-    // The decision counts, not the current value.
-    Set("cl_cse_fog", 1.0f);
-    assert(Status() == "Server feature level: 1\n"
-                       "  pbr: version 2\n"
-                       "  fog: turned off by cl_cse_fog\n"
-                       "  sky: not supported by this client\n"
-                       "  hdr: not supported by this client\n");
-
-    StartHltv("\\cse\\1,pbr:2,fog:1,hdr:1\\proxy\\10.0.0.1:27015");
-    assert(Status() == "Watching through HLTV.\n"
-                       "Server feature level: 1\n"
-                       "  pbr: not available through HLTV\n"
-                       "  fog: version 1\n"
-                       "  hdr: not supported by this client\n");
-
-    StartHltv("\\proxy\\10.0.0.1:27015");
-    assert(Status() == "Watching through HLTV.\nThe server has no feature policy, so no features are in use.\n");
+    assert(CseStatus() ==
+        std::string("The server has no feature policy, so no features are in use.\n") + kNothingAllowed);
+    Join("1,");
+    assert(CseStatus() ==
+        std::string("The server's feature policy is not valid, so no features are in use.\n") + kNothingAllowed);
+    Join("3", kMapFog);
+    assert(CseStatus() == std::string("Server feature level: 3\nThe server allows no features.\n") + kNothingAllowed +
+        "Fog: matched, color 10 20 30, density 0.0008, gl_fog 0 turns it off\n");
 
     StartMap();
-    Set("cl_cse_pbr", 0.0f);
+    Set(kSmoke, 0.0f);
+    Set(kRadar, 0.0f);
+    Receive("1,2!1101001", kFreeFog);
+    Set(kRadar, 1.0f);
+    assert(CseStatus() == "Server feature level: 1\n"
+                          "  example_smoke: turned off by cl_cse_example_smoke\n"
+                          "  example_fog: version 1, required by the server\n"
+                          "  example_radar: off, cl_cse_example_radar has changed and applies from the next map\n"
+                          "  example_sky: the server offers only version 1, which is too old\n"
+                          "  feature 5: not known to this client\n"
+                          "Fog: free, color 200 190 170, density 0.0004, cannot be turned off\n");
+
+    JoinHltv("\\cse\\1,!211");
+    assert(CseStatus() == "Watching through HLTV.\n"
+                          "Server feature level: 1\n"
+                          "  example_smoke: version 2, required only for players on the server\n"
+                          "  example_fog: allowed, but this map has no fog\n"
+                          "  example_radar: not available through HLTV\n"
+                          "  example_sky: not allowed by the server\n");
+
+    StartMap();
+    smokeDrawing = Drawing::None;
+    matchedFogDrawing = Drawing::Flat;
+    Receive("1,21", kMapFog);
+    assert(CseStatus().find("  example_smoke: this renderer cannot draw it\n"
+                            "  example_fog: this renderer cannot draw it, flat fog instead\n") != std::string::npos);
+
+    StartMap();
+    Set(kFog, 0.0f);
     CL_AllowAllCseFeatures();
-    assert(Status() == "Single-player: every feature of this client is allowed.\n"
-                       "  pbr: turned off by cl_cse_pbr\n"
-                       "  fog: version 1\n"
-                       "  sky: version 3\n");
+    assert(CseStatus() == "Single-player: every feature of this client is allowed.\n"
+                          "  example_smoke: version 2\n"
+                          "  example_fog: turned off by cl_cse_example_fog\n"
+                          "  example_radar: version 1\n"
+                          "  example_sky: version 3\n");
 }
 }
 
-namespace cse::features {
-FeatureTable Features() {
-    return {kFeatures, sizeof(kFeatures) / sizeof(kFeatures[0])};
-}
+qboolean Host_IsServerActive() {
+    return serverActive;
 }
 
 // The engine keeps this pointer and copies the string.
@@ -223,10 +533,17 @@ void Con_Printf(const char* format, ...) {
 int main() {
     TestBeforeInit();
     TestRegistration();
+    TestService();
     TestFirstPolicyDecides();
-    TestPlayerTurnsFeatureOff();
+    TestPlayerSettings();
+    TestRequired();
+    TestRenderer();
+    TestLeaving();
+    TestHostStays();
+    TestDemos();
     TestHltv();
     TestNoPolicy();
+    TestFogLines();
     TestSinglePlayer();
     TestStatus();
     return 0;

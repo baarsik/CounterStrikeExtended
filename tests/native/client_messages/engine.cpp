@@ -67,6 +67,10 @@ int moveHull;
 bool serverActive;
 std::vector<std::string> serverinfos;
 std::vector<std::string> policies;
+std::vector<std::string> fogLines;
+std::string leaveReason;
+std::string disconnectTitle;
+std::vector<std::string> disconnectTexts;
 int allowAllCalls;
 std::vector<std::string> serverCommands;
 }
@@ -431,15 +435,34 @@ int CL_GetDownloadQueueSize() {
 
 void CL_QueueHTTPDownload( const char*, int ) {}
 void CL_BeginHTTPDownloads() {}
-void COM_ExplainDisconnection( qboolean, const char*, ... ) {}
+void COM_ExplainDisconnection( qboolean, const char* format, ... ) {
+    fixture::disconnectTitle = format;
+}
 void COM_HexConvert( const char*, int, byte* ) {}
 void HPAK_AddLump( qboolean, const char*, resource_t*, void*, FileHandle_t ) {}
 qboolean Host_IsServerActive() {
     return fixture::serverActive;
 }
 
-void CL_SetCsePolicy( const char* text ) {
+void CL_SetCsePolicy( const char* text, const char* fogLine ) {
     fixture::policies.emplace_back( text );
+    fixture::fogLines.emplace_back( fogLine );
+}
+
+const char* CL_CseLeaveReason() {
+    return fixture::leaveReason.empty() ? nullptr : fixture::leaveReason.c_str();
+}
+
+void SCR_EndLoadingPlaque() {}
+void VGUI2_OnDisconnectFromServer( int ) {}
+
+void COM_ExtendedExplainDisconnection( qboolean, const char* format, ... ) {
+    char text[FORMATTED_TEXT_BYTES];
+    va_list values;
+    va_start( values, format );
+    std::vsnprintf( text, sizeof( text ), format, values );
+    va_end( values );
+    fixture::disconnectTexts.emplace_back( text );
 }
 
 void CL_SetCseServerinfo( const char* info ) {

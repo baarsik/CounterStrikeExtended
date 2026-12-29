@@ -1,0 +1,96 @@
+#pragma once
+
+#include "interface.h"
+#include "cse_module_abi.h"
+#include <cstdint>
+
+namespace cse {
+namespace clientfeatures {
+
+constexpr char ClientFeaturesInterface[] = "CSEClientFeatures001";
+constexpr std::uint32_t ClientFeaturesVersion = 1;
+// The player's setting for a feature is the engine cvar with this prefix before the feature's name. 0 turns it off.
+constexpr char FeatureCvarPrefix[] = "cl_cse_";
+
+// Why a feature is on or off now. The options page shows one text for each. When several fit, the engine gives the one
+// that counts first there.
+enum class Status : std::uint32_t {
+    // Not in a game.
+    NoServer = 0,
+    On = 1,
+    // On, and the server requires it.
+    Required = 2,
+    // Turned off by the player.
+    TurnedOff = 3,
+    // The same, but the server has set fog, which is drawn as flat fog.
+    TurnedOffFlatFog = 4,
+    // The player has changed the setting since the map started. It applies from the next map.
+    Changed = 5,
+    // Not allowed by the server, or only in a version that this client no longer supports.
+    Prohibited = 6,
+    // Allowed, but this map has no fog.
+    NoFog = 7,
+    // The renderer cannot draw it.
+    Renderer = 8,
+    // The same, but the server has set fog, which is drawn as flat fog.
+    RendererFlatFog = 9,
+    // The feature does not work through HLTV. Shown like Prohibited.
+    Hltv = 10,
+};
+
+// The caller sets size.
+struct FeatureState {
+    std::uint32_t size;
+    // The version in use, or 0.
+    std::uint32_t version;
+    // A value of Status.
+    std::uint32_t status;
+    // 1 when the player's setting has no effect, because the server requires or prohibits the feature.
+    std::uint32_t fixedByServer;
+};
+
+// The fog line of the server. cse_fog.h describes the values. The caller sets size.
+struct FogState {
+    std::uint32_t size;
+    // 1 when the player cannot turn the fog off.
+    std::uint32_t locked;
+    // 1 matched, 2 free.
+    std::uint32_t kind;
+    std::int32_t color[3];
+    // As the game uses it, not in millionths.
+    float density;
+    std::int32_t light;
+    std::int32_t skyColor;
+    std::int32_t skyBrightness;
+    std::int32_t tint;
+    std::int32_t base;
+    std::int32_t falloff;
+    std::int32_t sun;
+    std::uint32_t hasSunAngle;
+    std::int32_t sunYaw;
+    std::int32_t sunPitch;
+};
+
+// Optional engine service. Without it the client library and the options page work as if there were no features.
+struct ClientFeaturesApi {
+    std::uint32_t size;
+    std::uint32_t version;
+    // The features that this client knows. Their names stay valid until the engine exits.
+    std::uint32_t (CSE_ABI_CALL *Count)();
+    // Null when the index is not below Count.
+    const char* (CSE_ABI_CALL *Name)(std::uint32_t index);
+    // False when the name is unknown or size is too small.
+    bool (CSE_ABI_CALL *State)(const char* name, FeatureState* state);
+    // False without a fog line, or when size is too small. The game's own fog then counts.
+    bool (CSE_ABI_CALL *Fog)(FogState* fog);
+};
+
+inline const ClientFeaturesApi* QueryClientFeatures(CreateInterfaceFn factory) {
+    const auto* api =
+        factory ? static_cast<const ClientFeaturesApi*>(factory(ClientFeaturesInterface, nullptr)) : nullptr;
+    return api && api->size >= sizeof(ClientFeaturesApi) && api->version == ClientFeaturesVersion && api->Count &&
+        api->Name && api->State && api->Fog ? api : nullptr;
+}
+
+} // namespace clientfeatures
+} // namespace cse

@@ -410,6 +410,10 @@ else()
   set_property(SOURCE "${CSE_SDK_DIR}/engine/r_studio.cpp" APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
 endif()
 
+# The reader of cse_features.json.
+include("${CSE_ROOT}/cmake/YyjsonDependency.cmake")
+cse_link_feature_file(hw_engine)
+
 # Shared image codec uses the same CRT as this module.
 cse_link_webp(hw_engine)
 if(MSVC)

@@ -6,30 +6,19 @@
 
 namespace cse::features {
 namespace {
-constexpr std::string_view kNothingAllowed = "none";
 constexpr int kDecimalBase = 10;
 constexpr char kEntrySeparator = ',';
-constexpr char kVersionSeparator = ':';
+constexpr char kRequiredMark = '!';
+constexpr char kOffDigit = '0';
 constexpr char kInfoSeparator = '\\';
 
 // The server forms version of each level, starting with level 0, a stock client.
 constexpr int kFormsVersions[] = {0, 2};
 
-// The words that ValidStuffText in the engine's cl_parsefn.cpp looks for. A client that finds one drops the whole
-// fullserverinfo, with every key in it. Some matter only in certain places, but all are refused anywhere in a name.
-// tests/native/client_messages fails when the filter has a word that is missing here.
-constexpr std::string_view kBlockedWords[] = {
-    "_restart", "_set", "alias", "bind", "cd", "cl_filterstuffcmd", "cl_redirect", "connect", "developer",
-    "ex_interp", "exec", "exit", "fps_max", "kill", "motd_write", "motdfile", "mp3volume", "quit", "rate",
-    "removedemo", "retry", "say", "sensitivity", "setdemoinfo", "setinfo", "speak_enabled", "swapdemo", "sys_ticrate",
-    "timerefresh", "unbind", "unbindall", "voice_enable", "voice_inputfromfile", "volume", "writecfg"};
-// The filter blocks these only at the start of a command.
-constexpr std::string_view kBlockedPrefixes[] = {"cl_", "gl_", "hud_", "m_", "r_"};
-
-// Info strings store "\key\value".
-constexpr std::size_t InfoPairBytes(std::string_view key, std::size_t valueBytes) {
-    return 1 + key.size() + 1 + valueBytes;
-}
+// Settings that the server needs from every player. Keys that start with '*' are kept too.
+constexpr std::string_view kNeededSettings[] = {
+    "name", "model", "topcolor", "bottomcolor", "rate", "cl_updaterate", "cl_lw", "cl_lc", "cl_dlmax", "password",
+    "_cl_autowepswitch"};
 
 // Reads digits only. A number above the limit is read as limit + 1.
 bool ParseNumber(std::string_view text, int limit, int& number) {
@@ -46,171 +35,178 @@ bool ParseNumber(std::string_view text, int limit, int& number) {
     return true;
 }
 
-bool ParseBounded(std::string_view text, int& number) {
-    return ParseNumber(text, kMaxVersion, number) && number >= 1 && number <= kMaxVersion;
+bool IsAllowed(const Choice& choice) {
+    return choice.version >= 1 && choice.version <= kMaxVersion;
 }
 
-bool IsName(std::string_view name) {
-    return !name.empty() && name.size() <= kMaxNameBytes && std::all_of(name.begin(), name.end(), [](char letter) {
-        return (letter >= 'a' && letter <= 'z') || (letter >= '0' && letter <= '9') || letter == '_';
-    });
-}
-
-bool IsBlockedByClients(std::string_view name) {
-    for (const std::string_view word : kBlockedWords) {
-        if (name.find(word) != std::string_view::npos) {
-            return true;
+// Reads the entries after the comma, one digit for each feature.
+bool ParseChoices(std::string_view text, std::vector<Choice>& choices) {
+    bool required = false;
+    for (const char letter : text) {
+        if (letter == kRequiredMark && !required) {
+            required = true;
+            continue;
         }
-    }
-    for (const std::string_view prefix : kBlockedPrefixes) {
-        if (name.substr(0, prefix.size()) == prefix) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// Adds one "name:version" entry. A name may appear only once.
-bool AddOffer(std::string_view entry, Policy& policy) {
-    const std::size_t colon = entry.find(kVersionSeparator);
-    if (colon == std::string_view::npos) {
-        return false;
-    }
-    const std::string_view name = entry.substr(0, colon);
-    int version = 0;
-    if (!IsName(name) || OfferedVersion(policy, name) != 0 || !ParseBounded(entry.substr(colon + 1), version)) {
-        return false;
-    }
-    policy.offers.push_back({std::string(name), version});
-    return true;
-}
-
-// Returns the text up to the next comma and removes both from the list.
-std::string_view TakeEntry(std::string_view& list, bool& more) {
-    const std::size_t comma = list.find(kEntrySeparator);
-    more = comma != std::string_view::npos;
-    const std::string_view entry = list.substr(0, comma);
-    list.remove_prefix(more ? comma + 1 : list.size());
-    return entry;
-}
-
-std::string_view TrimSpaces(std::string_view text) {
-    const std::size_t first = text.find_first_not_of(' ');
-    if (first == std::string_view::npos) {
-        return {};
-    }
-    return text.substr(first, text.find_last_not_of(' ') - first + 1);
-}
-
-bool ParseSetting(std::string_view setting, Policy& policy) {
-    if (setting == kNothingAllowed) {
-        return true;
-    }
-    bool more = true;
-    while (more) {
-        if (!AddOffer(TrimSpaces(TakeEntry(setting, more)), policy) || IsBlockedByClients(policy.offers.back().name)) {
+        if (letter < kOffDigit || letter > kOffDigit + kMaxVersion || (required && letter == kOffDigit)) {
             return false;
         }
+        choices.push_back({letter - kOffDigit, required});
+        required = false;
     }
-    return true;
+    // The last entry is never off, because the writer leaves such entries out.
+    return !required && !choices.empty() && IsAllowed(choices.back());
 }
 
-std::string Command(std::string_view name, std::string_view argument) {
-    return std::string(name).append(" \"").append(argument).append("\"\n");
+struct InfoPair {
+    std::string_view key;
+    std::string_view value;
+};
+
+std::string PairText(std::string_view key, std::string_view value) {
+    return std::string(1, kInfoSeparator).append(key).append(1, kInfoSeparator).append(value);
 }
 
-// Copies serverinfo without the policy key. Longer keys such as "cse_other" stay.
-std::string WithoutPolicy(std::string_view info) {
-    std::string others;
+// Splits an info string, "\key\value" for each pair. Only the first pair can stand without its separator. A last key
+// without a value goes to the rest, with its separator.
+std::vector<InfoPair> SplitInfo(std::string_view info, std::string_view& rest) {
+    std::vector<InfoPair> pairs;
     while (!info.empty()) {
-        // Only the first pair can stand without its separator.
         const std::size_t keyStart = info.front() == kInfoSeparator ? 1 : 0;
         const std::size_t keyEnd = info.find(kInfoSeparator, keyStart);
-        const std::size_t nextKey =
-            keyEnd == std::string_view::npos ? keyEnd : info.find(kInfoSeparator, keyEnd + 1);
-        const std::size_t pairEnd = std::min(nextKey, info.size());
-        if (info.substr(0, keyEnd).substr(keyStart) != kPolicyKey) {
-            others += info.substr(0, pairEnd);
+        if (keyEnd == std::string_view::npos) {
+            break;
         }
+        const std::size_t pairEnd = std::min(info.find(kInfoSeparator, keyEnd + 1), info.size());
+        pairs.push_back({info.substr(keyStart, keyEnd - keyStart), info.substr(keyEnd + 1, pairEnd - keyEnd - 1)});
         info.remove_prefix(pairEnd);
+    }
+    rest = info;
+    return pairs;
+}
+
+// Copies serverinfo without our keys, which an owner may have set by hand. Longer keys such as "cse_other" stay.
+std::string WithoutOurKeys(std::string_view info) {
+    std::string_view rest;
+    std::string others;
+    for (const InfoPair& pair : SplitInfo(info, rest)) {
+        if (pair.key != kPolicyKey && pair.key != kFogKey) {
+            others += PairText(pair.key, pair.value);
+        }
     }
     return others;
 }
+
+bool IsNeeded(std::string_view key) {
+    return (!key.empty() && key.front() == '*') ||
+           std::find(std::begin(kNeededSettings), std::end(kNeededSettings), key) != std::end(kNeededSettings);
+}
+
+// Returns the end when every setting is needed.
+std::vector<InfoPair>::iterator LargestOptional(std::vector<InfoPair>& pairs) {
+    auto largest = pairs.end();
+    for (auto pair = pairs.begin(); pair != pairs.end(); ++pair) {
+        if (!IsNeeded(pair->key) && (largest == pairs.end() ||
+            pair->key.size() + pair->value.size() > largest->key.size() + largest->value.size())) {
+            largest = pair;
+        }
+    }
+    return largest;
+}
 } // namespace
 
-bool ParsePolicy(std::string_view value, Policy& policy) {
+bool ParsePolicy(std::string_view text, Policy& policy) {
     policy = {};
-    if (value.size() > kMaxPolicyBytes) {
+    if (text.size() > kMaxPolicyBytes) {
         return false;
     }
+    const std::size_t comma = text.find(kEntrySeparator);
+    const std::string_view levelText = text.substr(0, comma);
     Policy parsed;
-    bool more = false;
-    if (!ParseBounded(TakeEntry(value, more), parsed.level)) {
+    if (!ParseNumber(levelText, kMaxLevel, parsed.level) || levelText.front() == kOffDigit ||
+        parsed.level > kMaxLevel) {
         return false;
     }
-    while (more) {
-        if (!AddOffer(TakeEntry(value, more), parsed)) {
-            return false;
-        }
+    if (comma != std::string_view::npos && !ParseChoices(text.substr(comma + 1), parsed.choices)) {
+        return false;
     }
     policy = std::move(parsed);
     return true;
 }
 
-PolicyResult MakePolicy(std::string_view setting, std::string& policy) {
-    policy.clear();
-    setting = TrimSpaces(setting);
-    if (setting.empty()) {
-        return PolicyResult::Unset;
+std::string WritePolicy(const Policy& policy) {
+    std::string entries;
+    std::size_t lastAllowedEnd = 0;
+    for (const Choice& choice : policy.choices) {
+        if (!IsAllowed(choice)) {
+            entries += kOffDigit;
+            continue;
+        }
+        if (choice.required) {
+            entries += kRequiredMark;
+        }
+        entries += static_cast<char>(kOffDigit + choice.version);
+        lastAllowedEnd = entries.size();
     }
-
-    const std::string nothing = std::to_string(kLevel);
-    Policy parsed;
-    if (!ParseSetting(setting, parsed)) {
-        policy = nothing;
-        return PolicyResult::Invalid;
-    }
-    policy = nothing;
-    for (const Offer& offer : parsed.offers) {
-        policy += kEntrySeparator + offer.name + kVersionSeparator + std::to_string(offer.version);
-    }
-    if (policy.size() > kMaxPolicyBytes) {
-        // Never part of a list.
-        policy = nothing;
-        return PolicyResult::TooLong;
-    }
-    return PolicyResult::Valid;
+    entries.resize(lastAllowedEnd);
+    const std::string level = std::to_string(std::clamp(policy.level, 1, kMaxLevel));
+    return entries.empty() ? level : level + kEntrySeparator + entries;
 }
 
-std::string PolicyCommand(std::string_view policy) {
-    return Command(kPolicyCommand, policy);
+bool AllowsAnything(const Policy& policy) {
+    return std::any_of(policy.choices.begin(), policy.choices.end(), IsAllowed);
 }
 
-std::string HltvServerinfoCommand(std::string_view serverinfo, std::string_view policy) {
-    std::string info = WithoutPolicy(serverinfo);
-    if (policy.size() > kMaxHltvPolicyBytes ||
-        info.size() + InfoPairBytes(kPolicyKey, policy.size()) > kMaxHltvServerinfoBytes) {
+Choice ChoiceOf(const Policy& policy, int number) {
+    if (number < 1 || static_cast<std::size_t>(number) > policy.choices.size()) {
         return {};
     }
-    info.append(1, kInfoSeparator).append(kPolicyKey).append(1, kInfoSeparator).append(policy);
-    return Command("fullserverinfo", info);
-}
-
-int OfferedVersion(const Policy& policy, std::string_view name) {
-    for (const Offer& offer : policy.offers) {
-        if (offer.name == name) {
-            return offer.version;
-        }
-    }
-    return 0;
+    return policy.choices[static_cast<std::size_t>(number) - 1];
 }
 
 int AllowedVersion(const Feature& feature, const Policy& policy, bool throughHltv) {
     if (throughHltv && !feature.hltv) {
         return 0;
     }
-    const int offered = OfferedVersion(policy, feature.name);
+    const int offered = ChoiceOf(policy, feature.number).version;
     return offered < feature.minVersion ? 0 : std::min(offered, feature.maxVersion);
+}
+
+std::string PolicyCommand(const Policy& policy, std::string_view fogLine) {
+    if (!AllowsAnything(policy) && fogLine.empty()) {
+        return {};
+    }
+    std::string command = std::string(kPolicyCommand).append(" \"").append(WritePolicy(policy)).append("\"");
+    if (!fogLine.empty()) {
+        command.append(" \"").append(fogLine).append("\"");
+    }
+    return command.append("\n");
+}
+
+HltvCommand HltvServerinfoCommand(std::string_view serverinfo, const Policy& policy, std::string_view fogLine) {
+    HltvCommand command;
+    const bool anythingAllowed = AllowsAnything(policy);
+    if (!anythingAllowed && fogLine.empty()) {
+        return command;
+    }
+
+    const std::string policyText = WritePolicy(policy);
+    std::string info = WithoutOurKeys(serverinfo).append(PairText(kPolicyKey, policyText));
+    const bool policyFits = policyText.size() <= kMaxHltvValueBytes && info.size() <= kMaxHltvServerinfoBytes;
+    if (!fogLine.empty()) {
+        const std::string fogText = PairText(kFogKey, fogLine);
+        if (policyFits && fogLine.size() <= kMaxHltvValueBytes &&
+            info.size() + fogText.size() <= kMaxHltvServerinfoBytes) {
+            info += fogText;
+        } else {
+            command.withoutFog = true;
+        }
+    }
+    command.withoutPolicy = anythingAllowed && !policyFits;
+    // Without the fog line, a policy that allows nothing tells the viewers nothing.
+    if (policyFits && (anythingAllowed || !command.withoutFog)) {
+        command.text = "fullserverinfo \"" + info + "\"\n";
+    }
+    return command;
 }
 
 int ClientLevel(std::string_view marker) {
@@ -223,9 +219,47 @@ int FormsVersion(int level) {
     return kFormsVersions[std::clamp(level, 0, kLastLevel)];
 }
 
-bool CanAddClientMarker(std::size_t userinfoBytes, std::size_t capacity) {
-    constexpr std::size_t kMarkerBytes = InfoPairBytes(kClientKey, std::string_view(kClientValue).size());
-    return userinfoBytes < capacity && kMarkerBytes < capacity - userinfoBytes;
+const char* JoinRefusal(std::string_view marker, std::string_view formsMarker) {
+    if (ClientLevel(marker) != 0) {
+        return nullptr;
+    }
+    // Clients refuse texts with some words in them, such as "volume".
+    return formsMarker.empty()
+        ? "This server requires CounterStrikeExtended. Get it at github.com/baarsik/CounterStrikeExtended"
+        : "This server requires a newer CounterStrikeExtended. Please update your game.";
+}
+
+bool FitClientMarker(std::string& userinfo, std::size_t capacity, std::vector<std::string>& removedKeys) {
+    removedKeys.clear();
+    std::string_view rest;
+    std::vector<InfoPair> pairs = SplitInfo(userinfo, rest);
+    if (!rest.empty()) {
+        // The marker would become the value of the last key.
+        return false;
+    }
+    pairs.erase(std::remove_if(pairs.begin(), pairs.end(), [](const InfoPair& pair) {
+        return pair.key == kClientKey;
+    }), pairs.end());
+    pairs.push_back({kClientKey, kClientValue});
+
+    std::vector<std::string> removed;
+    while (true) {
+        std::string text;
+        for (const InfoPair& pair : pairs) {
+            text += PairText(pair.key, pair.value);
+        }
+        if (text.size() < capacity) {
+            userinfo = std::move(text);
+            removedKeys = std::move(removed);
+            return true;
+        }
+        const auto largest = LargestOptional(pairs);
+        if (largest == pairs.end()) {
+            return false;
+        }
+        removed.emplace_back(largest->key);
+        pairs.erase(largest);
+    }
 }
 
 } // namespace cse::features

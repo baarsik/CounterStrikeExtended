@@ -544,46 +544,108 @@ forward cse_hud_ready(player);
 
 // Extended features.
 
-/**
- * Sets the extended features that this map allows. The list comes before the
- * cse_features cvar, and is forgotten when the map ends.
- *
- * @note Call from plugin_precache, plugin_init or plugin_cfg. The choice is made
- *       in the first server frame of the map and then stays until the next map.
- * @note Only CounterStrikeExtended clients receive the list, when they join.
- * @note A list may have up to 478 characters. Players who watch through HLTV get
- *       it only up to 124 characters, and only if the server's serverinfo leaves
- *       room. Otherwise the AMXX log says so, and they get no features.
- *
- * @param features  Names with their highest version, 1 to 255, such as
- *                  "example_fog:1,example_sky:2". Names use a-z, 0-9 and _, up
- *                  to 15 characters. They may not contain words that the
- *                  client blocks in commands, such as "rate" in "tickrate" or
- *                  "exit" in "exit_signs", or start with cl_, gl_, hud_, m_ or
- *                  r_. "none" allows nothing. An empty string takes the list
- *                  back, so that cse_features decides.
- *
- * @return          True when the list was stored, false after the first server
- *                  frame of the map.
- * @error           If the list is malformed or too long. It is then not stored:
- *                  an earlier list from a plugin or cse_features decides.
- */
-native bool:cse_set_features(const features[]);
+// The numbers of these constants never change.
+enum CseFeatureMode {
+    CseFeature_Default = 0,
+    CseFeature_Off,
+    CseFeature_Allow,
+    CseFeature_Require
+};
+
+enum CseFogShow {
+    CseFogShow_Map = 0,
+    CseFogShow_Off,
+    CseFogShow_On
+};
+
+enum CseFogKind {
+    CseFog_Matched = 1,
+    CseFog_Free
+};
 
 /**
- * Returns whether this map allows an extended feature.
+ * Chooses one extended feature for this map. The choice comes before the
+ * server's cse_features.json, and is forgotten when the map ends.
  *
- * @note Before the first server frame of the map, such as in plugin_init, this is
+ * @note Call from plugin_precache, plugin_init or plugin_cfg. The choice is made
+ *       in the first server frame of the map, or when the first player connects
+ *       if that is earlier, and then stays until the next map.
+ * @note While any feature is required, only players with CounterStrikeExtended
+ *       can join. Bots and HLTV proxies always can.
+ * @note If cse_features.json has a mistake and no earlier version of it has
+ *       worked since the server started, the choice does not count: the map
+ *       allows no features.
+ *
+ * @param name      Feature name, as in cse_features.json.
+ * @param mode      CseFeature_Off: nobody uses the feature. CseFeature_Allow:
+ *                  each player decides. CseFeature_Require: every player uses
+ *                  it. CseFeature_Default takes the plugin's choice back, so
+ *                  that cse_features.json decides.
+ * @param version   Highest version of the feature that players may use. 0 is
+ *                  the newest one that this module knows.
+ *
+ * @return          True when the choice was stored. False for a feature that
+ *                  this module does not know, and once the choice for the map
+ *                  has been made.
+ * @error           If the mode or the version is invalid. An earlier choice
+ *                  then stays.
+ */
+native bool:cse_set_feature(const name[], CseFeatureMode:mode, version = 0);
+
+/**
+ * Chooses the fog of this map. The choice comes before the server's
+ * cse_features.json, and is forgotten when the map ends. Every player sees this
+ * fog. How it looks to players with CounterStrikeExtended depends on the fog
+ * feature.
+ *
+ * @note The notes of cse_set_feature about the time of the call and about a
+ *       mistake in the file apply here too.
+ * @note Values that are not among the parameters come from cse_features.json if
+ *       it uses the same kind, otherwise from the defaults.
+ *
+ * @param show      CseFogShow_On: this fog. CseFogShow_Off: no fog, not even the
+ *                  map's own. CseFogShow_Map: the map's own fog, if it has any.
+ *                  The other parameters count only with CseFogShow_On.
+ * @param kind      CseFog_Matched: distant players are about as visible as in
+ *                  the game's own fog. CseFog_Free: light and shade change how
+ *                  visible they are.
+ * @param color     Red, green and blue, 0 to 255 each.
+ * @param density   Up to 0.01 for matched and 0.001 for free fog. 0.0 is the
+ *                  default of the kind: 0.0005 or 0.0004.
+ *
+ * @return          True when the choice was stored, false once the choice for
+ *                  the map has been made.
+ * @error           If a parameter that counts is invalid. An earlier choice
+ *                  then stays.
+ */
+native bool:cse_set_fog(CseFogShow:show, CseFogKind:kind = CseFog_Matched, const color[3] = {200, 190, 170}, Float:density = 0.0);
+
+/**
+ * Returns whether this map allows an extended feature. A required feature is
+ * allowed too.
+ *
+ * @note Before the choice for the map is made, such as in plugin_init, this is
  *       still false for a feature that will be allowed. The answer is final from
  *       then on, for example in client_putinserver.
  * @note This is the server's choice. It does not tell whether a player's client
  *       has the feature or uses it.
  *
- * @param name      Feature name, such as "example_fog".
+ * @param name      Feature name, as in cse_features.json.
  *
- * @return          True when the feature is allowed.
+ * @return          True when the feature is allowed. False for a feature that
+ *                  this module does not know.
  */
 native bool:cse_feature_allowed(const name[]);
+
+/**
+ * Returns whether this map requires an extended feature. The notes of
+ * cse_feature_allowed apply here too.
+ *
+ * @param name      Feature name, as in cse_features.json.
+ *
+ * @return          True when the feature is required.
+ */
+native bool:cse_feature_required(const name[]);
 
 /**
  * Returns the extension level that a player's client reports. It can be used
@@ -594,8 +656,7 @@ native bool:cse_feature_allowed(const name[]);
  * @param index     Client index as an integer in the range 1 to MaxClients.
  *
  * @return          1 for a current CounterStrikeExtended client. 0 for other
- *                  and older clients, bots, HLTV proxies and empty slots, and
- *                  in games without server forms, such as Half-Life.
+ *                  and older clients, bots, HLTV proxies and empty slots.
  * @error           If index is out of range.
  */
 native cse_client_level(index);

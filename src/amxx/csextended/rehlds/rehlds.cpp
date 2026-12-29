@@ -19,12 +19,24 @@ enum sv_delta_s : int;
 #include <dlfcn.h>
 #endif
 
+#include <algorithm>
+#include <cctype>
+#include <string_view>
+
 namespace {
 
 constexpr int kStuffText = 9; // svc_stufftext of protocol 48
 
+bool EqualIgnoringCase(std::string_view left, std::string_view right) {
+    return std::equal(left.begin(), left.end(), right.begin(), right.end(), [](unsigned char a, unsigned char b) {
+        return std::tolower(a) == std::tolower(b);
+    });
+}
+
 IRehldsApi* api = nullptr;
 JoinCommand joinCommand = nullptr;
+ServerinfoSent serverinfoSent = nullptr;
+int runningCommands = 0; // Console commands that OnServerCommand is waiting for.
 
 using CreateInterfaceFunction = void* (*)(const char* name, int* result);
 
@@ -57,6 +69,30 @@ void OnSendServerinfo(IRehldsHook_SV_SendServerinfo* chain, sizebuf_t* message, 
     functions->MSG_WriteString(message, command.c_str());
 }
 
+// ReHLDS calls this with the first word of a console command.
+void OnServerCommand(IRehldsHook_ExecuteServerStringCmd* chain, const char* name, cmd_source_t source,
+                     IGameClient* client) {
+    const bool isServerinfo = source == src_command && EqualIgnoringCase(name, "serverinfo");
+    ++runningCommands;
+    chain->callNext(name, source, client);
+    --runningCommands;
+    if (isServerinfo && serverinfoSent) {
+        serverinfoSent();
+    }
+}
+
+// The console command "meta unload" can unload this module while OnServerCommand waits for that command. Windows would
+// remove the code it returns to, so the module then stays in memory. Linux keeps it by itself.
+void StayLoadedForRunningCommand() {
+#ifdef _WIN32
+    if (runningCommands > 0) {
+        HMODULE module = nullptr;
+        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                           reinterpret_cast<const char*>(&StayLoadedForRunningCommand), &module);
+    }
+#endif
+}
+
 } // namespace
 
 RehldsResult RehldsConnect() {
@@ -73,18 +109,23 @@ RehldsResult RehldsConnect() {
     return RehldsResult::Ok;
 }
 
-void RehldsSendOnJoin(JoinCommand command) {
+void RehldsHook(JoinCommand command, ServerinfoSent sent) {
     if (!api || joinCommand) {
         return;
     }
     joinCommand = command;
+    serverinfoSent = sent;
     api->GetHookchains()->SV_SendServerinfo()->registerHook(OnSendServerinfo);
+    api->GetHookchains()->ExecuteServerStringCmd()->registerHook(OnServerCommand);
 }
 
-void RehldsStopSending() {
+void RehldsUnhook() {
     if (!joinCommand) {
         return;
     }
     api->GetHookchains()->SV_SendServerinfo()->unregisterHook(OnSendServerinfo);
+    api->GetHookchains()->ExecuteServerStringCmd()->unregisterHook(OnServerCommand);
     joinCommand = nullptr;
+    serverinfoSent = nullptr;
+    StayLoadedForRunningCommand();
 }

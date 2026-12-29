@@ -575,15 +575,18 @@ bool SV_EntTools_HandleClientCommand(const char*) {
     return false;
 }
 
-void SV_DecideCsePolicy() {}
-
 std::string SV_CsePolicyCommand(const char* userinfo) {
     ReadText(userinfo);
-    return cse::features::PolicyCommand("1,pbr:2");
+    return "cse_features \"1,2!1\" \"1 1 200 190 170 500 15 90 15 100\"\n";
 }
 
 std::string SV_CseHltvServerinfoCommand() {
-    return cse::features::HltvServerinfoCommand("\\*gamedir\\cstrike", "1,pbr:2");
+    return "fullserverinfo \"\\*gamedir\\cstrike\\cse\\1,2!1\\csefog\\1 1 200 190 170 500 15 90 15 100\"\n";
+}
+
+const char* SV_CseRefusal(const client_t& client) {
+    ReadText(client.userinfo);
+    return std::strstr(client.userinfo, "stock") ? cse::features::JoinRefusal("", "") : nullptr;
 }
 
 void SV_EmitEvents(client_t*, packet_entities_t*, sizebuf_t*) {}

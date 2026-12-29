@@ -61,6 +61,20 @@ private:
         int refreshRate;
     };
 
+    // A feature that works only when the server supports it.
+    struct ServerFeature {
+        std::string name;
+        std::string cvar;
+        vgui2::ComboBox* choice;
+        vgui2::Label* statusNote;
+        // The saved choice that the list started with.
+        int startChoice;
+        // The server requires or prohibits the feature, so the list is disabled.
+        bool fixedByServer;
+        // The localized token under the list, or null for no line.
+        const char* statusText;
+    };
+
     CVidSettings m_OrigSettings;
     CVidSettings m_CurrentSettings;
 
@@ -81,6 +95,11 @@ private:
     void UpdateRows();
     void UpdateShaderRow();
     void UpdatePictureValues();
+    void AddServerFeatures();
+    void ResetServerFeatures();
+    void UpdateServerFeatures();
+    bool ServerFeaturesChanged() const;
+    void ApplyServerFeatures();
 
     MESSAGE_FUNC(OnDataChanged, "ControlModified");
     MESSAGE_FUNC_PARAMS(OnButtonChecked, "CheckButtonChecked", data);
@@ -112,4 +131,6 @@ private:
     CCvarToggleCheckButton* m_pTextureFiltering;
     CCvarToggleCheckButton* m_pUseShaders;
     vgui2::Label* m_pServerShadersNote;
+    // Empty when the engine offers no features or the game is not Counter-Strike.
+    std::vector<ServerFeature> m_serverFeatures;
 };

@@ -432,6 +432,15 @@ qboolean ValidStuffText( const char* cmd )
 	return bGoodCommand;
 }
 
+// Ends the connection as if the server had sent this reason. Does not return, and runs no destructors of its callers.
+static void CL_LeaveServer(const char* reason) {
+    SCR_EndLoadingPlaque();
+    COM_ExplainDisconnection(true, "#GameUI_DisconnectedFromServerExtended");
+    COM_ExtendedExplainDisconnection(true, "%s", reason);
+    VGUI2_OnDisconnectFromServer(STEAMLOGINFAILURE_NONE);
+    Host_EndGame("Server disconnected\n");
+}
+
 void CL_Parse_StuffText()
 {
 	const char* text;
@@ -446,7 +455,10 @@ void CL_Parse_StuffText()
 
     // Both are read here, because a queued command runs too late: the resource list can be in the same message.
     if (pchTokCmd && !_stricmp(pchTokCmd, cse::features::kPolicyCommand)) {
-        CL_SetCsePolicy(Cmd_Argv(1));
+        CL_SetCsePolicy(Cmd_Argv(1), Cmd_Argv(2));
+        if (const char* reason = CL_CseLeaveReason()) {
+            CL_LeaveServer(reason);
+        }
         return;
     }
     if (Cmd_Argc() == 2 && !_stricmp(pchTokCmd, "fullserverinfo")) {
