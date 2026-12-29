@@ -572,6 +572,7 @@
       "define": {
         "CSE_GPU_SANITIZERS": "ON"
       },
+      "timeout": 1800,
       "exclude_tests": {
         "metal-driver-masked-coverage": "Its pixel limits hold for optimized shaders."
       }
