@@ -573,6 +573,17 @@ FogReference MakeReference(cse::fog::Fog fog, const FogMap& map) {
     return {fog, map};
 }
 
+// Some drivers move the corners of a triangle to the nearest sixteenth of a pixel.
+constexpr double kCornerRounding = 1.0 / 16.0;
+
+// SwiftShader, the only driver without a graphics card that the tests use with Vulkan, does so. A floor that the view
+// grazes is then drawn with the depth of a place beside the pixel, which a small view shows.
+bool RoundsCorners(GpuSession& session) {
+    const SDL_PropertiesID properties = SDL_GetGPUDeviceProperties(session.EffectAccess().device);
+    const char* const name = SDL_GetStringProperty(properties, SDL_PROP_GPU_DEVICE_NAME_STRING, "");
+    return SDL_strstr(name, "SwiftShader") != nullptr;
+}
+
 // The view grid, calculated.
 struct CalculatedGrid {
     int columns = 0;
@@ -626,14 +637,12 @@ CalculatedGrid Calculate(const FogReference& reference, const FogMap& map, const
     std::vector<char> rounded(cells);
     for (int row = 0; row < grid.rows; ++row) {
         for (int column = 0; column < grid.columns && !map.skyTriangles.empty(); ++column) {
-            // Some drivers move the corners of a triangle to the nearest sixteenth of a pixel.
-            constexpr double kRounding = 1.0 / 16.0;
             const auto cell = static_cast<std::size_t>(row * grid.columns + column);
             depths[cell] = SkyDepth(camera.eye, toward(column, row));
             nearestDepths[cell] = depths[cell];
             farthestDepths[cell] = depths[cell];
-            for (const double x : {column - kRounding, column + kRounding}) {
-                for (const double y : {row - kRounding, row + kRounding}) {
+            for (const double x : {column - kCornerRounding, column + kCornerRounding}) {
+                for (const double y : {row - kCornerRounding, row + kCornerRounding}) {
                     const double depth = SkyDepth(camera.eye, toward(x, y));
                     if ((depth < kNoSky) != (depths[cell] < kNoSky)) {
                         rounded[cell] = 1;
@@ -689,11 +698,18 @@ struct Expected {
     bool inView = false;
     bool known = false;
     bool sky = false;
-    Color color;
+    // The same twice, unless the driver rounds corners.
+    Color least;
+    Color most;
 };
 using PixelColor = std::function<Color(const Sight&, double, double, Vec)>;
 
-std::vector<Expected> Calculate(const Camera& camera, const Picture& plain, const PixelColor& color) {
+bool SameColor(const Color& first, const Color& second) {
+    return first.r == second.r && first.g == second.g && first.b == second.b;
+}
+
+std::vector<Expected> Calculate(const Camera& camera, const Picture& plain, const PixelColor& color,
+    bool roundsCorners) {
     std::vector<Expected> result(static_cast<std::size_t>(camera.width) * camera.height);
     ForEachRow(camera.height, [&](int y) {
         for (int x = 0; x < camera.width; ++x) {
@@ -710,9 +726,27 @@ std::vector<Expected> Calculate(const Camera& camera, const Picture& plain, cons
             expected.inView = true;
             expected.known = std::fabs(drawn[0] - sight.color.r) <= 1.0 &&
                 std::fabs(drawn[1] - sight.color.g) <= 1.0 && std::fabs(drawn[2] - sight.color.b) <= 1.0;
-            if (expected.known) {
-                expected.sky = sight.sky;
-                expected.color = color(sight, across, down, toward);
+            if (!expected.known) {
+                continue;
+            }
+            expected.sky = sight.sky;
+            expected.least = color(sight, across, down, toward);
+            expected.most = expected.least;
+            for (int corner = 0; corner < 4 && roundsCorners; ++corner) {
+                const double right = corner % 2 ? kCornerRounding : -kCornerRounding;
+                const double below = corner / 2 ? kCornerRounding : -kCornerRounding;
+                const double nearAcross = across + right / camera.viewport.width;
+                const double nearDown = down + below / camera.viewport.height;
+                const Vec nearToward = camera.Toward(nearAcross, nearDown);
+                const Sight nearSight = Look(camera, nearToward);
+                if (nearSight.sky != sight.sky || !SameColor(nearSight.color, sight.color)) {
+                    continue;
+                }
+                const Color moved = color(nearSight, nearAcross, nearDown, nearToward);
+                expected.least = {std::min(expected.least.r, moved.r), std::min(expected.least.g, moved.g),
+                    std::min(expected.least.b, moved.b)};
+                expected.most = {std::max(expected.most.r, moved.r), std::max(expected.most.g, moved.g),
+                    std::max(expected.most.b, moved.b)};
             }
         }
     });
@@ -773,8 +807,11 @@ void CheckPicture(const std::string& name, const Picture& picture, const std::ve
             continue;
         }
         const unsigned char* drawn = picture.data() + pixel * kChannels;
-        differences.push_back(std::max({std::fabs(drawn[0] - wanted.color.r), std::fabs(drawn[1] - wanted.color.g),
-            std::fabs(drawn[2] - wanted.color.b)}));
+        const auto outside = [](double value, double least, double most) {
+            return std::max({least - value, value - most, 0.0});
+        };
+        differences.push_back(std::max({outside(drawn[0], wanted.least.r, wanted.most.r),
+            outside(drawn[1], wanted.least.g, wanted.most.g), outside(drawn[2], wanted.least.b, wanted.most.b)}));
     }
     Require(atEdges <= inView * kMostAtEdges, name + ": too many pixels show another surface");
     Require(!differences.empty(), name + ": nothing to compare");
@@ -804,7 +841,8 @@ Picture CheckAgainstGrid(GpuSession& session, VolumetricFogRenderer& renderer, c
     const CalculatedGrid grid = Calculate(reference, map, camera, quality);
     const std::string title = Describe(fog, quality, name);
     Save(picture, camera, title);
-    CheckPicture(title, picture, Calculate(camera, plain, ThroughGrid(reference, grid)), Part::All, kLimit);
+    CheckPicture(title, picture, Calculate(camera, plain, ThroughGrid(reference, grid), RoundsCorners(session)),
+        Part::All, kLimit);
     return picture;
 }
 
@@ -939,7 +977,8 @@ void CheckFlatFog(GpuSession& session, const cse::fog::Fog& fog, const Camera& c
     const Picture plain = DrawPlain(session, camera);
     Render(session, DrawWorld(camera, fog, Fogged::Flat));
     const Picture picture = ReadPicture(session);
-    CheckPicture("Flat fog " + name, picture, Calculate(camera, plain, ThroughFlatFog(fog)), Part::All, kLimit);
+    CheckPicture("Flat fog " + name, picture, Calculate(camera, plain, ThroughFlatFog(fog), RoundsCorners(session)),
+        Part::All, kLimit);
 }
 
 void Pictures() {
@@ -1024,7 +1063,7 @@ void March() {
         const Picture plain = DrawPlain(session, camera);
         for (const auto& limit : limits) {
             const FogReference reference = MakeReference(limit.fog, *SunnyMap());
-            const auto expected = Calculate(camera, plain, Marched(reference, camera));
+            const auto expected = Calculate(camera, plain, Marched(reference, camera), false);
             for (const int quality : kQualities) {
                 const double most = quality == FogQualityLow ? limit.low : limit.high;
                 if (most == 0.0) {
@@ -1078,7 +1117,7 @@ void LastSlice() {
                         const Color color = reference.OverSurface(kSurface, haze, depth);
                         const Color mixed = reference.OverSurface(kSurface, sky, depth);
                         largestMix = std::max(largestMix, std::fabs(color.g - mixed.g));
-                        expected.push_back({true, true, false, color});
+                        expected.push_back({true, true, false, color, color});
                     }
                 }
                 Require(largestMix > 4.0 * kJump, name + ": the sky would not show");
