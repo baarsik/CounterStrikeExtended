@@ -32,9 +32,20 @@ def play_rows(count):
     return np.zeros(count, [(name, '<f4') for name in COLUMNS])
 
 
-def play_bytes(rows, map_name=b'de_test', version=1, header_bytes=128, columns=len(COLUMNS), spacing=SPACING):
-    """A .bbplay file as the library writes it."""
+def with_weapons(rows, weapons):
+    """The rows with the column that the library writes since version 2."""
+    named = np.zeros(len(rows), rows.dtype.descr + [('weapon', '<f4')])
+    for name in rows.dtype.names:
+        named[name] = rows[name]
+    named['weapon'] = weapons
+    return named
+
+
+def play_bytes(rows, map_name=b'de_test', version=None, header_bytes=128, columns=None, spacing=SPACING):
+    """A .bbplay file as the library writes it, or with rows that name no weapon as it did in version 1."""
     header = bytearray(128)
+    columns = len(rows.dtype) if columns is None else columns
+    version = {len(COLUMNS): 1, len(COLUMNS) + 1: 2}.get(len(rows.dtype)) if version is None else version
     struct.pack_into('<8s3If', header, 0, b'BBPLAY\0\0', version, header_bytes, columns, spacing)
     header[24:24 + len(map_name)] = map_name
     return bytes(header) + rows.tobytes()
@@ -98,7 +109,9 @@ class PlayColumnsTest(unittest.TestCase):
         for declaration in declarations:
             self.assertRegex(declaration, r'^float \w+ = 0\.0f$')
             fields.append(declaration.split()[1])
-        self.assertEqual(fields, detect.PLAY_COLUMNS)
+        self.assertEqual(fields, detect.PLAY_COLUMNS + [detect.WEAPON_COLUMN])
+        version = re.search(r'PlayFileVersion = (\d+);', header)[1]
+        self.assertEqual(int(version), detect.PLAY_VERSION)
 
 
 @unittest.skipIf(np is None, 'numpy is not installed')
@@ -123,6 +136,25 @@ class PlayFileTest(unittest.TestCase):
         for name in COLUMNS:
             self.assertEqual(read[name].tolist(), rows[name].tolist())
 
+    def test_names_the_weapon_only_when_asked(self):
+        """A file of version 2 reads like one of version 1, so that what is counted from both is alike."""
+        rows = play(np.random.default_rng(2), lives=1, length=6)
+        held = [28.0, 28.0, 29.0, 25.0, 0.0, 6.0]
+        old, new = self.write('old.bbplay', play_bytes(rows)), self.write('new.bbplay',
+                                                                          play_bytes(with_weapons(rows, held)))
+        for path in (old, new):
+            _, read = detect.read_play(path)
+            self.assertEqual(read.dtype.names, tuple(detect.PLAY_COLUMNS))
+            self.assertEqual(read.tobytes(), rows.tobytes())
+        for path, weapons in ((old, [detect.UNKNOWN_WEAPON] * 6), (new, held)):
+            _, read = detect.read_play(path, weapons=True)
+            self.assertEqual(read['weapon'].tolist(), weapons)
+            self.assertEqual(read[detect.PLAY_COLUMNS].tolist(), rows.tolist())
+
+    def test_no_score_is_told_the_weapon(self):
+        for columns in detect.GROUPS.values():
+            self.assertNotIn(detect.WEAPON_COLUMN, columns)
+
     def test_map_names_are_lower_case(self):
         # Some servers spell them otherwise.
         map_name, _ = detect.read_play(self.write('a.bbplay', play_bytes(play_rows(1), b'DE_Test')))
@@ -133,6 +165,10 @@ class PlayFileTest(unittest.TestCase):
         data = play_bytes(rows)
         for spare in (1, 4, 107):
             _, read = detect.read_play(self.write('cut.bbplay', data[:-108 + spare]))
+            self.assertEqual(read.tobytes(), rows[:4].tobytes())
+        data = play_bytes(with_weapons(rows, 28.0))
+        for spare in (1, 4, 111):
+            _, read = detect.read_play(self.write('cut.bbplay', data[:-112 + spare]))
             self.assertEqual(read.tobytes(), rows[:4].tobytes())
         _, read = detect.read_play(self.write('empty.bbplay', data[:128]))
         self.assertEqual(len(read), 0)
@@ -152,8 +188,8 @@ class PlayFileTest(unittest.TestCase):
 
     def test_names_what_differs_from_this_version(self):
         rows = play_rows(2)
-        for field, differs in {'version 2': {'version': 2}, 'header bytes 256': {'header_bytes': 256},
-                               'columns 28': {'columns': 28}, 'spacing 0.05': {'spacing': 0.05}}.items():
+        for field, differs in {'version 3': {'version': 3}, 'header bytes 256': {'header_bytes': 256},
+                               'columns 26': {'columns': 26}, 'spacing 0.05': {'spacing': 0.05}}.items():
             with self.assertRaisesRegex(ValueError, r'a\.bbplay: .*' + field.replace('.', r'\.')) as caught:
                 detect.read_play(self.write('a.bbplay', play_bytes(rows, **differs)))
             for other in ('version', 'header bytes', 'columns', 'spacing'):

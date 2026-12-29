@@ -1712,14 +1712,23 @@ spectator would see it, to tell them from people: each map writes
 the server runs in, and `n` counts the files since the server started, which
 replace those of an earlier run with the same names. Every 0.043 s of a living
 bot's play gives a row, from its first steps after a spawn on: where it
-was and looked, how it moved, the keys it held, and the nearest enemy and
-wall. View and keys are those the game ran, after every rule, not those the
+was and looked, how it moved, the keys it held, the nearest enemy and
+wall, and the weapon in its hand. View and keys are those the game ran, after every rule, not those the
 policy chose. A person's rows stop while a match is paused, when the server's
 clock stands still. [`play_record.h`](../src/botbrain/play_record.h) has the
 columns. Changing the value starts another file and emptying it ends the
 recording; neither touches how bots play. A server stopped without shutting
 down can leave the last row cut short. A bot that copies a player with `bot_mimic`
 is not recorded meanwhile.
+
+The weapon is the last column, new in version 2 of the file: the game's `WEAPON_*` number of
+what the player held as the row began. A press of the attack key with 29 is a stab, with 4, 9 or 25 it
+pulls the pin of an explosive, a smoke or a flash, with 6 it plants, and the rest are guns; 0 is
+nothing, or a person's recording that does not tell. Every tool still reads version 1. `read_play(path)` in
+[`botbrain_detect.py`](../tools/botbrain_detect.py) gives the same 27 columns for both versions, so
+what is counted of old and new games is alike and no score knows the weapon; `read_play(path, weapons=True)`
+adds the column `weapon`, -1 throughout for a file of version 1. A reader of its own must take the
+number of columns from the header (offset 16).
 
 A file of 128 bytes is only the header, without rows: no learned bot walked while
 it was open, because none played, all copied a player, or the map or the value
@@ -1859,8 +1868,8 @@ Some counts need care:
   out, since that shot answers nothing, and counted in `firing at first sight`. In sight
   means a clear line, even outside the view, as for `first sight`; counting only enemies
   in view made medians up to 0.01 s shorter. A row lasts 0.043 s, so true times are about
-  one row longer, for bots and people alike. The record does not name the weapon:
-  pulling a grenade's pin and a stab count as shots.
+  one row longer, for bots and people alike. The weapon is not looked at, which older
+  records do not name: pulling a grenade's pin and a stab count as shots.
 - `aim off at first shot` is how many units the crosshair passes the enemy's head by, at
   his distance, halfway between the row of the shot and the next. The head is the point
   17 units above the middle of a standing player, 12 of a crouched one: his eyes. In

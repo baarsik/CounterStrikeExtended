@@ -19,7 +19,7 @@ import struct
 import sys
 import time
 
-COLUMNS = 27
+COLUMNS = 28
 SPACING = 0.043
 BOTS = 10
 FAILURE_SECONDS = 30.0
@@ -34,7 +34,7 @@ def say(text):
 
 def write_record(path, map_name, seconds):
     header = bytearray(128)
-    struct.pack_into('<8s3If', header, 0, b'BBPLAY\0\0', 1, 128, COLUMNS, SPACING)
+    struct.pack_into('<8s3If', header, 0, b'BBPLAY\0\0', 2, 128, COLUMNS, SPACING)
     header[24:24 + len(map_name)] = map_name.encode()
     with open(path, 'wb') as record:
         record.write(header)
