@@ -291,6 +291,19 @@ target_compile_definitions(gpu_fog_shader_tests PRIVATE $<$<CONFIG:Debug>:CSE_DE
 foreach(case untouched constant other-fog additive free places sky mixed fill lifetime)
   cse_add_driver_test(fog-shader-${case} COMMAND gpu_fog_shader_tests ${case})
 endforeach()
+# The renderer that fills the grid, over a map whose light the engine's own code calculates.
+add_library(volumetric_fog STATIC "${CSE_ROOT}/src/engine/volumetric_fog_bake.cpp" "${CSE_ROOT}/src/public/cse_fog.cpp"
+  "${native}/volumetric_fog_renderer.cpp")
+target_link_libraries(volumetric_fog PUBLIC gpu_session Threads::Threads)
+target_include_directories(volumetric_fog PUBLIC "${CSE_ROOT}/src/engine" "${CSE_ROOT}/src/public")
+cse_fixture_policy(volumetric_fog)
+cse_add_fixture(gpu_fog_tests SOURCES fog_tests.cpp sdl_probe.cpp "${fog_reference}/fog_reference.cpp"
+  "${fog_reference}/test_map.cpp" LIBRARIES volumetric_fog)
+target_include_directories(gpu_fog_tests PRIVATE "${fog_reference}" "${smoke_reference}")
+foreach(case grid pictures values march last-slice viewports changes no-sun no-sky closed-end large-map failures
+    lifetime memory)
+  cse_add_driver_test(fog-${case} COMMAND gpu_fog_tests ${case})
+endforeach()
 
 cse_add_fixture(gpu_mesh_tests SOURCES mesh_tests.cpp LIBRARIES gpu_session)
 cse_add_driver_test(mesh-pages COMMAND gpu_mesh_tests)

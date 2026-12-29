@@ -137,6 +137,7 @@ drivers.
 
 `gpu_smoke_tests` started by hand compares every pixel with `CSE_SMOKE_BLOCK=1` instead of one in 16, and writes the
 scenes, the drawn and the calculated pictures into the folder that `CSE_SMOKE_PICTURES` names.
+`gpu_fog_tests` started by hand writes its pictures into the folder that `CSE_FOG_PICTURES` names.
 
 A fixture started by hand takes its driver from `CSE_GPU_TEST_DRIVER`. `CSE_GPU_TEST_SOFTWARE_ADAPTER=1`
 moves Direct3D 12 to WARP, the software adapter of Windows. A case that fails on the graphics card and
@@ -179,6 +180,16 @@ OpenGL is checked separately in the game.
 | `<driver>-smoke-scene-continues` | The smoke leaves every depth sample unchanged and the scene goes on with them; two views in one command buffer keep their own puffs |
 | `<driver>-smoke-no-puffs` | A view without a visible puff adds no pass, copy, draw or texture and changes no pixel; with puffs there are three passes at high quality and four at low |
 | `<driver>-smoke-lifetime` | A failure of each texture leaves the renderer not ready, unusable frames are refused with a reason, and sprites, sizes, sample counts and devices can change |
+| `<driver>-fog-grid` | The grid that `VolumetricFogRenderer` fills, layer for layer, against the one that the reference of [volumetric_fog](../volumetric_fog) calculates: light within 1 level, its share within 0.002 |
+| `<driver>-fog-pictures` | Matched and free fog in five views of the test map, at both qualities: 99.9 percent of the pixels within 1 level of the calculated grid. Flat fog too, against its formula. Floors and walls pass the eye there, so their depth has to be right although some of their corners lie behind it |
+| `<driver>-fog-values` | The same for 24 fogs with any values that a server can send, and suns of any color |
+| `<driver>-fog-march` | How far the grid is from a march with 512 steps |
+| `<driver>-fog-last-slice` | Surfaces around the last slice and far behind it, without a jump and without the fog of the sky |
+| `<driver>-fog-viewports`, `-fog-changes` | Views in a part of the scene and beyond its edges; another size, another quality and two views in one frame |
+| `<driver>-fog-no-sun`, `-fog-no-sky`, `-fog-closed-end` | Maps without sun, views and maps without surfaces of the sky, and the air behind the sky for rising and falling rays |
+| `<driver>-fog-large-map` | A light grid that does not fit into one upload |
+| `<driver>-fog-failures`, `-fog-lifetime` | Every failed allocation and unusable frame is refused with a reason, and the renderer can start, stop and change its map |
+| `<driver>-fog-memory` | The textures of a view take 8.7 MB at High and 3.9 MB at Low, exist only while a map with fog is on, and name the color that a pass clears them to for Direct3D 12 |
 | `renderer-depth-shaders` | The committed Direct3D 12 and Vulkan code of the depth cases matches `shaders/hlsl/` and the production `bindings.hlsli`; `compile_shaders.py` rebuilds it |
 | `<driver>-mesh-pages` | Actual page rollover, bounded 128 MiB residency, equivalent streaming under cache pressure, sole-page retirement during pending work and balanced GPU buffer ownership |
 | `<driver>-renderer-backend-lifecycle` | Startup upload, flush/reopen, retained presentation capture across pending window resizes, absent-presentation handling, real-window resize/minimize/restore, teardown and sticky errors |

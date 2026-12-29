@@ -179,6 +179,7 @@
         "CSEVideo_SectionServer" "取决于服务器"
         "CSEVideo_ServerNote" "服务器可以强制开启或禁止其中任何功能。"
         "CSEVideo_Feature_soft_smoke" "柔和烟雾"
+        "CSEVideo_Feature_volumetric_fog" "体积雾"
         "CSEVideo_FeatureOff" "关闭"
         "CSEVideo_FeatureIfAllowed" "服务器允许时开启"
         "CSEVideo_FeatureOn" "已开启"

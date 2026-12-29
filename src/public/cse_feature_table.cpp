@@ -12,6 +12,8 @@ namespace {
 constexpr Feature kFeatures[] = {
     {1, "soft_smoke", 1, 1, true, false, true,
      "Smoke grenades fade out at walls and floors instead of ending in a hard edge.", ""},
+    {2, "volumetric_fog", 1, 1, true, true, true,
+     "Fog takes its light from the sun and sky of the map. \"fog\" below decides whether there is any.", ""},
 };
 }
 

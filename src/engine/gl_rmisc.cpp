@@ -11,6 +11,7 @@
 #include "ivideomode.h"
 #include "render.h"
 #include "sys.h"
+#include "volumetric_fog.h"
 #include "zone.h"
 
 #include <cstdio>
@@ -374,6 +375,9 @@ void R_NewMap()
 	cl_entities[0].curstate.scale = gl_wateramp.value;
 
 	GL_UnloadTextures();
+
+    // Reads the polygons of the sky, which GL_BuildLightmaps has made.
+    VolumetricFog_NewMap();
 }
 
 /*

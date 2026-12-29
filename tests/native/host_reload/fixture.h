@@ -349,6 +349,7 @@ inline void CL_TempEntInit() {}
 inline void CM_FreePAS() {}
 inline void SV_ClearEntities() {}
 inline void D_FlushCaches() {}
+inline void VolumetricFog_ClearMap() {}
 inline void Mod_ClearAll() {}
 inline void SV_ClearFrames(void **) {}
 inline void SV_ClearCaches() {}

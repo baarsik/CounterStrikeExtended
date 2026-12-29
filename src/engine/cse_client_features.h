@@ -30,6 +30,9 @@ const char* CL_CseLeaveReason();
 // The version in use, or 0 when the feature is off for any reason or nothing is decided yet.
 int CL_CseFeatureVersion(std::string_view name);
 
+// The fog line of this map, or null. Valid until the next reset.
+const cse::fog::Fog* CL_CseFog();
+
 // Whether the server has set fog that the player cannot turn off.
 bool CL_IsCseFogLocked();
 

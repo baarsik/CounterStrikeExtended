@@ -114,7 +114,7 @@ Drawing DrawingOf(const ClientFeature& feature) {
     }
     // The options page and cse_status also ask about a feature that this player has turned off.
     const bool mayCreate = feature.required || !feature.turnedOff;
-    return named->check(decision.fog ? &*decision.fog : nullptr, mayCreate);
+    return named->check(CL_CseFog(), mayCreate);
 }
 
 bool UsesEffectQuality(const Feature& feature) {
@@ -490,6 +490,10 @@ const char* CL_CseLeaveReason() {
 int CL_CseFeatureVersion(std::string_view name) {
     const ClientFeature* feature = FindFeature(name);
     return feature == nullptr ? 0 : VersionInUse(*feature);
+}
+
+const Fog* CL_CseFog() {
+    return decision.fog ? &*decision.fog : nullptr;
 }
 
 bool CL_IsCseFogLocked() {

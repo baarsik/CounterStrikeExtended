@@ -1615,6 +1615,7 @@ sfx_t* CL_LookupSound( const char* name )
 #include "mem.h"
 #include "engine_studio.h"
 #include "client.h"
+#include "cse_client_features.h"
 #include "sound.h"
 #include "server.h"
 #include "world.h"
@@ -3681,6 +3682,34 @@ static float R_StudioMaskedAlphaCutoff(bool forcedChrome) {
     return forcedChrome ? OpaqueCutoff : OpaqueCutoff * r_blend;
 }
 
+// A mesh that is added to the picture would add the color of the fog a second time and glow, so a server's fog is
+// black for it and only dims it. Without a server's fog the picture stays as it always was.
+class StudioAdditiveFog {
+public:
+    explicit StudioAdditiveFog(bool additive)
+        : active(additive && CL_CseFog() != nullptr && qglIsEnabled(GL_FOG) == GL_TRUE) {
+        if (active) {
+            // Volumetric fog multiplies its own light by the color and by alpha.
+            const GLfloat black[4] = {};
+            qglGetFloatv(GL_FOG_COLOR, color);
+            qglFogfv(GL_FOG_COLOR, black);
+        }
+    }
+
+    ~StudioAdditiveFog() {
+        if (active) {
+            qglFogfv(GL_FOG_COLOR, color);
+        }
+    }
+
+    StudioAdditiveFog(const StudioAdditiveFog&) = delete;
+    StudioAdditiveFog& operator=(const StudioAdditiveFog&) = delete;
+
+private:
+    bool active;
+    GLfloat color[4] = {};
+};
+
 void R_GLStudioDrawPoints() {
     int i;
     int j;
@@ -3834,6 +3863,7 @@ void R_GLStudioDrawPoints() {
             qglDepthMask( GL_FALSE );
             qglShadeModel( GL_SMOOTH );
         }
+        const StudioAdditiveFog additiveFog(additive || g_ForcedFaceFlags != 0);
 
         if ( r_fullbright.value < 2.0f ) {
             s = (float)( 1.0 / (float)ptexture[index].width );

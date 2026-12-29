@@ -7,7 +7,8 @@ for each language of the game.
 
 It checks the section "Depends on the server": when it is hidden, its rows and names, the line for every status of
 `cse_client_features_api.h`, what Apply saves, and a list that the server's decision disables, also for the keyboard.
-It also checks the row Effect quality, which shows only while the renderer draws a feature that uses it.
+It also checks the row Effect quality, which shows only while the renderer draws a feature that uses it. One of its two
+features is invented and has no translation, the other is the real volumetric fog.
 The texts have to fit in the Original and in the Smoked Tactical Glass style. The feature service, the engine's cvars
 and the video modes are the test's own, so it needs no game.
 

@@ -2,6 +2,7 @@
 
 #include <SDL3/SDL.h>
 #include <cstddef>
+#include <map>
 
 // Counters and failures that sdl_probe.cpp applies to the renderer's SDL calls. Every successful call reaches SDL.
 namespace cse {
@@ -27,6 +28,16 @@ inline SDL_GPUTextureUsageFlags createdDepthUsage = 0;
 // Fills color targets whose old content a pass does not need with values that are not numbers. A shader that reads what
 // no pass has drawn then shows it, and does not depend on what the memory held before.
 inline bool poisonUndefinedColor = false;
+
+struct TrackedTexture {
+    std::size_t bytes = 0;
+    // The color that its creation names for Direct3D 12, which clears fast only to that one.
+    SDL_FColor clear{};
+};
+// While it is on, trackedTextures holds the textures made since then that nobody has released, and a pass that clears
+// one of them to another color than the named one fails. For tests that use the renderer on one thread only.
+inline bool trackTextures = false;
+inline std::map<SDL_GPUTexture*, TrackedTexture> trackedTextures;
 
 struct SceneBindings {
     unsigned pipelines = 0;

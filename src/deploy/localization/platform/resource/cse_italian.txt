@@ -179,6 +179,7 @@
         "CSEVideo_SectionServer" "In base al server"
         "CSEVideo_ServerNote" "Un server può imporre o vietare ciascuna di queste funzioni."
         "CSEVideo_Feature_soft_smoke" "Fumo morbido"
+        "CSEVideo_Feature_volumetric_fog" "Nebbia volumetrica"
         "CSEVideo_FeatureOff" "Disattivato"
         "CSEVideo_FeatureIfAllowed" "Se il server lo consente"
         "CSEVideo_FeatureOn" "Attivo"

@@ -44,15 +44,19 @@ AMXX module's per-player HUD state, batching and bomb handling.
 `cse_feature_file` checks `cse_features.json`: reading it, every mistake with its place, and what a server decides for a
 map, including the fog. `cse_features` checks the commands that carry the decision to players and to HLTV, the version
 choice, the client marker and who is refused. It also runs the parts of the engine and of the AMXX module that send and
-read it; `amxx/amxxmodule.h` stands in for the AMXX SDK and the test itself for ReHLDS. Its case `drawing` takes the
-real features and lets a stand-in for the renderer say what it can draw. `client_fog` runs the fog code of
-the client library and the engine with and without a server's fog. `tests/fuzz/cse_feature_file` and
-`tests/fuzz/cse_policy` search the parsers.
+read it; `amxx/amxxmodule.h` stands in for the AMXX SDK and the test itself for ReHLDS. Its cases `drawing`
+(soft smoke) and `fog_feature` (volumetric fog) take the real features and let a stand-in for the renderer say what it
+can draw. `client_fog` runs the fog code of the client library and the engine with and without a server's fog.
+`tests/fuzz/cse_feature_file` and `tests/fuzz/cse_policy` search the parsers.
 
 `volumetric_fog` checks what volumetric fog reads from a map (the sun, and the grids of sun and sky) against plain
 traces and values worked out by hand, how fast it stops, broken and costly map data, the limits of matched fog and
 how much of a point is visible through fog. Its `fog_reference.*` holds the formulas in double precision for the tests
 of the GPU.
+
+`volumetric_fog_views` runs the engine's side of volumetric fog (`volumetric_fog.cpp` and the parts of the engine that
+call it) with stand-ins for the renderer and for the work on a map's light: which fog every surface of a view gets, the
+first view of a map, water, waiting, failures, and leaving a map or the game while the light is being worked out.
 
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the

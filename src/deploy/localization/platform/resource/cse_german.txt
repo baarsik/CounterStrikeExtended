@@ -179,6 +179,7 @@
         "CSEVideo_SectionServer" "Vom Server abhängig"
         "CSEVideo_ServerNote" "Ein Server kann jede dieser Funktionen vorschreiben oder verbieten."
         "CSEVideo_Feature_soft_smoke" "Weicher Rauch"
+        "CSEVideo_Feature_volumetric_fog" "Volumetrischer Nebel"
         "CSEVideo_FeatureOff" "Aus"
         "CSEVideo_FeatureIfAllowed" "Wenn der Server es erlaubt"
         "CSEVideo_FeatureOn" "An"
