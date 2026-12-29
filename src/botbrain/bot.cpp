@@ -40,6 +40,7 @@ constexpr float MillisecondsPerSecond = 1000.0f;
 constexpr float MaxCommandSeconds = 0.1f;
 // No view goes further up or down.
 constexpr float SteepestPitch = 89.0f;
+
 // A rate as the policy could have drawn it: none below the slowest bin that turns.
 float DrawableRate(float rate) {
     return std::fabs(rate) < RateBinEdges[0] ? 0.0f : std::clamp(rate, -MaxRate, MaxRate);

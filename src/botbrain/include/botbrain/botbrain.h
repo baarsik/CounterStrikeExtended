@@ -379,11 +379,18 @@ void bb_model_destroy(bb_model *model);
 // plays as it was drawn: its bots decide at the model's own pace and turn evenly from one
 // decision to the next, and of bb_bot_desc only the seed and the skill's reaction
 // apply to them. A recorder gets nothing from them: a rollout has no room for what
-// they go by.
+// they go by. Such a file can hold three parts more, each on its own:
+// - networks that tell the shape of places, with which its bots are told of places
+//   (bb_model_knows_places) by the world's table (bb_world_load_places) or, without one,
+//   by that shape;
+// - people's habits, of which a bot draws one person's for each life, by its seed;
+// - the numbers of a coordinator that goes by its bots' ways, which only
+//   bb_coordinator_plan_by_course reads.
 uint32_t bb_model_version(const bb_model *model);
 // The seconds from one decision of the model's bots to the next; 0 for a null model.
 float bb_model_decision_seconds(const bb_model *model);
-// Whether the model is told of the places its bots are at; 0 for a null model.
+// Whether the model is told of the places its bots are at; 0 for a null model. For any other
+// model a table of places is of no use.
 int bb_model_knows_places(const bb_model *model);
 
 // Reads a file of held looks (.bbintent, tools/botbrain_intent.py), which fits
