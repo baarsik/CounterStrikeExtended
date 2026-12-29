@@ -33,7 +33,8 @@ constexpr double kNearPlane = 4;
 constexpr double kFarPlane = 4096;
 constexpr double kLevels = 255;
 constexpr std::uint32_t kMultisample = 4;
-constexpr std::uint32_t kFewSamples = 2; // Not every backend has them. Of four depths that are read, two mean nothing.
+// Not every backend has them. ReadDepthSamples still reads kSamplesPerTexel depths; the last two then mean nothing.
+constexpr std::uint32_t kFewSamples = 2;
 constexpr int kUsualWidth = 1366;
 constexpr int kUsualHeight = 768;
 // The limits of the design for 99.9 percent of the smoke's pixels, in levels.
