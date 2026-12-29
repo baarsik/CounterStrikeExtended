@@ -3100,7 +3100,8 @@ crosshair:
 - twice the share of each of the two within 30° of the crosshair;
 - twice the share of the looks that goes where people look less than at the crosshair.
 
-A table has cells of 100 × 100 units on the ground and 90 in height, by the feet of a standing player.
+A table has cells of 100 × 100 units on the ground and 90 in height, by the top of a standing player's head:
+36 units above a player's origin, also when it crouches.
 Each cell has for either team ten rows: the looks of those who stand, those of players who run each of
 eight ways of the world, and the sights. A row is a circle of 36 directions of 10°, anticlockwise from
 yaw 0, whose shares add up to 1. The bot is told what lies between the middles of the four cells around
@@ -3461,24 +3462,6 @@ counts, the layer count, the stay and decision seconds as f32), the f32 mean
 and scale of the global and then the region features, then each layer as
 for a [model](#learned-policy), the last giving one region's logit.
 
-#### Where its bots went
-
-The coordinator's network knows where a player stands, not where it came from. A
-[model that draws turns](#the-file) can bring 15 numbers by which the coordinator of its team weighs what its
-own network says. Before a bot's destination is kept or drawn, the score of each region becomes the
-network's score times the first number, plus one of the others:
-
-| Number | For |
-| --- | --- |
-| 2 | another region, when the bot stood: it came less than 60 units in the last 2 s |
-| 3, 4 | the region it is in, when it moved and when it stood |
-| 5 to 15 | another region, by how much of the bot's way of the last 2 s led there: from all of it away, in 11 equal steps, to all of it toward |
-
-How much of the way led there is how much shorter the walk to the region has become, as a share of how far
-the bot came. A region that the bot could not walk to then or cannot now counts like one the way did not
-lead to. The way starts anew with each round and life. People are weighed as before, and so is every bot
-of a team whose model has no such numbers.
-
 1,913 spectator and HLTV demos of de_dust2 give 9.6 million samples from
 41,745 rounds. A network with hidden layers of 512 and 256 puts a held-out
 player's next stop first 61 per cent of the time and among its three
@@ -3502,6 +3485,24 @@ rather than 40 (players 48), first after a median of 50 s rather than 76
 (a distance from players' occupancy of 0.24 to 0.31 rather than 0.31 to
 0.49 through the first minute). Counter-terrorists it led still stood at
 their spawn for most of the first 10 s, where players run out.
+
+#### Where its bots went
+
+The coordinator's network knows where a player stands, not where it came from. A
+[model that draws turns](#the-file) can bring 15 numbers by which the coordinator of its team weighs what its
+own network says. Before a bot's destination is kept or drawn, the score of each region becomes the
+network's score times the first number, plus one of the others:
+
+| Number | For |
+| --- | --- |
+| 2 | another region, when the bot stood: it came less than 60 units in the last 2 s |
+| 3, 4 | the region it is in, when it moved and when it stood |
+| 5 to 15 | another region, by how much of the bot's way of the last 2 s led there: from all of it away, in 11 equal steps, to all of it toward |
+
+How much of the way led there is how much shorter the walk to the region has become, as a share of how far
+the bot came. A region that the bot could not walk to then or cannot now counts like one the way did not
+lead to. The way starts anew with each round and life. People are weighed as before, and so is every bot
+of a team whose model has no such numbers.
 
 ### Training samples
 

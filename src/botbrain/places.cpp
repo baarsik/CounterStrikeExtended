@@ -234,8 +234,8 @@ void PlaceTable::Put(const Features &features, float *inputs) const {
     const auto feature = [&features](int index) {
         return static_cast<double>(FeatureAt(features, index));
     };
-    // From a player's origin to its feet, standing.
-    constexpr double FeetBelow = 36.0;
+    // From a player's origin to the top of its head, standing: cells go by that height, in the trainers' tables too.
+    constexpr double HeadAbove = 36.0;
     const double x = feature(MapPlaceFeature) * m_half.x + m_center.x;
     const double y = feature(MapPlaceFeature + 1) * m_half.y + m_center.y;
     const double z = feature(MapPlaceFeature + 2) * m_half.z + m_center.z;
@@ -259,7 +259,7 @@ void PlaceTable::Put(const Features &features, float *inputs) const {
     const double north = y / PlaceCellUnits - 0.5;
     const double eastBelow = std::floor(east);
     const double northBelow = std::floor(north);
-    const int level = static_cast<int>(std::floor((z + FeetBelow) / PlaceCellHeight)) - m_low[2];
+    const int level = static_cast<int>(std::floor((z + HeadAbove) / PlaceCellHeight)) - m_low[2];
     const std::size_t team = FeatureAt(features, TerroristFeature) < FlagSet ? 1 : 0;
     std::array<double, PlaceBins> looks {};
     std::array<double, PlaceBins> sights {};

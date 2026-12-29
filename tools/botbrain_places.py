@@ -19,6 +19,8 @@ import botbrain_train as bt
 np = bt.np
 MAGIC, TABLES_VERSION, FILE_VERSION, HEADER_BYTES = b'BBPLACES', 1, 2, 64
 CELL, TALL, BINS, GAITS, TEAMS = 100, 90, 36, 9, 2
+# From a player's origin to the top of its head, standing: cells go by that height.
+HEAD_ABOVE = 36
 # The looks of each gait, then the sights.
 ROWS = GAITS + 1
 MAX_GRID, MAX_CELLS = 1024, 1 << 20
@@ -166,7 +168,7 @@ def by_table(table, features):
     across = place[:, :2] / CELL - 0.5
     corner = np.floor(across)
     part_of = across - corner
-    height = np.floor((place[:, 2] + 36) / TALL) - table.low[2]
+    height = np.floor((place[:, 2] + HEAD_ABOVE) / TALL) - table.low[2]
     looks, sights, weights = np.zeros((len(rows), BINS)), np.zeros((len(rows), BINS)), np.zeros(len(rows))
     for east in range(2):
         for north in range(2):
