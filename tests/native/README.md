@@ -49,6 +49,11 @@ real features and lets a stand-in for the renderer say what it can draw. `client
 the client library and the engine with and without a server's fog. `tests/fuzz/cse_feature_file` and
 `tests/fuzz/cse_policy` search the parsers.
 
+`volumetric_fog` checks what volumetric fog reads from a map (the sun, and the grids of sun and sky) against plain
+traces and values worked out by hand, how fast it stops, broken and costly map data, the limits of matched fog and
+how much of a point is visible through fog. Its `fog_reference.*` holds the formulas in double precision for the tests
+of the GPU.
+
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the
 same through the actual dialog and its controls on macOS.

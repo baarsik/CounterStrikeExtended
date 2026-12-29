@@ -84,4 +84,9 @@ struct FlatFog {
 // What players without the feature see. Free fog gets replacement values that hide about as much.
 FlatFog ToFlatFog(const Fog& fog);
 
+// Share of a point's light that gets through, 0 to 1. Uses the depth along forward for matched and flat fog and the
+// true distance for free fog. drawnAsFree is false for clients that draw the flat replacement. forward has length 1.
+float VisibleShare(const Fog& fog, bool drawnAsFree, const float (&eye)[3], const float (&forward)[3],
+    const float (&point)[3]);
+
 } // namespace cse::fog
