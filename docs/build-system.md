@@ -94,6 +94,10 @@ python3 tools/compile_hlsl_shaders.py --format spirv --compiler <DirectX Shader 
 python3 tools/compile_hlsl_shaders.py --check
 ```
 
+`tests/native/gpu_renderer/shaders/` holds a few shaders of the renderer's tests, which also include
+`shaders/hlsl/bindings.hlsli`. After changing that file, run `tests/native/gpu_renderer/compile_shaders.py`
+with the same arguments as well.
+
 The original Windows x86 module-definition files retain their bytes and basenames
 under `cmake/exports/win32/` as inputs for native export generation; other
 source-owned `.def` files remain with their implementations. Keep exports and architecture conditions in the owning target

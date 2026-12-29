@@ -38,6 +38,12 @@ from the main thread is not lost there either. The request is set again when rec
 fails or must be retried, because the old swapchain's data is already freed. Both backends
 remove their window event watch before they free the data that it uses.
 
+Both the macOS and the Windows builds apply `DepthSamplingPatch.cmake` to `SDL_gpu.c`. On a
+debug device, upstream asserts when a multisample texture is bound as a fragment sampler. SDL
+offers no other way to read a depth texture, and the shader loads single samples without using
+the sampler, so the patch exempts depth formats there. Color textures still assert, and release
+devices never run the check.
+
 Each patch stops the configuration when the pinned code no longer matches it. The
 archive and headers remain byte-for-byte upstream. Shared provider builds use the target
 compiler, retaining upstream platform feature defaults. Static libraries, SDL tests/examples and installation

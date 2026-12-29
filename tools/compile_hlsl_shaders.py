@@ -39,6 +39,9 @@ FAMILIES = {
     'night_vision': ['NightVisionBright', 'NightVisionAdapt', 'NightVisionComposite'],
     'glass': ['GlassVertex', 'GlassFragment'],
     'blit': ['BlitVertex', 'BlitFragment'],
+    'soft_smoke': ['SmokeVertex', 'SmokeDepthRangeSamples', 'SmokeDepthRangeUsualSamples', 'SmokeDepthRangeSingle',
+                   'SmokeDepthRangeReduce', 'SmokeVolume', 'SmokeCompositeSamples', 'SmokeCompositeUsualSamples',
+                   'SmokeCompositeSingle'],
 }
 
 FORMATS = {

@@ -123,5 +123,7 @@ extern std::string leaveReason;
 extern std::string disconnectTitle;
 extern std::vector<std::string> disconnectTexts;
 extern int allowAllCalls;
+// The folder of the game that runs.
+extern std::string gameDirectory;
 extern std::vector<std::string> serverCommands;
 }

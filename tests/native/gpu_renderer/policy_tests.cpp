@@ -38,6 +38,10 @@ void Traits() {
     Check(GpuTraits(Backend::Direct3D12).shaderFormat == SDL_GPU_SHADERFORMAT_DXBC, "Direct3D 12 shader format");
     Check(GpuTraits(Backend::Vulkan).shaderFormat == SDL_GPU_SHADERFORMAT_SPIRV, "Vulkan shader format");
     Check(!GpuTraits(Backend::Metal).ownsBlit && GpuTraits(Backend::Direct3D12).ownsBlit, "blit ownership");
+    // Refused before any driver is asked, which would crash without a device.
+    for (const auto samples : {SDL_GPU_SAMPLECOUNT_2, SDL_GPU_SAMPLECOUNT_8}) {
+        Check(!SupportsDepthReads(nullptr, GpuTraits(Backend::Vulkan), samples), "Vulkan depth reads");
+    }
     std::string error;
     Check(!CreateGpuDevice(Backend::OpenGL, {}, error) && !error.empty(), "OpenGL has no GPU device");
 }

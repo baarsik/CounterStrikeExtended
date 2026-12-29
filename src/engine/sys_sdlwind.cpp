@@ -2,6 +2,7 @@
 #if !defined(CSE_DEDICATED_ENGINE)
 #include "../common/renderer_choice.h"
 #include "automation/Automation.h"
+#include "cse_feature_drawing.h"
 #include "registry.h"
 #include "screen.h"
 #include "glquake.h"
@@ -1679,7 +1680,11 @@ bool StartGpuRenderer(GameWindow& target, cse::render::Backend backend, bool all
     // Shown only now, so a renderer without a usable device does not flash a window.
     ShowGameWindow(target.window);
 #endif
-    return cse::render::ProbeBackendFrame(error);
+    if (!cse::render::ProbeBackendFrame(error)) {
+        return false;
+    }
+    CL_StartCseFeatureDrawing();
+    return true;
 }
 
 void DiscardGameWindow(GameWindow& target) {

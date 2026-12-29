@@ -114,6 +114,7 @@ int g_bRedirectedToProxy;
 qboolean g_bIsCStrike = 1;
 qboolean g_bIsCZero;
 qboolean g_bIsTFC;
+void SetCStrikeFlags() {}
 qboolean noclip_anglehack;
 int cl_playerindex;
 int r_dlightchanged;

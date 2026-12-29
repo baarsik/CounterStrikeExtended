@@ -39,11 +39,19 @@ enum class Drawing {
     Flat,
     // The renderer cannot draw the feature. The client leaves a server that requires it.
     None,
+    // The same, but it could if the player turned antialiasing off.
+    OnlyWithoutAntialiasing,
 };
 
-// Asked for the current map, with its fog or null.
-using DrawingCheck = Drawing (*)(const cse::fog::Fog* fog);
+// Asked for the current map, with its fog or null. Without mayCreate this player does not get to see the feature. The
+// check then creates nothing, and answers Full if it does not know yet.
+using DrawingCheck = Drawing (*)(const cse::fog::Fog* fog, bool mayCreate);
+
+// Whether cl_effect_quality changes how the renderer draws a feature. Also asked outside a game, when nobody may need
+// the feature, so the answer should cost nothing.
+using EffectQualityCheck = bool (*)();
 
 // Sets what the renderer can draw of a feature of this build. Without a check it draws everything. Can be called
-// before CL_InitCseFeatures.
-void CL_SetCseDrawingCheck(std::string_view feature, DrawingCheck check);
+// before CL_InitCseFeatures. The check is first asked while the map loads, if this player gets to see the feature, so
+// it can create what the renderer needs.
+void CL_SetCseDrawingCheck(std::string_view feature, DrawingCheck check, EffectQualityCheck usesQuality = nullptr);

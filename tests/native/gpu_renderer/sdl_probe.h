@@ -20,6 +20,13 @@ inline unsigned buffersUntilFailure = 0;
 inline unsigned vertexSamplerBinds = 0;
 // Texels written by texture uploads.
 inline std::size_t uploadedTexels = 0;
+// Creates depth targets that shaders cannot read, whatever the renderer asks for.
+inline bool stripDepthSampling = false;
+// The usage that the renderer asked for with its latest depth target.
+inline SDL_GPUTextureUsageFlags createdDepthUsage = 0;
+// Fills color targets whose old content a pass does not need with values that are not numbers. A shader that reads what
+// no pass has drawn then shows it, and does not depend on what the memory held before.
+inline bool poisonUndefinedColor = false;
 
 struct SceneBindings {
     unsigned pipelines = 0;

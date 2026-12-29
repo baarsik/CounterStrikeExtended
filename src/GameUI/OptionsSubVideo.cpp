@@ -132,6 +132,11 @@ int CvarInt(const char* name) {
     return static_cast<int>(std::lround(engine->pfnGetCvarFloat(const_cast<char*>(name))));
 }
 
+// The values of cl_effect_quality.
+constexpr char EffectQualityCvar[] = "cl_effect_quality";
+constexpr int EffectQualityLow = 0;
+constexpr int EffectQualityHigh = 1;
+
 // The choices for a feature that depends on the server, as its cvar holds them.
 constexpr int FeatureOff = 0;
 constexpr int FeatureIfAllowed = 1;
@@ -193,6 +198,9 @@ COptionsSubVideo::COptionsSubVideo(vgui2::Panel* parent) : BaseClass(parent, nul
 
     m_pVsync = new CCvarToggleCheckButton(this, "Vsync", "#CSEVideo_VSync", "gl_vsync");
     m_pFrameRate = new vgui2::ComboBox(this, "FrameRateLimit", VisibleListRows, false);
+    m_pEffectQuality = new vgui2::ComboBox(this, "EffectQuality", VisibleChoiceRows, false);
+    AddChoice(m_pEffectQuality, "#CSEVideo_EffectQualityHigh", EffectQualityHigh);
+    AddChoice(m_pEffectQuality, "#CSEVideo_EffectQualityLow", EffectQualityLow);
     m_pLowLatency = new CCvarToggleCheckButton(this, "LowLatency", "#GameUI_LowLatency", "gl_lowlatency");
     m_pShowFrameRate = new CCvarToggleCheckButton(this, "ShowFrameRate", "#CSEVideo_ShowFrameRate", "cl_showfps");
 
@@ -220,6 +228,7 @@ COptionsSubVideo::COptionsSubVideo(vgui2::Panel* parent) : BaseClass(parent, nul
     AddRow("#GameUI_Renderer", m_pRenderer);
     AddSection("PerformanceSection", "#CSEVideo_SectionPerformance");
     AddRow("#CSEVideo_FrameRateLimit", m_pFrameRate);
+    AddRow("#CSEVideo_EffectQuality", m_pEffectQuality);
     AddRow(nullptr, m_pVsync);
     AddRow(nullptr, m_pLowLatency);
     AddRow(nullptr, m_pShowFrameRate);
@@ -233,8 +242,8 @@ COptionsSubVideo::COptionsSubVideo(vgui2::Panel* parent) : BaseClass(parent, nul
     AddServerFeatures();
 
     for (vgui2::Panel* control : std::initializer_list<vgui2::Panel*>{m_pDisplay, m_pDisplayMode, m_pMode,
-             m_pScaling, m_pRenderer, m_pVsync, m_pFrameRate, m_pLowLatency, m_pShowFrameRate, m_pBrightnessSlider,
-             m_pGammaSlider, m_pWidescreenFOV, m_pTextureFiltering, m_pUseShaders}) {
+             m_pScaling, m_pRenderer, m_pVsync, m_pFrameRate, m_pEffectQuality, m_pLowLatency, m_pShowFrameRate,
+             m_pBrightnessSlider, m_pGammaSlider, m_pWidescreenFOV, m_pTextureFiltering, m_pUseShaders}) {
         control->AddActionSignalTarget(this);
     }
 
@@ -286,6 +295,7 @@ void COptionsSubVideo::OnResetData() {
     m_pWidescreenFOV->Reset();
     m_pTextureFiltering->Reset();
     m_pUseShaders->Reset();
+    ResetEffectQuality();
     ResetServerFeatures();
     UpdatePictureValues();
     UpdateRows();
@@ -520,6 +530,25 @@ void COptionsSubVideo::UpdateShaderRow() {
     SetRowShown(m_pServerShadersNote, supported && serverDisallows);
 }
 
+void COptionsSubVideo::ResetEffectQuality() {
+    // The engine treats every value but 0 as high.
+    m_startEffectQuality = engine->pfnGetCvarFloat(const_cast<char*>(EffectQualityCvar)) == 0.0f ?
+        EffectQualityLow : EffectQualityHigh;
+    SelectChoice(m_pEffectQuality, m_startEffectQuality);
+}
+
+bool COptionsSubVideo::EffectQualityChanged() const {
+    return ChoiceValue(m_pEffectQuality, m_startEffectQuality) != m_startEffectQuality;
+}
+
+void COptionsSubVideo::ApplyEffectQuality() {
+    if (!EffectQualityChanged()) {
+        return;
+    }
+    m_startEffectQuality = ChoiceValue(m_pEffectQuality, m_startEffectQuality);
+    engine->Cvar_SetValue(const_cast<char*>(EffectQualityCvar), static_cast<float>(m_startEffectQuality));
+}
+
 void COptionsSubVideo::AddServerFeatures() {
     if (!clientFeatures || !ModInfo()->IsCounterStrike()) {
         return;
@@ -559,12 +588,14 @@ void COptionsSubVideo::ResetServerFeatures() {
 }
 
 void COptionsSubVideo::UpdateServerFeatures() {
+    bool effectQualityUsed = false;
     for (ServerFeature& feature : m_serverFeatures) {
         cse::clientfeatures::FeatureState state{};
         state.size = sizeof(state);
         if (!clientFeatures->State(feature.name.c_str(), &state)) {
             state = {};
         }
+        effectQualityUsed = effectQualityUsed || state.usesEffectQuality != 0;
 
         const bool fixedByServer = state.fixedByServer != 0;
         if (fixedByServer != feature.fixedByServer) {
@@ -591,6 +622,7 @@ void COptionsSubVideo::UpdateServerFeatures() {
         }
         SetRowShown(feature.statusNote, statusText != nullptr);
     }
+    SetRowShown(m_pEffectQuality, effectQualityUsed);
 }
 
 bool COptionsSubVideo::ServerFeaturesChanged() const {
@@ -654,7 +686,8 @@ void COptionsSubVideo::OnTextChanged(vgui2::Panel* panel) {
     // Takes back what was typed into a list that the server has disabled.
     UpdateServerFeatures();
     const bool changed = RestartPending() || ChoiceValue(m_pScaling, m_startScaling) != m_startScaling ||
-        ChoiceValue(m_pFrameRate, m_startFrameRate) != m_startFrameRate || ServerFeaturesChanged();
+        ChoiceValue(m_pFrameRate, m_startFrameRate) != m_startFrameRate || EffectQualityChanged() ||
+        ServerFeaturesChanged();
     UpdateRows();
     if (changed) {
         OnDataChanged();
@@ -769,6 +802,7 @@ void COptionsSubVideo::OnApplyChanges() {
         m_startScaling = scaling;
     }
     ApplyFrameRateLimit();
+    ApplyEffectQuality();
     ApplyServerFeatures();
     restart = ApplyDisplaySelection(restarting) || restart;
     ApplyVidSettings(restart);

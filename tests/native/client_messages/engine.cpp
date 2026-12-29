@@ -72,6 +72,7 @@ std::string leaveReason;
 std::string disconnectTitle;
 std::vector<std::string> disconnectTexts;
 int allowAllCalls;
+std::string gameDirectory = "cstrike";
 std::vector<std::string> serverCommands;
 }
 
@@ -471,6 +472,15 @@ void CL_SetCseServerinfo( const char* info ) {
 
 void CL_AllowAllCseFeatures() {
     ++fixture::allowAllCalls;
+}
+
+int g_bIsCStrike;
+int g_bIsCZero;
+
+// The production function decides only once, because the folder never changes while the game runs.
+void SetCStrikeFlags() {
+    g_bIsCStrike = fixture::gameDirectory == "cstrike";
+    g_bIsCZero = fixture::gameDirectory == "czero";
 }
 
 bool CL_ConsumeReGameDLLMovementReply( const char* ) {

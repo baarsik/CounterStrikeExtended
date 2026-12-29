@@ -124,6 +124,15 @@ ctest --test-dir build/gpu-renderer --output-on-failure
 | `CSE_GPU_TEST_DRIVERS` | Drivers to register: `metal`, `direct3d12`, `warp` and `vulkan`. CMake caches the default, so set it again after adding a Vulkan library to an existing build. |
 | `CSE_GPU_SANITIZERS` | ASan and UBSan on macOS. Use a separate build directory. |
 
+The depth cases need an SDL3 with `DepthSamplingPatch.cmake`: without it, SDL asserts on the debug device when a
+multisampled depth texture is bound. Neither SDL nor the graphics debug layers report a pass that reads a texture it
+attaches, so every fixture built with `sdl_probe.cpp` fails if one of its passes does. In the smoke cases the probe also
+fills targets whose old content a pass gives up with values that are not numbers, because reading them shows only on some
+drivers.
+
+`gpu_smoke_tests` started by hand compares every pixel with `CSE_SMOKE_BLOCK=1` instead of one in 16, and writes the
+scenes, the drawn and the calculated pictures into the folder that `CSE_SMOKE_PICTURES` names.
+
 A fixture started by hand takes its driver from `CSE_GPU_TEST_DRIVER`. `CSE_GPU_TEST_SOFTWARE_ADAPTER=1`
 moves Direct3D 12 to WARP, the software adapter of Windows. A case that fails on the graphics card and
 passes on WARP points at the display driver.
@@ -150,6 +159,22 @@ OpenGL is checked separately in the game.
 | `<driver>-driver-scene-descriptor-heaps`, `-glass-descriptor-heaps` | More three-sampler binds in one command buffer than a Direct3D 12 sampler heap holds, with checked pixels; the second keeps the glass vertex sampler bound across a heap change |
 | `<driver>-driver-scaled-blit` | Scaling and letterboxing by the renderer's own blit and by SDL's |
 | `<driver>-driver-unpresented-submissions` | Thousands of submissions without a present do not grow memory, and a window that cannot present keeps its present mode |
+| `<driver>-depth-single`, `-depth-multisample` | Every sample of the scene's depth, read by a shader at one and four samples, against the depth that the surfaces have there: after the first part of a scene, after a second part drawn with the same depth, after an effect that blends by it into the scene, and after a new size, a new sample count and a new device. The scene's picture is the same byte for byte as with a depth target that shaders cannot read |
+| `<driver>-depth-usage` | The depth is offered to effects at every sample count the backend can read, and on Vulkan only at one and four |
+| `<driver>-depth-attached` | `GpuEffectPass` refuses to read a depth, color or resolve target of its own pass, names the reason and binds nothing |
+| `<driver>-smoke-single`, `-smoke-multisample` | Soft smoke over a yard with a wall, posts, a thin fence and wires thinner than a pixel, at 1366x768 and both qualities, against the picture that the reference of [soft_smoke](../soft_smoke/README.md) calculates from the scene's depth samples: 99.9 percent of the smoke's pixels within 2 levels at high and 7 at low quality, and none off by more than 20. Views from outside, inside, above and far away, a young cloud, smoke at the edge of the screen and three clouds |
+| `<driver>-smoke-passes` | The same limits in small pictures, behind wires, from above and along a wall. Also with two samples where the backend has them. In addition at most 200 pixels in a million differ by more than 2 levels from the same passes calculated in double precision, which can judge a depth on a threshold otherwise |
+| `<driver>-smoke-random-views` | The same limits in random views, in pictures from 341x256 to 1920x1080, with and without wires. The seeds are those at which an earlier composite, which only interpolated between smoke texels, missed them |
+| `<driver>-smoke-players` | The same limits with 14 player-sized figures in, behind and beside the smoke, seen from near, from far and through every zoom. No 3x3 pixels that hide a figure in the calculated picture (under 4 levels of a white figure on black) show it (over 8), and none show more than 3 levels more of it |
+| `<driver>-smoke-floors` | The same limits over a bare black floor from far away and through a zoom, and in pictures of 97x75 whose edges cut the smoke. In addition no row of the picture is off by more than 1 level on average at high and 2 at low quality, which would show as a line |
+| `<driver>-smoke-many-puffs` | The same with 32, 33, 1875 (all that the client can hold) and 4000 puffs |
+| `<driver>-smoke-sizes` | The same from 1x1 to 641x483 and for views in a part of the scene, one after the other with one renderer; pixels outside the view stay byte for byte |
+| `<driver>-smoke-sample-counts` | Two and eight samples show the same smoke as four, which has shaders of its own, where the backend can read their depth |
+| `<driver>-smoke-depth-ranges` | Every depth range that the engine uses, also a reversed one, shows the same smoke |
+| `<driver>-smoke-scene-continues` | The smoke leaves every depth sample unchanged and the scene goes on with them; two views in one command buffer keep their own puffs |
+| `<driver>-smoke-no-puffs` | A view without a visible puff adds no pass, copy, draw or texture and changes no pixel; with puffs there are three passes at high quality and four at low |
+| `<driver>-smoke-lifetime` | A failure of each texture leaves the renderer not ready, unusable frames are refused with a reason, and sprites, sizes, sample counts and devices can change |
+| `renderer-depth-shaders` | The committed Direct3D 12 and Vulkan code of the depth cases matches `shaders/hlsl/` and the production `bindings.hlsli`; `compile_shaders.py` rebuilds it |
 | `<driver>-mesh-pages` | Actual page rollover, bounded 128 MiB residency, equivalent streaming under cache pressure, sole-page retirement during pending work and balanced GPU buffer ownership |
 | `<driver>-renderer-backend-lifecycle` | Startup upload, flush/reopen, retained presentation capture across pending window resizes, absent-presentation handling, real-window resize/minimize/restore, teardown and sticky errors |
 | `<driver>-renderer-backend-large-precache` | 768 MiB of retained source textures through the production backend, followed by first-use rendering of early and late uploads |

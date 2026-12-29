@@ -122,7 +122,7 @@ SDL_GPUTexture* CreateTexture(SDL_GPUDevice* device, unsigned width, unsigned he
 }
 
 SDL_GPUTexture* CreateDepthTarget(SDL_GPUDevice* device, unsigned width, unsigned height,
-    SDL_GPUSampleCount samples) {
+    SDL_GPUSampleCount samples, bool readable) {
     // Direct3D 12 clears fast only to the value named at creation, and SDL's default is zero.
     // Without the properties the target still works.
     constexpr float kUsualClearDepth = 1;
@@ -130,8 +130,11 @@ SDL_GPUTexture* CreateDepthTarget(SDL_GPUDevice* device, unsigned width, unsigne
     if (properties) {
         SDL_SetFloatProperty(properties, SDL_PROP_GPU_TEXTURE_CREATE_D3D12_CLEAR_DEPTH_FLOAT, kUsualClearDepth);
     }
-    auto* depth = CreateTexture(device, width, height, kDepthFormat, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET,
-        samples, 1, properties);
+    SDL_GPUTextureUsageFlags usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    if (readable) {
+        usage |= SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    }
+    auto* depth = CreateTexture(device, width, height, kDepthFormat, usage, samples, 1, properties);
     if (properties) {
         SDL_DestroyProperties(properties);
     }
@@ -397,6 +400,8 @@ struct GpuSession::Impl {
     SDL_GPUTexture* spareResolve = nullptr;
     SDL_GPUTexture* multisample = nullptr;
     SDL_GPUTexture* depth = nullptr;
+    // Whether shaders can read the depth; EffectAccess hands it out only then.
+    bool depthReadable = false;
     SDL_GPUTexture* presented = nullptr;
     unsigned presentedWidth = 0;
     unsigned presentedHeight = 0;
@@ -1569,7 +1574,8 @@ void GpuSession::CountCopyPass(std::size_t bytes) {
 
 GpuEffectAccess GpuSession::EffectAccess() const {
     const auto& state = *impl_;
-    return {state.device, state.color, state.multisample, state.width, state.height, state.samples};
+    return {state.device, state.color, state.multisample, state.width, state.height, state.samples,
+        state.depthReadable ? state.depth : nullptr};
 }
 
 SceneExtent GpuSession::Extent() const {
@@ -1720,7 +1726,8 @@ bool GpuSession::Resize(std::uint32_t width, std::uint32_t height, std::uint32_t
         return true;
     }
     auto* color = state.CreateResolvedColor(width, height);
-    auto* depth = CreateDepthTarget(state.device, width, height, count);
+    const bool depthReadable = SupportsDepthReads(state.device, *state.traits, count);
+    auto* depth = CreateDepthTarget(state.device, width, height, count, depthReadable);
     auto* multisample = count == SDL_GPU_SAMPLECOUNT_1 ? nullptr :
         CreateTexture(state.device, width, height, kSceneFormat, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, count);
     if (!color || !depth || (count != SDL_GPU_SAMPLECOUNT_1 && !multisample)) {
@@ -1762,6 +1769,7 @@ bool GpuSession::Resize(std::uint32_t width, std::uint32_t height, std::uint32_t
     }
     state.color = color;
     state.depth = depth;
+    state.depthReadable = depthReadable;
     state.multisample = multisample;
     state.width = width;
     state.height = height;

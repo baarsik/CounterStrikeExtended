@@ -7,6 +7,7 @@
 #include "common.h"
 #include "conprint.h"
 #include "mem.h"
+#include "soft_smoke.h"
 #include "sys.h"
 #include "../common/r_studioint.h"
 #include <cmath>
@@ -287,7 +288,9 @@ void R_DrawTEntitiesOnList( qboolean clientOnly )
 
 	if ( g_bUserFogOn )
 		R_SetFogEnabled( FALSE );
+	SoftSmoke_BeginView();
 	ClientDLL_DrawTransparentTriangles();
+	SoftSmoke_DrawView();
 	if ( g_bUserFogOn )
 		R_SetFogEnabled( TRUE );
 

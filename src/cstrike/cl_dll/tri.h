@@ -16,6 +16,7 @@ public:
 	int dsgads;
 
 	void Think( float time );
+	void Draw( void );
 	void Force( void );
 	static CPartSmokeGrenade* Create( Vector origin, Vector normal, model_s* sprite,
 		float size, float brightness, const char* classname );
@@ -24,7 +25,14 @@ public:
 #endif
 };
 
-class CPartRainDrop : public CBaseParticle
+// Rain, snow, grass, wind, and the splashes and ripples of rain. Those with soft smoke behind them are drawn after it.
+class CPartWeather : public CBaseParticle
+{
+public:
+	void Draw( void );
+};
+
+class CPartRainDrop : public CPartWeather
 {
 public:
 	bool m_bTouched;
@@ -35,7 +43,7 @@ public:
 #endif
 };
 
-class CPartSnowFlake : public CBaseParticle
+class CPartSnowFlake : public CPartWeather
 {
 public:
 	bool m_bSpiral;
@@ -48,13 +56,13 @@ public:
 #endif
 };
 
-class CPartGrassPiece : public CBaseParticle
+class CPartGrassPiece : public CPartWeather
 {
 public:
 	void Think( float time );
 };
 
-class CPartWind : public CBaseParticle
+class CPartWind : public CPartWeather
 {
 public:
 	void Think( float time );

@@ -12,8 +12,12 @@
 #define CSE_COMBINED
 #endif
 
-#define CSE_TEXTURE(name, index, set) \
-    CSE_COMBINED Texture2D<float4> name : register(t##index, set); \
+// The type is Texture2DMS<float> or Texture2D<float> for the scene's depth and Texture3D<float4> for a volume. A shader
+// that only calls Load leaves the sampler unused, but SDL still counts and binds textures and samplers in pairs.
+#define CSE_TEXTURE_TYPED(type, name, index, set) \
+    CSE_COMBINED type name : register(t##index, set); \
     CSE_COMBINED SamplerState name##Sampler : register(s##index, set)
+
+#define CSE_TEXTURE(name, index, set) CSE_TEXTURE_TYPED(Texture2D<float4>, name, index, set)
 
 #endif

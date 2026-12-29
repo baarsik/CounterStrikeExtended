@@ -1440,6 +1440,9 @@
       "exclude": "Its CMake project has settings for Clang and GCC only."
     }
   },
+  "native/soft_smoke_handover": {
+    "timeout": 300
+  },
   "native/software_lifetime": {
     "windows": {
       "exclude": "Builds with the compile settings of the Mac build, which MSVC does not accept."

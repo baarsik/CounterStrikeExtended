@@ -22,6 +22,7 @@ namespace {
 using cse::clientfeatures::ClientFeaturesApi;
 using cse::clientfeatures::FeatureCvarPrefix;
 using cse::clientfeatures::FeatureState;
+using cse::clientfeatures::FeatureStateMinimumSize;
 using cse::clientfeatures::FogState;
 using cse::clientfeatures::Status;
 using cse::features::Choice;
@@ -65,6 +66,7 @@ struct Decision {
 struct NamedCheck {
     std::string feature;
     DrawingCheck check;
+    EffectQualityCheck usesQuality;
 };
 
 // Never freed: the engine keeps pointers to the variables and their names until it exits.
@@ -96,13 +98,28 @@ bool IsTurnedOff(const ClientFeature& feature) {
     return feature.variable.value == 0.0f;
 }
 
-Drawing DrawingOf(const Feature& feature) {
+const NamedCheck* FindCheck(std::string_view name) {
     for (const NamedCheck& named : drawingChecks) {
-        if (named.check != nullptr && named.feature == feature.name) {
-            return named.check(decision.fog ? &*decision.fog : nullptr);
+        if (named.feature == name) {
+            return &named;
         }
     }
-    return Drawing::Full;
+    return nullptr;
+}
+
+Drawing DrawingOf(const ClientFeature& feature) {
+    const NamedCheck* named = FindCheck(feature.known->name);
+    if (named == nullptr || named->check == nullptr) {
+        return Drawing::Full;
+    }
+    // The options page and cse_status also ask about a feature that this player has turned off.
+    const bool mayCreate = feature.required || !feature.turnedOff;
+    return named->check(decision.fog ? &*decision.fog : nullptr, mayCreate);
+}
+
+bool UsesEffectQuality(const Feature& feature) {
+    const NamedCheck* named = FindCheck(feature.name);
+    return named != nullptr && named->usesQuality != nullptr && named->usesQuality();
 }
 
 // The first reason that applies counts, in the order of the options page.
@@ -114,7 +131,7 @@ Status StatusOf(const ClientFeature& feature) {
         const bool lostThroughHltv = decision.throughHltv && !feature.known->hltv && feature.offered != 0;
         return lostThroughHltv ? Status::Hltv : Status::Prohibited;
     }
-    if (DrawingOf(*feature.known) != Drawing::Full) {
+    if (DrawingOf(feature) != Drawing::Full) {
         return feature.known->fog && decision.fog ? Status::RendererFlatFog : Status::Renderer;
     }
     if (!feature.required) {
@@ -132,13 +149,17 @@ Status StatusOf(const ClientFeature& feature) {
 }
 
 int VersionInUse(const ClientFeature& feature) {
+    if (!feature.required && feature.turnedOff) {
+        // Also if the player has turned it on since the map started.
+        return 0;
+    }
     switch (StatusOf(feature)) {
         case Status::On:
         case Status::Required:
             return feature.version;
         case Status::Changed:
             // Only the next map uses the new setting.
-            return feature.turnedOff || (feature.known->fog && !decision.fog) ? 0 : feature.version;
+            return feature.known->fog && !decision.fog ? 0 : feature.version;
         default:
             return 0;
     }
@@ -165,6 +186,13 @@ void ChooseVersions() {
     }
 }
 
+// Asks the renderer about every feature that this player gets to see, which can take a moment, before the map starts.
+void PrepareDrawing() {
+    for (std::size_t index = 0; index < clientFeatureCount; ++index) {
+        VersionInUse(clientFeatures[index]);
+    }
+}
+
 // Why this client cannot do what the server requires, or empty.
 std::string RequirementProblem(int number, const Choice& choice) {
     const ClientFeature* feature = FindFeature(number);
@@ -176,9 +204,16 @@ std::string RequirementProblem(int number, const Choice& choice) {
         return "This server requires an old version of " + name +
             " that your game no longer supports. The server needs to be updated.";
     }
-    if (DrawingOf(*feature->known) == Drawing::None) {
-        return "This server requires " + name +
-            ", which your renderer cannot draw. Please choose another renderer in Options > Video.";
+    switch (DrawingOf(*feature)) {
+        case Drawing::Full:
+        case Drawing::Flat:
+            break;
+        case Drawing::None:
+            return "This server requires " + name +
+                ", which your renderer cannot draw. Please choose another renderer in Options > Video.";
+        case Drawing::OnlyWithoutAntialiasing:
+            return "This server requires " + name + ", which your renderer cannot draw with this antialiasing. "
+                "Please start the game with -nomsaa, or choose another renderer in Options > Video.";
     }
     return {};
 }
@@ -227,6 +262,9 @@ void ReadPolicy(std::string_view text, std::string_view fogLine) {
     }
     ChooseVersions();
     CheckRequirements();
+    if (decision.leaveReason.empty()) {
+        PrepareDrawing();
+    }
 }
 
 void PrintFeature(const ClientFeature& feature) {
@@ -249,6 +287,9 @@ void PrintFeature(const ClientFeature& feature) {
             break;
         case Status::Renderer:
             text = "this renderer cannot draw it";
+            if (DrawingOf(feature) == Drawing::OnlyWithoutAntialiasing) {
+                text += " with this antialiasing, -nomsaa turns antialiasing off";
+            }
             break;
         case Status::RendererFlatFog:
             text = "this renderer cannot draw it, flat fog instead";
@@ -264,7 +305,7 @@ void PrintFeature(const ClientFeature& feature) {
             text = std::string("turned off by ") + variable + ", flat fog instead";
             break;
         case Status::NoFog:
-            text = "allowed, but this map has no fog";
+            text = "allowed, but the server sent no fog for this map";
             break;
         case Status::On:
         case Status::Required:
@@ -342,7 +383,7 @@ const char* CSE_ABI_CALL Name(std::uint32_t index) {
 
 bool CSE_ABI_CALL State(const char* name, FeatureState* state) {
     const ClientFeature* feature = name != nullptr ? FindFeature(name) : nullptr;
-    if (feature == nullptr || state == nullptr || state->size < sizeof(FeatureState)) {
+    if (feature == nullptr || state == nullptr || state->size < FeatureStateMinimumSize) {
         return false;
     }
     const Status status = StatusOf(*feature);
@@ -350,6 +391,9 @@ bool CSE_ABI_CALL State(const char* name, FeatureState* state) {
     state->status = static_cast<std::uint32_t>(status);
     const bool prohibited = status == Status::Prohibited || status == Status::Hltv;
     state->fixedByServer = status != Status::NoServer && (feature->required || prohibited) ? 1 : 0;
+    if (state->size >= sizeof(FeatureState)) {
+        state->usesEffectQuality = UsesEffectQuality(*feature->known) ? 1 : 0;
+    }
     return true;
 }
 
@@ -412,6 +456,7 @@ void CL_AllowAllCseFeatures() {
     }
     decision.source = PolicySource::SinglePlayer;
     ChooseVersions();
+    PrepareDrawing();
 }
 
 void CL_SetCsePolicy(const char* text, const char* fogLine) {
@@ -451,12 +496,13 @@ bool CL_IsCseFogLocked() {
     return decision.fog && decision.fog->locked;
 }
 
-void CL_SetCseDrawingCheck(std::string_view feature, DrawingCheck check) {
+void CL_SetCseDrawingCheck(std::string_view feature, DrawingCheck check, EffectQualityCheck usesQuality) {
     for (NamedCheck& named : drawingChecks) {
         if (named.feature == feature) {
             named.check = check;
+            named.usesQuality = usesQuality;
             return;
         }
     }
-    drawingChecks.push_back({std::string(feature), check});
+    drawingChecks.push_back({std::string(feature), check, usesQuality});
 }

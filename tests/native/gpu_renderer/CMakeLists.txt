@@ -237,6 +237,49 @@ if(CSE_GPU_SANITIZERS)
     endif()
   endforeach()
 endif()
+# Builds a Metal library as metal_<name>.h for one fixture; the renderer's own come from cse_add_metal_shaders.
+function(cse_add_fixture_metal target source symbol)
+  get_filename_component(name "${source}" NAME_WE)
+  get_filename_component(shader_root "${source}" DIRECTORY)
+  file(GLOB headers CONFIGURE_DEPENDS "${shader_root}/../shared/*.h")
+  set(directory "${CMAKE_CURRENT_BINARY_DIR}/fixture-shaders/${target}/$<CONFIG>")
+  add_custom_command(OUTPUT "${directory}/metal_${name}.h"
+    COMMAND "${Python3_EXECUTABLE}" "${CSE_ROOT}/tools/compile_metal_shaders.py" --source "${source}"
+      --output "${directory}/metal_${name}.h" --symbol "${symbol}" --compiler "${CSE_METAL_COMPILER}"
+      --linker "${CSE_METAL_LINKER}" --configuration "$<CONFIG>" --deployment-target 14.0
+    DEPENDS "${source}" ${headers} "${CSE_ROOT}/tools/compile_metal_shaders.py" VERBATIM)
+  target_sources(${target} PRIVATE "${directory}/metal_${name}.h")
+  target_include_directories(${target} PRIVATE "${directory}")
+endfunction()
+cse_add_fixture(gpu_depth_tests SOURCES depth_tests.cpp sdl_probe.cpp LIBRARIES gpu_session)
+foreach(case single multisample usage attached)
+  cse_add_driver_test(depth-${case} COMMAND gpu_depth_tests ${case})
+endforeach()
+if(APPLE)
+  cse_add_fixture_metal(gpu_depth_tests "${CMAKE_CURRENT_SOURCE_DIR}/shaders/metal/depth_read.metal" kMetalDepthRead)
+endif()
+add_test(NAME renderer-depth-shaders COMMAND "${Python3_EXECUTABLE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/compile_shaders.py" --check)
+
+# Soft smoke with the reference of ../soft_smoke, whose suite covers the processor's side.
+set(smoke_reference "${CSE_ROOT}/tests/native/soft_smoke")
+add_library(soft_smoke STATIC "${CSE_ROOT}/src/engine/soft_smoke_shape.cpp" "${native}/soft_smoke_renderer.cpp")
+target_link_libraries(soft_smoke PUBLIC gpu_session)
+target_include_directories(soft_smoke PUBLIC "${CSE_ROOT}/src/engine")
+cse_fixture_policy(soft_smoke)
+find_package(Threads REQUIRED)
+cse_add_fixture(gpu_smoke_tests SOURCES smoke_tests.cpp sdl_probe.cpp "${smoke_reference}/reference.cpp"
+  "${smoke_reference}/sprite.cpp" "${smoke_reference}/todays_smoke.cpp" "${smoke_reference}/views.cpp"
+  LIBRARIES soft_smoke Threads::Threads)
+target_include_directories(gpu_smoke_tests PRIVATE "${smoke_reference}")
+if(APPLE)
+  cse_add_fixture_metal(gpu_smoke_tests "${CMAKE_CURRENT_SOURCE_DIR}/shaders/metal/depth_read.metal" kMetalDepthRead)
+endif()
+foreach(case single multisample passes random-views players floors sample-counts sizes many-puffs depth-ranges scene-continues
+    no-puffs lifetime)
+  cse_add_driver_test(smoke-${case} COMMAND gpu_smoke_tests ${case})
+endforeach()
+
 cse_add_fixture(gpu_mesh_tests SOURCES mesh_tests.cpp LIBRARIES gpu_session)
 cse_add_driver_test(mesh-pages COMMAND gpu_mesh_tests)
 cse_add_driver_test(mesh-pages-expanded-stream COMMAND gpu_mesh_tests larger-cache)

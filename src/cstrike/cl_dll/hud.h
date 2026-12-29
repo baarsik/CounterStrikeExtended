@@ -589,6 +589,9 @@ void NightVision_SetEngineFactory(CreateInterfaceFn factory);
 // Looks up the optional engine service with the server's fog; without it only the game's own fog is drawn.
 void Fog_SetEngineFactory(CreateInterfaceFn factory);
 
+// Looks up the optional engine soft smoke service; without it the client draws each puff as a picture.
+void SoftSmoke_SetEngineFactory(CreateInterfaceFn factory);
+
 // Looks up the optional engine HUD scale service; without it hud_scale has no effect and the HUD stays at 1.
 void HudScale_SetEngineFactory(CreateInterfaceFn factory);
 

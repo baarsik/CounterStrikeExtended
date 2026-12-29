@@ -39,6 +39,7 @@ std::string failureText;
 std::string consoleText;
 const char* gl_renderer = nullptr;
 unsigned graphicsGenerations = 0;
+unsigned featureStarts = 0;
 
 std::string FormatText(const char* format, va_list arguments) {
     char text[2048]{};
@@ -158,8 +159,16 @@ struct RendererOptions {
     bool threaded = false;
 };
 
-// When set, a start stores its options here and fails before it needs a device.
+// When set, a start stores its options here and fails before it needs a device, or counts as started without one.
 RendererOptions* recordedOptions = nullptr;
+bool recordedStartSucceeds = false;
+}
+
+// The extended features may use the renderer from now on.
+void CL_StartCseFeatureDrawing() {
+    CHECK(recordedStartSucceeds || (cse::render::UsingGpu() && cse::render::BackendGpuSession() &&
+        cse::render::BackendRenderThread()));
+    ++featureStarts;
 }
 
 namespace cse {
@@ -169,6 +178,9 @@ bool InitializeRecordedBackend(Backend backend, SDL_Window* window, std::string&
     if (recordedOptions) {
         recordedOptions->samples = samples;
         recordedOptions->threaded = threaded;
+        if (recordedStartSucceeds) {
+            return true;
+        }
         error = "only the options are recorded";
         return false;
     }
@@ -207,6 +219,7 @@ void Prepare(std::set<std::string> flags, const char* saved) {
     registry->WriteString(cse::render::kSavedRendererKey, saved);
     consoleText.clear();
     failureText.clear();
+    featureStarts = 0;
 }
 
 // Opens the game window and returns the renderer that started.
@@ -226,6 +239,8 @@ cse::render::Backend Open(std::set<std::string> flags, const char* saved) {
         CHECK((opened.context != nullptr) == openGL);
         CHECK((SDL_GL_GetCurrentContext() != nullptr) == openGL);
         CHECK(UsingGpu() == !openGL);
+        // Only for the renderer that started, not for one that failed before it.
+        CHECK(featureStarts == (openGL ? 0u : 1u));
         // Only a saved choice that could not start is dropped.
         Backend choice = Backend::OpenGL;
         const bool dropped = launchFlags.empty() && ParseBackend(saved, choice) && BackendCompiled(choice) &&
@@ -252,6 +267,7 @@ std::string OpenFails(std::set<std::string> flags, const char* saved) {
     std::cout << "reported: " << failureText << "\n";
     CHECK(!failureText.empty());
     CHECK(WindowCount() == 0 && !cse::render::UsingGpu());
+    CHECK(featureStarts == 0);
     cse::render::PrintStartupNotes();
     return failureText;
 }
@@ -278,6 +294,17 @@ void CheckSwitches() {
     CHECK(!withoutThread.threaded && withoutThread.samples == kDefaultSceneSamples);
     const auto singleSample = OptionsFor({"-nomsaa"});
     CHECK(singleSample.threaded && singleSample.samples == kSingleSceneSample);
+
+    // OptionsFor has checked that a renderer that fails starts no features.
+    RendererOptions options;
+    recordedOptions = &options;
+    recordedStartSucceeds = true;
+    Prepare({BackendFlag(Backend::Vulkan)}, "");
+    GameWindow opened = OpenGameWindow("renderer startup");
+    CHECK(opened.window && featureStarts == 1);
+    DiscardGameWindow(opened);
+    recordedStartSucceeds = false;
+    recordedOptions = nullptr;
 }
 }
 

@@ -3,8 +3,11 @@
 Some features of the CounterStrikeExtended client can affect play or need data from the server. The server decides
 which of them its players may use. A server that knows nothing about them plays as before.
 
-No such feature exists yet, so the list in the file is still empty. Fog from the file works already: everybody sees it
-as the game's own flat fog. The names `example_smoke` and `example_fog` below are made up.
+| Feature | What it does | CounterStrikeExtended server and hosted games | Module |
+| --- | --- | --- | --- |
+| [`soft_smoke`](#soft-smoke) | Smoke grenades fade out at walls and floors instead of ending in a hard edge | Allowed | Off until you choose |
+
+The file also sets fog. For now everybody sees it as the game's own flat fog.
 
 ## For server operators
 
@@ -26,8 +29,7 @@ One file, `cse_features.json`, decides everything. The server creates it at the 
 {
   // "default", "off", "allow" or "require"
   "features": {
-    "example_smoke": "allow",
-    "example_fog":   "require"
+    "soft_smoke": "allow"
   },
 
   "fog": {
@@ -38,7 +40,7 @@ One file, `cse_features.json`, decides everything. The server creates it at the 
 
   "maps": {
     "cs_italy": { "fog": { "density": 0.0008 } },
-    "aim_*":    { "features": { "example_fog": "off" }, "fog": { "show": "off" } }
+    "aim_*":    { "features": { "soft_smoke": "off" }, "fog": { "show": "off" } }
   }
 }
 ```
@@ -117,6 +119,37 @@ first, then everything, and a message says so.
 
 Through HLTV and in demos the viewer's own settings decide, even for a required feature.
 
+## Soft smoke
+
+The game draws a smoke grenade as flat pictures, which end in a straight line where they meet a wall. With `soft_smoke`
+each of them has thickness and fades out in front of the surface. The cloud also has gentle folds, at most 12 % darker
+than the usual grey and never brighter. Position, size and timing of the smoke stay the same.
+
+Rain, snow, grass and splashes in and around a cloud are about as visible as with the usual smoke: those in front of it
+stay clear, those inside it fade, and those behind it are hidden. Near a cloud and inside it rain and blown mist can be
+somewhat fainter, because soft smoke hides more there.
+
+Soft smoke is always grey. If the game folder has its own `sprites/gas_puff_01.spr` with other colors, the player sees
+the usual smoke with those pictures, even if the server requires soft smoke.
+
+**Fairness.** Through the whole cloud soft smoke hides practically the same as the usual smoke. At the edge of the cloud
+and from inside it hides clearly more. In a few views it is clearer: in calculated views from random places 1.5 % showed
+more than 2 % more of the background, in the worst case about 40 %. Those are mostly players beside the cloud whom a
+tilted flat picture happened to cover, and whom the usual smoke shows too when you turn toward them. With `"allow"` both
+kinds of smoke meet on one server. Use `"require"` or `"off"` if everybody has to see the same.
+
+**Renderers.** Metal, Direct3D 12 and Vulkan draw soft smoke; OpenGL does not. On Vulkan it needs 4x antialiasing, the
+default, or none. A graphics card without 4x uses another number of samples. Start the game with `-nomsaa` there to turn
+antialiasing off. Without soft smoke a player sees the usual smoke. A server that requires it cannot be joined then, and
+the message says what to change.
+
+**HLTV and demos.** Soft smoke works in both, and the viewer's own setting decides. HLTV viewers need a server that
+allows or requires it. Overview pictures always show the usual smoke.
+
+**Effect quality** in Options > Video, or `cl_effect_quality`, makes the smoke cheaper for slow graphics cards: `1` is
+High, the default, and `0` is Low. Low hides nearly the same. Single points can differ, mostly on thin things far away
+such as fences. A change applies at once. The option is hidden if the renderer cannot draw soft smoke.
+
 ## For plugin authors
 
 | Native | What it does |
@@ -139,7 +172,7 @@ public plugin_init() {
     new map[32];
     get_mapname(map, charsmax(map));
     if (equal(map, "de_", 3)) {
-        cse_set_feature("example_fog", CseFeature_Allow);
+        cse_set_feature("soft_smoke", CseFeature_Allow);
         cse_set_fog(CseFogShow_On);
     }
 }
@@ -162,7 +195,7 @@ the natives in full.
 
 Options > Video lists these features under **Depends on the server**. Each is **Off** or **If server allows**, which is
 the default. During a game the line below shows what the current server does with it. The console names are
-`cl_cse_<name>`, such as `cl_cse_example_smoke`. A change applies from the next map or connection.
+`cl_cse_<name>`, such as `cl_cse_soft_smoke`. A change applies from the next map or connection.
 
 `cse_status` in the console shows every feature of this client, the version in use or the reason why it is off, and the
 server's fog.

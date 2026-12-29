@@ -1210,8 +1210,10 @@ void CL_ParseServerInfo()
 		return;
 	}
 	cl.maxclients = maxClients;
-    // A single-player map change sends no fullserverinfo.
-    if (cl.maxclients == 1 && (Host_IsServerActive() || cls.demoplayback)) {
+    // A single-player map change sends no fullserverinfo. Other games than these two have none of the features, so
+    // their renderer need not prepare for one.
+    SetCStrikeFlags();
+    if (cl.maxclients == 1 && (g_bIsCStrike || g_bIsCZero) && (Host_IsServerActive() || cls.demoplayback)) {
         CL_AllowAllCseFeatures();
     }
 	Cvar_SetValue( const_cast<char*>( "r_decals" ), cl.maxclients > 1 ? mp_decals.value : sp_decals.value );

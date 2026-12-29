@@ -260,7 +260,8 @@ public:
     PipelineFixture& operator=(const PipelineFixture&) = delete;
 
     void Create(const VertexLayout& layout, GpuShaderId fragment,
-        SDL_GPUTextureFormat color = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, bool depth = false) {
+        SDL_GPUTextureFormat color = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, bool depth = false,
+        SDL_GPUSampleCount samples = SDL_GPU_SAMPLECOUNT_1) {
         std::vector<SDL_GPUVertexAttribute> attributes;
         SDL_GPUVertexBufferDescription buffer{};
         buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
@@ -285,6 +286,7 @@ public:
         }
         info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
         info.rasterizer_state.enable_depth_clip = true;
+        info.multisample_state.sample_count = samples;
         info.target_info.color_target_descriptions = &target;
         info.target_info.num_color_targets = 1;
         if (depth) {
@@ -352,6 +354,16 @@ void TestPipelines() {
     pipelines.Create(effect, GpuShaderId::RadarMesh, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, true);
     pipelines.Create(effect, GpuShaderId::NightVisionAdapt, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT);
     pipelines.Create({GpuShaderId::GlassVertex, effectAttributes}, GpuShaderId::GlassFragment);
+    const VertexLayout smoke{GpuShaderId::SmokeVertex, {}};
+    for (const auto fragment : {GpuShaderId::SmokeDepthRangeSamples, GpuShaderId::SmokeDepthRangeUsualSamples,
+        GpuShaderId::SmokeDepthRangeSingle, GpuShaderId::SmokeDepthRangeReduce}) {
+        pipelines.Create(smoke, fragment, SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT);
+    }
+    pipelines.Create(smoke, GpuShaderId::SmokeVolume, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
+    pipelines.Create(smoke, GpuShaderId::SmokeCompositeSingle);
+    for (const auto fragment : {GpuShaderId::SmokeCompositeSamples, GpuShaderId::SmokeCompositeUsualSamples}) {
+        pipelines.Create(smoke, fragment, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, SDL_GPU_SAMPLECOUNT_4);
+    }
     if (pipelines.Has(GpuShaderId::BlitVertex)) {
         pipelines.Create({GpuShaderId::BlitVertex, {}}, GpuShaderId::BlitFragment);
     }

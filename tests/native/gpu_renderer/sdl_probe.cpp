@@ -1,10 +1,36 @@
 #include "sdl_probe.h"
 #include "test_support.h"
+#include <algorithm>
+#include <limits>
+#include <vector>
 
 using namespace cse::render::fixture;
 
+// The textures that the latest pass of this thread attaches. One command buffer has one open pass at a time, and SDL
+// does not notice when that pass also reads one of them.
+static thread_local std::vector<SDL_GPUTexture*> attachedTextures;
+
+static void CheckUnattached(const SDL_GPUTextureSamplerBinding* bindings, Uint32 count) {
+    for (Uint32 index = 0; index < count; ++index) {
+        if (std::find(attachedTextures.begin(), attachedTextures.end(), bindings[index].texture) !=
+            attachedTextures.end()) {
+            Fail("A pass reads a texture that it attaches");
+        }
+    }
+}
+
 extern "C" SDL_GPURenderPass* SDL_BeginGPURenderPass(SDL_GPUCommandBuffer* command,
     const SDL_GPUColorTargetInfo* colors, Uint32 count, const SDL_GPUDepthStencilTargetInfo* depth) {
+    attachedTextures.clear();
+    for (Uint32 index = 0; index < count; ++index) {
+        attachedTextures.push_back(colors[index].texture);
+        if (colors[index].resolve_texture) {
+            attachedTextures.push_back(colors[index].resolve_texture);
+        }
+    }
+    if (depth) {
+        attachedTextures.push_back(depth->texture);
+    }
     if (countDepthAttachments && depth) {
         ++depthAttachments;
     }
@@ -14,6 +40,18 @@ extern "C" SDL_GPURenderPass* SDL_BeginGPURenderPass(SDL_GPUCommandBuffer* comma
         ++presentationProbe.blits;
         presentationProbe.clears += colors[0].load_op == SDL_GPU_LOADOP_CLEAR;
         presentationProbe.fullOverwrites += colors[0].load_op == SDL_GPU_LOADOP_DONT_CARE;
+    }
+    std::vector<SDL_GPUColorTargetInfo> poisoned;
+    if (poisonUndefinedColor) {
+        constexpr float kNotANumber = std::numeric_limits<float>::quiet_NaN();
+        poisoned.assign(colors, colors + count);
+        for (auto& target : poisoned) {
+            if (target.load_op == SDL_GPU_LOADOP_DONT_CARE) {
+                target.load_op = SDL_GPU_LOADOP_CLEAR;
+                target.clear_color = {kNotANumber, kNotANumber, kNotANumber, kNotANumber};
+            }
+        }
+        colors = poisoned.data();
     }
     return Original<decltype(&SDL_BeginGPURenderPass)>("SDL_BeginGPURenderPass")(command, colors, count, depth);
 }
@@ -25,6 +63,7 @@ extern "C" void SDL_BindGPUGraphicsPipeline(SDL_GPURenderPass* pass, SDL_GPUGrap
 
 extern "C" void SDL_BindGPUFragmentSamplers(SDL_GPURenderPass* pass, Uint32 slot,
     const SDL_GPUTextureSamplerBinding* bindings, Uint32 count) {
+    CheckUnattached(bindings, count);
     ++sceneBindings.samplers;
     sceneBindings.singleSamplerBinds += count == 1;
     Original<decltype(&SDL_BindGPUFragmentSamplers)>("SDL_BindGPUFragmentSamplers")(pass, slot, bindings, count);
@@ -32,6 +71,7 @@ extern "C" void SDL_BindGPUFragmentSamplers(SDL_GPURenderPass* pass, Uint32 slot
 
 extern "C" void SDL_BindGPUVertexSamplers(SDL_GPURenderPass* pass, Uint32 slot,
     const SDL_GPUTextureSamplerBinding* bindings, Uint32 count) {
+    CheckUnattached(bindings, count);
     ++vertexSamplerBinds;
     Original<decltype(&SDL_BindGPUVertexSamplers)>("SDL_BindGPUVertexSamplers")(pass, slot, bindings, count);
 }
@@ -86,7 +126,14 @@ extern "C" SDL_GPUTexture* SDL_CreateGPUTexture(SDL_GPUDevice* device, const SDL
         SDL_SetError("fixture final-color allocation failure");
         return nullptr;
     }
-    return Original<decltype(&SDL_CreateGPUTexture)>("SDL_CreateGPUTexture")(device, info);
+    auto created = *info;
+    if (created.usage & SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET) {
+        createdDepthUsage = created.usage;
+        if (stripDepthSampling) {
+            created.usage &= ~SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        }
+    }
+    return Original<decltype(&SDL_CreateGPUTexture)>("SDL_CreateGPUTexture")(device, &created);
 }
 
 extern "C" SDL_GPUBuffer* SDL_CreateGPUBuffer(SDL_GPUDevice* device, const SDL_GPUBufferCreateInfo* info) {

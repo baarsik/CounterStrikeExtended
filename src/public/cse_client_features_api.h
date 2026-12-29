@@ -2,6 +2,7 @@
 
 #include "interface.h"
 #include "cse_module_abi.h"
+#include <cstddef>
 #include <cstdint>
 
 namespace cse {
@@ -28,7 +29,7 @@ enum class Status : std::uint32_t {
     Changed = 5,
     // Not allowed by the server, or only in a version that this client no longer supports.
     Prohibited = 6,
-    // Allowed, but this map has no fog.
+    // Allowed, but the server sent no fog for this map.
     NoFog = 7,
     // The renderer cannot draw it.
     Renderer = 8,
@@ -47,7 +48,12 @@ struct FeatureState {
     std::uint32_t status;
     // 1 when the player's setting has no effect, because the server requires or prohibits the feature.
     std::uint32_t fixedByServer;
+    // 1 when cl_effect_quality changes how this renderer draws the feature, whatever the status is.
+    std::uint32_t usesEffectQuality;
 };
+
+// The size before usesEffectQuality was added. The engine still accepts it and then leaves the later fields alone.
+constexpr std::uint32_t FeatureStateMinimumSize = offsetof(FeatureState, usesEffectQuality);
 
 // The fog line of the server. cse_fog.h describes the values. The caller sets size.
 struct FogState {
@@ -79,7 +85,7 @@ struct ClientFeaturesApi {
     std::uint32_t (CSE_ABI_CALL *Count)();
     // Null when the index is not below Count.
     const char* (CSE_ABI_CALL *Name)(std::uint32_t index);
-    // False when the name is unknown or size is too small.
+    // False when the name is unknown or size is below FeatureStateMinimumSize.
     bool (CSE_ABI_CALL *State)(const char* name, FeatureState* state);
     // False without a fog line, or when size is too small. The game's own fog then counts.
     bool (CSE_ABI_CALL *Fog)(FogState* fog);
