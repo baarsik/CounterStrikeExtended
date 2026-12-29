@@ -1849,6 +1849,9 @@
       "exclude": "Tests code that only the Mac build contains."
     }
   },
+  "native/vgui1_utf8": {
+    "reloads_modules": true
+  },
   "native/vgui2_clipboard": {
     "commands": [
       [
