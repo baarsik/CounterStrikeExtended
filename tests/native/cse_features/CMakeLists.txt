@@ -47,6 +47,11 @@ target_include_directories(server SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/en
 engine_features_test(client client_feature_table.cpp "${CSE_SRC}/engine/cse_client_features.cpp"
     "${CSE_SRC}/public/interface.cpp")
 target_link_libraries(client PRIVATE ${CMAKE_DL_LIBS})
+# The real features, with a stand-in for the renderer that draws them.
+engine_features_test(drawing "${CSE_SRC}/public/cse_feature_table.cpp" "${CSE_SRC}/engine/cse_client_features.cpp"
+    "${CSE_SRC}/engine/cse_feature_drawing.cpp" "${CSE_SRC}/public/interface.cpp")
+target_compile_definitions(drawing PRIVATE CSE_ENABLE_GPU_RENDERER=1)
+target_link_libraries(drawing PRIVATE ${CMAKE_DL_LIBS})
 
 # The AMXX module's side, with a stand-in for the AMXX SDK.
 include("${CSE_ROOT}/cmake/ExpatDependency.cmake")

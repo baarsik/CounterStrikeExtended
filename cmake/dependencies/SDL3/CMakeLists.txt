@@ -10,11 +10,14 @@ set(source_root "${CMAKE_CURRENT_BINARY_DIR}/source")
 set(source_patches "")
 set(source_state "archive ${archive_hash}")
 if(APPLE)
-  set(source_patches "${CMAKE_CURRENT_LIST_DIR}/MetalSwapchainPatch.cmake")
+  set(source_patches
+    "${CMAKE_CURRENT_LIST_DIR}/MetalSwapchainPatch.cmake"
+    "${CMAKE_CURRENT_LIST_DIR}/DepthSamplingPatch.cmake")
 elseif(WIN32)
   set(source_patches
     "${CMAKE_CURRENT_LIST_DIR}/D3D12DescriptorHeapPatch.cmake"
-    "${CMAKE_CURRENT_LIST_DIR}/VulkanSwapchainPatch.cmake")
+    "${CMAKE_CURRENT_LIST_DIR}/VulkanSwapchainPatch.cmake"
+    "${CMAKE_CURRENT_LIST_DIR}/DepthSamplingPatch.cmake")
 endif()
 foreach(source_patch IN LISTS source_patches)
   file(SHA256 "${source_patch}" source_patch_hash)

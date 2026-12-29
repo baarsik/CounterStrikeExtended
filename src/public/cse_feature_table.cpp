@@ -4,10 +4,19 @@
 // tests/native/cse_features checks the table.
 #include "cse_features.h"
 
+#include <iterator>
+
 namespace cse::features {
+namespace {
+// Number, name, lowest and highest version, HLTV, decides how fog looks, allowed by default, summary, reason if not.
+constexpr Feature kFeatures[] = {
+    {1, "soft_smoke", 1, 1, true, false, true,
+     "Smoke grenades fade out at walls and floors instead of ending in a hard edge.", ""},
+};
+}
 
 FeatureTable Features() {
-    return {nullptr, 0};
+    return {kFeatures, std::size(kFeatures)};
 }
 
 } // namespace cse::features

@@ -95,6 +95,9 @@ private:
     void UpdateRows();
     void UpdateShaderRow();
     void UpdatePictureValues();
+    void ResetEffectQuality();
+    bool EffectQualityChanged() const;
+    void ApplyEffectQuality();
     void AddServerFeatures();
     void ResetServerFeatures();
     void UpdateServerFeatures();
@@ -110,6 +113,7 @@ private:
     int m_startDisplay = 0;
     int m_startScaling = 0;
     int m_startFrameRate = 0;
+    int m_startEffectQuality = 0;
     int m_iStartRenderer = 0;
 
     vgui2::ComboBox* m_pDisplay;
@@ -121,6 +125,8 @@ private:
     vgui2::Label* m_pRestartNote;
     CCvarToggleCheckButton* m_pVsync;
     vgui2::ComboBox* m_pFrameRate;
+    // Shown only if the renderer can draw a server feature that has a cheaper version.
+    vgui2::ComboBox* m_pEffectQuality;
     CCvarToggleCheckButton* m_pLowLatency;
     CCvarToggleCheckButton* m_pShowFrameRate;
     CCvarSlider* m_pBrightnessSlider;

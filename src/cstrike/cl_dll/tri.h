@@ -16,6 +16,7 @@ public:
 	int dsgads;
 
 	void Think( float time );
+	void Draw( void );
 	void Force( void );
 	static CPartSmokeGrenade* Create( Vector origin, Vector normal, model_s* sprite,
 		float size, float brightness, const char* classname );

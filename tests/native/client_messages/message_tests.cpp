@@ -593,6 +593,19 @@ void ServerFeatures() {
         ReceiveServerInfo( game.maxClients, 0 );
         Require( fixture::allowAllCalls == game.calls, "single-player allows everything" );
     }
+
+    // Half-Life draws none of these features, so its renderer must not prepare them.
+    const struct {
+        const char* directory;
+        int calls;
+    } directories[] = { { "valve", 0 }, { "czero", 1 }, { "cstrike", 1 } };
+    fixture::serverActive = true;
+    cls.demoplayback = false;
+    for ( const auto& directory : directories ) {
+        fixture::gameDirectory = directory.directory;
+        ReceiveServerInfo( 1, 0 );
+        Require( fixture::allowAllCalls == directory.calls, directory.directory );
+    }
 }
 
 // The client drops a whole fullserverinfo with a word that its command filter blocks, and with it every other key.

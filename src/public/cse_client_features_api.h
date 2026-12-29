@@ -28,7 +28,7 @@ enum class Status : std::uint32_t {
     Changed = 5,
     // Not allowed by the server, or only in a version that this client no longer supports.
     Prohibited = 6,
-    // Allowed, but this map has no fog.
+    // Allowed, but the server sent no fog for this map.
     NoFog = 7,
     // The renderer cannot draw it.
     Renderer = 8,
@@ -47,6 +47,8 @@ struct FeatureState {
     std::uint32_t status;
     // 1 when the player's setting has no effect, because the server requires or prohibits the feature.
     std::uint32_t fixedByServer;
+    // 1 when cl_effect_quality changes how this renderer draws the feature, whatever the status is.
+    std::uint32_t usesEffectQuality;
 };
 
 // The fog line of the server. cse_fog.h describes the values. The caller sets size.

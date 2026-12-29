@@ -1,0 +1,110 @@
+{
+  "dxbc": {
+    "compiler": {
+      "sha256": "29634d3914cf875ef4df3230d76d13a37fa4a307025f2b9d9296f342b2700b53",
+      "version": "d3dcompiler_47.dll through a small caller"
+    },
+    "families": {
+      "depth_read": {
+        "entries": {
+          "BlendDepthSamplesFragment": {
+            "bytes": 764,
+            "profile": "ps_5_1",
+            "sha256": "7d68eef7d30a38764176cc4d194cd767b56dcc08654f183f3e97df849b8ef5ee"
+          },
+          "BlendDepthSingleFragment": {
+            "bytes": 696,
+            "profile": "ps_5_1",
+            "sha256": "d6ea46c6b1dfe5deed4acd85ac583ed7c2d5e0d6a6b66833982fe445c23b8627"
+          },
+          "DepthReadVertex": {
+            "bytes": 688,
+            "profile": "vs_5_1",
+            "sha256": "42d2694dcbeb6326437a4b7282a93f613197c0b993e5a6580eea49286d62ae08"
+          },
+          "ReadDepthSamplesFragment": {
+            "bytes": 816,
+            "profile": "ps_5_1",
+            "sha256": "01f1921e57dc3b2093d79269f3e9a07276ddc936bb4b10d01242ef748743b44d"
+          },
+          "ReadDepthSingleFragment": {
+            "bytes": 664,
+            "profile": "ps_5_1",
+            "sha256": "787afcdb3c9bfb3cd55ad90c620056875abfbae6b4d38ad16f0cd77035716cc4"
+          }
+        },
+        "header": {
+          "file": "dxbc_depth_read.h",
+          "sha256": "48440d8f93904ef02c6ef7255dfca635e51061ad1f25995cfe67c51390a01b2f"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
+          "hlsl/depth_read.hlsl": "1c306e99fcaf9d85b708d019de9230ebc2aca83a6a06b0035aa0760e247048be"
+        }
+      }
+    },
+    "flags": [
+      "/nologo",
+      "/WX",
+      "/Ges",
+      "/Gis",
+      "/Zpc",
+      "/O3"
+    ]
+  },
+  "spirv": {
+    "compiler": {
+      "sha256": "29634d3914cf875ef4df3230d76d13a37fa4a307025f2b9d9296f342b2700b53",
+      "version": "dxcompiler.dll: 1.10(5607-b6a4228f)(1.10.2611.19) - 1.10.2611.19 (b6a4228f9)"
+    },
+    "families": {
+      "depth_read": {
+        "entries": {
+          "BlendDepthSamplesFragment": {
+            "bytes": 880,
+            "profile": "ps_6_0",
+            "sha256": "8e3e8c11dd900c9a3515e50cb1465f4d3daeea8d11765f656a964cf6a84d407c"
+          },
+          "BlendDepthSingleFragment": {
+            "bytes": 852,
+            "profile": "ps_6_0",
+            "sha256": "e4c3c183167effe7ec6e7dc082dea52d2cc0622c54f66f1353a33750d6f35bdd"
+          },
+          "DepthReadVertex": {
+            "bytes": 672,
+            "profile": "vs_6_0",
+            "sha256": "b18e6bad26dec4cb6bedd116cdf50bdbfc6741bf6d50eefea6d0348e44adb310"
+          },
+          "ReadDepthSamplesFragment": {
+            "bytes": 1048,
+            "profile": "ps_6_0",
+            "sha256": "28c1c0ea4890e4c8356fbd5a2d65628b1e0dbde36085433f317616c3d9abc144"
+          },
+          "ReadDepthSingleFragment": {
+            "bytes": 828,
+            "profile": "ps_6_0",
+            "sha256": "8a45c812ee19d68092042a2a987ede4740bc7b370f6e49164ace3147b7125edf"
+          }
+        },
+        "header": {
+          "file": "spirv_depth_read.h",
+          "sha256": "79c92370beeadcb8150761e01c959a980d8e2f1688a8ac203f09c6557add8cef"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
+          "hlsl/depth_read.hlsl": "1c306e99fcaf9d85b708d019de9230ebc2aca83a6a06b0035aa0760e247048be"
+        }
+      }
+    },
+    "flags": [
+      "-spirv",
+      "-fspv-target-env=vulkan1.0",
+      "-HV",
+      "2018",
+      "-Zpc",
+      "-Ges",
+      "-WX",
+      "-O3"
+    ]
+  }
+}

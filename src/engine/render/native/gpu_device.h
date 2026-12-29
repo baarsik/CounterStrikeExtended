@@ -26,6 +26,9 @@ struct GpuBackendTraits {
     bool restrictsAnisotropy;
     // SDL's own Direct3D 12 blit needs Shader Model 6, which this renderer does not require.
     bool ownsBlit;
+    // Vulkan promises a readable depth texture only with one and four samples, and SDL does not ask the driver about
+    // the other counts.
+    bool limitsDepthReads;
 };
 
 const GpuBackendTraits& GpuTraits(Backend backend);
@@ -38,6 +41,9 @@ struct GpuDeviceOptions {
 
 // Returns null and a reason when the backend cannot create a device this renderer can use.
 SDL_GPUDevice* CreateGpuDevice(Backend backend, const GpuDeviceOptions& options, std::string& error);
+
+// Whether a shader can read a depth target of this renderer with that many samples.
+bool SupportsDepthReads(SDL_GPUDevice* device, const GpuBackendTraits& traits, SDL_GPUSampleCount samples);
 
 // Rewrites a sampler only where the backend cannot represent it, without changing the texels it selects.
 void NormalizeSampler(const GpuBackendTraits& traits, unsigned levels, SDL_GPUSamplerCreateInfo& info);

@@ -1,5 +1,7 @@
 #include "backend.h"
+#include "native/gpu_session.h"
 #include "native/legacy_dispatch.h"
+#include "native/render_thread.h"
 #include "../gpu_renderer/test_support.h"
 #include "gl_slots.h"
 #include <SDL3/SDL.h>
@@ -167,7 +169,42 @@ void CheckNoBackend() {
     CHECK(std::strcmp(BackendLabel(), "OpenGL") == 0);
     CHECK(!BackendGpuSession());
     CHECK(!BackendRecorder());
+    CHECK(!BackendRenderThread());
     CHECK(BackendDeviceName()[0] == '\0');
+}
+
+unsigned shutdowns = 0;
+bool threadRanAtShutdown = false;
+
+// Where a feature releases what it keeps on the device, so the device and the thread still have to be there.
+void OnShutdown() {
+    using namespace cse::render;
+    ++shutdowns;
+    CHECK(UsingGpu() && BackendGpuSession() && BackendGpuSession()->EffectAccess().device);
+    CHECK(BackendRenderThread());
+    BackendRenderThread()->Drain();
+    BackendRenderThread()->Run([]() {
+        threadRanAtShutdown = true;
+    });
+}
+
+void RequireShutdownCallback(bool threadWorks) {
+    CHECK(shutdowns == 1);
+    // A thread that has failed takes no more work, but can still be waited for.
+    CHECK(threadRanAtShutdown || !threadWorks);
+    // The next renderer has to ask for it again.
+    cse::render::ShutdownBackend();
+    CHECK(shutdowns == 1);
+    shutdowns = 0;
+    threadRanAtShutdown = false;
+}
+
+// A new renderer has a scene before its first frame, and keeps it while its window has no pixels.
+void CheckSceneSize(int size) {
+    using namespace cse::render;
+    const auto expected = static_cast<std::uint32_t>(size);
+    const SceneExtent scene = BackendGpuSession()->Extent();
+    CHECK(scene.width == expected && scene.height == expected);
 }
 
 // What the game does at startup: every attempt has its own window, and a failed one leaves nothing behind.
@@ -190,6 +227,8 @@ void StartupAttempts() {
             CHECK(ActiveBackend() == fixture::TestBackend());
             CHECK(std::strcmp(BackendLabel(), BackendLabel(fixture::TestBackend())) == 0);
             CHECK(BackendDeviceName()[0] != '\0');
+            CheckSceneSize(kWindowSize);
+            SetBackendShutdownCallback(OnShutdown);
             CHECK(ProbeBackendFrame(error) == (fault == StartupFault::None));
             CHECK(error.empty() == (fault == StartupFault::None));
         }
@@ -202,10 +241,16 @@ void StartupAttempts() {
             std::array<unsigned char, kComponents> pixel{};
             CHECK(BackendReadPixels(true, 0, 0, 1, 1, kComponents, 1, pixel.data()));
             CHECK((pixel == std::array<unsigned char, kComponents>{{0, 0, 0, 255}}));
+            BeginBackendFrame(0, 0);
+            CheckSceneSize(kWindowSize);
+            CHECK(shutdowns == 0);
             ShutdownBackend();
         } else {
             CHECK(!error.empty());
             CheckNoBackend();
+        }
+        if (initialized) {
+            RequireShutdownCallback(fault == StartupFault::None);
         }
         SDL_DestroyWindow(window);
     }

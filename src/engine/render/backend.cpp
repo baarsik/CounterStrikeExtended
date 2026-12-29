@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdio>
 #include <memory>
+#include <utility>
 #if defined(CSE_ENABLE_GPU_RENDERER)
 #include "../native_frame_timings.h"
 #include "native/gpu_device.h"
@@ -46,6 +47,7 @@ PresentationStatus lastPresentation;
 RenderThread::Ticket previousFrame = 0;
 // The last submitted part of the current frame.
 RenderThread::Ticket submittedWork = 0;
+void (*shutdownCallback)() = nullptr;
 
 // Leaves the session idle and usable from the calling thread.
 void StopRenderThread() {
@@ -725,10 +727,29 @@ GpuSession* BackendGpuSession() {
 #endif
 }
 
+RenderThread* BackendRenderThread() {
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    return renderThread.get();
+#else
+    return nullptr;
+#endif
+}
+
+void SetBackendShutdownCallback(void (*callback)()) {
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    shutdownCallback = callback;
+#else
+    (void)callback;
+#endif
+}
+
 void ShutdownBackend() {
     ClearBackendSurfaceMeshes();
 #if defined(CSE_ENABLE_GPU_RENDERER)
     if (session) {
+        if (shutdownCallback) {
+            std::exchange(shutdownCallback, nullptr)();
+        }
         // VGUI font retirement has already completed while dispatch/device were still alive.
         RemoveLegacyDispatch();
         StopRenderThread();

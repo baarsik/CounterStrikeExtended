@@ -44,7 +44,8 @@ AMXX module's per-player HUD state, batching and bomb handling.
 `cse_feature_file` checks `cse_features.json`: reading it, every mistake with its place, and what a server decides for a
 map, including the fog. `cse_features` checks the commands that carry the decision to players and to HLTV, the version
 choice, the client marker and who is refused. It also runs the parts of the engine and of the AMXX module that send and
-read it; `amxx/amxxmodule.h` stands in for the AMXX SDK and the test itself for ReHLDS. `client_fog` runs the fog code of
+read it; `amxx/amxxmodule.h` stands in for the AMXX SDK and the test itself for ReHLDS. Its case `drawing` takes the
+real features and lets a stand-in for the renderer say what it can draw. `client_fog` runs the fog code of
 the client library and the engine with and without a server's fog. `tests/fuzz/cse_feature_file` and
 `tests/fuzz/cse_policy` search the parsers.
 

@@ -36,7 +36,7 @@ void* EmptyFactory(const char*, int*) {
 }
 
 int main() {
-    static_assert(sizeof(FeatureState) == 16 && sizeof(FogState) == 68);
+    static_assert(sizeof(FeatureState) == 20 && sizeof(FogState) == 68);
     assert(QueryClientFeatures(nullptr) == nullptr && QueryClientFeatures(EmptyFactory) == nullptr);
     assert(QueryClientFeatures(Factory) == &service);
     service.size = sizeof(ClientFeaturesApi) - 1;

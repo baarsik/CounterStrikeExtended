@@ -107,7 +107,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | HTTP downloads that resume after an interruption, with parallel requests, size checks, retries with backoff and progress, speed and ETA | Client | On | `http_max_active_requests`, `http_max_requests_retries` |
 | Smoother movement of other players: curved paths between snapshots, coasting and blending through late or lost packets, with the same interpolation delay reported to lag compensation | Client | On | Options → Interface, `cl_smoothinterp` |
 | Even client clock: other players, animations and effects no longer step with the arrival of each packet. Demos and single player keep their timing | Client | On | `cl_smoothclock` |
-| Feature file: a server allows, requires or turns off extended features and sets fog, also for single maps. No such feature exists yet | Client, server | No fog, nothing required | `cse_features.json`, `cse_feature_list`, `cse_status` ([details](docs/client-features.md)) |
+| Feature file: a server allows, requires or turns off extended features and sets fog, also for single maps | Client, server | Soft smoke allowed, no fog, nothing required. The module allows no feature until the owner chooses | `cse_features.json`, `cse_feature_list`, `cse_status` ([details](docs/client-features.md)) |
 | Raised client limits for temporary entities, beams, visible entities, models, BSP leaves and studio model vertices | Client | Always | [Engine limits](docs/engine-limits.md) |
 
 ### Rendering and media
@@ -117,6 +117,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | Native renderer through SDL_GPU with 4× MSAA: Metal on macOS, Direct3D 12 or Vulkan on Windows. OpenGL stays available for compatibility | Client | Metal on macOS, Direct3D 12 on Windows | Options → Video → Renderer, `-metal`, `-d3d12`, `-vulkan`, `-gl`, `-nomsaa`, `-norenderthread` ([details](docs/building.md#graphics-renderers)) |
 | Monitor choice for fullscreen and windowed play, remembered by the monitor's name; resolutions show their aspect ratio and the native size | Client | Primary monitor | Options → Video → Monitor |
 | Keep the aspect ratio of a fullscreen resolution with black bars, or stretch it over the monitor; switches live | Client | Keep | Options → Video → Scaling, `vid_stretch_aspect`, `-stretchaspect` |
+| Soft smoke: smoke grenades fade out at walls and floors instead of ending in a hard edge. Not with OpenGL; the server has to allow it | Client | On if the server allows it | Options → Video → Soft smoke and Effect quality, `cl_cse_soft_smoke`, `cl_effect_quality` ([details](docs/client-features.md#soft-smoke)) |
 | Batched, indexed studio-model drawing | Client | On | `r_studio_batch` |
 | WebP images for UI, fonts, logos and HLTV banners; lossless WebP screenshots | Client, HLTV | On | — |
 | SDL3 windowing, input, audio and video playback | All | Always | — |
@@ -310,6 +311,8 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 
 | Cvar | Default | Description |
 | --- | --- | --- |
+| `cl_cse_soft_smoke` | `1` | Draw [soft smoke](docs/client-features.md#soft-smoke) where the server allows it; `0` keeps the usual smoke unless the server requires it. Applies from the next map or connection. Privileged. |
+| `cl_effect_quality` | `1` | Quality of soft smoke: `1` High, `0` Low, which is cheaper for slow graphics cards. Applies at once. Privileged. |
 | `cl_movcmd_rate_fixed` | `1` | With `fps_override 1`, send movement at a fixed 100 Hz; `0` sends one command per frame. Privileged. |
 | `cl_regamedll_pmove` | `1` | Negotiate ReGameDLL movement version 1.0 with servers that advertise it. Reconnect after changing. Privileged. |
 | `cl_smoothclock` | `1` | Run the client clock evenly in multiplayer and correct it slowly from the recent packets; `0` follows each packet, as before. While on, `cl_fixtimerate` and `cl_clockreset` only affect demos. Cannot be set by servers. |

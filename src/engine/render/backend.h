@@ -10,6 +10,7 @@ namespace cse {
 namespace render {
 class FrameRecorder;
 class GpuSession;
+class RenderThread;
 
 #if defined(CSE_DEDICATED_ENGINE)
 inline void ClearBackendSurfaceMeshes() {
@@ -58,6 +59,9 @@ bool ProbeBackendFrame(std::string& error);
 void AddStartupNote(const std::string& note);
 void PrintStartupNotes();
 void ShutdownBackend();
+// Called once, right before the running SDL_GPU renderer shuts down for any reason, while its device and its thread
+// still work. For everything outside the renderer that keeps resources on the device.
+void SetBackendShutdownCallback(void (*callback)());
 void BeginBackendFrame(int width, int height);
 // Returns once the previous frame is presented, so the game is never more than one frame ahead. With VSync, or to
 // wait on purpose, it returns once this frame is presented. With limitToRefreshRate, a frame that comes sooner than the
@@ -78,6 +82,8 @@ bool BackendPresentedSize(int& width, int& height);
 // thread works, use the session only for its extent and its effects.
 FrameRecorder* BackendRecorder();
 GpuSession* BackendGpuSession();
+// Runs the session's work. Never null while an SDL_GPU renderer is active, even if it works without a thread.
+RenderThread* BackendRenderThread();
 bool BackendSceneActive();
 #endif
 }

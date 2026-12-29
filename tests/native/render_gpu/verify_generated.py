@@ -14,6 +14,7 @@ LEGACY_VERTEX_BYTES = 384
 LEGACY_FRAGMENT_BYTES = 240
 EFFECT_BYTES = 208
 BLIT_BYTES = 16
+SMOKE_BYTES = 144
 
 # Component counts of the vertex attributes in location order, as the pipelines in gpu_session.cpp and
 # radar_renderer_gpu_resources.cpp declare them.
@@ -25,6 +26,7 @@ VERTEX_INPUTS = {
     'RadarVertex': [2, 4, 4, 4, 4, 4],
     'GlassVertex': [2, 4, 4, 4, 4, 4],
     'BlitVertex': [],
+    'SmokeVertex': [],
 }
 LEGACY_VERTEX_SHADERS = {entry for entry in VERTEX_INPUTS if entry.startswith('Legacy')}
 # Component counts passed from the vertex to the fragment stage, in location order.
@@ -32,6 +34,7 @@ LEGACY_LINK = [4, 4, 4, 4, 1]
 EFFECT_LINK = [2, 4, 4, 4, 4, 4]
 GLASS_LINK = [2, 2]
 BLIT_LINK = [2]
+SMOKE_LINK = []
 
 
 def catalog():
@@ -53,6 +56,8 @@ def modules(name, symbol):
 def uniform_bytes(entry):
     if entry.startswith('Legacy'):
         return LEGACY_VERTEX_BYTES if entry.endswith('Vertex') else LEGACY_FRAGMENT_BYTES
+    if entry.startswith('Smoke'):
+        return SMOKE_BYTES
     return BLIT_BYTES if entry.startswith('Blit') else EFFECT_BYTES
 
 
@@ -61,6 +66,8 @@ def link(entry):
         return LEGACY_LINK
     if entry.startswith('Glass'):
         return GLASS_LINK
+    if entry.startswith('Smoke'):
+        return SMOKE_LINK
     return BLIT_LINK if entry.startswith('Blit') else EFFECT_LINK
 
 
@@ -219,6 +226,9 @@ def check_common(entry, info, row, combined):
     stage, samplers, uniforms = row
     assert info['stage'] == stage, (entry, info['stage'])
     expected = expected_bindings(stage, samplers, uniforms, combined)
+    if entry.startswith('Smoke'):
+        # Most of its textures are read with Load, which leaves their samplers out of DXBC.
+        expected = [binding for binding in expected if binding[0] != 'sampler' or binding in info['bindings']]
     assert info['bindings'] == expected, (entry, info['bindings'], expected)
     assert info['blocks'] == [uniform_bytes(entry)] * uniforms, (entry, info['blocks'])
 
@@ -281,7 +291,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.parse_args()
     rows = catalog()
-    assert len(rows) == 27, 'could not read the catalog'
+    assert len(rows) == 34, 'could not read the catalog'
     print('PASS', verify_dxbc(rows), 'DXBC and', verify_spirv(rows), 'SPIR-V modules match the catalog')
 
 

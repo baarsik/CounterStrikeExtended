@@ -130,6 +130,7 @@ target_sources(hw_engine PRIVATE
   "${CSE_SDK_DIR}/engine/snd_win.cpp"
   "${CSE_SDK_DIR}/engine/steamid.cpp"
   "${CSE_SDK_DIR}/engine/cse_client_features.cpp"
+  "${CSE_SDK_DIR}/engine/cse_feature_drawing.cpp"
   "${CSE_SDK_DIR}/engine/cse_server_policy.cpp"
   "${CSE_SDK_DIR}/engine/sv_enttools.cpp"
   "${CSE_SDK_DIR}/engine/sv_log.cpp"
@@ -544,7 +545,10 @@ if(CSE_ENABLE_GPU_RENDERER)
     "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_blur.cpp"
     "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_nightvision.cpp"
     "${CSE_SDK_DIR}/engine/render/native/render_thread.cpp"
+    "${CSE_SDK_DIR}/engine/render/native/soft_smoke_renderer.cpp"
     "${CSE_SDK_DIR}/engine/night_vision_gpu.cpp"
+    "${CSE_SDK_DIR}/engine/soft_smoke.cpp"
+    "${CSE_SDK_DIR}/engine/soft_smoke_shape.cpp"
     "${CSE_SDK_DIR}/engine/vgui_background_blur_gpu.cpp")
   if(APPLE)
     list(APPEND cse_gpu_renderer_sources "${CSE_SDK_DIR}/engine/render/native/memory_pressure_apple.cpp")

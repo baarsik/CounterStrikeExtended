@@ -1,4 +1,5 @@
 #include "render/backend.h"
+#include "cse_feature_drawing.h"
 #include "screenshot.h"
 #include "vgui_background_effects.h"
 #include "night_vision.h"
@@ -155,6 +156,7 @@ extern "C" int VID_Init( unsigned short* )
 	Cvar_RegisterVariable( &gl_lowlatency_minslop_ms );
 	Cvar_RegisterVariable( &gl_lowlatency_maxslop_ms );
 	Cvar_RegisterVariable( &gl_lowlatency_debugoutput );
+    CL_InitCseFeatureDrawing();
 	if ( COM_CheckParm( "-gl_log" ) )
 		Cmd_AddCommand( "gl_log", GLimp_EnableLogging );
 	return 1;

@@ -46,9 +46,16 @@ bool serverActive = false;
 Drawing smokeDrawing = Drawing::Full;
 Drawing matchedFogDrawing = Drawing::Full;
 Drawing freeFogDrawing = Drawing::Full;
+int smokeChecks = 0;
+bool smokeUsesQuality = false;
 
 Drawing DrawSmoke(const cse::fog::Fog*) {
+    ++smokeChecks;
     return smokeDrawing;
+}
+
+bool SmokeUsesQuality() {
+    return smokeUsesQuality;
 }
 
 // Like volumetric fog: matched fog can always be replaced, and without fog there is nothing to draw.
@@ -150,7 +157,7 @@ void TestBeforeInit() {
     assert(Api().Count() == 0 && Api().Name(0) == nullptr);
     RequireNoFog();
     // The renderer starts before the client does.
-    CL_SetCseDrawingCheck(kSmoke, DrawSmoke);
+    CL_SetCseDrawingCheck(kSmoke, DrawSmoke, SmokeUsesQuality);
 }
 
 void TestRegistration() {
@@ -281,6 +288,56 @@ void TestRenderer() {
     Receive("1,01");
     RequireState(kSmoke, Status::Prohibited, 0, true);
     RequireState(kFog, Status::NoFog, 0, false);
+    // The options page has one text for both.
+    StartMap();
+    smokeDrawing = Drawing::OnlyWithoutAntialiasing;
+    Receive("1,2");
+    RequireState(kSmoke, Status::Renderer, 0, false);
+    assert(CL_CseLeaveReason() == nullptr);
+}
+
+// The renderer may need a moment before it can draw a feature, so it is asked while the map still loads, but not for
+// what this player does not see.
+void TestRendererIsAskedEarly() {
+    const auto checks = [](const char* policy, float setting) {
+        StartMap();
+        Set(kSmoke, setting);
+        smokeChecks = 0;
+        Receive(policy);
+        return smokeChecks;
+    };
+    assert(checks("1,2", 1.0f) > 0 && checks("1,!2", 0.0f) > 0);
+    assert(checks("1,2", 0.0f) == 0 && checks("1,01", 1.0f) == 0 && checks("", 1.0f) == 0);
+    // Each view asks for the version.
+    checks("1,2", 0.0f);
+    RequireVersions(0, 0, 0);
+    assert(smokeChecks == 0);
+
+    StartMap();
+    smokeChecks = 0;
+    CL_AllowAllCseFeatures();
+    assert(smokeChecks > 0);
+}
+
+// The options page shows the effect quality outside a game too, and whatever the server allows.
+void TestEffectQuality() {
+    const auto uses = [](const char* feature) {
+        FeatureState state{};
+        state.size = sizeof(state);
+        assert(Api().State(feature, &state) && state.usesEffectQuality <= 1);
+        return state.usesEffectQuality == 1;
+    };
+    for (const bool wanted : {true, false}) {
+        smokeUsesQuality = wanted;
+        StartMap();
+        smokeChecks = 0;
+        assert(uses(kSmoke) == wanted && smokeChecks == 0);
+        assert(!uses(kFog) && !uses(kRadar));
+        for (const char* policy : {"1", "1,2", "1,!2"}) {
+            Join(policy);
+            assert(uses(kSmoke) == wanted);
+        }
+    }
 }
 
 void RequireLeave(const std::string& reason) {
@@ -312,6 +369,11 @@ void TestLeaving() {
     smokeDrawing = Drawing::None;
     Receive("1,!2");
     RequireLeave(kRendererReason);
+    StartMap();
+    smokeDrawing = Drawing::OnlyWithoutAntialiasing;
+    Receive("1,!2");
+    RequireLeave("This server requires example_smoke, which your renderer cannot draw with this antialiasing. "
+        "Please start the game with -nomsaa, or choose another renderer in Options > Video.");
     StartMap();
     smokeDrawing = Drawing::Flat;
     Receive("1,!2");
@@ -484,7 +546,7 @@ void TestStatus() {
     assert(CseStatus() == "Watching through HLTV.\n"
                           "Server feature level: 1\n"
                           "  example_smoke: version 2, required only for players on the server\n"
-                          "  example_fog: allowed, but this map has no fog\n"
+                          "  example_fog: allowed, but the server sent no fog for this map\n"
                           "  example_radar: not available through HLTV\n"
                           "  example_sky: not allowed by the server\n");
 
@@ -494,6 +556,9 @@ void TestStatus() {
     Receive("1,21", kMapFog);
     assert(CseStatus().find("  example_smoke: this renderer cannot draw it\n"
                             "  example_fog: this renderer cannot draw it, flat fog instead\n") != std::string::npos);
+    smokeDrawing = Drawing::OnlyWithoutAntialiasing;
+    assert(CseStatus().find("  example_smoke: this renderer cannot draw it with this antialiasing, "
+                            "-nomsaa turns antialiasing off\n") != std::string::npos);
 
     StartMap();
     Set(kFog, 0.0f);
@@ -538,6 +603,8 @@ int main() {
     TestPlayerSettings();
     TestRequired();
     TestRenderer();
+    TestRendererIsAskedEarly();
+    TestEffectQuality();
     TestLeaving();
     TestHostStays();
     TestDemos();

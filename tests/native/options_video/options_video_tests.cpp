@@ -65,9 +65,13 @@ constexpr char SmokeList[] = "Feature_example_smoke";
 constexpr char SmokeStatus[] = "Feature_example_smokeStatus";
 constexpr char FogList[] = "Feature_example_fog";
 constexpr char FogStatus[] = "Feature_example_fogStatus";
+constexpr char QualityCvar[] = "cl_effect_quality";
+constexpr char QualityList[] = "EffectQuality";
+constexpr char QualityLabel[] = "EffectQualityLabel";
 
 const char* gameDirectory = "cstrike";
 std::map<std::string, float> cvars;
+// Writes to the settings of the features and to cl_effect_quality.
 std::vector<std::string> featureWrites;
 std::vector<std::string> commands;
 
@@ -101,7 +105,7 @@ constexpr ClientFeaturesApi FeatureService = {
 void SetState(const char* name, Status status, bool fixedByServer = false) {
     const bool on = status == Status::On || status == Status::Required;
     featureStates[name] = {sizeof(FeatureState), on ? 1u : 0u, static_cast<std::uint32_t>(status),
-        fixedByServer ? 1u : 0u};
+        fixedByServer ? 1u : 0u, 0u};
 }
 
 float GetCvarFloat(char* name) {
@@ -111,7 +115,7 @@ float GetCvarFloat(char* name) {
 
 void SetCvarValue(char* name, float value) {
     const std::string text = name;
-    if (text.rfind("cl_cse_", 0) == 0) {
+    if (text.rfind("cl_cse_", 0) == 0 || text == QualityCvar) {
         featureWrites.push_back(text + "=" + std::to_string(static_cast<int>(value)));
     }
     cvars[text] = value;
@@ -249,12 +253,21 @@ public:
     }
 
     bool ShowsOn(const char* list) {
+        return Shows(list, "#CSEVideo_FeatureOff", "#CSEVideo_FeatureIfAllowed");
+    }
+
+    bool ShowsHighQuality() {
+        return Shows(QualityList, "#CSEVideo_EffectQualityLow", "#CSEVideo_EffectQualityHigh");
+    }
+
+    // Whether a list with the values 0 and 1 shows the second one.
+    bool Shows(const char* list, const char* zeroToken, const char* oneToken) {
         constexpr int NoChoice = -1;
         const int choice = VideoPage::ChoiceValue(&Get<vgui2::ComboBox>(list), NoChoice);
         Require(choice == 0 || choice == 1, "the list always shows a choice");
         // The text on the screen has to agree with the selected item.
-        const char* token = choice == 1 ? "#CSEVideo_FeatureIfAllowed" : "#CSEVideo_FeatureOff";
-        Require(ListText(list) == Localized(token), "the list shows the text of its choice");
+        Require(ListText(list) == Localized(choice == 1 ? oneToken : zeroToken),
+            "the list shows the text of its choice");
         return choice == 1;
     }
 
@@ -290,6 +303,17 @@ private:
     VideoPage* m_page = nullptr;
 };
 
+int Bottom(vgui2::Panel& panel) {
+    int x = 0;
+    int y = 0;
+    panel.GetPos(x, y);
+    return y + panel.GetTall();
+}
+
+int Top(vgui2::Panel& panel) {
+    return Bottom(panel) - panel.GetTall();
+}
+
 // Two features, both turned on by the player, outside a game.
 void Prepare() {
     gameDirectory = "cstrike";
@@ -298,7 +322,8 @@ void Prepare() {
     featureStates.clear();
     SetState("example_smoke", Status::NoServer);
     SetState("example_fog", Status::NoServer);
-    cvars = {{SmokeCvar, 1.0f}, {FogCvar, 1.0f}, {"brightness", 1.0f}, {"gamma", 2.5f}, {"fps_max", 100.0f}};
+    cvars = {{SmokeCvar, 1.0f}, {FogCvar, 1.0f}, {QualityCvar, 1.0f}, {"brightness", 1.0f}, {"gamma", 2.5f},
+        {"fps_max", 100.0f}};
     featureWrites.clear();
     commands.clear();
 }
@@ -355,6 +380,78 @@ void TestTranslatedName(Fixture& fixture) {
     vgui2::localize()->AddString("CSEVideo_Feature_example_smoke", name, "");
     fixture.Open();
     Require(fixture.LabelText("Feature_example_smokeLabel") == name, "a translated feature shows its translation");
+}
+
+void RequireFits(vgui2::Label& label, const char* message) {
+    int width = 0;
+    int height = 0;
+    label.GetTextImage()->GetContentSize(width, height);
+    Require(width > 0 && width <= label.GetWide() && height <= label.GetTall(), message);
+}
+
+// Every feature of this build has a name in every language.
+void TestRealNames(Fixture& fixture) {
+    Prepare();
+    featureNames = {"soft_smoke"};
+    SetState("soft_smoke", Status::On);
+    fixture.Open();
+    Require(fixture.LabelText("Feature_soft_smokeLabel") == Fixture::Localized("#CSEVideo_Feature_soft_smoke"),
+        "soft smoke is translated");
+    RequireFits(fixture.Get<vgui2::Label>("Feature_soft_smokeLabel"), "the name of soft smoke fits");
+}
+
+bool QualityShown(Fixture& fixture) {
+    const bool shown = fixture.Get<vgui2::ComboBox>(QualityList).IsVisible();
+    Require(fixture.Find(QualityLabel)->IsVisible() == shown, "the list and its label belong together");
+    return shown;
+}
+
+void TestEffectQuality(Fixture& fixture) {
+    Prepare();
+    fixture.Open();
+    Require(!QualityShown(fixture), "no row while the renderer draws nothing that uses it");
+    // It does not matter which feature uses it, or what the server allows.
+    for (const Status status : {Status::NoServer, Status::Prohibited, Status::TurnedOff, Status::Required}) {
+        for (const char* feature : {"example_smoke", "example_fog"}) {
+            SetState(feature, status);
+            featureStates[feature].usesEffectQuality = 1;
+            fixture.Settle();
+            Require(QualityShown(fixture), "a row while a feature uses it");
+            SetState(feature, status);
+            fixture.Settle();
+            Require(!QualityShown(fixture), "and no longer afterwards");
+        }
+    }
+    Prepare();
+    featureStates["example_smoke"].usesEffectQuality = 1;
+    gameDirectory = "valve";
+    fixture.Open();
+    Require(!QualityShown(fixture), "Half-Life has no such feature");
+
+    for (const bool high : {true, false}) {
+        Prepare();
+        featureStates["example_smoke"].usesEffectQuality = 1;
+        cvars[QualityCvar] = high ? 1.0f : 0.0f;
+        fixture.Open();
+        Require(fixture.ShowsHighQuality() == high, "the list starts with the saved choice");
+        Require(fixture.Owner().applyEnabled == 0, "opening the page changes nothing");
+        fixture.Choose(QualityList, !high);
+        Require(fixture.Owner().applyEnabled > 0 && featureWrites.empty(), "a changed choice waits for Apply");
+        fixture.Page().OnResetData();
+        fixture.Settle();
+        Require(fixture.ShowsHighQuality() == high, "a discarded choice is gone");
+        fixture.Choose(QualityList, !high);
+        fixture.Page().OnApplyChanges();
+        fixture.Page().OnApplyChanges();
+        Require(featureWrites == std::vector<std::string>{high ? "cl_effect_quality=0" : "cl_effect_quality=1"},
+            "Apply saves the choice once");
+        Require(commands.empty(), "the quality never restarts the game");
+    }
+
+    auto& list = fixture.Get<vgui2::ComboBox>(QualityList);
+    RequireFits(fixture.Get<vgui2::Label>(QualityLabel), "the name of the quality fits");
+    Require(Bottom(fixture.Get<vgui2::Panel>("FrameRateLimit")) <= Top(list) &&
+        Bottom(list) <= Top(fixture.Get<vgui2::Panel>("Vsync")), "the row belongs to Performance");
 }
 
 void TestStatusLines(Fixture& fixture) {
@@ -509,17 +606,6 @@ void TestKeysOnDisabledList(Fixture& fixture) {
     Require(!fixture.ShowsOn(FogList) && fixture.Owner().applyEnabled > 0, "and a letter changes it");
 }
 
-int Bottom(vgui2::Panel& panel) {
-    int x = 0;
-    int y = 0;
-    panel.GetPos(x, y);
-    return y + panel.GetTall();
-}
-
-int Top(vgui2::Panel& panel) {
-    return Bottom(panel) - panel.GetTall();
-}
-
 int Left(vgui2::Panel& panel) {
     int x = 0;
     int y = 0;
@@ -659,6 +745,8 @@ int main(int argc, char** argv) {
             TestHiddenSection(fixture);
             TestRows(fixture);
             TestStatusLines(fixture);
+            TestRealNames(fixture);
+            TestEffectQuality(fixture);
             TestApply(fixture);
             TestFixedByServer(fixture);
             TestKeysOnDisabledList(fixture);

@@ -11,6 +11,7 @@
 #include "metal_radar_map.h"
 #include "metal_radar_mask.h"
 #include "metal_radar_primitive.h"
+#include "metal_soft_smoke.h"
 #endif
 
 #ifdef CSE_GPU_SHADERS_DXBC
@@ -24,6 +25,7 @@
 #include "dxbc_radar_map.h"
 #include "dxbc_radar_mask.h"
 #include "dxbc_radar_primitive.h"
+#include "dxbc_soft_smoke.h"
 #endif
 
 #ifdef CSE_GPU_SHADERS_SPIRV
@@ -37,6 +39,7 @@
 #include "spirv_radar_map.h"
 #include "spirv_radar_mask.h"
 #include "spirv_radar_primitive.h"
+#include "spirv_soft_smoke.h"
 #endif
 
 // Entries every format provides: name, Metal library that holds it, stage, samplers, uniform buffers.
@@ -65,7 +68,14 @@
     SHADER(NightVisionAdapt, NightVision, FRAGMENT, 2, 1) \
     SHADER(NightVisionComposite, NightVision, FRAGMENT, 3, 1) \
     SHADER(GlassVertex, Glass, VERTEX, 1, 1) \
-    SHADER(GlassFragment, Glass, FRAGMENT, 2, 1)
+    SHADER(GlassFragment, Glass, FRAGMENT, 2, 1) \
+    SHADER(SmokeVertex, SoftSmoke, VERTEX, 0, 0) \
+    SHADER(SmokeDepthRangeSamples, SoftSmoke, FRAGMENT, 1, 1) \
+    SHADER(SmokeDepthRangeSingle, SoftSmoke, FRAGMENT, 1, 1) \
+    SHADER(SmokeDepthRangeReduce, SoftSmoke, FRAGMENT, 1, 1) \
+    SHADER(SmokeVolume, SoftSmoke, FRAGMENT, 5, 1) \
+    SHADER(SmokeCompositeSamples, SoftSmoke, FRAGMENT, 7, 1) \
+    SHADER(SmokeCompositeSingle, SoftSmoke, FRAGMENT, 7, 1)
 
 // Metal has no code for these because it uses SDL's blit.
 #define CSE_BLIT_SHADERS(SHADER) \

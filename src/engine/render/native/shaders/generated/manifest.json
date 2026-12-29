@@ -23,7 +23,7 @@
           "sha256": "c6dc4adbbf13ffd9323a21979515849adf123128444423f934c225990e9a64bb"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/blit.hlsl": "3002133b7e0ca8321b8793a559e8bd89255b82795023b72d549e5ec7fc41a0e4"
         }
       },
@@ -45,7 +45,7 @@
           "sha256": "900ecced62568039f9a1d938fbc79a9f4771c5e0a69447fd715aca530251bb1e"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/blur.hlsl": "541b546922becc13233c1f83f7ba6d6eff05c3b4a3b54cdbda7af87be43be09b",
           "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
           "shared/blur_kernel.h": "9659e1c297c3549d29ea9f3554662bd5672e95e44c7765daa4d4162e7cfd110f",
@@ -69,7 +69,7 @@
           "sha256": "9c40ea29b6300af70c4758b29a6273df58c9037511f24b7c57062a0ce4cb5db2"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
           "hlsl/effect_vertex.hlsl": "14dae8b261bbe47e66efe503695455cde6c9871f27b931df93f59eb2fcb64ce6",
           "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
@@ -95,7 +95,7 @@
           "sha256": "5aa359594c60d36de44fb345faf97646754980aa7c34adf424f3c3b4277ed8b3"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
           "hlsl/glass.hlsl": "a88f51516e9f8d327664c0595548ebfa4a648109fc213643d8f705ced46e5fa3",
           "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
@@ -157,7 +157,7 @@
           "sha256": "b7a026efd781f44c4b374b11b498ba41f8879cc8bfe94016904eedc823bce1f0"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/legacy_border.hlsli": "51a8fe5473992728832cad12ceae04bb4313f728757de9039ade417a12ae3b21",
           "hlsl/legacy_fragment.hlsl": "749cc8ff03888bdb13044d6ca28e4533a446890e0a5a67662e0fc3a481fc896a",
           "hlsl/legacy_types.hlsli": "a7d5472d009c796ffdc5586e8909875f87029cb8ef6a613ddbdfb457a75f8029",
@@ -196,7 +196,7 @@
           "sha256": "72ec53441cd4f0d8c7772ccdc807a2a2a4a6c0698793b33d0eebb3181565c9f1"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/legacy_types.hlsli": "a7d5472d009c796ffdc5586e8909875f87029cb8ef6a613ddbdfb457a75f8029",
           "hlsl/legacy_vertex.hlsl": "55e287df928a79d251adf5fa98f31a34380b0b6453e27832e1adb7de31439304",
           "shared/legacy_constants.h": "35f546cf416a44a91cc9735197ca233100c3c356158c6c4899a0f59390354818",
@@ -226,7 +226,7 @@
           "sha256": "9e3a9661314cc7e8215e52d0fcaffa5f990a7cce1896c0795496637a6d7b00bf"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
           "hlsl/night_vision.hlsl": "932c3d9deba1d77a23ec5064c1b825eb0f70d9a313a51c2c0da2ace968a8307c",
           "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
@@ -253,7 +253,7 @@
           "sha256": "85263e2d18bee5382685ed5c9a5ddb9f2e921f542753795b5cf889e12c5c73f7"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
           "hlsl/radar_map.hlsl": "44a19bff3983287549b07cedccd43b032caf38fc6ee846baa569ab443f406948",
           "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
@@ -274,7 +274,7 @@
           "sha256": "7af44b365929c45c8b6bcf053ad3569d9c5c78a9158c1d3928bf878000238836"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
           "hlsl/radar_mask.hlsl": "cd85c4385225cb88ad8d8af5b81d7a43073b4a6a443af4855a9ea0c76a18d7ba",
           "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
@@ -298,7 +298,7 @@
           "sha256": "1898a1e2f4e159fbeeda4c5c87c82ed5b0e3c849c05d37c304877b9abae86afd"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
           "hlsl/radar_primitive.hlsl": "41a62b465e820f596876dfec7b5ff3b2d2bf4024fbead7fd734705c430880ba7",
           "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
@@ -306,6 +306,55 @@
           "shared/radar_shapes.h": "ae2032b0748a8267e543eb89da20ad8df9abd4d9a7471443b3f85df6ac894f5e",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
           "shared/shape_distance.h": "8c3d18b85728183522b23aa60da4188dcffbfe4f7d1cfd1ab2a19eef9d9d9705"
+        }
+      },
+      "soft_smoke": {
+        "entries": {
+          "SmokeCompositeSamples": {
+            "bytes": 22164,
+            "profile": "ps_5_1",
+            "sha256": "0cc42b11b4883ae626ce6c35093413f2a90ebc16e6ed7e802fbbebb84ef0f368"
+          },
+          "SmokeCompositeSingle": {
+            "bytes": 21248,
+            "profile": "ps_5_1",
+            "sha256": "d02cdc29c70dca279878b2df17ef5e4d17ed27709343e5daff6e44e2a8a3839e"
+          },
+          "SmokeDepthRangeReduce": {
+            "bytes": 1844,
+            "profile": "ps_5_1",
+            "sha256": "4f7481662e1657c793323b8559c4d782246422915c32a5720e5b5b6b064faa01"
+          },
+          "SmokeDepthRangeSamples": {
+            "bytes": 2184,
+            "profile": "ps_5_1",
+            "sha256": "af704fff80e2ae0261aede7cc4570aaa5f6baf340d8abfaa33a46b2a3ceef2f6"
+          },
+          "SmokeDepthRangeSingle": {
+            "bytes": 2392,
+            "profile": "ps_5_1",
+            "sha256": "5f4b9fc35fec4871c3f68fb702259549e8d40efd29663f8a12f5d20080bd589b"
+          },
+          "SmokeVertex": {
+            "bytes": 724,
+            "profile": "vs_5_1",
+            "sha256": "8eee542e5f2d3807334024154a344e9614a2c87eb4a7c3806e898aec1d27587c"
+          },
+          "SmokeVolume": {
+            "bytes": 14424,
+            "profile": "ps_5_1",
+            "sha256": "ca7f42f7e00e1f5a79aa1a936c75b3a70b2c8dda6fa24a8a8cb9598247cdd042"
+          }
+        },
+        "header": {
+          "file": "dxbc_soft_smoke.h",
+          "sha256": "c02087b9aa1114c8c88e08d8b3e6fb4b9961dbf949fdf9a7b22e45be4816eb87"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
+          "hlsl/soft_smoke.hlsl": "2a030c8fcf0f339ae7b969d648806365bed0a237f45c36d3b75034b10f88c0a6",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
+          "shared/soft_smoke.h": "39591a638f90a09ec3070da5e39129c4285ca37addb0c8b779d07e7a239831f4"
         }
       }
     },
@@ -342,7 +391,7 @@
           "sha256": "135fe69449313a2506624171cc3db6783b9520c1e945a996841e22e52ba78685"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/blit.hlsl": "3002133b7e0ca8321b8793a559e8bd89255b82795023b72d549e5ec7fc41a0e4"
         }
       },
@@ -364,7 +413,7 @@
           "sha256": "4147a2b6e704ca8674f5ce99aebd2fb962f929983e0397af4b0299d0711f42f4"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/blur.hlsl": "541b546922becc13233c1f83f7ba6d6eff05c3b4a3b54cdbda7af87be43be09b",
           "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
           "shared/blur_kernel.h": "9659e1c297c3549d29ea9f3554662bd5672e95e44c7765daa4d4162e7cfd110f",
@@ -388,7 +437,7 @@
           "sha256": "d24e9f74f2620bdccb08df6469ca2d202f6e08d118e635bfa913413d2dd6c126"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
           "hlsl/effect_vertex.hlsl": "14dae8b261bbe47e66efe503695455cde6c9871f27b931df93f59eb2fcb64ce6",
           "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
@@ -414,7 +463,7 @@
           "sha256": "990031da279f37658554f32c2ff9a503a09ecacab6ae7fd41c77d03f71e7a5a5"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
           "hlsl/glass.hlsl": "a88f51516e9f8d327664c0595548ebfa4a648109fc213643d8f705ced46e5fa3",
           "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
@@ -476,7 +525,7 @@
           "sha256": "cd48821b89dc200ce44a2b2d1134bbfded538de4c50439455ad5c87a8d07f03d"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/legacy_border.hlsli": "51a8fe5473992728832cad12ceae04bb4313f728757de9039ade417a12ae3b21",
           "hlsl/legacy_fragment.hlsl": "749cc8ff03888bdb13044d6ca28e4533a446890e0a5a67662e0fc3a481fc896a",
           "hlsl/legacy_types.hlsli": "a7d5472d009c796ffdc5586e8909875f87029cb8ef6a613ddbdfb457a75f8029",
@@ -515,7 +564,7 @@
           "sha256": "0f695b95a5e500e1c5e7f7d135318276d97c8b455b2ca6bb9ea89c56dc8927a2"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/legacy_types.hlsli": "a7d5472d009c796ffdc5586e8909875f87029cb8ef6a613ddbdfb457a75f8029",
           "hlsl/legacy_vertex.hlsl": "55e287df928a79d251adf5fa98f31a34380b0b6453e27832e1adb7de31439304",
           "shared/legacy_constants.h": "35f546cf416a44a91cc9735197ca233100c3c356158c6c4899a0f59390354818",
@@ -545,7 +594,7 @@
           "sha256": "18c5ff1d33b9b657b538d840cedff6238329723328d036b2ed1ebfda4ee3c160"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
           "hlsl/night_vision.hlsl": "932c3d9deba1d77a23ec5064c1b825eb0f70d9a313a51c2c0da2ace968a8307c",
           "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
@@ -572,7 +621,7 @@
           "sha256": "968d676b8704476af97dd8aa58bc5411b5db4adea01645f18930383bbd982177"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
           "hlsl/radar_map.hlsl": "44a19bff3983287549b07cedccd43b032caf38fc6ee846baa569ab443f406948",
           "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
@@ -593,7 +642,7 @@
           "sha256": "0ad801a5e139e63ac0236e12e5e395850d49f507c425b916681f6dd2db2b4217"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
           "hlsl/radar_mask.hlsl": "cd85c4385225cb88ad8d8af5b81d7a43073b4a6a443af4855a9ea0c76a18d7ba",
           "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
@@ -617,7 +666,7 @@
           "sha256": "746ee56b017ee28b4914d7e47c07f1f2644ee2c4439564d4824f53146b5f7761"
         },
         "sources": {
-          "hlsl/bindings.hlsli": "e56a6992689985e0fae4208d7f86f79040d6a2a9f3c7ff12296f2defd609210d",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/effect_types.hlsli": "5d86c6b6979f90dc4817cef92efa4491d4ec04907e16c0fa38dbecf8637ecaba",
           "hlsl/radar_primitive.hlsl": "41a62b465e820f596876dfec7b5ff3b2d2bf4024fbead7fd734705c430880ba7",
           "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
@@ -625,6 +674,55 @@
           "shared/radar_shapes.h": "ae2032b0748a8267e543eb89da20ad8df9abd4d9a7471443b3f85df6ac894f5e",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
           "shared/shape_distance.h": "8c3d18b85728183522b23aa60da4188dcffbfe4f7d1cfd1ab2a19eef9d9d9705"
+        }
+      },
+      "soft_smoke": {
+        "entries": {
+          "SmokeCompositeSamples": {
+            "bytes": 27080,
+            "profile": "ps_6_0",
+            "sha256": "e411415faa5e452611512b51fffd87d6c82985176897202ce34028009b8c59f5"
+          },
+          "SmokeCompositeSingle": {
+            "bytes": 25888,
+            "profile": "ps_6_0",
+            "sha256": "aea08344add7245591ea31770450b0074eb36da11cc44ab0fdb49636d4de3ad1"
+          },
+          "SmokeDepthRangeReduce": {
+            "bytes": 2732,
+            "profile": "ps_6_0",
+            "sha256": "e99aa6ac40c9ce755ebd5e6b52844a09180d931b35fd199bf4614d6abe0a851c"
+          },
+          "SmokeDepthRangeSamples": {
+            "bytes": 3152,
+            "profile": "ps_6_0",
+            "sha256": "2510b8abc95fe4809d4bba4b7bc48ec3897ef32cfb94fc6ce5fff86298a4068c"
+          },
+          "SmokeDepthRangeSingle": {
+            "bytes": 3344,
+            "profile": "ps_6_0",
+            "sha256": "64328730d04fd0256d70c91e63aa66d67a4812a739a0d31dca818ade35cbba5d"
+          },
+          "SmokeVertex": {
+            "bytes": 608,
+            "profile": "vs_6_0",
+            "sha256": "d405d002a2e26519cecf82b5a38e86d2c445d3a0d7b55b093223e0cd609ec128"
+          },
+          "SmokeVolume": {
+            "bytes": 17452,
+            "profile": "ps_6_0",
+            "sha256": "a5ec08c13f588d899db6170d6051b6c8eb2e7b49bba77d2e5c609c6b69b26ebf"
+          }
+        },
+        "header": {
+          "file": "spirv_soft_smoke.h",
+          "sha256": "6e241a365688640a652d3277a619f5e081ebea82faf02d6072e86bcf89dab8ad"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
+          "hlsl/soft_smoke.hlsl": "2a030c8fcf0f339ae7b969d648806365bed0a237f45c36d3b75034b10f88c0a6",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
+          "shared/soft_smoke.h": "39591a638f90a09ec3070da5e39129c4285ca37addb0c8b779d07e7a239831f4"
         }
       }
     },

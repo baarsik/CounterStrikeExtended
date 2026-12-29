@@ -22,6 +22,7 @@
 #include "z_weather.h"
 #include "../../public/cse_client_features_api.h"
 #include "../../public/cse_fog.h"
+#include "../../public/soft_smoke_api.h"
 
 #include <cmath>
 
@@ -106,7 +107,7 @@ void CreateGasSmoke( Vector origin, Vector velocity, bool insideSmoke, bool spaw
 	smoke->m_bAffectedByForce = false;
 	smoke->m_flFadeSpeed = -1;
 	smoke->m_vColor = Vector( shade, shade, shade );
-	smoke->SetCullFlag( CULL_PVS | CULL_FRUSTUM_PLANE );
+	smoke->SetCullFlag( CULL_PVS | CULL_FRUSTUM_SPHERE );
 	smoke->SetLightFlag( LIGHT_NONE );
 	smoke->SetRenderFlag( RENDER_FACEPLAYER_ROTATEZ );
 	if ( !blowable )
@@ -233,6 +234,59 @@ void CPartSmokeGrenade::Think( float time )
 			m_vVelocity = m_vVelocity * 0.035f;
 		}
 	}
+}
+
+namespace {
+const cse::softsmoke::SoftSmokeApi* softSmoke = nullptr;
+
+// The same steps as in the normal drawing: the particle library limits the color to a byte's range and divides by it,
+// and the engine's triangle API makes bytes again with these factors.
+constexpr float kByteMaximum = 255.0f;
+constexpr float kColorToByte = 255.9f;
+constexpr float kOpacityToByte = 255.0f;
+
+std::uint8_t ColorByte(float color) {
+    if (color > kByteMaximum) {
+        color = kByteMaximum;
+    }
+    if (color < 0.0f) {
+        color = 0.0f;
+    }
+    return static_cast<std::uint8_t>(static_cast<int>(color / kByteMaximum * kColorToByte));
+}
+
+std::uint8_t OpacityByte(float brightness) {
+    return static_cast<std::uint8_t>(static_cast<int>(brightness / kByteMaximum * kOpacityToByte));
+}
+}
+
+void SoftSmoke_SetEngineFactory(CreateInterfaceFn factory) {
+    softSmoke = cse::softsmoke::QuerySoftSmoke(factory);
+}
+
+// Gives the puff to the engine's soft smoke. Without it, or when it does not take the puff, draws the picture.
+void CPartSmokeGrenade::Draw() {
+    // The normal drawing leaves out a puff that ends now, too.
+    if (m_flDieTime == gEngfuncs.GetClientTime()) {
+        return;
+    }
+    if (softSmoke != nullptr) {
+        cse::softsmoke::DrawnPuff puff{};
+        for (int axis = 0; axis < 3; ++axis) {
+            puff.origin[axis] = m_vOrigin[axis];
+        }
+        puff.side = m_flSize;
+        puff.rollDegrees = m_vAngles.z;
+        puff.frame = static_cast<std::uint32_t>(m_iFrame);
+        puff.alpha = OpacityByte(m_flBrightness);
+        // CreateGasSmoke gives all three channels the same value.
+        puff.grey = ColorByte(m_vColor.x);
+        puff.sprite = m_pTexture;
+        if (softSmoke->Submit(&puff)) {
+            return;
+        }
+    }
+    CBaseParticle::Draw();
 }
 
 CPartSmokeGrenade* CPartSmokeGrenade::Create( Vector origin, Vector normal, model_s* sprite,

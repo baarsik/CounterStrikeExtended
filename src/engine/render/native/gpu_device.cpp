@@ -22,12 +22,15 @@ constexpr const char* kWindowsSoftwareAdapter = "Microsoft Basic Render Driver";
 
 // Indexed by Backend.
 constexpr std::array<GpuBackendTraits, kBackendCount> kTraits{{
-    {Backend::OpenGL, "", SDL_GPU_SHADERFORMAT_INVALID, kTightRows, kDefaultStreamBytes, false, false, false},
-    {Backend::Metal, "metal", SDL_GPU_SHADERFORMAT_METALLIB, kTightRows, kDefaultStreamBytes, false, false, false},
+    {Backend::OpenGL, "", SDL_GPU_SHADERFORMAT_INVALID, kTightRows, kDefaultStreamBytes, false, false, false,
+        false},
+    {Backend::Metal, "metal", SDL_GPU_SHADERFORMAT_METALLIB, kTightRows, kDefaultStreamBytes, false, false, false,
+        false},
     {Backend::Direct3D12, "direct3d12", SDL_GPU_SHADERFORMAT_DXBC, kDirect3D12RowAlignment, kDirect3D12StreamBytes,
-        true, true, true},
+        true, true, true, false},
     // Vulkan leaves anisotropic filtering with nearest filters to the driver, and some then blend neighboring texels.
-    {Backend::Vulkan, "vulkan", SDL_GPU_SHADERFORMAT_SPIRV, kTightRows, kDefaultStreamBytes, false, true, false},
+    {Backend::Vulkan, "vulkan", SDL_GPU_SHADERFORMAT_SPIRV, kTightRows, kDefaultStreamBytes, false, true, false,
+        true},
 }};
 
 const char* ShaderFormatProperty(SDL_GPUShaderFormat format) {
@@ -74,8 +77,9 @@ SDL_GPUDevice* CreateGpuDevice(Backend backend, const GpuDeviceOptions& options,
     SDL_SetStringProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, traits.driver);
     SDL_SetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, options.debug);
     SDL_SetBooleanProperty(properties, ShaderFormatProperty(traits.shaderFormat), true);
-    // No shader uses storage resources, or more than three samplers and one uniform buffer, so older Direct3D 12
-    // hardware qualifies. Each backend ignores the other backends' properties.
+    // SDL asks for this only if a shader uses more than eight storage resources, and none here uses any, so older
+    // Direct3D 12 hardware qualifies. Samplers do not count for it: SDL allows 16 for each stage, and soft smoke uses
+    // the most here, seven. Each backend ignores the other backends' properties.
     SDL_SetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_D3D12_ALLOW_FEWER_RESOURCE_SLOTS_BOOLEAN, true);
     SDL_SetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_REQUIRE_HARDWARE_ACCELERATION_BOOLEAN,
         !options.allowSoftware);
@@ -107,6 +111,14 @@ SDL_GPUDevice* CreateGpuDevice(Backend backend, const GpuDeviceOptions& options,
     }
     error.clear();
     return device;
+}
+
+bool SupportsDepthReads(SDL_GPUDevice* device, const GpuBackendTraits& traits, SDL_GPUSampleCount samples) {
+    if (traits.limitsDepthReads && samples != SDL_GPU_SAMPLECOUNT_1 && samples != SDL_GPU_SAMPLECOUNT_4) {
+        return false;
+    }
+    return SDL_GPUTextureSupportsFormat(device, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTURETYPE_2D,
+        SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
 }
 
 void NormalizeSampler(const GpuBackendTraits& traits, unsigned levels, SDL_GPUSamplerCreateInfo& info) {
