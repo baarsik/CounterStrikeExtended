@@ -20,7 +20,6 @@ constexpr float AimPitchScale = 90.0f;
 // And the previous decision's rates and its age.
 constexpr float PreviousRateScale = 360.0f;
 constexpr float PreviousAgeScale = DecisionSeconds;
-constexpr int PreviousAgeFeature = PreviousActionOffset + 1;
 constexpr int PreviousYawRateFeature = PreviousActionOffset + 2;
 constexpr int PreviousPitchRateFeature = PreviousActionOffset + 3;
 constexpr float FlagSet = 0.5f;
@@ -74,7 +73,9 @@ void PastTurns::Add(const PastTurn &turn) {
     m_count = std::min(m_count + 1, MaxPastTurns);
 }
 
-void PastTurns::Follow(const Features &features, const TurnBins &bins) {
+void PastTurns::Follow(const Features &features, const TurnBins &bins, float seconds) {
+    // A command says how long it is in whole milliseconds, so the two times agree to one at best.
+    constexpr float EvenSeconds = 0.001f;
     const auto feature = [&features](int index) {
         return features[static_cast<std::size_t>(index)];
     };
@@ -83,9 +84,10 @@ void PastTurns::Follow(const Features &features, const TurnBins &bins) {
         return;
     }
 
+    const float between = feature(PreviousAgeFeature) * PreviousAgeScale;
     Add({ bins,
         { feature(PreviousYawRateFeature) * PreviousRateScale, feature(PreviousPitchRateFeature) * PreviousRateScale },
-        feature(PreviousAgeFeature) * PreviousAgeScale });
+        std::fabs(between - seconds) <= EvenSeconds ? between : seconds });
 }
 
 bool DecisionClock::Due(double time, double step) {

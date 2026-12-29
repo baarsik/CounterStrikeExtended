@@ -426,8 +426,8 @@ void bb_bot_reward_view(bb_bot *bot, float reward);
 void bb_bot_overrule(bb_bot *bot, uint32_t parts);
 // Tells a bot what the game ran in place of the last command it gave, whoever made it. A bot whose
 // model draws whole turns is shown its past, and that is the turn really made and the keys really held,
-// as in the recordings it learned from. Not told, it takes its own command to have run. Changes
-// nothing for bots of version 1.
+// as in the recordings it learned from. Not told, it takes its own command to have run, and the
+// fallback of the snapshot where bb_bot_think failed. Changes nothing for bots of version 1.
 void bb_bot_ran(bb_bot *bot, const bb_command *command);
 
 // How many decisions the bot's learned policy has made since the bot was created: a
