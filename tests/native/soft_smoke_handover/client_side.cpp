@@ -60,6 +60,7 @@ enum class Call : std::uint8_t { RenderMode, Begin, End, Color, Coordinate, Vert
 handover::CallBytes calls;
 std::vector<std::array<float, 4>> colors;
 std::vector<int> order;
+std::vector<handover::Picture> pictures;
 bool aboveWater = false;
 float clientTime = 1.0f;
 const model_s* loadedSprite = nullptr;
@@ -71,6 +72,10 @@ void Record(Call call) {
 void RenderMode(int mode) {
     Record(Call::RenderMode);
     Append(calls, mode);
+    // The mode comes after the sprite, and another one after the picture.
+    if (!pictures.empty() && pictures.back().corners.empty()) {
+        pictures.back().additive = mode == kRenderTransAdd;
+    }
 }
 
 void Begin(int primitive) {
@@ -88,6 +93,7 @@ void SetColor(float red, float green, float blue, float alpha) {
         Append(calls, value);
     }
     colors.push_back({red, green, blue, alpha});
+    pictures.back().color = colors.back();
 }
 
 void SetCoordinate(float u, float v) {
@@ -101,6 +107,7 @@ void AddVertex(float* position) {
     for (int axis = 0; axis < 3; ++axis) {
         Append(calls, position[axis]);
     }
+    pictures.back().corners.push_back({position[0], position[1], position[2]});
 }
 
 void SetCull(TRICULLSTYLE style) {
@@ -113,6 +120,8 @@ int BindSprite(model_s* sprite, int frame) {
     Append(calls, sprite);
     Append(calls, frame);
     order.push_back(frame);
+    pictures.emplace_back();
+    pictures.back().frame = frame;
     return 1;
 }
 
@@ -294,6 +303,7 @@ void Start() {
     calls.clear();
     colors.clear();
     order.clear();
+    pictures.clear();
     g_flGravity = 800.0f;
 }
 
@@ -388,7 +398,7 @@ void AddWeather(Weather kind, const PuffValues& values) {
     particle->InitializeSprite(Vector(0, 0, 0), Vector(0, 0, 0), const_cast<model_s*>(values.sprite), 1, 255);
     particle->m_iRendermode = mode;
     particle->m_flStretchY = stretch;
-    particle->SetLightFlag(LIGHT_NONE);
+    particle->SetLightFlag(kind == Weather::Grass ? LIGHT_COLOR : LIGHT_NONE);
     if (kind == Weather::Snow || kind == Weather::Wind) {
         particle->SetRenderFlag(RENDER_FACEPLAYER_ROTATEZ);
     }
@@ -433,11 +443,18 @@ std::vector<std::array<float, 4>> TakeColors() {
 
 void NoteSoftSmoke() {
     order.push_back(kSoftSmoke);
+    pictures.emplace_back();
 }
 
 std::vector<int> TakeOrder() {
     std::vector<int> taken;
     taken.swap(order);
+    return taken;
+}
+
+std::vector<Picture> TakePictures() {
+    std::vector<Picture> taken;
+    taken.swap(pictures);
     return taken;
 }
 

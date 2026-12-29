@@ -25,7 +25,7 @@ public:
 #endif
 };
 
-// Rain, snow, grass, wind, and the splashes and ripples of rain. In front of soft smoke they are drawn after it.
+// Rain, snow, grass, wind, and the splashes and ripples of rain. Those with soft smoke behind them are drawn after it.
 class CPartWeather : public CBaseParticle
 {
 public:

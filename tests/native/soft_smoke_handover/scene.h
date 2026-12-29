@@ -84,6 +84,17 @@ constexpr int kSoftSmoke = -1;
 
 using Color = std::array<std::uint8_t, 4>;
 
+// A picture as the client gives it to the triangle API, or all the soft smoke, which has no more than the number.
+struct Picture {
+    // As in the order above.
+    int frame = kSoftSmoke;
+    // Whether it adds to the view instead of blending with it.
+    bool additive = false;
+    std::array<float, 4> color{};
+    // Upper left, lower left, lower right, upper right.
+    std::vector<std::array<float, 3>> corners;
+};
+
 // Every call of the triangle API with all its values, one after another.
 using CallBytes = std::vector<std::uint8_t>;
 
@@ -126,6 +137,8 @@ CallBytes TakeCalls();
 std::vector<std::array<float, 4>> TakeColors();
 void NoteSoftSmoke();
 std::vector<int> TakeOrder();
+// The same with everything that decides how a picture looks.
+std::vector<Picture> TakePictures();
 int PuffsAlive();
 void CheckLayout();
 // Whether the particle library draws the newest puff: as the game sets it up, and with the box test it had before.

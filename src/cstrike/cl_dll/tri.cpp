@@ -263,13 +263,8 @@ std::uint8_t OpacityByte(float brightness) {
 }
 
 // The particle library draws from far to near, but the engine lays all puffs of soft smoke over the view at once. So
-// weather that comes after a puff waits until the library is done. Then it is drawn before the smoke if a later puff
-// covers it, and after the smoke otherwise. The smoke itself stays one piece, so it hides the same either way.
-struct Ball {
-    Vector center;
-    float radius;
-};
-
+// weather that comes after a puff waits until the smoke is there. Then it is drawn once, as weak as the later puffs of
+// today's smoke would have left it. The smoke itself stays one piece, so it hides the same either way.
 struct WaitingWeather {
     // Valid while the library draws and right after, since it removes particles only before it draws.
     CPartWeather* particle;
@@ -280,7 +275,7 @@ struct WaitingWeather {
 bool softSmokeTaken = false;
 std::vector<WaitingWeather> waitingWeather;
 // The puffs that came after the first waiting particle.
-std::vector<Ball> laterPuffs;
+std::vector<cse::softsmoke::DrawnPuff> laterPuffs;
 
 void ForgetWeather() {
     softSmokeTaken = false;
@@ -288,32 +283,164 @@ void ForgetWeather() {
     laterPuffs.clear();
 }
 
-// Around the picture as the particle library draws it, which stretches it upward from its lower edge.
-Ball BallAround(const CPartWeather& particle) {
+// A place in the view: to the right and up, for each unit forward.
+struct ViewPlace {
+    float right;
+    float up;
+};
+
+// The eye and the directions in which the particle library draws the pictures of the smoke.
+struct PictureView {
+    Vector origin;
+    Vector forward;
+    Vector right;
+    Vector up;
+};
+
+// The game sees nothing nearer than this.
+constexpr float kNearPlane = 4.0f;
+
+float DepthOf(const PictureView& view, const Vector& point) {
+    return DotProduct(point - view.origin, view.forward);
+}
+
+ViewPlace PlaceOf(const PictureView& view, const Vector& point, float depth) {
+    const Vector way = point - view.origin;
+    return {DotProduct(way, view.right) / depth, DotProduct(way, view.up) / depth};
+}
+
+// The picture of a later puff as today's smoke has it: a square parallel to the screen, turned by its roll.
+struct PuffPicture {
+    ViewPlace middle;
+    // The corners of the picture are this far from its middle.
+    float reach;
+    // From a distance in the view to a share of the picture's width, along the view and across it.
+    float cosine;
+    float sine;
+    float opacity;
+    float grey;
+    const std::uint8_t* alpha;
+};
+std::vector<PuffPicture> puffPictures;
+
+// Leaves an unusable picture without reach, so the number of a puff stays the same.
+PuffPicture MakePuffPicture(const cse::softsmoke::DrawnPuff& puff, const PictureView& view,
+    const cse::softsmoke::SmokePictures& pictures) {
+    constexpr float kDegreesToRadians = 3.14159265f / 180.0f;
+    constexpr float kHalfDiagonal = 0.7071068f;
+    constexpr float kNoReach = -1.0f;
+    const Vector origin(puff.origin[0], puff.origin[1], puff.origin[2]);
+    const float depth = DepthOf(view, origin);
+    PuffPicture picture{};
+    picture.reach = kNoReach;
+    // The near plane cuts off the whole picture or nothing of it.
+    if (!(depth > kNearPlane) || !(puff.side > 0.0f)) {
+        return picture;
+    }
+    const float cosine = std::cos(puff.rollDegrees * kDegreesToRadians);
+    const float sine = std::sin(puff.rollDegrees * kDegreesToRadians);
+    picture.middle = PlaceOf(view, origin, depth);
+    picture.reach = kHalfDiagonal * puff.side / depth;
+    picture.cosine = cosine * depth / puff.side;
+    picture.sine = sine * depth / puff.side;
+    picture.opacity = static_cast<float>(puff.alpha) / (kByteMaximum * kByteMaximum);
+    picture.grey = static_cast<float>(puff.grey);
+    // Like the engine, shows the first picture for one that does not exist.
+    const std::size_t frame = puff.frame < pictures.frames ? puff.frame : 0;
+    picture.alpha = pictures.alpha + frame * pictures.width * pictures.height;
+    return picture;
+}
+
+// How much the picture hides at the place, 0 to 1.
+float OpacityAt(const PuffPicture& picture, const ViewPlace& place, const cse::softsmoke::SmokePictures& pictures) {
+    const float right = place.right - picture.middle.right;
+    const float up = place.up - picture.middle.up;
+    if (right < -picture.reach || right > picture.reach || up < -picture.reach || up > picture.reach) {
+        return 0.0f;
+    }
+    const float across = 0.5f + right * picture.cosine - up * picture.sine;
+    const float down = 0.5f - right * picture.sine - up * picture.cosine;
+    if (!(across >= 0.0f) || !(across < 1.0f) || !(down >= 0.0f) || !(down < 1.0f)) {
+        return 0.0f;
+    }
+    const std::size_t column = static_cast<std::size_t>(across * static_cast<float>(pictures.width));
+    const std::size_t row = static_cast<std::size_t>(down * static_cast<float>(pictures.height));
+    return picture.opacity * static_cast<float>(picture.alpha[row * pictures.width + column]);
+}
+
+// The middle of the picture as the particle library draws it, which stretches it upward from its lower edge.
+Vector MiddleOf(const CPartWeather& particle) {
     Vector forward, right, up;
     gEngfuncs.pfnAngleVectors(particle.m_vAngles, forward, right, up);
-    const float width = particle.m_flSize * particle.m_flStretchX;
-    const float height = particle.m_flSize * particle.m_flStretchY;
-    return {particle.m_vOrigin + up * ((height - particle.m_flSize) * 0.5f), std::hypot(width, height) * 0.5f};
+    return particle.m_vOrigin + up * (particle.m_flSize * (particle.m_flStretchY - 1.0f) * 0.5f);
 }
 
-// Whether the way from the eye to the particle leads through the puff. In doubt it does.
-bool Covers(const Ball& puff, const Ball& particle, const Vector& eye) {
-    const Vector way = particle.center - eye;
-    const Vector toPuff = puff.center - eye;
-    const float lengthSquared = DotProduct(way, way);
-    // The place on the way that is nearest to the puff, 0 at the eye and 1 at the particle.
-    const float nearest = lengthSquared > 0.0f ? DotProduct(toPuff, way) / lengthSquared : 0.0f;
-    const float share = (std::min)((std::max)(nearest, 0.0f), 1.0f);
-    const Vector gap = toPuff - way * share;
-    const float reach = puff.radius + particle.radius;
-    return DotProduct(gap, gap) < reach * reach;
+// Nobody sees less than half a step of a byte.
+constexpr float kLeastBrightness = 0.5f;
+
+// What the later puffs do to a particle.
+struct PuffCover {
+    // What they leave of it, 0 to 1.
+    float share;
+    // Their own light in front of it, 0 to 255.
+    float light;
+};
+
+// One place is enough for the whole picture: even for a streak of rain more of them change its strength by less than
+// 2 percent.
+PuffCover CoverOf(const WaitingWeather& weather, const PictureView& view,
+    const cse::softsmoke::SmokePictures& pictures) {
+    const Vector middle = MiddleOf(*weather.particle);
+    const ViewPlace place = PlaceOf(view, middle, (std::max)(DepthOf(view, middle), kNearPlane));
+    PuffCover cover{1.0f, 0.0f};
+    for (std::size_t puff = weather.puffsBehind; puff < puffPictures.size(); ++puff) {
+        const float opacity = OpacityAt(puffPictures[puff], place, pictures);
+        cover.share *= 1.0f - opacity;
+        cover.light += (puffPictures[puff].grey - cover.light) * opacity;
+        if (cover.share * weather.particle->m_flBrightness < kLeastBrightness) {
+            return {0.0f, 0.0f};
+        }
+    }
+    return cover;
 }
 
-bool IsCovered(const WaitingWeather& weather, const Vector& eye) {
-    const Ball ball = BallAround(*weather.particle);
-    return std::any_of(laterPuffs.begin() + static_cast<std::ptrdiff_t>(weather.puffsBehind), laterPuffs.end(),
-        [&ball, &eye](const Ball& puff) { return Covers(puff, ball, eye); });
+// Rain and mist cover what is behind them, and here the later puffs are behind them too. Less opacity alone would make
+// them too faint, because they differ less from the smoke than from the view behind it. So they take on the color of
+// the puffs instead and keep most of their opacity. It still goes to zero with the share, or a hidden drop would show
+// wherever the soft smoke is darker or lighter than the puffs.
+void MixWithPuffs(CPartWeather& particle, const PuffCover& cover) {
+    const float hidden = 1.0f - cover.share;
+    const float kept = 1.0f - hidden * hidden * hidden * hidden;
+    const float grey = cover.light / hidden;
+    const Vector smoke(grey, grey, grey);
+    particle.m_vColor = smoke + (particle.m_vColor - smoke) * (cover.share / kept);
+    particle.m_flBrightness *= kept;
+}
+
+void DrawCovered(CPartWeather& particle, const PuffCover& cover) {
+    if (cover.share <= 0.0f) {
+        return;
+    }
+    const float brightness = particle.m_flBrightness;
+    const Vector color = particle.m_vColor;
+    if (cover.share < 1.0f) {
+        if (particle.m_iRendermode == kRenderTransAlpha) {
+            // The engine cuts this opacity down to a whole byte. Today it does so before the smoke dims the particle.
+            particle.m_flBrightness = static_cast<float>(OpacityByte(brightness));
+            // Only a white picture without light has the color of the particle. Grass has its own colors.
+            if ((particle.GetRenderFlags() & LIGHT_NONE) != 0) {
+                MixWithPuffs(particle, cover);
+            } else {
+                particle.m_flBrightness *= cover.share;
+            }
+            particle.m_flBrightness += 0.5f;
+        } else {
+            particle.m_flBrightness = brightness * cover.share;
+        }
+    }
+    particle.CBaseParticle::Draw();
+    particle.m_flBrightness = brightness;
+    particle.m_vColor = color;
 }
 
 void DrawWaitingWeather() {
@@ -324,25 +451,29 @@ void DrawWaitingWeather() {
     laterPuffs.clear();
 }
 
-// Call it when the particle library is done with the view.
-void FinishWeather() {
-    if (!laterPuffs.empty()) {
-        Vector viewOrigin, viewUp, viewRight, viewForward;
-        IEngineStudio.GetViewInfo(viewOrigin, viewUp, viewRight, viewForward);
-        auto uncovered = waitingWeather.begin();
-        for (const WaitingWeather& weather : waitingWeather) {
-            if (IsCovered(weather, viewOrigin)) {
-                weather.particle->CBaseParticle::Draw();
-            } else {
-                *uncovered = weather;
-                ++uncovered;
-            }
-        }
-        waitingWeather.erase(uncovered, waitingWeather.end());
+// Call it when the particle library is done with the view, with the angles that it got.
+void FinishWeather(const Vector& pictureAngles) {
+    if (waitingWeather.empty()) {
+        return;
     }
-    if (!waitingWeather.empty()) {
-        softSmoke->Draw();
+    cse::softsmoke::SmokePictures pictures{};
+    if (!softSmoke->Pictures(&pictures)) {
+        // Without them the smoke covers all of this weather.
         DrawWaitingWeather();
+        return;
+    }
+    PictureView view;
+    Vector viewUp, viewRight, viewForward;
+    IEngineStudio.GetViewInfo(view.origin, viewUp, viewRight, viewForward);
+    // The roll of the view does not turn the smoke.
+    gEngfuncs.pfnAngleVectors(Vector(pictureAngles.x, pictureAngles.y, 0.0f), view.forward, view.right, view.up);
+    puffPictures.clear();
+    for (const cse::softsmoke::DrawnPuff& puff : laterPuffs) {
+        puffPictures.push_back(MakePuffPicture(puff, view, pictures));
+    }
+    softSmoke->Draw();
+    for (const WaitingWeather& weather : waitingWeather) {
+        DrawCovered(*weather.particle, CoverOf(weather, view, pictures));
     }
 }
 }
@@ -372,8 +503,7 @@ void CPartSmokeGrenade::Draw() {
         if (softSmoke->Submit(&puff)) {
             softSmokeTaken = true;
             if (!waitingWeather.empty()) {
-                // Half the diagonal of the picture.
-                laterPuffs.push_back({m_vOrigin, std::hypot(m_flSize, m_flSize) * 0.5f});
+                laterPuffs.push_back(puff);
             }
             return;
         }
@@ -428,12 +558,12 @@ void CL_DLLEXPORT HUD_DrawTransparentTriangles( void )
 	RenderFog();
 	if ( g_pParticleMan )
 	{
-		g_pParticleMan->SetVariables( g_flGravity,
-			g_iUser1 == 0 || g_iUser1 == 3 ? gHUD.m_vecAngles : v_angles );
-		// An error can leave the last view early.
+		const Vector pictureAngles = g_iUser1 == 0 || g_iUser1 == 3 ? gHUD.m_vecAngles : v_angles;
+		g_pParticleMan->SetVariables( g_flGravity, pictureAngles );
+		// What waited in the last view may be gone.
 		ForgetWeather();
 		g_pParticleMan->Update();
-		FinishWeather();
+		FinishWeather( pictureAngles );
 		g_Environment.Update();
 	}
 }

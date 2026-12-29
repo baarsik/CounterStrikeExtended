@@ -354,7 +354,20 @@ void CSE_ABI_CALL DrawTaken() {
     SoftSmoke_DrawView();
 }
 
-SoftSmokeApi api{sizeof(SoftSmokeApi), SoftSmokeVersion, Available, Submit, DrawTaken};
+bool CSE_ABI_CALL Pictures(SmokePictures* wanted) {
+    // The first puff of a view sets its sprite, and no other sprite is loaded until the next view.
+    if (!wanted || !collection.sprite) {
+        return false;
+    }
+    const SmokeSprite& sprite = *pictures.Sprite();
+    wanted->alpha = sprite.pixels.data();
+    wanted->width = sprite.width;
+    wanted->height = sprite.height;
+    wanted->frames = sprite.frames;
+    return true;
+}
+
+SoftSmokeApi api{sizeof(SoftSmokeApi), SoftSmokeVersion, Available, Submit, DrawTaken, Pictures};
 
 void* CreateSoftSmoke() {
     return &api;
@@ -418,10 +431,10 @@ bool SoftSmoke_MayDraw() {
 
 void SoftSmoke_BeginView() {
     collection.open = false;
+    collection.sprite = nullptr;
     if (!ViewShowsSoftSmoke() || !Available()) {
         return;
     }
-    collection.sprite = nullptr;
     collection.refused = nullptr;
     collection.frame = {};
     collection.open = DescribeView(collection.frame);

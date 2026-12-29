@@ -22,10 +22,16 @@ while the game goes on. A fault there can also show as a hang, so the suite has 
 `support` checks what servers learn about the renderer: no answer before there is a scene, one that a minimized window
 does not change, a failure that stays until the next renderer, and whether antialiasing is the reason.
 
-`weather`, `weather-clouds`, `weather-random` and `weather-views` check that rain, snow, grass, wind, ripples and
-splashes in front of soft smoke are drawn after it and those behind it before it, that the smoke itself does not change,
-and that nothing waits in views without soft smoke. `weather-random` compares the order with rays from the eye through
-the pictures. `colored-sprites` checks that a sprite with a color of its own stays a picture.
+`weather`, `weather-clouds`, `weather-random`, `weather-pictures` and `weather-views` check rain, snow, grass, wind,
+ripples and splashes. Those behind all smoke are drawn before it. The others are drawn after it, as weak as the nearer
+puffs of today's smoke would have left them, and the smoke itself does not change. Views without soft smoke keep their
+order. `weather-clouds` and `weather-random` draw the same moment with today's smoke and with soft smoke. They follow
+rays from the eye through the recorded pictures of today's smoke and compare each particle in its middle, and the
+strength of all whole pictures together. Rain and wind mix their color with that of the puffs, so for them the tests
+compare how much they change a dark and a bright view. `weather-pictures` checks what the service says about the
+pictures of the smoke.
+
+`colored-sprites` checks that a sprite with a color of its own stays a picture.
 
 `culling` compares the sphere test of the particle library with the box test that smoke had before. A soft puff faces
 the eye instead of the screen, so the box test loses puffs at the edge of the screen and next to the player.
