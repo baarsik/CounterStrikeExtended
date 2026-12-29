@@ -32,6 +32,9 @@ namespace {
 using cse::bbot::BotType;
 using cse::botbrain_clock::CarryMsec;
 using cse::botbrain_fire::Attack;
+using cse::botbrain_fire::Body;
+using cse::botbrain_fire::MateBlocks;
+using cse::botbrain_fire::MateGuard;
 using cse::botbrain_fire::MayHit;
 using cse::botbrain_fire::Reach;
 using cse::botbrain_fire::ReachAtPlayer;
@@ -255,6 +258,8 @@ struct BrainSlot {
     float blockedSince = 0.0f;
     // The same for a bot that plays as its network draws.
     cse::botbrain_blocked::BlockTest blockTest;
+    // Keeps the bot's shots from teammates in its line of fire.
+    MateGuard mateGuard;
     // ZBot moves the bot since zbotMovesSince, to free it, for at least
     // zbotMoveSeconds of moving.
     bool zbotMoves = false;
@@ -1532,9 +1537,50 @@ bool HostageInLineOfFire(CCSBot *bot, const Vector &view) {
     return false;
 }
 
+// Whether a teammate is in the line of a shot with this view, before any enemy.
+bool MateInLineOfFire(CCSBot *bot, const Vector &view) {
+    if (CSGameRules()->IsFreeForAll()) {
+        return false;
+    }
+
+    std::array<Body, MAX_CLIENTS> bodies {};
+    std::size_t count = 0;
+    for (int index = 1; index <= gpGlobals->maxClients; index++) {
+        CBasePlayer *player = UTIL_PlayerByIndex(index);
+        if (!UTIL_IsValidPlayer(player) || player == bot || !player->IsAlive()
+            || (player->m_iTeam != TERRORIST && player->m_iTeam != CT)) {
+            continue;
+        }
+
+        const Vector low = player->pev->origin + player->pev->mins;
+        const Vector high = player->pev->origin + player->pev->maxs;
+        bodies[count] = { ToVec3(low), ToVec3(high), bot->BotRelationship(player) == CBot::BOT_TEAMMATE };
+        count++;
+    }
+
+    Vector forward;
+    UTIL_MakeVectorsPrivate(view + bot->pev->punchangle, forward, nullptr, nullptr);
+    return MateBlocks(ToVec3(bot->GetGunPosition()), ToVec3(forward), bodies.data(), count);
+}
+
+// Whether the bot has a gun in its hand: no knife, grenade or bomb.
+bool HoldsGun(CCSBot *bot) {
+    const CBasePlayerWeapon *weapon = bot->GetActiveWeapon();
+    return weapon != nullptr && weapon->m_iId != WEAPON_C4 && !bot->IsUsingKnife() && !bot->IsUsingGrenade();
+}
+
+// The buttons of a learned bot without a shot at a teammate, whoever pressed the key: its policy, its network
+// or ZBot, which has a sniper rifle's trigger and looks for teammates only where friendly fire is on. The bot goes
+// on turning and walking. view is where the command looks.
+int WithoutShotsAtMates(BrainSlot &slot, CCSBot *bot, const Vector &view, int buttons) {
+    const bool shoots = (buttons & IN_ATTACK) != 0 && HoldsGun(bot);
+    const bool mateInLine = shoots && MateInLineOfFire(bot, view);
+    const bool fires = slot.mateGuard.Lets(shoots, mateInLine, gpGlobals->time);
+    return shoots && !fires ? buttons & ~IN_ATTACK : buttons;
+}
+
 // The policy fires at enemies it sees itself (the bot brain library holds
-// fire with none in sight now or a moment ago), never through a teammate or a
-// hostage.
+// fire with none in sight now or a moment ago), never at a hostage.
 // Waiting for the enemy ZBot engages held bots that saw an enemy for ZBot's
 // reaction time, and bots whose ZBot engaged another enemy did not fire at
 // all. The second attack button is the one zbotButtons holds, ZBot's or the
@@ -1545,8 +1591,7 @@ bool HostageInLineOfFire(CCSBot *bot, const Vector &view) {
 // shots blind; a blinded sniper does not. The grenade's trigger stays ZBot's
 // even then, as letting go of it throws. No attack of a knife, ZBot's stab among
 // them, goes at a hostage; with a shield the second button only raises that.
-// view is where the command looks. The check for teammates is ZBot's, and goes by
-// pev->v_angle, which still holds the view of the command before.
+// view is where the command looks.
 int DisciplinedButtons(CCSBot *bot, const Vector &view, int buttons, int zbotButtons) {
     buttons = (buttons & ~IN_ATTACK2) | (zbotButtons & IN_ATTACK2);
     if (bot->IsUsingSniperRifle() && BotBrainSenses_Blind(bot)) {
@@ -1559,8 +1604,6 @@ int DisciplinedButtons(CCSBot *bot, const Vector &view, int buttons, int zbotBut
 
     if (bot->IsUsingSniperRifle()) {
         buttons = (buttons & ~IN_ATTACK) | (zbotButtons & IN_ATTACK);
-    } else if ((buttons & IN_ATTACK) != 0 && bot->IsFriendInLineOfFire()) {
-        buttons &= ~IN_ATTACK;
     }
 
     const int attacks = bot->IsUsingKnife() && !bot->HasShield() ? IN_ATTACK | IN_ATTACK2 : IN_ATTACK;
@@ -1767,8 +1810,7 @@ void WeaponForBreaking(CCSBot *bot, const BrainSlot &slot) {
         return;
     }
 
-    const bool gunless = weapon == nullptr || knife || bot->IsUsingGrenade() || weapon->m_iId == WEAPON_C4;
-    if (gunless || !bot->HasAnyAmmo(bot->GetActiveWeapon())) {
+    if (!HoldsGun(bot) || !bot->HasAnyAmmo(bot->GetActiveWeapon())) {
         bot->EquipBestWeapon(MUST_EQUIP);
     }
 }
@@ -2577,6 +2619,7 @@ void ForgetView(BrainSlot &slot) {
     slot.pending = 0;
     slot.turnLimit.Reset();
     slot.blockTest.Reset();
+    slot.mateGuard = MateGuard();
 }
 
 void ApplyBrainCommand(const bb_command &command, usercmd_t &cmd, byte &msec) {
@@ -4480,6 +4523,8 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         bool stands = zbotRuns;
         // Who has its movement, for the log.
         BotMover mover = BotMover::Policy;
+        // Whether a teammate in its line of fire kept the bot from a shot, for the log.
+        bool heldShot = false;
         // Whether nothing but the policy decides where the bot goes, though a rule may free it on the way.
         bool policyLeads = false;
         const bool steered = (slot.routeResult.flags & BB_ROUTE_STEER) != 0;
@@ -4600,7 +4645,9 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
                 disciplined = DisciplinedButtons(csBot, cmd.viewangles, cmd.buttons, zbotButtons);
             }
 
-            const int buttons = DefuseButtons(csBot, slot, disciplined, zbotCommand.buttons);
+            const int kept = WithoutShotsAtMates(slot, csBot, cmd.viewangles, disciplined);
+            heldShot = kept != disciplined;
+            const int buttons = DefuseButtons(csBot, slot, kept, zbotCommand.buttons);
             if (((buttons ^ cmd.buttons) & IN_ATTACK) != 0 || csBot->IsUsingSniperRifle() || csBot->IsUsingGrenade()) {
                 overruled |= BB_PART_FIRE;
             }
@@ -4683,7 +4730,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         watch.stall = slot.stall;
         BotBrainNav_Watch(csBot, g_world, slot.routeResult, cmd, watch);
         if (!CSGameRules()->IsFreezePeriod()) {
-            BotBrainSenses_Count(csBot, breaks);
+            BotBrainSenses_Count(csBot, breaks, heldShot);
         }
     }
 

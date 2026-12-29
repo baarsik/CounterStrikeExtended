@@ -1,7 +1,9 @@
 #pragma once
 
-// Whom a learned bot's shots may hit besides those it aims at. No engine headers and
-// no state; the caller knows who stands where.
+// Whom a learned bot's shots may hit besides those it aims at. No engine headers; the
+// caller knows who stands where.
+
+#include <cstddef>
 
 #include <botbrain/botbrain.h>
 
@@ -28,5 +30,31 @@ Reach ReachAtPlayer(int weaponId, float range, float playerAt, bool hitsShield);
 // and that box begins before the end of its reach.
 bool MayHit(Attack attack, const bb_vec3 &gun, const bb_vec3 &direction, const Reach &reach, const bb_vec3 &low,
     const bb_vec3 &high);
+
+// A living player near a line of fire, by the box that he fills.
+struct Body {
+    bb_vec3 low;
+    bb_vec3 high;
+    bool mate;
+};
+
+// Whether a shot from a gun along direction, of length 1, meets a teammate's body or passes close by it, and no
+// enemy's before that. Walls are not looked at: with one before him there is nobody to aim at either.
+bool MateBlocks(const bb_vec3 &gun, const bb_vec3 &direction, const Body *bodies, std::size_t count);
+
+// Watches one bot's trigger. No press begins with a teammate in the line of fire. A burst that runs as one comes
+// into it goes on for a moment, as people's do, and by then he is mostly through.
+class MateGuard {
+public:
+    // Takes whether the bot's next command would fire and whether a teammate is in its line, and returns whether
+    // it may.
+    bool Lets(bool presses, bool mateInLine, float time);
+
+private:
+    bool m_fires = false;
+    // Whether one was in the line at the last command that would have fired, and since when.
+    bool m_inLine = false;
+    float m_inLineSince = 0.0f;
+};
 
 } // namespace cse::botbrain_fire
