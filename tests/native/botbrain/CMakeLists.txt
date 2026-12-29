@@ -26,7 +26,7 @@ add_executable(features_tests features_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_B
 # Held looks, against what tools/botbrain_intent.py makes of the same input (make_intent_table.py).
 add_executable(intent_tests intent_tests.cpp ${CSE_BOTBRAIN_SOURCES})
 # Models of version 2, against what tools/botbrain_turns.py makes of the same input (make_turn_table.py).
-add_executable(turn_network_tests turn_network_tests.cpp ${CSE_BOTBRAIN_SOURCES})
+add_executable(turn_network_tests turn_network_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
 # Which files the tools may write.
 add_executable(output_check_tests output_check_tests.cpp ${CSE_BOTBRAIN_SOURCES} ${CSE_BOTBRAIN_DEMO_SOURCES})
 # What bots and people did, as a spectator would see it.

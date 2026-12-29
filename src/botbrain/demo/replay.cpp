@@ -57,8 +57,8 @@ bool LoadModel(const std::string &path, ModelHandle &model, std::string &error) 
 }
 
 // As LoadWorld, over the C interface.
-bool CreateWorld(const std::string &mapsDirectory, const SnapshotFileHeader &header, WorldHandle &world,
-    std::string &error) {
+bool CreateWorld(const std::string &mapsDirectory, const SnapshotFileHeader &header, bool knowsPlaces,
+    WorldHandle &world, std::string &error) {
     constexpr bool NeedsNav = true;
     MapFiles files;
     if (!ReadMapFiles(mapsDirectory, header.mapName, NeedsNav, files, error)) {
@@ -96,7 +96,11 @@ bool CreateWorld(const std::string &mapsDirectory, const SnapshotFileHeader &hea
         return false;
     }
 
-    // As a server does, for models that know places.
+    // As a server does.
+    if (!knowsPlaces) {
+        return true;
+    }
+
     std::vector<std::uint8_t> places;
     std::string noPlaces;
     if (ReadWholeFile(files.base + ".bbplaces", places, noPlaces)
@@ -182,13 +186,18 @@ private:
 
 bool Replayer::Create(const ReplayInput &input, const SnapshotFileHeader &header, ReplayStats &stats,
     std::string &error) {
-    if (!LoadModel(input.modelPath, m_model, error) || !CreateWorld(input.mapsDirectory, header, m_world, error)
+    if (!LoadModel(input.modelPath, m_model, error)) {
+        return false;
+    }
+
+    stats.knowsPlaces = bb_model_knows_places(m_model.get()) != 0;
+    if (!CreateWorld(input.mapsDirectory, header, stats.knowsPlaces, m_world, error)
         || !LoadLooks(LooksPath(input), m_looks, error)) {
         return false;
     }
 
     stats.hasLooks = m_looks != nullptr;
-
+    stats.hasPlaces = bb_world_has_places(m_world.get()) != 0;
     stats.hasThreats = bb_world_has_threats(m_world.get()) != 0;
     const std::string teamPath = TeamPath(input);
     std::vector<std::uint8_t> teamModel;

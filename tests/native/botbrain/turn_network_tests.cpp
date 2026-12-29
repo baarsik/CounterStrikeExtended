@@ -20,6 +20,8 @@
 
 #include "bot.h"
 #include "botbrain/botbrain.h"
+#include "demo/replay.h"
+#include "demo/snapshot_file.h"
 #include "features.h"
 #include "map_fixture.h"
 #include "model.h"
@@ -1687,6 +1689,102 @@ void TestWorldPlaces(bb_world *world) {
     bb_model_destroy(placed);
 }
 
+bool WriteBytes(const std::string &path, const Bytes &data) {
+    std::FILE *file = std::fopen(path.c_str(), "wb");
+    if (file == nullptr) {
+        return false;
+    }
+
+    const bool written = std::fwrite(data.data(), 1, data.size(), file) == data.size();
+    return std::fclose(file) == 0 && written;
+}
+
+Bytes ReadBytes(const std::string &path) {
+    Bytes data;
+    std::FILE *file = std::fopen(path.c_str(), "rb");
+    if (file == nullptr) {
+        return data;
+    }
+
+    for (int byte = std::fgetc(file); byte != EOF; byte = std::fgetc(file)) {
+        data.push_back(static_cast<std::uint8_t>(byte));
+    }
+
+    std::fclose(file);
+    return data;
+}
+
+// A replay gives the map's table only to a model that is told of places, says whether it did, and stops at
+// one that does not fit.
+void TestReplayPlaces(const std::string &parent, std::uint32_t mapCrc) {
+    constexpr int Frames = 500;
+    const std::string directory = parent + "/turn_network_replay";
+    std::error_code failure;
+    std::filesystem::remove_all(directory, failure);
+    std::filesystem::create_directories(directory, failure);
+    const std::string mapBase = directory + "/room";
+    const std::string output = directory + "/result.txt";
+    demo::ReplayInput input;
+    input.modelPath = directory + "/placed.bbmodel";
+    input.snapshotPath = directory + "/match.bbsnap";
+    input.mapsDirectory = directory;
+    Random random(1);
+    Network soft = MadeUpNetwork(random, 8, { 4, 8, 16 }, true);
+    // As in TestWorldPlaces.
+    constexpr float Softness = 0.2f;
+    for (const std::size_t layer : { 3, 5 }) {
+        for (float &weight : soft.layers[layer].weights) {
+            weight *= Softness;
+        }
+    }
+
+    const Bytes bsp = RoomMap();
+    CHECK(WriteBytes(mapBase + ".bsp", bsp));
+    CHECK(WriteBytes(mapBase + ".nav", NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()))));
+    CHECK(WriteBytes(input.modelPath, FileOf(soft)));
+
+    demo::SnapshotFileHeader header;
+    header.mapName = "room";
+    header.gameDirectory = "cstrike";
+    header.recorderEntity = 1;
+    header.maxClients = 1;
+    header.mapCrc = mapCrc;
+    demo::SnapshotWriter writer;
+    std::string error;
+    CHECK(writer.Open(input.snapshotPath, header, error));
+    for (int frame = 0; frame < Frames; frame++) {
+        bb_player_state player {};
+        player.entity_index = 1;
+        player.team = BB_TEAM_TERRORIST;
+        player.flags = BB_PLAYER_ALIVE | BB_PLAYER_ON_GROUND;
+        player.origin = { -200.0f, 0.0f, 36.0f };
+        player.health = 100.0f;
+        bb_snapshot snapshot {};
+        snapshot.time = 100.0f + static_cast<float>(frame) * 0.01f;
+        snapshot.players = &player;
+        snapshot.player_count = 1;
+        CHECK(writer.Write(snapshot, demo::SnapshotCommands(), error));
+    }
+
+    CHECK(writer.Close(error));
+
+    demo::ReplayStats stats;
+    CHECK(ReplayRecording(input, output, stats, error));
+    CHECK(stats.decisions > 0 && stats.knowsPlaces && !stats.hasPlaces);
+    const Bytes byShape = ReadBytes(output);
+    Bytes table = MadeUpPlaces(random);
+    constexpr std::size_t CrcAt = 12;
+    Set(table, CrcAt, mapCrc);
+    CHECK(WriteBytes(mapBase + ".bbplaces", table));
+    demo::ReplayStats told;
+    CHECK(ReplayRecording(input, output, told, error));
+    CHECK(told.knowsPlaces && told.hasPlaces && !byShape.empty() && ReadBytes(output) != byShape);
+    Set(table, CrcAt, mapCrc + 1);
+    CHECK(WriteBytes(mapBase + ".bbplaces", table));
+    CHECK(!ReplayRecording(input, output, told, error) && !error.empty() && ReadBytes(output).empty());
+    std::filesystem::remove_all(directory, failure);
+}
+
 // An enemy that only its team knows of is not shown to the network, which learned from none.
 void TestNoHearsay(bb_world *world) {
     bb_model *model = CreateModel(StillNetwork());
@@ -1782,6 +1880,7 @@ int main(int argumentCount, char **arguments) {
     TestToldWhatRan(world);
     TestNoHearsay(world);
     TestWorldPlaces(world);
+    TestReplayPlaces(arguments[1], bb_world_map_crc(world));
     World room("room");
     LoadRoom(room);
     TestToldAngles(room);

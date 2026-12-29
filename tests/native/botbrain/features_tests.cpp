@@ -6220,8 +6220,15 @@ void TestReplay(const std::string &directory) {
     CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
     CHECK(ReadFile(secondPath).empty() && ReadFile(secondRollout).empty());
     std::remove((mapBase + ".bbthreat").c_str());
-    CHECK(WriteFile(mapBase + ".bbplaces", OnePlaceFile(room.MapCrc() + 1)));
-    CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
+    // A table of places is nothing to a model that is not told of them, right or wrong.
+    CHECK(ReplayRecording(input, secondPath, again, error));
+    const std::vector<std::uint8_t> placeless = ReadFile(secondPath);
+    for (const std::uint32_t crc : { room.MapCrc(), room.MapCrc() + 1 }) {
+        CHECK(WriteFile(mapBase + ".bbplaces", OnePlaceFile(crc)));
+        CHECK(ReplayRecording(input, secondPath, again, error) && error.empty());
+        CHECK(!again.knowsPlaces && !again.hasPlaces && placeless == ReadFile(secondPath));
+    }
+
     std::remove((mapBase + ".bbplaces").c_str());
     CHECK(WriteFile(teamPath, garbage));
     CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());

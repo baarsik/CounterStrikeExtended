@@ -4250,8 +4250,10 @@ The bot has the temperature, the onset, the rules left out and the mode of looks
 and its route their default movement flags. The maps directory is the one `--train` takes. The coordinators use
 the model `coordinator.bbteam` in the policy's folder, and the bot the looks in `looks.bbintent` there. To replay an
 older policy without looks, keep it in a folder without that file. A model that is told of [places](#places)
-gets the map's table from the maps directory if it is there; one that does not fit the map ends the replay. The tool says whether it
-found those and the map's threats, and for how many decisions the bot had a
+gets the map's table, `<map>.bbplaces`, from the maps directory if it is there; one that does not fit the map
+ends the replay. For other models that file is not read. The tool says whether it
+found those and the map's threats, whether the model was told of places `by table` or `by shape` (or `not
+used`), and for how many decisions the bot had a
 threat place to watch, an enemy in sight, one it had just lost, one it knew of,
 a lookout point, a way to where the coordinator sent it, a teammate to support
 and a bomb site to rotate to: files that are equal
