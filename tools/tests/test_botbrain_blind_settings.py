@@ -47,7 +47,9 @@ class SettingsTests(unittest.TestCase):
 
     def test_what_cannot_be_balanced_or_shown_is_refused(self):
         self.refuse('multiple of 4', block=6)
-        self.refuse('no multiple of the block', pairs=20)
+        self.refuse('no multiple of 4', pairs=22)
+        self.refuse('less than the block', pairs=4)
+        self.assertEqual(self.read(pairs=20).pairs, 20)
         self.refuse('only one', pairs=8)
         self.refuse('more than pairs', repeats=17)
         self.refuse('repeat_gap', repeat_gap=9)
