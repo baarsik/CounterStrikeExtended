@@ -656,6 +656,20 @@ void TestPlacesRefused() {
         }
     }
 
+    // The box counts as its middle and half size have it, to the last bit, as for the tool that makes the files:
+    // by those this one begins a little past -1000, and test_botbrain_places.py has the same.
+    {
+        constexpr std::int32_t Past = -12;
+        const Vec3 mins(-1000.0f, TableMins.y, TableMins.z);
+        const Vec3 maxs(3991.929931640625f, TableMaxs.y, TableMaxs.z);
+        for (const std::int32_t low : { Past, Past + 1 }) {
+            Bytes file = whole;
+            Set(file, LowAt, static_cast<std::uint32_t>(low));
+            std::string error;
+            CHECK(table.Load(file.data(), file.size(), TableCrc, mins, maxs, error) == (low > Past));
+        }
+    }
+
     // No more cells than that either, though all that are used lie within the map.
     for (const std::uint32_t steps : { 11u, 12u }) {
         Bytes file = whole;

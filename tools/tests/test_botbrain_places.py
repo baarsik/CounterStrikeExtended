@@ -145,6 +145,15 @@ class PlacesTest(unittest.TestCase):
                             self.read(whole)
                             places.read_places(path, 1, (center, half))
 
+    def test_the_box_counts_as_its_middle_and_half_size_have_it(self):
+        # As in turn_network_tests.cpp: by those this box begins a little past -1000.
+        low, high = np.float32([-1000, -500, -500]), np.float32([3991.929931640625, 500, 500])
+        center, half = (low + high) * np.float32(0.5), (high - low) * np.float32(0.5)
+        for first, outside in ((-12, True), (-11, False)):
+            with self.subTest(first=first):
+                grid = np.array([first, 0, 0]), np.array([1, 1, 1])
+                self.assertEqual(places.reaches_outside(center, half, *grid), outside)
+
     def test_what_a_table_tells(self):
         # Those that stand look east, those that run north look north, and enemies come from the west.
         shares = np.zeros((1, 2, 10, 36))

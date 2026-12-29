@@ -162,8 +162,15 @@ bool PlaceTable::Load(const std::uint8_t *data, std::size_t size, std::uint32_t 
         return fail("the places were built for a different build of the map");
     }
 
-    const double boxLow[] = { mapMins.x, mapMins.y, mapMins.z };
-    const double boxHigh[] = { mapMaxs.x, mapMaxs.y, mapMaxs.z };
+    // As features.cpp has them, for the features of the bot's place.
+    m_center = (mapMins + mapMaxs) * 0.5f;
+    m_half = (mapMaxs - mapMins) * 0.5f;
+    // From the middle and the half size, with what they are rounded by: tools/botbrain_places.py knows no more of the
+    // box, and both must refuse the same grids.
+    const Vec3 least = m_center - m_half;
+    const Vec3 most = m_center + m_half;
+    const double boxLow[] = { least.x, least.y, least.z };
+    const double boxHigh[] = { most.x, most.y, most.z };
     std::uint64_t grid = 1;
     for (std::size_t axis = 0; axis < m_size.size(); axis++) {
         constexpr std::int32_t Farthest = static_cast<std::int32_t>(MaxPlaceGrid);
@@ -223,9 +230,6 @@ bool PlaceTable::Load(const std::uint8_t *data, std::size_t size, std::uint32_t 
         cursor += PlaceBins;
     }
 
-    // As features.cpp has them, for the features of the bot's place.
-    m_center = (mapMins + mapMaxs) * 0.5f;
-    m_half = (mapMaxs - mapMins) * 0.5f;
     return true;
 }
 
