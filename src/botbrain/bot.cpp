@@ -38,6 +38,14 @@ void SettleWithin(Bias &bias, float seconds, float settle) {
 constexpr float MillisecondsPerSecond = 1000.0f;
 // Commands further apart than this do not follow each other.
 constexpr float MaxCommandSeconds = 0.1f;
+// No view goes further up or down.
+constexpr float SteepestPitch = 89.0f;
+// The longest time between two decisions that a network of version 2 is told of, in steps of
+// DecisionSeconds. The export gives no label to a longer window, so .13 % of the training rows of
+// professionals and .45 % of public players' hold more, for what the server's clock was off the
+// player's. Told of 4 steps rather than 1, three networks turned a quarter to a third slower on
+// recordings, and so bots went still just after a hitch; at 2 it is 5 to 7 %.
+constexpr float LongestToldSteps = 2.0f;
 
 // A rate as the policy could have drawn it: none below the slowest bin that turns.
 float DrawableRate(float rate) {
@@ -101,6 +109,7 @@ bool IsValidCommand(const bb_command &command) {
 bb_result Bot::Think(const bb_snapshot &snapshot, bb_command &command, const std::vector<Callout> *callouts,
     float roundStart) {
     if (!IsValidSnapshot(snapshot)) {
+        RunFallback(snapshot);
         return BB_INVALID_ARGUMENT;
     }
 
@@ -110,6 +119,7 @@ bb_result Bot::Think(const bb_snapshot &snapshot, bb_command &command, const std
     // The host keeps its own command whenever the result is unusable, so a
     // policy can never send non-finite input into player movement.
     if (!IsValidCommand(next)) {
+        RunFallback(snapshot);
         return BB_INVALID_ARGUMENT;
     }
 
@@ -218,6 +228,28 @@ void Bot::Ran(const bb_command &command) {
     m_run = command;
 }
 
+void Bot::RunFallback(const bb_snapshot &snapshot) {
+    if (!m_hasRun) {
+        return;
+    }
+
+    // Without its time, or a view, nothing can be said of the decision it falls in.
+    if (!std::isfinite(snapshot.time) || snapshot.time < m_runTime || !IsValidCommand(snapshot.fallback)) {
+        m_hasRun = false;
+        m_hasDecision = false;
+        return;
+    }
+
+    if (snapshot.time > m_runTime) {
+        m_keys.Add(m_run, m_runTime);
+    }
+
+    m_run = snapshot.fallback;
+    m_runTime = snapshot.time;
+    m_commandTime = snapshot.time;
+    m_viewOverruled = true;
+}
+
 void Bot::FinishRecord(bool end) {
     if (!m_recording) {
         return;
@@ -286,7 +318,6 @@ TurnRates Bot::TurnByHand(const HandModel &hand, const LookDirection &view, floa
     const TurnRates now = m_handAhead ? m_handNext : draw(view, m_handWay);
     m_hand.Moved(now);
     // Where the view will be when what is drawn now begins.
-    constexpr float SteepestPitch = 89.0f;
     const LookDirection next { view.yaw + now.yaw * seconds,
         std::clamp(view.pitch + now.pitch * seconds, -SteepestPitch, SteepestPitch) };
     const bool left =
@@ -415,12 +446,12 @@ bool Bot::EnemyCorner(const bb_player_state &self, const Vec3 &enemyFeet, float 
     return m_cornerFound;
 }
 
-bool Bot::DoneSince(Action &done, TurnBins &turn) {
+bool Bot::DoneSince(Action &done, TurnBins &turn, float &seconds) {
+    seconds = m_runTime - m_windowTime;
     if (!m_hasDecision) {
         return false;
     }
 
-    const float seconds = m_runTime - m_windowTime;
     bb_command end = m_run;
     const std::uint8_t buttons = m_keys.EndWindow(m_windowTime, m_runTime, end);
     done = ActionBetween(m_windowStart, end, seconds, buttons);
@@ -428,8 +459,12 @@ bool Bot::DoneSince(Action &done, TurnBins &turn) {
         turn = { RateBin(done.yawRate), RateBin(done.pitchRate) };
     } else {
         done.yawRate = m_action.yawRate;
-        done.pitchRate = m_action.pitchRate;
         turn = m_drawnTurn;
+        if (std::fabs(end.view_angles.x) < SteepestPitch) {
+            done.pitchRate = m_action.pitchRate;
+        } else {
+            turn.pitch = RateBin(done.pitchRate);
+        }
     }
 
     // Recordings leave out windows of more than two steps too, as they may hide a decision. Here it held all
@@ -464,7 +499,8 @@ bb_command Bot::ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snap
     if (m_clock.Due(snapshot.time, network.Seconds())) {
         Action done;
         TurnBins turn;
-        const bool known = DoneSince(done, turn);
+        float seconds = 0.0f;
+        const bool known = DoneSince(done, turn, seconds);
         // Recordings hold no callouts, so the trainers hardly showed the network an enemy with an
         // unknown weapon, as one known by hearsay has. In the nearest enemy's slot that input counts
         // ten times over, the most the trainers scaled any by; in the others it counts nothing. With
@@ -476,7 +512,9 @@ bb_command Bot::ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snap
 
         // The trainers knew of past turns only where the features have a previous decision: not at the
         // start of a life, nor after a gap.
-        m_pastTurns.Follow(m_features, turn);
+        m_pastTurns.Follow(m_features, turn, seconds);
+        float &steps = m_features[static_cast<std::size_t>(PreviousAgeFeature)];
+        steps = std::min(steps, LongestToldSteps);
         const bool goesOn = m_pastTurns.Count() > 0;
         TurnNetwork::Thought thought;
         network.Evaluate(m_features, m_pastTurns, thought);

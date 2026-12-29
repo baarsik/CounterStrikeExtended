@@ -22,6 +22,8 @@ constexpr std::uint32_t MaxTurnSums = 8;
 // No faster than commands come, and slow enough that two decisions are one episode.
 constexpr float MinTurnDecisionSeconds = 0.01f;
 constexpr float MaxTurnDecisionSeconds = 0.5f * MaxObservationGap;
+// The feature that tells how long ago the previous decision was, in steps of DecisionSeconds.
+constexpr int PreviousAgeFeature = PreviousActionOffset + 1;
 
 // The rate bins a decision drew for the view.
 struct TurnBins {
@@ -46,8 +48,11 @@ public:
 
     void Add(const PastTurn &turn);
     // Adds the latest one, or forgets them all, as features that hold it as the previous decision say:
-    // the trainers knew of turns only from there. bins are that turn's.
-    void Follow(const Features &features, const TurnBins &bins);
+    // the trainers knew of turns only from there. bins are that turn's, and seconds how long the view went
+    // at its rates. The trainers took the time between the two decisions for that. On even frames the two
+    // are one, and then theirs is kept to the last bit. After a late frame they are not: a decision's rates
+    // turn the view over the time since the command before it, which the frame has made long already.
+    void Follow(const Features &features, const TurnBins &bins, float seconds);
 
     std::uint32_t Count() const {
         return m_count;

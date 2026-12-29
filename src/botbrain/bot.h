@@ -111,6 +111,15 @@ public:
         return m_basis;
     }
 
+    // What the network of a version 2 model was told at the latest of them: the features, and the turns before.
+    const Features &ToldFeatures() const {
+        return m_features;
+    }
+
+    const PastTurns &ToldTurns() const {
+        return m_pastTurns;
+    }
+
     // As Observer::KnownEnemies, at the latest decision.
     std::uint32_t KnownEnemies(bb_known_enemy *out, std::uint32_t capacity) const {
         return m_observer.KnownEnemies(out, capacity);
@@ -152,9 +161,12 @@ private:
     bb_command ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snapshot);
     // What the bot did in the window of the decision it holds, by the commands the game ran, as a
     // recording of it would tell: the turn between the decision's own command and the last one, and the
-    // keys as HeldKeys tells them. What the game ran as drawn stays as drawn. False when recordings
-    // would tell the next decision nothing of it.
-    bool DoneSince(Action &done, TurnBins &turn);
+    // keys as HeldKeys tells them. What the game ran as drawn stays as drawn, but for a pitch at the
+    // steepest there is. seconds is how long the window was. False when recordings would tell the next
+    // decision nothing of it.
+    bool DoneSince(Action &done, TurnBins &turn, float &seconds);
+    // The bot has no command for this snapshot, so the game runs the host's own.
+    void RunFallback(const bb_snapshot &snapshot);
     // Begins that window with the decision just drawn.
     void OpenWindow(const bb_snapshot &snapshot);
     // What the decision the bot holds makes of the time since its last command.

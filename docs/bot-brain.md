@@ -3728,8 +3728,9 @@ turns better than three bins do:
 
 - the log speeds of the last few decisions, up to 16, first in yaw and then in pitch;
 - the sums: how far the view came in its last few decisions, in yaw and pitch, for up to 8
-  numbers of decisions of at most 16. A decision counts with its rate times the seconds since the
-  one before it.
+  numbers of decisions of at most 16. A decision counts with its rate times the seconds that the
+  view turned at it: in recordings the time to the next decision, in play see
+  [below](#what-really-happened).
 
 Both are 0.5 × ln(1 + |x| / 5) with the sign of x, in degrees a second, or for a sum in twice its
 degrees, and rounded to 16-bit floats, as the trainers kept them. What is not known counts as 0. The
@@ -3766,7 +3767,11 @@ decided it, so the network must be told the same. After every command the server
 - the movement keys, walk, attack, jump and the rest that were really held, by the rules of the
   [training samples](#training-samples): keys at the middle of the decision, buttons at any time in it;
 - the turn that the view really made, as a rate and as its bin, if another view than the bot's
-  own was run. Otherwise the rates and bins it drew stay, to the last digit.
+  own was run. Otherwise the rates and bins it drew stay, to the last digit. Only a pitch that
+  ends at 89°, the steepest there is, is told as the view went, for it may have been drawn to go on.
+
+If the server gave the bot a moment it cannot use, the game ran ZBot's command, and the network is
+told of that one, at its own time.
 
 Walk without a movement key counts as none, as in recordings, also when the network drew it so.
 In half an hour of games on three maps 3.5% of the decisions had other movement keys, buttons or
@@ -3778,6 +3783,20 @@ A server that is late breaks nothing off. The export leaves out windows of more 
 decisions, since one may be missing there; a bot held its decision all that time and knows
 what it did. Before this 1.5 to 2.4% of the decisions in games at four times the speed were told of
 no past at all.
+
+But a late frame shifts the turns. It asks for a decision, and the rates drawn then, not those drawn
+before, turn the view over the time that has already gone. So in the sums a decision counts with the
+time that its own rates turned the view. On even frames, to 1 ms, that is the time between the two
+decisions, as in recordings. Before this it was always the time between them. After one frame of 0.1 s
+three networks were told that the view had just come 2.5 to 3.5° where it had come 0.5 to 0.7°, and
+at the next decision of less than a third of the way it had come since.
+
+Nor is the network told of more than two steps of 1/32 s since its last decision, however late the
+frame. The export gives no label to a longer window, so recordings hardly hold one: 0.13% of the
+professionals' training rows are above two steps and 0.45% of the public players', where the server's
+clock was off the player's. The feature itself ends at four. On recordings the three networks turned a
+quarter to a third slower when told of four steps than of one, and 5 to 7% slower at two, so a bot went
+still just after a hitch.
 
 The timer runs on for these bots, as it does in recordings. Bots of version 1 are told whole
 seconds, as before.

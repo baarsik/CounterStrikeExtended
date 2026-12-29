@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "bot.h"
 #include "botbrain/botbrain.h"
 #include "features.h"
 #include "map_fixture.h"
@@ -25,6 +26,7 @@
 #include "rollout.h"
 #include "turn_network.h"
 #include "turn_table.h"
+#include "world.h"
 
 namespace {
 
@@ -858,6 +860,325 @@ void TestToldWhatRan(bb_world *world) {
     bb_model_destroy(model);
 }
 
+// A bot of the library itself, whose network's inputs can be read, and the view that it really had.
+class ToldBot {
+public:
+    ToldBot(const World &world, const Model &model, double start = 100.0)
+        : m_bot(world, BB_POLICY_LEARNED, &model, 1), m_time(start) {
+        m_player.entity_index = SelfEntity;
+        m_player.team = BB_TEAM_TERRORIST;
+        m_player.flags = Alive;
+        m_player.origin = { -400.0f, 0.0f, 36.0f };
+        m_player.health = 100.0f;
+    }
+
+    // Goes on by a frame of so many seconds and runs the bot's command.
+    void Frame(float seconds) {
+        bb_command command {};
+        CHECK(m_bot.Think(NextSnapshot(seconds, false), command) == BB_OK);
+        View(command.view_angles);
+    }
+
+    // A frame whose snapshot is of no use: the game runs the host's own command.
+    void Fail(float seconds, const bb_command &fallback) {
+        bb_command command {};
+        const bb_vec3 origin = m_player.origin;
+        const bb_snapshot snapshot = NextSnapshot(seconds, true);
+        CHECK(m_bot.Think(snapshot, command) == BB_INVALID_ARGUMENT);
+        m_player.origin = origin;
+        m_bot.Ran(fallback);
+        View(fallback.view_angles);
+    }
+
+    // The degrees the view went from the decision before to the latest one, up and down and to the side.
+    bb_vec3 LastTurn() const {
+        return { m_atDecision.x - m_atDecisionBefore.x, m_atDecision.y - m_atDecisionBefore.y, 0.0f };
+    }
+
+    // The same from its first command to the latest decision.
+    const bb_vec3 &AtDecision() const {
+        return m_atDecision;
+    }
+
+    std::uint32_t Decisions() const {
+        return m_bot.Decisions();
+    }
+
+    const PastTurns &Told() const {
+        return m_bot.ToldTurns();
+    }
+
+    float ToldFeature(int feature) const {
+        return m_bot.ToldFeatures()[static_cast<std::size_t>(feature)];
+    }
+
+    const bb_vec3 &Angles() const {
+        return m_player.view_angles;
+    }
+
+private:
+    bb_snapshot NextSnapshot(float seconds, bool useless) {
+        constexpr double MillisecondsPerSecond = 1000.0;
+        m_time += static_cast<double>(seconds);
+        bb_snapshot snapshot {};
+        snapshot.time = static_cast<float>(m_time);
+        snapshot.players = &m_player;
+        snapshot.player_count = 1;
+        snapshot.fallback.msec = static_cast<std::uint8_t>(static_cast<double>(seconds) * MillisecondsPerSecond + 0.5);
+        if (useless) {
+            m_player.origin.x = std::numeric_limits<float>::quiet_NaN();
+        }
+
+        m_decisionsBefore = m_bot.Decisions();
+        return snapshot;
+    }
+
+    // The command's view takes the place of the last one, from which a decision in this frame set out.
+    void View(const bb_vec3 &angles) {
+        if (m_bot.Decisions() != m_decisionsBefore) {
+            m_atDecisionBefore = m_atDecision;
+            m_atDecision = m_turned;
+        }
+
+        m_turned.x += angles.x - m_player.view_angles.x;
+        m_turned.y += std::remainder(angles.y - m_player.view_angles.y, 360.0f);
+        m_player.view_angles = angles;
+    }
+
+    Bot m_bot;
+    bb_player_state m_player {};
+    double m_time;
+    std::uint32_t m_decisionsBefore = 0;
+    // Without the jump from 180 to -180 degrees.
+    bb_vec3 m_turned {};
+    bb_vec3 m_atDecision {};
+    bb_vec3 m_atDecisionBefore {};
+};
+
+void LoadRoom(World &world) {
+    const Bytes bsp = RoomMap();
+    const Bytes nav = NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()));
+    std::string error;
+    CHECK(world.LoadMap(bsp.data(), bsp.size(), nav.data(), nav.size(), error));
+}
+
+void LoadModel(const Network &network, Model &model) {
+    const Bytes file = FileOf(network);
+    std::string error;
+    CHECK(model.Load(file.data(), file.size(), error));
+}
+
+// Turns to both sides at any speed up to 480 degrees a second, up and down at up to 20, and new ones at
+// every decision.
+Network RestlessNetwork() {
+    constexpr int FastestYaw = 12;
+    constexpr int FastestPitch = 3;
+    Network network = StillNetwork();
+    network.seconds = DecisionSeconds;
+    std::vector<float> &bias = network.layers[1].bias;
+    for (int bin = -FastestYaw; bin <= FastestYaw; bin++) {
+        bias[static_cast<std::size_t>(OutputYaw + RateZeroBin + bin)] = Certain;
+    }
+
+    for (int bin = -FastestPitch; bin <= FastestPitch; bin++) {
+        bias[static_cast<std::size_t>(OutputPitch + RateZeroBin + bin)] = Certain;
+    }
+
+    return network;
+}
+
+// The degrees of a turn that the network is told of.
+bb_vec3 ToldAngles(const PastTurn &turn) {
+    return { turn.rates.pitch * turn.seconds, turn.rates.yaw * turn.seconds, 0.0f };
+}
+
+// Late frames, one and several in a row, at every point of a decision: each turn that the network is told of is
+// the one that the view went through, and so is the sum of them.
+void TestToldAngles(const World &world) {
+    constexpr float Frame = 0.01f;
+    constexpr int Before = 60;
+    constexpr int After = 40;
+    constexpr int Phases = 7;
+    // The rates and the sums are told in half precision.
+    constexpr float Share = 0.002f;
+    constexpr float Degrees = 0.01f;
+    Model model;
+    LoadModel(RestlessNetwork(), model);
+    const auto near = [](float told, float went) {
+        return std::fabs(told - went) <= Degrees + Share * std::fabs(went);
+    };
+    for (const float late : { 0.05f, 0.07f, 0.1f, 0.2f }) {
+        for (const int row : { 1, 2, 5 }) {
+            int wrong = 0;
+            for (int phase = 0; phase < Phases; phase++) {
+                ToldBot bot(world, model);
+                std::vector<bb_vec3> views;
+                for (int frame = 0; frame < Before + phase + row + After; frame++) {
+                    const std::uint32_t before = bot.Decisions();
+                    const int lateFrame = frame - Before - phase;
+                    bot.Frame(lateFrame >= 0 && lateFrame < row ? late : Frame);
+                    if (bot.Decisions() == before) {
+                        continue;
+                    }
+
+                    views.push_back(bot.AtDecision());
+                    const PastTurns &told = bot.Told();
+                    CHECK(told.Count() == std::min<std::size_t>(views.size() - 1, MaxPastTurns));
+                    if (told.Count() == 0) {
+                        continue;
+                    }
+
+                    const bb_vec3 last = ToldAngles(told[0]);
+                    const bb_vec3 went = bot.LastTurn();
+                    wrong += near(last.x, went.x) && near(last.y, went.y) ? 0 : 1;
+                    float sum = 0.0f;
+                    float way = 0.0f;
+                    for (std::uint32_t turn = 0; turn < told.Count(); turn++) {
+                        const float yaw = ToldAngles(told[turn]).y;
+                        sum += yaw;
+                        way += std::fabs(yaw);
+                    }
+
+                    const float cameFrom = views[views.size() - 1 - told.Count()].y;
+                    CHECK(std::fabs(sum - (views.back().y - cameFrom)) <= Degrees * MaxPastTurns + Share * way);
+                }
+            }
+
+            if (wrong != 0) {
+                std::fprintf(stderr, "%d late frames of %.2f s: %d turns told wrongly\n", row, late, wrong);
+            }
+
+            CHECK(wrong == 0);
+        }
+    }
+}
+
+// On even frames a turn lasts from one decision to the next, to the last bit as recordings tell it, early and
+// late in a map.
+void TestToldOnEvenFrames(const World &world) {
+    Model model;
+    LoadModel(RestlessNetwork(), model);
+    constexpr float PlayedSeconds = 20.0f;
+    for (const double start : { 100.0, 3000.0 }) {
+        for (const float frames : { 50.0f, 60.0f, 100.0f, 144.0f, 500.0f, 1000.0f }) {
+            ToldBot bot(world, model, start);
+            for (int frame = 0; frame < static_cast<int>(PlayedSeconds * frames); frame++) {
+                const std::uint32_t before = bot.Decisions();
+                bot.Frame(1.0f / frames);
+                if (bot.Decisions() != before && bot.Told().Count() > 0) {
+                    CHECK(bot.Told()[0].seconds == bot.ToldFeature(PreviousAgeFeature) * DecisionSeconds);
+                }
+            }
+        }
+    }
+}
+
+// The network is told of no longer time between two decisions than recordings hold.
+void TestToldGap(const World &world) {
+    constexpr float Frame = 0.01f;
+    constexpr float LongestStep = 2.0f;
+    constexpr float Rounding = 0.002f;
+    constexpr int Before = 30;
+    Model model;
+    LoadModel(RestlessNetwork(), model);
+    for (const float late : { 0.05f, 0.07f, 0.1f, 0.2f }) {
+        ToldBot bot(world, model);
+        for (int frame = 0; frame < Before; frame++) {
+            bot.Frame(Frame);
+        }
+
+        // Each of two such frames in a row brings a decision, and the two are one frame apart.
+        bot.Frame(late);
+        const std::uint32_t before = bot.Decisions();
+        bot.Frame(late);
+        CHECK(bot.Decisions() == before + 1);
+        const float expected = std::min(late / DecisionSeconds, LongestStep);
+        CHECK(std::fabs(bot.ToldFeature(PreviousAgeFeature) - expected) < Rounding);
+        CHECK(bot.Told().Count() > 1);
+    }
+}
+
+// A view that is up against the steepest pitch does not go on, whatever was drawn.
+void TestToldAtSteepestPitch(const World &world) {
+    constexpr int Down = RateZeroBin + 10;
+    constexpr float Frame = 0.01f;
+    constexpr float Steepest = 89.0f;
+    constexpr float Tolerance = 0.05f;
+    constexpr int Frames = 100;
+    Network network = StillNetwork();
+    network.layers[1].bias[OutputYaw + RateZeroBin] = Certain;
+    network.layers[1].bias[OutputPitch + Down] = Certain;
+    Model model;
+    LoadModel(network, model);
+    ToldBot bot(world, model);
+    int free = 0;
+    int stopped = 0;
+    for (int frame = 0; frame < Frames; frame++) {
+        const std::uint32_t before = bot.Decisions();
+        bot.Frame(Frame);
+        if (bot.Decisions() == before || bot.Told().Count() == 0) {
+            continue;
+        }
+
+        const PastTurn &told = bot.Told()[0];
+        const float went = bot.LastTurn().x;
+        CHECK(std::fabs(ToldAngles(told).x - went) < Tolerance);
+        CHECK(told.bins.pitch == RateBin(told.rates.pitch));
+        free += told.bins.pitch == Down ? 1 : 0;
+        stopped += told.bins.pitch == RateZeroBin ? 1 : 0;
+    }
+
+    CHECK(bot.Angles().x == Steepest);
+    CHECK(free > 5);
+    CHECK(stopped > 5);
+}
+
+// When a snapshot is of no use the game runs the host's command, then and not a frame before.
+void TestToldOfFallback(const World &world) {
+    constexpr float Frame = 0.01f;
+    constexpr int FramesADecision = 4;
+    constexpr int Before = 5 * FramesADecision;
+    constexpr float Pushed = 7.0f;
+    constexpr float Tolerance = 0.05f;
+    constexpr std::uint16_t InDuck = 1u << 2;
+    constexpr int PreviousDuck = PreviousActionOffset + 7 + ActionDuck;
+    Network network = RestlessNetwork();
+    network.seconds = Seconds;
+    Model model;
+    LoadModel(network, model);
+    for (int failed = 0; failed < FramesADecision; failed++) {
+        for (const float pushed : { 0.0f, Pushed }) {
+            ToldBot bot(world, model);
+            // The first decision comes at once, each later one a step after.
+            for (int frame = 0; frame <= Before + failed; frame++) {
+                bot.Frame(Frame);
+            }
+
+            bb_command fallback {};
+            fallback.view_angles = bot.Angles();
+            fallback.view_angles.y += pushed;
+            fallback.buttons = InDuck;
+            bot.Fail(Frame, fallback);
+            // A key that goes down after the middle of a decision belongs to the next one, and so it does if the
+            // frame of a decision fails, which is then made a frame later.
+            std::vector<bool> ducks;
+            const std::uint32_t decided = bot.Decisions();
+            while (bot.Decisions() < decided + 3) {
+                const std::uint32_t before = bot.Decisions();
+                bot.Frame(Frame);
+                if (bot.Decisions() != before) {
+                    CHECK(std::fabs(ToldAngles(bot.Told()[0]).y - bot.LastTurn().y) < Tolerance);
+                    CHECK(std::fabs(ToldAngles(bot.Told()[0]).x - bot.LastTurn().x) < Tolerance);
+                    ducks.push_back(bot.ToldFeature(PreviousDuck) != 0.0f);
+                }
+            }
+
+            const bool early = failed == 0;
+            CHECK(ducks[0] == early && ducks[1] == !early && !ducks[2]);
+        }
+    }
+}
+
 // An enemy that only its team knows of is not shown to the network, which learned from none.
 void TestNoHearsay(bb_world *world) {
     bb_model *model = CreateModel(StillNetwork());
@@ -939,6 +1260,13 @@ int main(int argumentCount, char **arguments) {
     TestToldTurns(world);
     TestToldWhatRan(world);
     TestNoHearsay(world);
+    World room("room");
+    LoadRoom(room);
+    TestToldAngles(room);
+    TestToldOnEvenFrames(room);
+    TestToldGap(room);
+    TestToldAtSteepestPitch(room);
+    TestToldOfFallback(room);
     bb_world_destroy(world);
     return g_failures == 0 ? 0 : 1;
 }
