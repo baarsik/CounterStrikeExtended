@@ -25,8 +25,7 @@ std::uint32_t BrainSeed(std::uint32_t start, std::uint32_t botId) {
 
 std::uint32_t StartNumber() {
     const auto ticks = std::chrono::system_clock::now().time_since_epoch().count();
-    const auto number = static_cast<std::uint32_t>(Mixed(static_cast<std::uint64_t>(ticks)) >> WordBits);
-    return number != 0 ? number : 1u;
+    return static_cast<std::uint32_t>(Mixed(static_cast<std::uint64_t>(ticks)) % LargestStart) + 1u;
 }
 
 } // namespace cse::bbot

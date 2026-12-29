@@ -468,11 +468,15 @@ should pass over keys it does not know.
   `looks`, `looks-rein` and `looks-model` are there only with `bot_brain_looks` on.
   `model-version`, `model-t-version` (`0` for no such model) and `decision-rate`, how often
   a second the model decides, are there only when one is a [model that draws
-  turns](#models-that-draw-turns), and `seed` only then and with `bot_brain_seed` set. Where the terrorists have a model of their own, theirs is
+  turns](#models-that-draw-turns), and `seed` only then and with `bot_brain_seed` set. Without it the
+  line `start` has the seed. Where the terrorists have a model of their own, theirs is
   `decision-rate-t` and the first the CTs'. `places` is there only when one is told of
   [places](#places): `table`, or `shape` on a map without a table. `course-plan` is there, as `1`, only
   when a coordinator goes by [where its bots went](#where-its-bots-went). Bots of a model that draws turns leave out `looks`, `odds-off`, `pace`, `onset`,
   `hurry`, `sidestep` and `lookout`.
+- `start` comes once a map, after `settings`, where a model [draws turns](#models-that-draw-turns) and
+  `bot_brain_seed` is `0`. `seed` is the number that the server took from the clock as it started: given to
+  `bot_brain_seed`, it brings back the habits of the bots' first lives. Only the log tells it.
 - `skill` is the [skill](#skill) of a learned bot, named by its entity index, as its brain
   is made and when it changes.
 - `failed` and `landed` give a move's takeoff and landing as feet positions, its
@@ -3873,11 +3877,12 @@ decision of a life the bot draws one row and keeps it until it dies, so it plays
 ways. The rows are drawn with the bot's own random numbers. A server numbers its bots from 1 at each start, so
 by that number alone the first bots of every start would be the same people. The seed is therefore mixed
 from the bot's number and one that the server takes from the clock as it starts
-([`bbot_seed.h`](../src/cstrike/regamedll/bbot_seed.h)). `bot_brain_seed` (default `0`) sets that number to any
-from 1 to 16777216, and then the same bots begin with the same habits each time. It counts for bots that
-join after it is set, and only for models of version 2: the seed of the others is the bot's number, as before.
-The numbers go into features that are always 0
-otherwise. A model without a table draws nothing and leaves the features as they are.
+([`bbot_seed.h`](../src/cstrike/regamedll/bbot_seed.h)), which its [log](#looking-at-it) tells.
+`bot_brain_seed` (default `0`) sets that number to any from 1 to 16777216, and then the same bots have the
+same habits in their first life each time; what comes later depends on how they play. It counts for bots
+that join after it is set, and only for models of version 2: the seed of the others is the bot's number, as
+before. The numbers go into features that are always 0 otherwise. A model without a table draws nothing and
+leaves the features as they are.
 
 #### What really happened
 

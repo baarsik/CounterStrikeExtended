@@ -434,6 +434,10 @@ std::string SettingsLine(const std::string &map, const LogPairs &settings) {
     return line;
 }
 
+std::string StartLine(const std::string &map, std::uint32_t start) {
+    return "start " + map + " seed " + std::to_string(start);
+}
+
 std::string StuckLine(const std::string &map, const BotStay &stay, const StayFacts &facts) {
     const BotMover longest = LongestMover(stay);
     const StallClock &clock = stay.clock;

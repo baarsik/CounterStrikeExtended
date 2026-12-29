@@ -599,10 +599,21 @@ float LooksRein() {
 
 // What bot_brain_seed gives, or 0.
 uint32_t WantedStart() {
-    // Every whole number up to here is a float.
-    constexpr float Largest = 16777216.0f;
+    constexpr float Largest = static_cast<float>(cse::bbot::LargestStart);
     const float setting = cv_bot_brain_seed.value;
     return std::isfinite(setting) && setting >= 1.0f ? static_cast<uint32_t>(std::min(setting, Largest)) : 0;
+}
+
+// The number that this start of the server took from the clock.
+uint32_t OwnStart() {
+    static const uint32_t Number = cse::bbot::StartNumber();
+    return Number;
+}
+
+// OwnStart where the seeds of bots hold it, else 0: with it in bot_brain_seed the same bots begin the same way.
+uint32_t StartInUse() {
+    const bool drawsTurns = bb_model_version(g_model) > 1 || bb_model_version(g_modelT) > 1;
+    return drawsTurns && WantedStart() == 0 ? OwnStart() : 0;
 }
 
 // The seed of a bot's brain. Those of version 1 go by the id alone, as they always did.
@@ -611,9 +622,8 @@ uint32_t SeedFor(unsigned int botId, const bb_model *model) {
         return botId;
     }
 
-    static const uint32_t OwnStart = cse::bbot::StartNumber();
     const uint32_t wanted = WantedStart();
-    return cse::bbot::BrainSeed(wanted != 0 ? wanted : OwnStart, botId);
+    return cse::bbot::BrainSeed(wanted != 0 ? wanted : OwnStart(), botId);
 }
 
 // Returns the brain of the bot in this slot, recreating it when another bot
@@ -2741,7 +2751,7 @@ cse::botbrain_watch::LogPairs BrainSettings() {
             }
         }
 
-        // One of the server's own would make every game's settings differ.
+        // One of the server's own would make every game's settings differ, and has a line of its own.
         if (WantedStart() != 0) {
             settings.emplace_back("seed", std::to_string(WantedStart()));
         }
@@ -3926,7 +3936,7 @@ void ReadMap() {
     }
 
     LoadMapTables(mapName);
-    BotBrainNav_Start(g_world, BrainSettings);
+    BotBrainNav_Start(g_world, BrainSettings, StartInUse);
     BotBrainSenses_Reset();
     LoadCoordinators(mapName);
     LoadModel();

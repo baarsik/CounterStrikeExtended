@@ -11,7 +11,11 @@ namespace cse::bbot {
 // seed on every platform.
 std::uint32_t BrainSeed(std::uint32_t start, std::uint32_t botId);
 
-// A number for this start of the server, from the clock, never 0. The game's own random numbers stay as they are.
+// The largest number of a start: up to here every whole number is a float, so that bot_brain_seed can hold it.
+constexpr std::uint32_t LargestStart = 1u << 24;
+
+// A number for this start of the server, from the clock, from 1 to LargestStart. The game's own random numbers
+// stay as they are.
 std::uint32_t StartNumber();
 
 } // namespace cse::bbot

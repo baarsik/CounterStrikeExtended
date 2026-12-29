@@ -11,6 +11,7 @@
 namespace {
 
 using cse::bbot::BrainSeed;
+using cse::bbot::LargestStart;
 using cse::bbot::StartNumber;
 
 int g_failures = 0;
@@ -57,16 +58,20 @@ void TestSeeds() {
 }
 
 void TestStartNumber() {
-    // Two asked for at different times differ. The clock may stand still for a while.
+    // Those asked for at different times differ. The clock may stand still for a while.
     constexpr int MostTries = 100000000;
-    const std::uint32_t first = StartNumber();
-    CHECK(first != 0);
-    bool differs = false;
-    for (int attempt = 0; attempt < MostTries && !differs; attempt++) {
-        differs = StartNumber() != first;
+    constexpr std::size_t Wanted = 1000;
+    std::set<std::uint32_t> numbers;
+    for (int attempt = 0; attempt < MostTries && numbers.size() < Wanted; attempt++) {
+        numbers.insert(StartNumber());
     }
 
-    CHECK(differs);
+    CHECK(numbers.size() == Wanted);
+    // Each can be given to bot_brain_seed, whose value is a float.
+    for (const std::uint32_t number : numbers) {
+        CHECK(number >= 1 && number <= LargestStart);
+        CHECK(static_cast<std::uint32_t>(static_cast<float>(number)) == number);
+    }
 }
 
 } // namespace
