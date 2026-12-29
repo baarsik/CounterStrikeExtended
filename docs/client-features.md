@@ -202,7 +202,8 @@ feature, and one in ten only about half as visible. The extremes were 0.29 and 1
 if everybody has to see the same.
 
 **Radar.** While fog cannot be turned off, the radar of CounterStrikeExtended does not mark an enemy or an objective of
-which less than 5 % is visible through the fog. That also holds for players who see flat fog.
+which less than 5 % is visible through the fog. That also holds for players who see flat fog, but not for eyes under
+water, which see the fog of the water instead.
 
 **When a player sees something else**
 

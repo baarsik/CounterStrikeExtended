@@ -66,6 +66,10 @@ std::array<cl_entity_t, kPlayers + 1> players{};
 playermove_t playerMove{};
 event_api_t events{};
 bool wall = false;
+// What lies below the height of waterSurface.
+int waterContents = CONTENTS_EMPTY;
+constexpr float kNoWater = -4096.0f;
+float waterSurface = kNoWater;
 
 std::uint32_t CSE_ABI_CALL CountFeatures() {
     return 0;
@@ -107,6 +111,10 @@ pmtrace_t TraceLine(float*, float*, int, int (*)(physent_t*)) {
     return trace;
 }
 
+int PointContents(float* point, int*) {
+    return point[2] < waterSurface ? waterContents : CONTENTS_EMPTY;
+}
+
 void PreparePlayers() {
     events.EV_SetUpPlayerPrediction = [](int, int) {};
     events.EV_PushPMStates = [] {};
@@ -118,6 +126,7 @@ void PreparePlayers() {
     gEngfuncs.GetEntityByIndex = [](int index) { return &players[index]; };
     gEngfuncs.GetClientTime = [] { return kStart; };
     gEngfuncs.pfnGetScreenFade = [](screenfade_t*) {};
+    gEngfuncs.PM_PointContents = PointContents;
     playerMove.PM_PlayerTraceEx = TraceLine;
     pmove = &playerMove;
     gHUD.m_iFOV = static_cast<int>(kFov);
@@ -137,6 +146,8 @@ class RadarFogTest {
         PreparePlayers();
         service = {};
         wall = false;
+        waterContents = CONTENTS_WATER;
+        waterSurface = kNoWater;
         // No test changes anything else of a player.
         for (cl_entity_t& player : players) {
             Vector3::Ref(player.curstate.origin) = {};
@@ -342,6 +353,49 @@ RADAR_TEST_F(RadarFogTest, TeammateSeesThroughHisOwnFog) {
     constexpr float kSouthWest = 225.0f;
     AddTeammate({kFarSide, 0.0f, 0.0f}, kSouthWest);
     CHECK_TRUE(SeesEnemy({kFarSide - kMatchedHidden, 0.0f, 0.0f}));
+}
+
+// With the eyes under water a player sees the water's own fog instead of the server's.
+RADAR_TEST_F(RadarFogTest, FogHidesNothingFromEyesUnderWater) {
+    constexpr float kAboveEyes = PM_VEC_VIEW + 1.0f;
+    constexpr float kBelowEyes = PM_VEC_VIEW - 1.0f;
+    SetFog(kMatched, kMatchedDensity);
+    waterSurface = kBelowEyes;
+    RequireLimit(kMatchedClear, kMatchedHidden);
+    waterSurface = kAboveEyes;
+    RequireNoLimit();
+    waterContents = CONTENTS_SLIME;
+    RequireNoLimit();
+    // The current of a river.
+    waterContents = CONTENTS_CURRENT_DOWN;
+    RequireNoLimit();
+    // A ladder is no water.
+    waterContents = CONTENTS_LADDER;
+    RequireLimit(kMatchedClear, kMatchedHidden);
+
+    SetFog(kFree, kFreeDensity);
+    DrawFree();
+    RequireLimit(kFreeClear, kFreeHidden);
+    waterContents = CONTENTS_WATER;
+    RequireNoLimit();
+}
+
+// The eyes of each viewer count: here the player is under water and the teammate above it, then the other way around.
+RADAR_TEST_F(RadarFogTest, OnlyTheViewerUnderWaterSeesWithoutTheFog) {
+    constexpr float kDepth = 200.0f;
+    constexpr float kBehind = 6000.0f;
+    constexpr float kEast = 0.0f;
+    SetFog(kMatched, kMatchedDensity);
+    waterSurface = kDepth / 2.0f;
+    SetView({0.0f, 0.0f, kDepth + PM_VEC_VIEW}, kEast);
+    CHECK_FALSE(SeesEnemy({kMatchedHidden, 0.0f, kDepth}));
+
+    AddTeammate({-kBehind, 0.0f, 0.0f}, kEast);
+    CHECK_TRUE(SeesEnemy({kMatchedHidden, 0.0f, kDepth}));
+    AddTeammate({-kBehind, 0.0f, kDepth}, kEast);
+    CHECK_FALSE(SeesEnemy({kMatchedHidden, 0.0f, kDepth}));
+    SetView({0.0f, 0.0f, PM_VEC_VIEW}, kEast);
+    CHECK_TRUE(SeesEnemy({kMatchedHidden, 0.0f, kDepth}));
 }
 
 RADAR_TEST_F(RadarFogTest, WallsAndSmokeStillHide) {

@@ -98,6 +98,12 @@ bool IsPathClear(radar::integration::Performance& performance, const ncl_math::V
     return frac * dist >= dist - tolerance;
 }
 
+// The rule of the player movement for eyes under water. Needs the same preparation as the traces.
+bool IsUnderWater(const ncl_math::Vector3& eye) {
+    const int contents = gEngfuncs.PM_PointContents(const_cast<float*>(eye.data()), nullptr);
+    return contents <= CONTENTS_WATER && contents > CONTENTS_TRANSLUCENT;
+}
+
 bool IsLocalBlind() {
     screenfade_t sf = {};
     gEngfuncs.pfnGetScreenFade(&sf);
@@ -133,7 +139,8 @@ void RadarVisibility::BeginTraces() {
 }
 
 bool RadarVisibility::IsHiddenByFog(const Viewer& viewer, const ncl_math::Vector3& point) const {
-    if (!locked_fog_) {
+    // Under water there is only the fog of the water.
+    if (!locked_fog_ || viewer.under_water) {
         return false;
     }
 
@@ -225,6 +232,12 @@ void RadarVisibility::AddTeamViewers(const SweepContext& ctx, const RadarPolicy&
     }
 }
 
+void RadarVisibility::FindViewersUnderWater() {
+    for (int i = 0; i < viewer_count_; i++) {
+        viewers_[i].under_water = IsUnderWater(viewers_[i].eye);
+    }
+}
+
 void RadarVisibility::SpotEnemies(const SweepContext& ctx, const RadarPolicy& policy, float time) {
     for (int i = 1; i <= ctx.max_clients; i++) {
         extra_player_info_t& ex = ctx.extra[i];
@@ -309,6 +322,11 @@ void RadarVisibility::Update(int self_player_id, RadarTeam my_team, bool spectat
     AddTeamViewers(sweep_context, policy);
 
     BeginTraces();
+
+    if (locked_fog_) {
+        FindViewersUnderWater();
+    }
+
     SpotEnemies(sweep_context, policy, time);
     gEngfuncs.pEventAPI->EV_PopPMStates();
 }
