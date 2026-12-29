@@ -832,12 +832,26 @@ the two nearest of its bots within 1200 units (and 250 units of height) that
 are not fighting themselves there, each to the nearest place it is wanted,
 and none already within 200 units (`bb_coordinator_support`). A player fights when it
 fires and itself saw an enemy within the last second, by the test of the
-[coordinator](#coordinator)'s memory. Before, any shot called: of the calls that bots which
-draw their turns made, about half were for shots at nothing. On the frames of 36 games of
-theirs a bot was sent to a teammate for 23 to 26 % of its life before and for 10 % now, and in
-12 games of version 1 bots, which hardly fire at nothing, for 11.9 % and 11.5 %. Of a person the test knows
-only what lay in its view and in a clear line, not whether it took note. The adapter
-leads a bot sent there before the coordinator's plan, with `bot_brain_lookout 1`
+[coordinator](#coordinator)'s memory. That goes for the one who calls and for the one who
+might come: a shot at nothing calls nobody, and a bot that fires one on its way goes on to
+its teammate. Of a person the test knows only what lay in its view and in a clear line, not
+whether it took note.
+
+Before, any shot counted for both. About half of the calls of bots that draw their turns were
+then for shots at nothing, and a helper's own ones turned it back to the plan for a moment. The
+frames of played games were put through the coordinator with each rule:
+
+| Of a bot's life | Any shot | Only callers judged by sight | Callers and helpers |
+| --- | --- | --- | --- |
+| 36 games of bots that draw their turns: sent to a teammate | 23 to 26 % | 10 % | 10 to 11 % |
+| turned back by a shot of its own at nothing, an hour | 51 to 71 times | 17 to 22 | 0.5 |
+| 12 games of version 1 bots: sent to a teammate | 11.9 % | 11.5 % | 11.5 % |
+| turned back by a shot of its own at nothing, an hour | 0.1 times | 0.0 | 0 |
+
+These figures are rebuilt, not measured: shots and views come from the play records, on a grid of
+0.1 s, and the bots of those games did not act on the changed calls.
+
+The adapter leads a bot sent there before the coordinator's plan, with `bot_brain_lookout 1`
 its lookout on the enemy its team called; ZBot keeps its way to the region. Before it,
 terrorists won 22 of 28 rounds of learned bots on de_dust2, nearly all by
 killing every counter-terrorist; with it (and the lookout, and in 27 of them

@@ -1038,15 +1038,21 @@ void Coordinator::Update(const World &world, const TeamModel &model, const bb_pl
 void Coordinator::AssignSupport(const bb_player_state *players, std::uint32_t count, float time) {
     // A fight or a teammate's death draws help this long after it.
     constexpr float TroubleSeconds = 4.0f;
-    // A shot is a fight only of one who saw an enemy this lately: long enough for an enemy just killed or gone
-    // behind a corner. In 36 games of bots that also fire at nothing, a teammate was sent there for 23 to 26 %
-    // of its life with every shot a fight, and for 10 % so. Of bots that hardly do, 11.9 % became 11.5 %.
+    // A shot is a fight only of one who saw an enemy this lately, both of the one who calls and of one who might
+    // come: long enough for an enemy just killed or gone behind a corner. Bots that also fire at nothing were sent
+    // to a teammate for 23 to 26 % of their life with every shot a fight, and are for 10 to 11 % so; bots that
+    // hardly do for 11.9 % and 11.5 %. Rebuilt from the records of 48 games, not measured: docs/bot-brain.md.
     constexpr float FightSightSeconds = 1.0f;
     // Bots this far from it come, the nearest few; nearer, they are there.
     constexpr float SupportRange = 1200.0f;
     constexpr float SupportHeight = 250.0f;
     constexpr float ThereDistance = 200.0f;
     constexpr int HelpersPerTrouble = 2;
+
+    const auto fights = [&](const bb_player_state &player) {
+        return Alive(player) && (player.flags & BB_PLAYER_FIRING) != 0
+            && m_memory.SawEnemy(player.entity_index, FightSightSeconds, time);
+    };
 
     // Fights and deaths of the team, one per player, the latest.
     const auto note = [&](int entity, const Vec3 &feet) {
@@ -1068,9 +1074,7 @@ void Coordinator::AssignSupport(const bb_player_state *players, std::uint32_t co
 
         bool &wasAlive = m_wasAlive[static_cast<std::size_t>(player.entity_index)];
         const bool alive = Alive(player);
-        const bool fights = alive && (player.flags & BB_PLAYER_FIRING) != 0
-            && m_memory.SawEnemy(player.entity_index, FightSightSeconds, time);
-        if (fights) {
+        if (fights(player)) {
             note(player.entity_index, FeetPosition(player));
         } else if (wasAlive && !alive) {
             note(player.entity_index, FeetPosition(player));
@@ -1084,7 +1088,8 @@ void Coordinator::AssignSupport(const bb_player_state *players, std::uint32_t co
         m_trouble.end());
 
     // The nearest bots that are not in a fight of their own answer each,
-    // each bot the nearest trouble it is wanted at.
+    // each bot the nearest trouble it is wanted at. A shot at nothing keeps
+    // none away: its goal would jump to the plan and back.
     m_supporting.fill(false);
     std::array<float, TeamEntityCount> distances {};
     for (const Trouble &trouble : m_trouble) {
@@ -1092,8 +1097,8 @@ void Coordinator::AssignSupport(const bb_player_state *players, std::uint32_t co
         for (std::uint32_t index = 0; index < count; index++) {
             const bb_player_state &player = players[index];
             if (player.team != m_memory.Team() || !Alive(player) || (player.flags & BB_PLAYER_BOT) == 0
-                || (player.flags & BB_PLAYER_FIRING) != 0 || player.entity_index == trouble.entity
-                || !ValidEntity(player.entity_index) || OnErrand(player.entity_index)) {
+                || player.entity_index == trouble.entity || !ValidEntity(player.entity_index)
+                || OnErrand(player.entity_index) || fights(player)) {
                 continue;
             }
 

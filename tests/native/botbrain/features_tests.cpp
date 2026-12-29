@@ -7754,6 +7754,61 @@ void TestShotsAtNothing() {
     }
 }
 
+// A helper is left out only while it is in a fight of its own, by the test that a call goes by.
+void TestHelpersThatFire() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr float TowardOtherEnemy = 0.0f;
+    constexpr int FightUpdates = 40;
+    // How often the helper fires, and for how long.
+    constexpr int ShotsApart = 8;
+    constexpr int ShotUpdates = 3;
+
+    // The teammate fights all the time. The helper sees no enemy and fires at a wall now and then: it keeps its
+    // errand throughout, and the place it is sent to.
+    {
+        ShooterRound game(world);
+        game.Look(ShooterRound::Toward);
+        game.players[ShooterRound::Shooter].flags |= BB_PLAYER_FIRING;
+        int sent = 0;
+        for (int update = 0; update < FightUpdates; update++) {
+            std::uint32_t &flags = game.players[ShooterRound::Helper].flags;
+            flags &= ~static_cast<std::uint32_t>(BB_PLAYER_FIRING);
+            if (update % ShotsApart < ShotUpdates) {
+                flags |= BB_PLAYER_FIRING;
+            }
+
+            game.Update();
+            sent += game.Called() ? 1 : 0;
+        }
+
+        CHECK(sent == FightUpdates);
+    }
+
+    // With an enemy in its own sight the same shot is a fight, and it stays out until that is over a second ago.
+    {
+        ShooterRound game(world);
+        game.Look(ShooterRound::Toward);
+        CHECK(game.CalledByShot());
+        game.players[ShooterRound::Helper].view_angles.y = TowardOtherEnemy;
+        game.players[ShooterRound::Helper].flags |= BB_PLAYER_FIRING;
+        CHECK(!game.CalledByShot());
+        game.players[ShooterRound::Helper].view_angles.y = ShooterRound::Away;
+        game.Update(8);
+        CHECK(!game.CalledByShot());
+        game.Update(2);
+        CHECK(game.CalledByShot());
+    }
+
+    // To see one without firing is no fight.
+    {
+        ShooterRound game(world);
+        game.Look(ShooterRound::Toward);
+        game.players[ShooterRound::Helper].view_angles.y = TowardOtherEnemy;
+        CHECK(game.CalledByShot());
+    }
+}
+
 // With 45 s left, the bomb not down and a terrorist carrying it, the
 // terrorists take the bomb site; not earlier, not without a carrier, not
 // once it is planted, and never the counter-terrorists.
@@ -8446,6 +8501,7 @@ int main(int argc, char **argv) {
     TestCalloutsUnseen();
     TestSupport();
     TestShotsAtNothing();
+    TestHelpersThatFire();
     TestExecute();
     TestRetake();
     TestRotate();
