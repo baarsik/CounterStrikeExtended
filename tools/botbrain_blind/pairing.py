@@ -48,18 +48,20 @@ class Plan(NamedTuple):
     gap: int
 
     def blocks(self):
-        return [(begin, begin + self.block) for begin in range(0, self.pairs, self.block)]
+        """Where each block begins and ends among the pairs. The last one may be shorter than the others."""
+        return [(begin, min(begin + self.block, self.pairs)) for begin in range(0, self.pairs, self.block)]
 
     def repeats_in(self):
         """How many repeats each block holds: none the first, the others as many each, the later ones the rest."""
-        later = self.pairs // self.block - 1
+        later = len(self.blocks()) - 1
         if not later:
             return [0]
         return [0] + [self.repeats // later + (at >= later - self.repeats % later) for at in range(later)]
 
     def stops(self):
         """After how many pairs shown each block is complete."""
-        return list(itertools.accumulate(self.block + again for again in self.repeats_in()))
+        return list(itertools.accumulate(end - begin + again
+                                         for (begin, end), again in zip(self.blocks(), self.repeats_in())))
 
 
 def verdict(one):
@@ -247,18 +249,19 @@ class Drawer:
 def order_with_repeats(places, plan, draw):
     """The order shown as (pair, swapped). A repeat comes in a later block than its pair, its sides swapped."""
     pairings = min(plan.repeats, len({tuple(sorted(place[:2])) for place in places}))
-    again_in = plan.repeats_in()
+    again_in, blocks = plan.repeats_in(), plan.blocks()
     for _ in range(ORDER_TRIES):
         again = []
         for block, many in enumerate(again_in):
-            free = [at for at in range(plan.block * block) if all(at != other for other, _ in again)]
+            free = [at for at in range(blocks[block][0]) if all(at != other for other, _ in again)]
             again += [(at, block) for at in draw.sample(free, many)]
         fights = sum(places[at][2] for at, _ in again)
         if abs(2 * fights - len(again)) > 1 or len({tuple(sorted(places[at][:2])) for at, _ in again}) < pairings:
             continue
         shown = [(at, False) for at in range(plan.pairs)]
         for at, block in reversed(again):
-            shown.insert(draw.randrange(plan.block * block + 1, plan.block * (block + 1) + 1), (at, True))
+            begin, end = blocks[block]
+            shown.insert(draw.randrange(begin + 1, end + 1), (at, True))
         where = {item: place for place, item in enumerate(shown)}
         if all(where[(at, True)] - where[(at, False)] >= plan.gap for at, _ in again):
             return shown

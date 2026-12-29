@@ -52,7 +52,7 @@ of the test.
 | `server` | a server folder as for [measuring bots](bot-brain.md#measuring-bots); it is cloned, not changed |
 | `bsp` | the map, if it is not in the server folder |
 | `measures` | what you expect to matter, named before the start; `pick --measures` lists all |
-| `pairs`, `block`, `repeats` | 24, 8 and 4: see [length](#length) |
+| `pairs`, `block`, `repeats` | 24, 8 and 4: see [length](#length). `pairs` and `block` are multiples of 4; the last block may be shorter |
 | `repeat_gap` | how many pairs lie between a pair and its repeat at least (8) |
 | `clip_seconds` | 20 |
 | `games` | `count` (4), `minutes` (12), `bots` (10, 12, 14, 16 in turn), `settings` for all, `recorder_fps` (19.5, from 5 to 30), `spectator_view` (true) |

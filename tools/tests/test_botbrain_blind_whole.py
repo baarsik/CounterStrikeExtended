@@ -645,7 +645,8 @@ class MeasureTests(unittest.TestCase):
 class PlanTests(unittest.TestCase):
     def test_plans_are_even_for_any_seed(self):
         for count, plan in ((2, pairing.Plan(24, 8, 4, 8)), (3, pairing.Plan(24, 8, 4, 8)),
-                            (3, pairing.Plan(16, 4, 3, 4)), (4, pairing.Plan(24, 12, 3, 8))):
+                            (3, pairing.Plan(16, 4, 3, 4)), (2, pairing.Plan(20, 8, 4, 8)),
+                            (3, pairing.Plan(20, 8, 4, 8)), (4, pairing.Plan(24, 12, 3, 8))):
             for seed in range(2):
                 with self.subTest(count=count, plan=plan, seed=seed):
                     draw = random.Random(seed)
@@ -656,11 +657,12 @@ class PlanTests(unittest.TestCase):
                     # Every block is complete where it says so: its pairs have come, and no later ones.
                     for block, stop in enumerate(plan.stops(), 1):
                         fresh = {at for at, again in shown[:stop] if not again}
-                        self.assertEqual(fresh, set(range(plan.block * block)))
+                        self.assertEqual(fresh, set(range(min(plan.block * block, plan.pairs))))
 
     def test_repeats_come_within_the_length_that_is_answered(self):
         self.assertEqual(pairing.Plan(24, 8, 4, 8).stops(), [8, 18, 28])
         self.assertEqual(pairing.Plan(24, 8, 0, 8).stops(), [8, 16, 24])
+        self.assertEqual(pairing.Plan(20, 8, 4, 8).stops(), [8, 18, 24])
         self.assertEqual(pairing.Plan(8, 8, 0, 8).stops(), [8])
 
     def test_cheats_and_idle_people_are_left_out(self):

@@ -134,8 +134,8 @@ class Settings:
         if self.block % CELLS:
             raise SettingsError(f'block: {self.block} pairs cannot hold calm and fight, T and CT equally often; '
                                 f'take a multiple of {CELLS}')
-        if self.pairs % self.block:
-            raise SettingsError(f'pairs: {self.pairs} is no multiple of the block of {self.block}')
+        if self.pairs % CELLS or self.pairs < self.block:
+            raise SettingsError(f'pairs: {self.pairs} is no multiple of {CELLS} or less than the block of {self.block}')
         if self.repeats and self.pairs == self.block:
             raise SettingsError('repeats: they come in the blocks after the first, and there is only one')
         if self.repeats > self.pairs - self.block:
