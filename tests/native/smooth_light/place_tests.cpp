@@ -189,7 +189,7 @@ StoredMap MapOf(const std::vector<std::pair<int, int>>& sizes) {
 
 // The game stops at the first surface without room.
 void TooManySurfaces(Checks& checks) {
-    constexpr int Longest = 18;
+    static constexpr int Longest = 18;
     Random random(2);
     const std::pair<std::string, int> kinds[] = {{"largest surfaces", Longest}, {"surfaces of any size", 1}};
     for (const auto& [name, least] : kinds) {
