@@ -218,6 +218,18 @@ bool OcclusionIsTogether(float4 depths) {
     return farthest - nearest <= kOcclusionTogether.x + kOcclusionTogether.y * nearest;
 }
 
+// The light of the fog in front of a surface is already in the pixel, and the shade of the surface must not darken it.
+// This much of it goes back to where a share of the scene stays. In shares of white.
+float3 OcclusionFogLight(float shade, SmokeHaze haze) {
+    return haze.color * ((1.0f - shade) * (1.0f - haze.share) / kFogWhite);
+}
+
+// Where the samples of a pixel show different surfaces, the mean of their light can be more than the shade takes from
+// the mean of their colors. No pixel gets that part, because shade brightens nothing.
+float3 OcclusionLightToAdd(float3 light, float shade, float3 scene) {
+    return min(light, (1.0f - shade) * scene);
+}
+
 // The target rounds the shaded color a second time, which the noise in the color itself does not hide. This noise moves
 // the brightest channel of the pixel by less than half a level and never brightens it. pixel is the middle of the pixel
 // in the scene.

@@ -74,7 +74,7 @@ def uniform_blocks(entry):
     if entry.startswith('Fog'):
         return [FOG_FILL_BYTES]
     if entry.startswith('Occlusion'):
-        return [OCCLUSION_BYTES]
+        return [OCCLUSION_BYTES, SMOKE_FOG_BYTES]
     return [BLIT_BYTES] if entry.startswith('Blit') else [EFFECT_BYTES]
 
 
@@ -271,14 +271,19 @@ def expected_bindings(stage, samplers, uniforms, combined):
 def expected_dimensions(entry, samplers):
     """The view grid stands behind the textures of a surface, the grids of the map in the first two slots.
 
-    Ambient occlusion reads the depth of the scene in the first slot.
+    Ambient occlusion reads the depth of the scene in the first slot and in fog the view grid in the last.
     """
     if entry == 'FogLight':
         return ['3D', '3D', '2D']
     if entry.startswith('Legacy') and entry.endswith('Fog'):
         return ['2D'] * (samplers - 1) + ['3D']
-    if entry.startswith('Occlusion') and entry.endswith(('Samples', 'FirstSample')):
-        return ['2DMS'] + ['2D'] * (samplers - 1)
+    if entry.startswith('Occlusion'):
+        dimensions = ['2D'] * samplers
+        if 'Sample' in entry:
+            dimensions[0] = '2DMS'
+        if entry.endswith('Fog'):
+            dimensions[-1] = '3D'
+        return dimensions
     return ['2D'] * samplers
 
 
@@ -355,7 +360,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.parse_args()
     rows = catalog()
-    assert len(rows) == 71, 'could not read the catalog'
+    assert len(rows) == 74, 'could not read the catalog'
     print('PASS', verify_dxbc(rows), 'DXBC and', verify_spirv(rows), 'SPIR-V modules match the catalog')
 
 

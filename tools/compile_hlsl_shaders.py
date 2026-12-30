@@ -53,7 +53,9 @@ FAMILIES = {
     'volumetric_fog': ['FogSkyVertex', 'FogSkyDepth', 'FogVertex', 'FogLight', 'FogSum'],
     'ambient_occlusion': ['OcclusionVertex', 'OcclusionDepthSamples', 'OcclusionDepthSingle', 'OcclusionSearchHigh',
                           'OcclusionSearchLow', 'OcclusionFilter', 'OcclusionCompositeUsualSamples',
-                          'OcclusionCompositeFirstSample', 'OcclusionCompositeSingle'],
+                          'OcclusionCompositeFirstSample', 'OcclusionCompositeSingle',
+                          'OcclusionCompositeUsualSamplesFog', 'OcclusionCompositeFirstSampleFog',
+                          'OcclusionCompositeSingleFog'],
 }
 
 FORMATS = {

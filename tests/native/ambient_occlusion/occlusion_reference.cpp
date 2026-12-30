@@ -350,9 +350,13 @@ double Occlusion::ShadeOf(int x, int y) const {
 }
 
 Cover Occlusion::Composite(int x, int y, const Color& scene, const FogAt& fog, int sceneX, int sceneY) const {
-    const Layer layer = MeanLayer(x, y, fog);
+    Layer layer = MeanLayer(x, y, fog);
     if (layer.shade == 1.0) {
         return {};
+    }
+    // Never more than the shade takes, or a pixel at an edge could get brighter.
+    for (std::size_t channel = 0; channel < layer.haze.size(); ++channel) {
+        layer.haze[channel] = std::min(layer.haze[channel], (1.0 - layer.shade) * scene[channel]);
     }
     return {true, layer.haze, NoisyShade(layer.shade, scene, sceneX + x, sceneY + y, constants.noise)};
 }

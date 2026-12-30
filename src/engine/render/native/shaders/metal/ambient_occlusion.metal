@@ -1,8 +1,10 @@
 // The passes of ambient occlusion in the order in which ambient_occlusion_renderer.cpp draws them.
 // shared/ambient_occlusion.h has the formulas, hlsl/ambient_occlusion.hlsl the same passes for the other backends.
+// Where a view has fog, the entries that end in Fog take the place of the others.
 #include "../shared/ambient_occlusion.h"
 
 static_assert(sizeof(OcclusionConstants) == 96, "Occlusion uniform layout");
+static_assert(sizeof(SmokeFogConstants) == 48, "Occlusion fog uniform layout");
 
 struct OcclusionVarying {
     float4 position [[position]];
@@ -111,6 +113,33 @@ struct OcclusionPictures {
     texture2d<float> scene [[texture(3)]];
 };
 
+// The fog in front of a surface: none in a view without fog.
+struct NoFog {
+    float3 LightBefore(float, float, float2) const {
+        return float3(0.0f);
+    }
+};
+
+struct FogSource {
+    texture3d<float> grid [[texture(4)]];
+    sampler gridSampler [[sampler(4)]];
+};
+
+struct ViewFog {
+    FogSource source;
+    constant SmokeFogConstants& constants;
+
+    // What the shade must not take from a pixel in front of this depth.
+    float3 LightBefore(float shade, float depth, float2 position) const {
+        float4 grid = float4(0.0f, 0.0f, 0.0f, 1.0f);
+        if (constants.kind.x != kSmokeFlatFog) {
+            const float3 place = float3(FogViewPlace(position, constants.viewport), FogDepthCoordinate(depth));
+            grid = source.grid.sample(source.gridSampler, place, level(0.0f));
+        }
+        return OcclusionFogLight(shade, SmokeHazeAt(depth, grid, constants));
+    }
+};
+
 static float ShadeAt(float2 position, float depth, constant OcclusionConstants& u, OcclusionPictures pictures) {
     const int2 last = int2(u.view.zw) - 1;
     const float2 place = OcclusionTexelPlace(position - u.viewport.xy, u);
@@ -127,53 +156,95 @@ static float ShadeAt(float2 position, float depth, constant OcclusionConstants& 
     return OcclusionShade(sum / weights, depth, u);
 }
 
+// The light to add to a surface at a depth, and in w the share of the scene that stays.
+template<typename Fog>
+static float4 LayerAt(float2 position, float depth, constant OcclusionConstants& u, OcclusionPictures pictures,
+    Fog fog) {
+    if (depth >= u.shade.w) {
+        return float4(0.0f, 0.0f, 0.0f, 1.0f);
+    }
+    const float shade = ShadeAt(position, depth, u, pictures);
+    return float4(fog.LightBefore(shade, depth, position), shade);
+}
+
 // The blending multiplies the scene by alpha and adds the color.
-static float4 Cover(float2 position, float shade, OcclusionPictures pictures) {
-    if (shade > kOcclusionUnshaded) {
+static float4 Cover(float2 position, float4 layer, OcclusionPictures pictures) {
+    if (layer.w > kOcclusionUnshaded) {
         discard_fragment();
     }
-    return float4(0.0f, 0.0f, 0.0f,
-        OcclusionNoisyShade(shade, pictures.scene.read(uint2(position)).xyz, position));
+    const float3 scene = pictures.scene.read(uint2(position)).xyz;
+    return float4(OcclusionLightToAdd(layer.xyz, layer.w, scene), OcclusionNoisyShade(layer.w, scene, position));
 }
 
-static float4 CoverDepth(float2 position, float depth, constant OcclusionConstants& u, OcclusionPictures pictures) {
-    return Cover(position, depth < u.shade.w ? ShadeAt(position, depth, u, pictures) : 1.0f, pictures);
-}
-
-// All samples of a pixel get the same shade: that at their mean depth where they show one surface, else the mean of
-// their shades.
-fragment float4 OcclusionCompositeUsualSamples(OcclusionVarying input [[stage_in]],
-    constant OcclusionConstants& u [[buffer(0)]], depth2d_ms<float> sceneDepth [[texture(0)]],
-    OcclusionPictures pictures) {
-    const uint2 pixel = uint2(input.position.xy);
+// All samples of a pixel get the same layer: that at their mean depth where they show one surface, else the mean of
+// their layers.
+template<typename Fog>
+static float4 CoverUsualSamples(float2 position, constant OcclusionConstants& u, depth2d_ms<float> sceneDepth,
+    OcclusionPictures pictures, Fog fog) {
     float4 depths;
     for (int index = 0; index < kSmokeUsualSamples; ++index) {
-        depths[index] = SmokeEyeDepth(sceneDepth.read(pixel, uint(index)), u.depthRange);
+        depths[index] = SmokeEyeDepth(sceneDepth.read(uint2(position), uint(index)), u.depthRange);
     }
-    float shade = 1.0f;
+    float4 layer = float4(0.0f, 0.0f, 0.0f, 1.0f);
     if (any(depths < u.shade.w)) {
         if (OcclusionIsTogether(depths)) {
-            shade = ShadeAt(input.position.xy, dot(depths, float4(0.25f)), u, pictures);
+            layer = LayerAt(position, dot(depths, float4(0.25f)), u, pictures, fog);
         } else {
-            shade = 0.0f;
+            layer = float4(0.0f);
             for (int index = 0; index < kSmokeUsualSamples; ++index) {
-                shade += ShadeAt(input.position.xy, depths[index], u, pictures) * 0.25f;
+                layer += LayerAt(position, depths[index], u, pictures, fog) * 0.25f;
             }
         }
     }
-    return Cover(input.position.xy, shade, pictures);
+    return Cover(position, layer, pictures);
+}
+
+template<typename Fog>
+static float4 CoverFirstSample(float2 position, constant OcclusionConstants& u, depth2d_ms<float> sceneDepth,
+    OcclusionPictures pictures, Fog fog) {
+    const float depth = SmokeEyeDepth(sceneDepth.read(uint2(position), 0), u.depthRange);
+    return Cover(position, LayerAt(position, depth, u, pictures, fog), pictures);
+}
+
+template<typename Fog>
+static float4 CoverSingle(float2 position, constant OcclusionConstants& u, depth2d<float> sceneDepth,
+    OcclusionPictures pictures, Fog fog) {
+    const float depth = SmokeEyeDepth(sceneDepth.read(uint2(position)), u.depthRange);
+    return Cover(position, LayerAt(position, depth, u, pictures, fog), pictures);
+}
+
+fragment float4 OcclusionCompositeUsualSamples(OcclusionVarying input [[stage_in]],
+    constant OcclusionConstants& u [[buffer(0)]], depth2d_ms<float> sceneDepth [[texture(0)]],
+    OcclusionPictures pictures) {
+    return CoverUsualSamples(input.position.xy, u, sceneDepth, pictures, NoFog{});
 }
 
 fragment float4 OcclusionCompositeFirstSample(OcclusionVarying input [[stage_in]],
     constant OcclusionConstants& u [[buffer(0)]], depth2d_ms<float> sceneDepth [[texture(0)]],
     OcclusionPictures pictures) {
-    const float depth = SmokeEyeDepth(sceneDepth.read(uint2(input.position.xy), 0), u.depthRange);
-    return CoverDepth(input.position.xy, depth, u, pictures);
+    return CoverFirstSample(input.position.xy, u, sceneDepth, pictures, NoFog{});
 }
 
 fragment float4 OcclusionCompositeSingle(OcclusionVarying input [[stage_in]],
     constant OcclusionConstants& u [[buffer(0)]], depth2d<float> sceneDepth [[texture(0)]],
     OcclusionPictures pictures) {
-    const float depth = SmokeEyeDepth(sceneDepth.read(uint2(input.position.xy)), u.depthRange);
-    return CoverDepth(input.position.xy, depth, u, pictures);
+    return CoverSingle(input.position.xy, u, sceneDepth, pictures, NoFog{});
+}
+
+fragment float4 OcclusionCompositeUsualSamplesFog(OcclusionVarying input [[stage_in]],
+    constant OcclusionConstants& u [[buffer(0)]], constant SmokeFogConstants& fog [[buffer(1)]],
+    depth2d_ms<float> sceneDepth [[texture(0)]], OcclusionPictures pictures, FogSource fogSource) {
+    return CoverUsualSamples(input.position.xy, u, sceneDepth, pictures, ViewFog{fogSource, fog});
+}
+
+fragment float4 OcclusionCompositeFirstSampleFog(OcclusionVarying input [[stage_in]],
+    constant OcclusionConstants& u [[buffer(0)]], constant SmokeFogConstants& fog [[buffer(1)]],
+    depth2d_ms<float> sceneDepth [[texture(0)]], OcclusionPictures pictures, FogSource fogSource) {
+    return CoverFirstSample(input.position.xy, u, sceneDepth, pictures, ViewFog{fogSource, fog});
+}
+
+fragment float4 OcclusionCompositeSingleFog(OcclusionVarying input [[stage_in]],
+    constant OcclusionConstants& u [[buffer(0)]], constant SmokeFogConstants& fog [[buffer(1)]],
+    depth2d<float> sceneDepth [[texture(0)]], OcclusionPictures pictures, FogSource fogSource) {
+    return CoverSingle(input.position.xy, u, sceneDepth, pictures, ViewFog{fogSource, fog});
 }

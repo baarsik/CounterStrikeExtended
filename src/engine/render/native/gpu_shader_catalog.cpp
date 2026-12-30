@@ -118,7 +118,10 @@
     SHADER(OcclusionFilter, AmbientOcclusion, FRAGMENT, 2, 1) \
     SHADER(OcclusionCompositeUsualSamples, AmbientOcclusion, FRAGMENT, 4, 1) \
     SHADER(OcclusionCompositeFirstSample, AmbientOcclusion, FRAGMENT, 4, 1) \
-    SHADER(OcclusionCompositeSingle, AmbientOcclusion, FRAGMENT, 4, 1)
+    SHADER(OcclusionCompositeSingle, AmbientOcclusion, FRAGMENT, 4, 1) \
+    SHADER(OcclusionCompositeUsualSamplesFog, AmbientOcclusion, FRAGMENT, 5, 2) \
+    SHADER(OcclusionCompositeFirstSampleFog, AmbientOcclusion, FRAGMENT, 5, 2) \
+    SHADER(OcclusionCompositeSingleFog, AmbientOcclusion, FRAGMENT, 5, 2)
 
 // Metal has no code for these because it uses SDL's blit.
 #define CSE_BLIT_SHADERS(SHADER) \

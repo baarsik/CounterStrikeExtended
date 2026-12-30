@@ -1,5 +1,6 @@
 #include "ambient_occlusion_renderer.h"
 #include "gpu_effect_access.h"
+#include "gpu_effect_fog.h"
 #include "gpu_effect_pass.h"
 #include "gpu_session.h"
 #include "gpu_shader_catalog.h"
@@ -31,6 +32,8 @@ constexpr Uint32 kTriangleVertices = 3;
 
 constexpr SDL_GPUTextureFormat kDepthFormat = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
 constexpr SDL_GPUTextureFormat kVisibilityFormat = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+// Of a picture that no shader reads.
+constexpr SDL_GPUTextureFormat kUnreadFormat = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
 constexpr SDL_GPUTextureUsageFlags kTargetUsage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 
 // Pixels along the edge of a texel. Views with more rows use twice as many, so that the work stays about the same.
@@ -45,8 +48,7 @@ constexpr float kLargestReach = 64.0f;        // Texels
 constexpr float kBias = 0.02f;                // Hides that depths are rounded.
 constexpr float kFilterTolerance = 8.0f;      // Units
 
-// The shade. With 0.45 the fairness tests fail at the brightest gamma setting.
-constexpr float kStrength = 0.4f;
+// The shade.
 constexpr float kLargestShade = 0.35f; // No pixel loses more of its light, whatever the strength.
 constexpr float kFadeStart = 1000.0f;  // Units
 constexpr float kFadeEnd = 2000.0f;
@@ -85,13 +87,13 @@ SDL_GPUShaderFormat ShaderFormat(SDL_GPUDevice* device) {
 }
 
 SDL_GPUTexture* CreateTexture(SDL_GPUDevice* device, SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage,
-    Extent size) {
-    if (!SDL_GPUTextureSupportsFormat(device, format, SDL_GPU_TEXTURETYPE_2D, usage)) {
+    Extent size, SDL_GPUTextureType type = SDL_GPU_TEXTURETYPE_2D) {
+    if (!SDL_GPUTextureSupportsFormat(device, format, type, usage)) {
         SDL_SetError("the device does not support texture format %d", static_cast<int>(format));
         return nullptr;
     }
     SDL_GPUTextureCreateInfo info{};
-    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.type = type;
     info.format = format;
     info.usage = usage;
     info.width = static_cast<Uint32>(size.columns);
@@ -103,7 +105,7 @@ SDL_GPUTexture* CreateTexture(SDL_GPUDevice* device, SDL_GPUTextureFormat format
 }
 
 bool ValidFrame(const OcclusionFrame& frame, const render::GpuEffectAccess& access, std::string& error) {
-    const OcclusionViewport& viewport = frame.viewport;
+    const render::EffectViewport& viewport = frame.viewport;
     if (viewport.x < 0 || viewport.y < 0 || viewport.width <= 0 || viewport.height <= 0 ||
         static_cast<std::uint64_t>(viewport.x) + static_cast<unsigned>(viewport.width) > access.width ||
         static_cast<std::uint64_t>(viewport.y) + static_cast<unsigned>(viewport.height) > access.height) {
@@ -119,11 +121,15 @@ bool ValidFrame(const OcclusionFrame& frame, const render::GpuEffectAccess& acce
         error = "the depths of the ambient occlusion's view are not usable";
         return false;
     }
+    if (!(frame.strength >= 0.0f && frame.strength <= 1.0f)) {
+        error = "the strength of the ambient occlusion is not usable";
+        return false;
+    }
     return true;
 }
 
 OcclusionConstants MakeConstants(const OcclusionFrame& frame, int edge, Extent texels) {
-    const OcclusionViewport& viewport = frame.viewport;
+    const render::EffectViewport& viewport = frame.viewport;
     const float rows = static_cast<float>(texels.rows);
     const float texelsPerUnit = static_cast<float>(viewport.height) / static_cast<float>(edge) /
         (2.0f * frame.tanHalfHeight);
@@ -132,7 +138,7 @@ OcclusionConstants MakeConstants(const OcclusionFrame& frame, int edge, Extent t
         {frame.depthRange[0], 1.0f / (frame.depthRange[1] - frame.depthRange[0]), frame.nearPlane, frame.farPlane},
         {frame.tanHalfWidth, frame.tanHalfHeight, static_cast<float>(texels.columns), rows},
         {static_cast<float>(edge), texelsPerUnit, std::min(kLargestReachShare * rows, kLargestReach), 0.0f},
-        {kStrength, kLargestShade, kFadeStart, kFadeEnd},
+        {frame.strength, kLargestShade, kFadeStart, kFadeEnd},
         {kRadius, kBias, kFilterTolerance, 0.0f}};
 }
 
@@ -170,8 +176,12 @@ private:
         SDL_GPUTexture* target, Extent texels, const SDL_GPUTextureSamplerBinding* textures, Uint32 textureCount,
         const OcclusionConstants& constants, std::string& error) const;
     // Gives the scene as it looks now in a texture that the last pass can read while it draws over the scene.
-    SDL_GPUTexture* ReadableScene(render::GpuSession& session, const OcclusionViewport& viewport,
+    SDL_GPUTexture* ReadableScene(render::GpuSession& session, const render::EffectViewport& viewport,
         std::string& error) const;
+    // The last pass for one kind of pixel.
+    SDL_GPUGraphicsPipeline* CreateComposite(GpuShaderId fragment) const {
+        return CreatePipeline(fragment, format, samples, true);
+    }
     void ReleaseScenePipelines();
     void ReleaseTexels();
 
@@ -184,6 +194,8 @@ private:
     }
 
     SDL_GPUSampler* nearest = nullptr;
+    // Takes the place of the grid in flat fog, whose shader has a slot for it and does not read it.
+    SDL_GPUTexture* noGrid = nullptr;
 
     Extent scene;
     OcclusionQuality quality = OcclusionQuality::High;
@@ -198,15 +210,20 @@ private:
     SDL_GPUGraphicsPipeline* searchHigh = nullptr;
     SDL_GPUGraphicsPipeline* searchLow = nullptr;
     SDL_GPUGraphicsPipeline* filter = nullptr;
+    struct Composite {
+        SDL_GPUGraphicsPipeline* plain = nullptr;
+        SDL_GPUGraphicsPipeline* inFog = nullptr;
+    };
     // Reads the first sample of each pixel, the other one all four. That one is null with another sample count.
-    SDL_GPUGraphicsPipeline* composite = nullptr;
-    SDL_GPUGraphicsPipeline* compositeAllSamples = nullptr;
+    Composite composite;
+    Composite compositeAllSamples;
 };
 
 AmbientOcclusionRenderer::Resources::~Resources() {
     ReleaseScenePipelines();
     ReleaseTexels();
     Release(SDL_ReleaseGPUTexture, sceneCopy);
+    Release(SDL_ReleaseGPUTexture, noGrid);
     Release(SDL_ReleaseGPUGraphicsPipeline, searchHigh);
     Release(SDL_ReleaseGPUGraphicsPipeline, searchLow);
     Release(SDL_ReleaseGPUGraphicsPipeline, filter);
@@ -215,8 +232,10 @@ AmbientOcclusionRenderer::Resources::~Resources() {
 
 void AmbientOcclusionRenderer::Resources::ReleaseScenePipelines() {
     Release(SDL_ReleaseGPUGraphicsPipeline, depth);
-    Release(SDL_ReleaseGPUGraphicsPipeline, composite);
-    Release(SDL_ReleaseGPUGraphicsPipeline, compositeAllSamples);
+    for (Composite* pipelines : {&composite, &compositeAllSamples}) {
+        Release(SDL_ReleaseGPUGraphicsPipeline, pipelines->plain);
+        Release(SDL_ReleaseGPUGraphicsPipeline, pipelines->inFog);
+    }
 }
 
 void AmbientOcclusionRenderer::Resources::ReleaseTexels() {
@@ -267,6 +286,10 @@ bool AmbientOcclusionRenderer::Resources::CreateFixedParts(std::string& error) {
     if (!nearest) {
         return SdlFailure(error, "Create the ambient occlusion sampler");
     }
+    noGrid = CreateTexture(device, kUnreadFormat, SDL_GPU_TEXTUREUSAGE_SAMPLER, {1, 1}, SDL_GPU_TEXTURETYPE_3D);
+    if (!noGrid) {
+        return SdlFailure(error, "Create the ambient occlusion texture for flat fog");
+    }
     // Both qualities, so a change of it makes no pipelines.
     searchHigh = CreatePipeline(GpuShaderId::OcclusionSearchHigh, kVisibilityFormat, SDL_GPU_SAMPLECOUNT_1, false);
     searchLow = searchHigh ? CreatePipeline(GpuShaderId::OcclusionSearchLow, kVisibilityFormat, SDL_GPU_SAMPLECOUNT_1,
@@ -278,10 +301,14 @@ bool AmbientOcclusionRenderer::Resources::CreateFixedParts(std::string& error) {
 
 bool AmbientOcclusionRenderer::Resources::CreateScenePipelines(SDL_GPUTextureFormat newFormat,
     SDL_GPUSampleCount newSamples, std::string& error) {
-    if (composite && format == newFormat && samples == newSamples) {
+    if (composite.inFog && format == newFormat && samples == newSamples) {
         return true;
     }
     ReleaseScenePipelines();
+    if (format != newFormat) {
+        // A copy needs the format of its source.
+        Release(SDL_ReleaseGPUTexture, sceneCopy);
+    }
     format = newFormat;
     samples = newSamples;
     const bool single = samples == SDL_GPU_SAMPLECOUNT_1;
@@ -289,13 +316,17 @@ bool AmbientOcclusionRenderer::Resources::CreateScenePipelines(SDL_GPUTextureFor
         kDepthFormat, SDL_GPU_SAMPLECOUNT_1, false);
     bool complete = depth != nullptr;
     if (complete && samples == SDL_GPU_SAMPLECOUNT_4) {
-        compositeAllSamples = CreatePipeline(GpuShaderId::OcclusionCompositeUsualSamples, format, samples, true);
-        complete = compositeAllSamples != nullptr;
+        compositeAllSamples.plain = CreateComposite(GpuShaderId::OcclusionCompositeUsualSamples);
+        compositeAllSamples.inFog = compositeAllSamples.plain ?
+            CreateComposite(GpuShaderId::OcclusionCompositeUsualSamplesFog) : nullptr;
+        complete = compositeAllSamples.inFog != nullptr;
     }
+    composite.plain = complete ? CreateComposite(single ? GpuShaderId::OcclusionCompositeSingle :
+        GpuShaderId::OcclusionCompositeFirstSample) : nullptr;
     // Last, because its presence says that all are there.
-    composite = complete ? CreatePipeline(single ? GpuShaderId::OcclusionCompositeSingle :
-        GpuShaderId::OcclusionCompositeFirstSample, format, samples, true) : nullptr;
-    return composite || SdlFailure(error, "Create ambient occlusion pipelines for the scene");
+    composite.inFog = composite.plain ? CreateComposite(single ? GpuShaderId::OcclusionCompositeSingleFog :
+        GpuShaderId::OcclusionCompositeFirstSampleFog) : nullptr;
+    return composite.inFog || SdlFailure(error, "Create ambient occlusion pipelines for the scene");
 }
 
 bool AmbientOcclusionRenderer::Resources::CreateTargets(Extent newScene, OcclusionQuality newQuality,
@@ -370,7 +401,7 @@ bool AmbientOcclusionRenderer::Resources::DrawTexels(render::GpuSession& session
 }
 
 SDL_GPUTexture* AmbientOcclusionRenderer::Resources::ReadableScene(render::GpuSession& session,
-    const OcclusionViewport& viewport, std::string& error) const {
+    const render::EffectViewport& viewport, std::string& error) const {
     if (!sceneCopy) {
         return session.ResolveScene(error) ? session.EffectAccess().color : nullptr;
     }
@@ -399,7 +430,7 @@ SDL_GPUTexture* AmbientOcclusionRenderer::Resources::ReadableScene(render::GpuSe
 
 bool AmbientOcclusionRenderer::Resources::DrawPasses(render::GpuSession& session,
     const render::GpuEffectAccess& access, const OcclusionFrame& frame, std::string& error) {
-    const OcclusionViewport& viewport = frame.viewport;
+    const render::EffectViewport& viewport = frame.viewport;
     const int edge = EdgeOf(frame.quality, viewport.height);
     const Extent texels{DivideUp(viewport.width, edge), DivideUp(viewport.height, edge)};
     if (!EnsureTexels(texels, error)) {
@@ -437,13 +468,25 @@ bool AmbientOcclusionRenderer::Resources::DrawPasses(render::GpuSession& session
     session.CountRenderPass();
     const SDL_Rect scissor{viewport.x, viewport.y, viewport.width, viewport.height};
     SDL_SetGPUScissor(pass.Handle(), &scissor);
-    SDL_BindGPUGraphicsPipeline(pass.Handle(), compositeAllSamples && !low ? compositeAllSamples : composite);
-    const std::array<SDL_GPUTextureSamplerBinding, 4> textures{{sceneDepth, {filtered, nearest}, {depths, nearest},
-        {sceneColor, nearest}}};
-    if (!pass.BindFragmentTextures(0, textures.data(), static_cast<Uint32>(textures.size()), error)) {
+    const bool inFog = frame.fog.kind != render::EffectFogKind::None;
+    const Composite& pipelines = compositeAllSamples.inFog && !low ? compositeAllSamples : composite;
+    SDL_BindGPUGraphicsPipeline(pass.Handle(), inFog ? pipelines.inFog : pipelines.plain);
+    // Read now, because the grid changes with the quality of the fog.
+    const render::SceneFog& sceneFog = session.CurrentSceneFog();
+    const SDL_GPUTextureSamplerBinding grid = sceneFog.grid ?
+        SDL_GPUTextureSamplerBinding{sceneFog.grid, sceneFog.sampler} : SDL_GPUTextureSamplerBinding{noGrid, nearest};
+    // Only the fog variants have a slot for the last one.
+    const std::array<SDL_GPUTextureSamplerBinding, 5> textures{{sceneDepth, {filtered, nearest}, {depths, nearest},
+        {sceneColor, nearest}, grid}};
+    if (!pass.BindFragmentTextures(0, textures.data(), static_cast<Uint32>(textures.size()) - (inFog ? 0 : 1),
+        error)) {
         return false;
     }
     SDL_PushGPUFragmentUniformData(command, 0, &constants, sizeof(constants));
+    if (inFog) {
+        const render::EffectFogConstants fogConstants = render::MakeEffectFogConstants(frame.fog, sceneFog);
+        SDL_PushGPUFragmentUniformData(command, 1, &fogConstants, sizeof(fogConstants));
+    }
     SDL_DrawGPUPrimitives(pass.Handle(), kTriangleVertices, 1, 0, 0);
     session.CountEffectDraw(start);
     return true;

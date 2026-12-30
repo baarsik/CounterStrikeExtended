@@ -3,17 +3,22 @@
 #include "ambient_occlusion_renderer.h"
 #include "depth_read.h"
 #include "session_fixture.h"
+#include "volumetric_fog_renderer.h"
 
 #include "check.h"
+#include "fog_reference.h"
 #include "occlusion_reference.h"
 #include "scene.h"
+#include "test_map.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -22,7 +27,6 @@ using namespace cse::render::fixture;
 using cse::occlusion::AmbientOcclusionRenderer;
 using cse::occlusion::OcclusionFrame;
 using cse::occlusion::OcclusionQuality;
-using cse::occlusion::OcclusionViewport;
 using occlusion_test::Brush;
 using occlusion_test::Solids;
 using smoke_test::Vec;
@@ -36,14 +40,18 @@ constexpr double kNearPlane = 4;
 constexpr double kFarPlane = 4096;
 constexpr double kLevels = 255;
 constexpr std::uint32_t kMultisample = 4;
+constexpr double kLargestShade = 0.35; // No pixel loses more of its light.
 constexpr int kUsualWidth = 1366;
 constexpr int kUsualHeight = 768;
 constexpr double kUsualFieldOfView = 90;
 // Of the shaded pixels, 99.9 percent may miss by the first number of levels and none by more than the second. Pixels at
 // edges that take their near and far samples for one surface miss by 5 and more.
 constexpr double kUsualShare = 0.999;
-constexpr int kUsualLimit = 2;
-constexpr int kMostLevels = 4;
+constexpr int kUsualLimit = 1;
+constexpr int kMostLevels = 3;
+// The mean of all differences, with their signs, in levels, at the usual strength. A shade that is a little too strong
+// everywhere misses few pixels by a whole level.
+constexpr double kMeanLimit = 0.03;
 constexpr std::array<OcclusionQuality, 2> kQualities{{OcclusionQuality::High, OcclusionQuality::Low}};
 
 std::string error;
@@ -188,8 +196,14 @@ std::array<float, 4> BrushColor(std::size_t brush, const Vec&) {
     return kBrushColors[brush % kBrushColors.size()];
 }
 
-DrawPacket DrawFace(const std::vector<Vec>& face, std::size_t brush, const Camera& camera, const ColorAt& colorAt,
-    SmoothColor smoothColor) {
+// How the scene looks.
+struct Paint {
+    ColorAt colorAt = BrushColor;
+    SmoothColor smoothColor = SmoothColor::Off;
+    EffectFog fog;
+};
+
+DrawPacket DrawFace(const std::vector<Vec>& face, std::size_t brush, const Camera& camera, const Paint& paint) {
     const auto& view = camera.look.view;
     DrawPacket draw = Solid(1, 1, 1);
     draw.primitive = Primitive::Polygon;
@@ -198,23 +212,36 @@ DrawPacket DrawFace(const std::vector<Vec>& face, std::size_t brush, const Camer
     draw.raster.enabled[static_cast<std::size_t>(Capability::DepthTest)] = true;
     draw.raster.depthFunction = camera.depthRange[0] < camera.depthRange[1] ? Compare::LessEqual :
         Compare::GreaterEqual;
-    draw.raster.smoothColor = smoothColor;
+    draw.raster.smoothColor = paint.smoothColor;
+    draw.raster.enabled[static_cast<std::size_t>(Capability::Fog)] = paint.fog.kind != EffectFogKind::None;
+    draw.raster.fogMode = FogMode::ExponentialSquared;
+    draw.raster.fogDensity = paint.fog.density;
+    draw.raster.fogColor = {{0, 0, 0, 1}};
+    for (std::size_t channel = 0; channel < kColors; ++channel) {
+        draw.raster.fogColor[channel] = static_cast<float>(paint.fog.color[channel] / kLevels);
+    }
+    draw.raster.fogGrid = paint.fog.kind == EffectFogKind::Matched || paint.fog.kind == EffectFogKind::Free ?
+        FogGrid::Surface : FogGrid::None;
+    draw.projection.values = {};
+    draw.projection.values[0] = static_cast<float>(1 / view.tanHalfWidth);
+    draw.projection.values[5] = static_cast<float>(1 / view.tanHalfHeight);
+    draw.projection.values[10] = static_cast<float>(-(kFarPlane + kNearPlane) / (kFarPlane - kNearPlane));
+    draw.projection.values[11] = -1;
+    draw.projection.values[14] = static_cast<float>(-2 * kFarPlane * kNearPlane / (kFarPlane - kNearPlane));
     draw.vertices.resize(face.size());
     for (std::size_t index = 0; index < face.size(); ++index) {
         const Vec line = face[index] - camera.look.eye;
-        const double w = Dot(line, camera.look.axes.forward);
-        const double z = ((kFarPlane + kNearPlane) * w - 2 * kFarPlane * kNearPlane) / (kFarPlane - kNearPlane);
-        draw.vertices[index].position = {{static_cast<float>(Dot(line, camera.look.axes.right) / view.tanHalfWidth),
-            static_cast<float>(Dot(line, camera.look.axes.up) / view.tanHalfHeight), static_cast<float>(z),
-            static_cast<float>(w)}};
-        draw.vertices[index].color = colorAt(brush, face[index]);
+        // As seen from the eye: to the right, up and backward.
+        draw.vertices[index].position = {{static_cast<float>(Dot(line, camera.look.axes.right)),
+            static_cast<float>(Dot(line, camera.look.axes.up)),
+            static_cast<float>(-Dot(line, camera.look.axes.forward)), 1}};
+        draw.vertices[index].color = paint.colorAt(brush, face[index]);
     }
     return draw;
 }
 
 // Clears only the view, as the engine does.
-FrameSnapshot DrawScene(const Solids& solids, const Camera& camera, const ColorAt& colorAt = BrushColor,
-    SmoothColor smoothColor = SmoothColor::Off) {
+FrameSnapshot DrawScene(const Solids& solids, const Camera& camera, const Paint& paint = {}) {
     constexpr std::array<float, 4> kSky{{0.45f, 0.62f, 0.85f, 0.4f}};
     const auto& view = camera.look.view;
     FrameSnapshot frame;
@@ -233,23 +260,58 @@ FrameSnapshot DrawScene(const Solids& solids, const Camera& camera, const ColorA
             FrameEvent event;
             event.drawIndex = frame.draws.size();
             frame.events.push_back(event);
-            frame.draws.push_back(DrawFace(face, brush, camera, colorAt, smoothColor));
+            frame.draws.push_back(DrawFace(face, brush, camera, paint));
         }
     }
     return frame;
 }
 
-OcclusionFrame MakeFrame(const Camera& camera, OcclusionQuality quality) {
+// The fog of a view, as the frame gets it and as its reference calculates it.
+struct FogOfView {
+    EffectFog frame;
+    // The fog before a pixel of the view.
+    std::function<occlusion_test::FogAt(int column, int row)> before;
+};
+
+// How a view is shaded.
+struct Shading {
+    Shading(OcclusionQuality newQuality) : quality(newQuality) {
+    }
+
+    OcclusionQuality quality;
+    float strength = cse::occlusion::kOcclusionStrength;
+    const FogOfView* fog = nullptr;
+};
+
+template<typename View>
+void DescribeEye(const Camera& camera, View& view) {
+    const auto copy = [](const Vec& from, float (&to)[3]) {
+        to[0] = static_cast<float>(from.x);
+        to[1] = static_cast<float>(from.y);
+        to[2] = static_cast<float>(from.z);
+    };
+    copy(camera.look.eye, view.eye);
+    copy(camera.look.axes.forward, view.forward);
+    copy(camera.look.axes.right, view.right);
+    copy(camera.look.axes.up, view.up);
+    view.tanHalfWidth = static_cast<float>(camera.look.view.tanHalfWidth);
+    view.tanHalfHeight = static_cast<float>(camera.look.view.tanHalfHeight);
+}
+
+OcclusionFrame MakeFrame(const Camera& camera, const Shading& shading) {
     const auto& view = camera.look.view;
     OcclusionFrame frame;
-    frame.tanHalfWidth = static_cast<float>(view.tanHalfWidth);
-    frame.tanHalfHeight = static_cast<float>(view.tanHalfHeight);
+    DescribeEye(camera, frame);
     frame.nearPlane = static_cast<float>(kNearPlane);
     frame.farPlane = static_cast<float>(kFarPlane);
     frame.depthRange[0] = static_cast<float>(camera.depthRange[0]);
     frame.depthRange[1] = static_cast<float>(camera.depthRange[1]);
     frame.viewport = {camera.left, camera.top, view.width, view.height};
-    frame.quality = quality;
+    frame.quality = shading.quality;
+    frame.strength = shading.strength;
+    if (shading.fog) {
+        frame.fog = shading.fog->frame;
+    }
     return frame;
 }
 
@@ -299,8 +361,8 @@ bool Prepare(AmbientOcclusionRenderer& renderer, GpuSession& session,
     return renderer.Prepare(access.device, kSceneFormat, access.samples, access.width, access.height, quality, error);
 }
 
-void Shade(GpuSession& session, AmbientOcclusionRenderer& renderer, const Camera& camera, OcclusionQuality quality) {
-    CHECK(renderer.Draw(session, session.EffectAccess(), MakeFrame(camera, quality), error));
+void Shade(GpuSession& session, AmbientOcclusionRenderer& renderer, const Camera& camera, const Shading& shading) {
+    CHECK(renderer.Draw(session, session.EffectAccess(), MakeFrame(camera, shading), error));
 }
 
 std::size_t PixelOf(const Camera& camera, int column, int row) {
@@ -324,7 +386,7 @@ Scene ReadScene(GpuSession& session) {
 using CalculateRow = std::function<void(const occlusion_test::Occlusion& occlusion, int row)>;
 
 // Calls back for every row of the view, on several threads.
-void Calculate(const Camera& camera, const std::vector<float>& depths, OcclusionQuality quality,
+void Calculate(const Camera& camera, const std::vector<float>& depths, const Shading& shading,
     const CalculateRow& calculateRow) {
     constexpr int kBandRows = 96;
     const auto& view = camera.look.view;
@@ -332,12 +394,14 @@ void Calculate(const Camera& camera, const std::vector<float>& depths, Occlusion
         const std::size_t pixel = PixelOf(camera, x, y) / kChannels;
         return camera.EyeDepth(depths[pixel * kSamplesPerTexel + static_cast<std::size_t>(sample)]);
     };
-    const auto kind = quality == OcclusionQuality::High ? occlusion_test::Quality::High :
+    occlusion_test::Constants constants;
+    constants.strength = shading.strength;
+    const auto kind = shading.quality == OcclusionQuality::High ? occlusion_test::Quality::High :
         occlusion_test::Quality::Low;
     smoke_test::InParallel((view.height + kBandRows - 1) / kBandRows, [&](int band) {
         const int top = band * kBandRows;
         const int bottom = std::min(top + kBandRows, view.height);
-        const occlusion_test::Occlusion occlusion(view, kind, {}, depthAt, {0, top, view.width, bottom});
+        const occlusion_test::Occlusion occlusion(view, kind, constants, depthAt, {0, top, view.width, bottom});
         for (int row = top; row < bottom; ++row) {
             calculateRow(occlusion, row);
         }
@@ -348,28 +412,37 @@ struct Difference {
     std::size_t shaded = 0; // Pixels that lose light in the calculated picture.
     int usual = 0;          // Of 99.9 percent of them, in levels.
     int most = 0;
+    double mean = 0;        // Positive if the picture is too bright.
+    double mostMean = 0;    // How far from 0 it may be.
+    std::size_t darkest = 0; // Pixels that lose as much as any pixel may.
 };
 
 // Compares the picture with the calculated one, and with what no picture may do.
 Difference Compare(const std::string& name, const Camera& camera, const Scene& scene, const Picture& picture,
-    OcclusionQuality quality) {
+    const Shading& shading) {
     constexpr int kLevelCount = 256;
     constexpr int kUnshaded = -1;
     const auto& view = camera.look.view;
     // The largest difference of each pixel.
     std::vector<int> misses(static_cast<std::size_t>(view.width) * view.height, kUnshaded);
-    Calculate(camera, scene.depths, quality, [&](const occlusion_test::Occlusion& occlusion, int row) {
+    std::vector<int> sums(static_cast<std::size_t>(view.height));
+    std::vector<std::size_t> darkest(sums.size());
+    Calculate(camera, scene.depths, shading, [&](const occlusion_test::Occlusion& occlusion, int row) {
+        constexpr double kSameShade = 1e-9;
         for (int column = 0; column < view.width; ++column) {
             const unsigned char* before = &scene.picture[PixelOf(camera, column, row)];
             const unsigned char* after = &picture[PixelOf(camera, column, row)];
             const occlusion_test::Cover cover = occlusion.Composite(column, row,
-                {{double(before[0]), double(before[1]), double(before[2])}}, nullptr, camera.left, camera.top);
+                {{double(before[0]), double(before[1]), double(before[2])}},
+                shading.fog ? shading.fog->before(column, row) : nullptr, camera.left, camera.top);
             int miss = cover.drawn ? 0 : kUnshaded;
             for (std::size_t channel = 0; channel < kColors; ++channel) {
                 const int expected = static_cast<int>(Blend(before[channel], cover, static_cast<int>(channel)));
                 const int difference = std::abs(after[channel] - expected);
+                sums[static_cast<std::size_t>(row)] += cover.drawn ? after[channel] - expected : 0;
                 miss = difference > 0 ? std::max(miss, difference) : miss;
             }
+            darkest[static_cast<std::size_t>(row)] += occlusion.ShadeOf(column, row) <= 1 - kLargestShade + kSameShade;
             misses[static_cast<std::size_t>(row) * view.width + column] = miss;
         }
     });
@@ -386,7 +459,13 @@ Difference Compare(const std::string& name, const Camera& camera, const Scene& s
     while (static_cast<double>(within) < kUsualShare * static_cast<double>(difference.shaded)) {
         within += counts[static_cast<std::size_t>(++difference.usual)];
     }
+    difference.mean = std::accumulate(sums.begin(), sums.end(), 0.0) /
+        static_cast<double>(std::max<std::size_t>(difference.shaded * kColors, 1));
+    difference.mostMean = kMeanLimit * std::max(1.0f, shading.strength / cse::occlusion::kOcclusionStrength);
+    difference.darkest = std::accumulate(darkest.begin(), darkest.end(), std::size_t{0});
 
+    // The light of the fog comes back in a second rounding.
+    const int mostGained = shading.fog ? 1 : 0;
     std::size_t brighter = 0;
     std::size_t otherAlpha = 0;
     std::size_t outside = 0;
@@ -396,14 +475,14 @@ Difference Compare(const std::string& name, const Camera& camera, const Scene& s
             const bool inside = column >= camera.left && column < camera.left + view.width && row >= camera.top &&
                 row < camera.top + view.height;
             for (std::size_t channel = 0; channel < kColors; ++channel) {
-                brighter += picture[offset + channel] > scene.picture[offset + channel];
+                brighter += picture[offset + channel] > scene.picture[offset + channel] + mostGained;
                 outside += !inside && picture[offset + channel] != scene.picture[offset + channel];
             }
             otherAlpha += picture[offset + kColors] != scene.picture[offset + kColors];
         }
     }
-    std::printf("%s, %s: %zu shaded pixels, 99.9 %% within %d levels, most %d\n", name.c_str(), NameOf(quality),
-        difference.shaded, difference.usual, difference.most);
+    std::printf("%s, %s: %zu shaded pixels, 99.9 %% within %d levels, most %d, mean %+.4f\n", name.c_str(),
+        NameOf(shading.quality), difference.shaded, difference.usual, difference.most, difference.mean);
     Require(brighter == 0, name + ": " + std::to_string(brighter) + " values got brighter");
     Require(otherAlpha == 0, name + ": the alpha of the scene changed");
     Require(outside == 0, name + ": a pixel outside the view changed");
@@ -411,7 +490,9 @@ Difference Compare(const std::string& name, const Camera& camera, const Scene& s
 }
 
 bool IsClose(const Difference& difference) {
-    return difference.usual <= kUsualLimit && difference.most <= kMostLevels;
+    constexpr std::size_t kEnoughForMean = 1000;
+    return difference.usual <= kUsualLimit && difference.most <= kMostLevels &&
+        (difference.shaded < kEnoughForMean || std::fabs(difference.mean) <= difference.mostMean);
 }
 
 // Cases ---------------------------------------------------------------------------------------------------------------
@@ -494,12 +575,15 @@ void Sizes() {
     struct Size {
         int width;
         int height;
-        OcclusionViewport viewport;
+        EffectViewport viewport;
+        std::size_t sight = 1;
     };
+    // The last one looks so far that the search would end within a texel.
     const std::vector<Size> sizes{{1, 1, {0, 0, 1, 1}}, {2, 3, {0, 0, 2, 3}}, {97, 75, {0, 0, 97, 75}},
         {129, 64, {0, 0, 129, 64}}, {641, 483, {0, 0, 641, 483}}, {640, 480, {37, 21, 333, 205}},
         {640, 480, {301, 274, 339, 206}}, {300, 1600, {0, 0, 300, 1600}}, {301, 1603, {0, 0, 301, 1603}},
-        {301, 1603, {20, 5, 280, 1598}}, {97, 75, {0, 0, 97, 75}}};
+        {301, 1603, {20, 5, 280, 1598}}, {97, 75, {0, 0, 97, 75}},
+        {200, 60, {0, 0, 200, 60}, 5}};
     const Solids solids = Hall();
     GpuSession session;
     CHECK(OpenSession(session, nullptr, error));
@@ -514,7 +598,8 @@ void Sizes() {
             // Another view that fills the scene, so that something lies around a smaller one. Later sizes reach the
             // renderer only through Draw.
             const Camera around = MakeCamera(kSights[2], size.width, size.height, samples);
-            Camera camera = MakeCamera(kSights[1], size.viewport.width, size.viewport.height, samples);
+            Camera camera = MakeCamera(kSights[size.sight], size.viewport.width, size.viewport.height,
+                samples);
             camera.width = size.width;
             camera.height = size.height;
             camera.left = size.viewport.x;
@@ -649,7 +734,7 @@ void Gradient() {
         CHECK(session.Resize(kWidth, kHeight, samples, error));
         CHECK(Prepare(renderer, session));
         const Camera camera = MakeCamera(sight, kWidth, kHeight, samples);
-        const FrameSnapshot walls = DrawScene(solids, camera, colorAt, SmoothColor::Noise);
+        const FrameSnapshot walls = DrawScene(solids, camera, {colorAt, SmoothColor::Noise, {}});
         CHECK(session.Render(walls, error));
         const Scene scene = ReadScene(session);
         for (const OcclusionQuality quality : kQualities) {
@@ -765,6 +850,51 @@ void SceneContinues() {
     session.Shutdown();
 }
 
+// With full strength many pixels reach the limit on the shade, which hardly acts at the usual one. Without strength
+// nothing changes.
+void Darkest() {
+    constexpr int kWidth = 640;
+    constexpr int kHeight = 480;
+    constexpr std::size_t kLeastDarkest = 500;
+    CHECK(cse::occlusion::kOcclusionStrength == static_cast<float>(occlusion_test::Constants{}.strength));
+    const Solids solids = Hall();
+    GpuSession session;
+    CHECK(OpenSession(session, nullptr, error));
+    AmbientOcclusionRenderer renderer;
+    for (const std::uint32_t samples : {1u, kMultisample}) {
+        CHECK(session.Resize(kWidth, kHeight, samples, error));
+        CHECK(Prepare(renderer, session));
+        const Camera camera = MakeCamera(kSights[1], kWidth, kHeight, samples);
+        CHECK(session.Render(DrawScene(solids, camera), error));
+        const Scene scene = ReadScene(session);
+        // The noise of the shade and two roundings.
+        constexpr int kRounding = 2;
+        for (const OcclusionQuality quality : kQualities) {
+            const std::string name = std::to_string(samples) + "x-darkest";
+            Shading shading = quality;
+            shading.strength = 1;
+            CHECK(session.Render(DrawScene(solids, camera), error));
+            Shade(session, renderer, camera, shading);
+            const Picture picture = ReadPicture(session);
+            const Difference difference = Compare(name, camera, scene, picture, shading);
+            std::printf("%zu pixels have the darkest shade\n", difference.darkest);
+            Require(difference.darkest >= kLeastDarkest, name + ": too few pixels reach the limit");
+            Require(IsClose(difference), name + ": the picture is wrong");
+            for (std::size_t offset = 0; offset < picture.size(); ++offset) {
+                Require(picture[offset] >= scene.picture[offset] * (1 - kLargestShade) - kRounding,
+                    name + ": a pixel loses more than it may");
+            }
+
+            shading.strength = 0;
+            CHECK(session.Render(DrawScene(solids, camera), error));
+            Shade(session, renderer, camera, shading);
+            Require(ReadPicture(session) == scene.picture, name + ": shade without strength changes the picture");
+        }
+    }
+    renderer.Release();
+    session.Shutdown();
+}
+
 struct Activity {
     std::uint64_t passes;
     std::uint64_t copies;
@@ -807,6 +937,415 @@ void Passes() {
         }
     }
     renderer.Release();
+    session.Shutdown();
+}
+
+// Fog -----------------------------------------------------------------------------------------------------------------
+
+using cse::fog::Fog;
+using cse::fog::Kind;
+using cse::volfog::VolumetricFogRenderer;
+
+Fog ServerFog(Kind kind, std::array<int, 3> color, int density) {
+    Fog fog;
+    fog.kind = kind;
+    fog.color = color;
+    fog.density = density;
+    return fog;
+}
+
+// The light of the hall when the sun shines over its walls.
+std::shared_ptr<const cse::volfog::FogMap> BakeHall() {
+    static constexpr fog_test::Box kOpen{{-416, -416, 0}, {3000, 416, 700}};
+    constexpr double kBorder = 64;
+    constexpr float kCubes = 16;
+    fog_test::TestMap map;
+    map.Paint({kOpen.mins - Vec{kBorder, kBorder, 0}, kOpen.maxs + Vec{kBorder, kBorder, kBorder}},
+        cse::volfog::SkyContents);
+    map.Paint(kOpen, fog_test::OpenContents);
+    const Solids solids = Hall();
+    for (const Brush& brush : solids.Brushes()) {
+        // Thin and sloped ones hardly change the light.
+        constexpr double kThin = 10;
+        if (!brush.isCut && brush.high.x - brush.low.x > kThin) {
+            map.Paint({brush.low, brush.high}, cse::volfog::SolidContents);
+        }
+    }
+    auto copy = map.Copy(kOpen);
+    copy.entities = R"({
+"classname" "light_environment"
+"angle" "70"
+"pitch" "-48"
+"_light" "255 226 170 150"
+})";
+    // Its ceiling is enough of a sky, because no draw here reads the layer of the sky.
+    const Vec low = kOpen.mins;
+    const Vec high = kOpen.maxs;
+    for (const Vec& corner : {Vec{low.x, low.y, high.z}, Vec{high.x, low.y, high.z}, Vec{high.x, high.y, high.z},
+        Vec{low.x, low.y, high.z}, Vec{high.x, high.y, high.z}, Vec{low.x, high.y, high.z}}) {
+        for (const double value : {corner.x, corner.y, corner.z}) {
+            copy.skyTriangles.push_back(static_cast<float>(value));
+        }
+    }
+    cse::volfog::FogBake bake(std::move(copy), Fog{}, kCubes, 0);
+    auto result = bake.Wait();
+    Require(result && result->sun.usable, "The light of the hall was not calculated");
+    return result;
+}
+
+const std::shared_ptr<const cse::volfog::FogMap>& HallLight() {
+    static const std::shared_ptr<const cse::volfog::FogMap> light = BakeHall();
+    return light;
+}
+
+void PrepareFog(GpuSession& session, VolumetricFogRenderer& renderer) {
+    CHECK(renderer.Prepare(session, error));
+    CHECK(renderer.SetMap(session, HallLight(), error));
+}
+
+struct FogCase {
+    const char* name;
+    Fog fog;
+    bool inGrid;
+};
+
+// The dense ones hide everything that is not close to the eye.
+const std::vector<FogCase> kFogCases{{"flat", ServerFog(Kind::Matched, {{255, 170, 60}}, 1500), false},
+    {"flat-dense", ServerFog(Kind::Matched, {{200, 190, 170}}, 10000), false},
+    {"matched", ServerFog(Kind::Matched, {{120, 140, 200}}, 1500), true},
+    {"matched-dense", ServerFog(Kind::Matched, {{120, 140, 200}}, 10000), true},
+    {"free", ServerFog(Kind::Free, {{150, 190, 140}}, 500), true},
+    {"free-dense", ServerFog(Kind::Free, {{90, 100, 140}}, 1000), true}};
+
+// As the engine describes it. Without the grid it is the flat fog that takes its place.
+EffectFog DescribeFog(const FogCase& fogCase) {
+    const auto flat = cse::fog::ToFlatFog(fogCase.fog);
+    EffectFog described;
+    described.kind = !fogCase.inGrid ? EffectFogKind::Flat :
+        fogCase.fog.kind == Kind::Free ? EffectFogKind::Free : EffectFogKind::Matched;
+    for (std::size_t channel = 0; channel < flat.color.size(); ++channel) {
+        described.color[channel] = static_cast<float>(flat.color[channel]);
+    }
+    described.density = flat.density;
+    return described;
+}
+
+occlusion_test::FogAt FlatFogAt(const Fog& fog) {
+    return [flat = cse::fog::ToFlatFog(fog)](double depth) {
+        return occlusion_test::Haze{{{double(flat.color[0]), double(flat.color[1]), double(flat.color[2])}},
+            fog_test::FlatShare(flat.density, depth)};
+    };
+}
+
+FogOfView MakeFog(const FogCase& fogCase, const Camera& camera) {
+    FogOfView view;
+    view.frame = DescribeFog(fogCase);
+    if (!fogCase.inGrid) {
+        view.before = [at = FlatFogAt(fogCase.fog)](int, int) { return at; };
+        return view;
+    }
+    const auto reference = std::make_shared<fog_test::FogReference>(fogCase.fog, *HallLight());
+    view.before = [reference, camera, fog = fogCase.fog](int column, int row) -> occlusion_test::FogAt {
+        // Only shaded pixels ask for the fog, and calculating it takes a while.
+        auto known = std::make_shared<std::optional<fog_test::FogReference::Column>>();
+        return [=](double depth) {
+            constexpr double kSmallestHaze = 0.001;
+            if (!*known) {
+                const Vec ray = camera.look.Direction(column + 0.5, row + 0.5);
+                const double length = Length(ray);
+                *known = reference->MakeColumn({camera.look.eye, ray * (1 / length), 1 / length});
+            }
+            const fog_test::Haze haze = fog_test::FogReference::ReadColumn(**known, depth);
+            const bool isFree = fog.kind == Kind::Free;
+            const double scale = isFree ? 1 / std::max(1 - haze.share, kSmallestHaze) : 1;
+            return occlusion_test::Haze{{{haze.light.r * scale, haze.light.g * scale, haze.light.b * scale}},
+                isFree ? haze.share : fog_test::FlatShare(fog.density / double(cse::fog::kDensityScale), depth)};
+        };
+    };
+    return view;
+}
+
+void FillGrid(GpuSession& session, VolumetricFogRenderer& renderer, const Fog& fog, const Camera& camera,
+    OcclusionQuality quality) {
+    const auto& view = camera.look.view;
+    cse::volfog::FogViewFrame frame;
+    frame.fog = fog;
+    DescribeEye(camera, frame);
+    frame.viewport = {camera.left, camera.height - camera.top - view.height, view.width, view.height};
+    frame.quality = quality == OcclusionQuality::High ? cse::volfog::FogQualityHigh : cse::volfog::FogQualityLow;
+    Require(renderer.Fill(session, frame, error), "The grid was not filled: " + error);
+}
+
+// The picture has to look as if the walls had been shaded first and fogged afterwards. Compares the pixels that show
+// one surface, whose color without fog is in plain. Gives the levels within which 99.9 percent of them lie, and what a
+// shade without regard to the fog would miss.
+struct FogDifference {
+    double usual = 0;
+    double withoutFog = 0;
+    std::size_t hidden = 0; // Pixels that show nothing but fog, and the most levels that one of them changes.
+    int mostHidden = 0;
+};
+
+FogDifference CompareWithShadedWalls(const Camera& camera, const Picture& plain, const Scene& fogged,
+    const Picture& picture, const Shading& shading) {
+    const auto& view = camera.look.view;
+    constexpr double kUnknown = -1;
+    std::vector<double> misses(static_cast<std::size_t>(view.width) * view.height, kUnknown);
+    std::vector<double> missesWithoutFog(misses.size(), kUnknown);
+    std::vector<int> changes(misses.size(), -1);
+    // A pixel at the edge of a white area can have samples that were cut at white, too.
+    const auto isBesideWhite = [&](int column, int row, std::size_t channel) {
+        constexpr int kWhite = 255;
+        for (int y = std::max(row - 1, 0); y <= std::min(row + 1, view.height - 1); ++y) {
+            for (int x = std::max(column - 1, 0); x <= std::min(column + 1, view.width - 1); ++x) {
+                if (fogged.picture[PixelOf(camera, x, y) + channel] == kWhite) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    Calculate(camera, fogged.depths, shading, [&](const occlusion_test::Occlusion& occlusion, int row) {
+        constexpr double kOneSurface = 1; // Units
+        constexpr double kNothingShows = 0.002; // Of the light of a wall. Half a level.
+        for (int column = 0; column < view.width; ++column) {
+            const std::size_t offset = PixelOf(camera, column, row);
+            const float* depths = &fogged.depths[offset / kChannels * kSamplesPerTexel];
+            const auto [least, most] = std::minmax_element(depths, depths + kSamplesPerTexel);
+            const double depth = camera.EyeDepth(*least);
+            const double shade = occlusion.ShadeOf(column, row);
+            if (shade == 1 || std::fabs(camera.EyeDepth(*most) - depth) > kOneSurface) {
+                continue;
+            }
+            const occlusion_test::Haze haze = shading.fog->before(column, row)(depth);
+            const std::size_t pixel = static_cast<std::size_t>(row) * view.width + column;
+            for (std::size_t channel = 0; channel < kColors; ++channel) {
+                if (haze.share <= kNothingShows) {
+                    changes[pixel] = std::max(changes[pixel],
+                        std::abs(picture[offset + channel] - fogged.picture[offset + channel]));
+                }
+                // Fog that is cut at white hides what the shade takes.
+                if (isBesideWhite(column, row, channel)) {
+                    continue;
+                }
+                const double wanted = plain[offset + channel] * shade * haze.share +
+                    haze.color[channel] * (1 - haze.share);
+                misses[pixel] = std::max(misses[pixel], std::fabs(picture[offset + channel] - wanted));
+                missesWithoutFog[pixel] = std::max(missesWithoutFog[pixel],
+                    std::fabs(fogged.picture[offset + channel] * shade - wanted));
+            }
+        }
+    });
+    const auto usualOf = [&](std::vector<double>& values) {
+        values.erase(std::remove(values.begin(), values.end(), kUnknown), values.end());
+        std::sort(values.begin(), values.end());
+        Require(!values.empty(), "Nothing to compare in fog");
+        return values[static_cast<std::size_t>(kUsualShare * static_cast<double>(values.size() - 1))];
+    };
+    const auto hidden = changes.size() - static_cast<std::size_t>(std::count(changes.begin(), changes.end(), -1));
+    return {usualOf(misses), usualOf(missesWithoutFog), hidden, *std::max_element(changes.begin(), changes.end())};
+}
+
+// Shade in every kind of fog, against the calculated picture and against walls that were shaded before the fog.
+void PicturesInFog() {
+    constexpr int kWidth = 640;
+    constexpr int kHeight = 480;
+    constexpr EffectViewport kPart{203, 37, 401, 351};
+    // The walls without fog, the fog over them and the shaded picture are all rounded.
+    constexpr double kShadedWallLimit = 2.25;
+    constexpr double kLeastWithoutFog = 2.5;
+    constexpr std::size_t kLeastHidden = 100000;
+    const Solids solids = Hall();
+    GpuSession session;
+    CHECK(OpenSession(session, nullptr, error));
+    AmbientOcclusionRenderer renderer;
+    VolumetricFogRenderer fogRenderer;
+    std::size_t hidden = 0;
+    bool passes = true;
+    for (const std::uint32_t samples : {1u, kMultisample}) {
+        CHECK(session.Resize(kWidth, kHeight, samples, error));
+        CHECK(Prepare(renderer, session));
+        PrepareFog(session, fogRenderer);
+        for (const std::size_t sight : {0, 1, 2}) {
+            for (const bool inPart : {false, true}) {
+                Camera camera = inPart ? MakeCamera(kSights[sight], kPart.width, kPart.height, samples) :
+                    MakeCamera(kSights[sight], kWidth, kHeight, samples);
+                if (inPart) {
+                    camera.width = kWidth;
+                    camera.height = kHeight;
+                    camera.left = kPart.x;
+                    camera.top = kPart.y;
+                }
+                CHECK(session.Render(DrawScene(solids, camera), error));
+                const Picture plain = ReadPicture(session);
+                for (const FogCase& fogCase : kFogCases) {
+                    const FogOfView fog = MakeFog(fogCase, camera);
+                    for (const OcclusionQuality quality : kQualities) {
+                        const std::string name = std::to_string(samples) + "x-" + kSights[sight].name + "-" +
+                            fogCase.name + (inPart ? "-in-a-part" : "");
+                        if (fogCase.inGrid) {
+                            FillGrid(session, fogRenderer, fogCase.fog, camera, quality);
+                        }
+                        const FrameSnapshot walls = DrawScene(solids, camera,
+                            {BrushColor, SmoothColor::Off, fog.frame});
+                        CHECK(session.Render(walls, error));
+                        const Scene scene = ReadScene(session);
+                        // Full strength reaches the darkest shade that is allowed.
+                        Shading shading = quality;
+                        shading.strength = 1;
+                        shading.fog = &fog;
+                        CHECK(session.Render(walls, error));
+                        Shade(session, renderer, camera, shading);
+                        const Picture picture = ReadPicture(session);
+                        Save(scene.picture, camera, name + "-off");
+                        Save(picture, camera, name + "-" + NameOf(quality));
+                        const bool close = IsClose(Compare(name, camera, scene, picture, shading));
+                        const FogDifference difference = CompareWithShadedWalls(camera, plain, scene, picture, shading);
+                        const bool looksRight = difference.usual <= kShadedWallLimit &&
+                            difference.withoutFog >= kLeastWithoutFog && difference.mostHidden <= 1;
+                        hidden += difference.hidden;
+                        std::printf("%s %s, %s: %.2f levels from fog over shaded walls, %.2f without the fog\n",
+                            close && looksRight ? "  ok" : "FAIL", name.c_str(), NameOf(quality), difference.usual,
+                            difference.withoutFog);
+                        passes = close && looksRight && passes;
+                    }
+                }
+            }
+        }
+    }
+    renderer.Release();
+    fogRenderer.Release(session);
+    session.Shutdown();
+    std::printf("%zu pixels show nothing but fog\n", hidden);
+    Require(hidden >= kLeastHidden, "Too few pixels show nothing but fog");
+    Require(passes, "The shade in fog differs too much from the calculated one");
+}
+
+// The grid can be missing, come and go, and every view has fog of its own. Fog costs no pass.
+void ChangesInFog() {
+    constexpr int kWidth = 400;
+    constexpr int kHeight = 300;
+    const Solids solids = Hall();
+    const FogCase& matched = kFogCases[2];
+    const FogCase& free = kFogCases[4];
+    GpuSession session;
+    CHECK(OpenSession(session, nullptr, error));
+    session.EnableDiagnostics(true);
+    AmbientOcclusionRenderer renderer;
+    VolumetricFogRenderer fogRenderer;
+    for (const std::uint32_t samples : {1u, kMultisample}) {
+        CHECK(session.Resize(kWidth, kHeight, samples, error));
+        CHECK(Prepare(renderer, session));
+        const Camera camera = MakeCamera(kSights[0], kWidth, kHeight, samples);
+        const auto drawn = [&](const FogCase* fogCase, OcclusionQuality quality) {
+            FogOfView fog;
+            Shading shading = quality;
+            if (fogCase) {
+                fog.frame = DescribeFog(*fogCase);
+                shading.fog = &fog;
+            }
+            CHECK(session.Render(DrawScene(solids, camera), error, SceneOutput::Resolved));
+            const Activity before = ActivityOf(session);
+            Shade(session, renderer, camera, shading);
+            const Activity after = ActivityOf(session);
+            CHECK(after.passes - before.passes == 4 && after.effects - before.effects == 1);
+            return ReadPicture(session);
+        };
+        for (const OcclusionQuality quality : kQualities) {
+            FogCase flat = matched;
+            flat.inGrid = false;
+            const Picture plain = drawn(nullptr, quality);
+            const Picture inFlat = drawn(&flat, quality);
+            Require(inFlat != plain, "Fog should change the shade");
+            Require(drawn(&matched, quality) == inFlat, "Without a grid, matched fog should count as flat fog");
+            PrepareFog(session, fogRenderer);
+            FillGrid(session, fogRenderer, matched.fog, camera, quality);
+            Require(drawn(&matched, quality) != inFlat, "The grid should change the shade");
+            Require(drawn(&flat, quality) == inFlat, "Flat fog should not read the grid");
+            Require(drawn(nullptr, quality) == plain, "A view without fog should not read the grid");
+            fogRenderer.Release(session);
+            Require(drawn(&matched, quality) == inFlat, "The shade should do without a grid that is gone");
+        }
+
+        // Side by side in one command buffer, as each alone.
+        PrepareFog(session, fogRenderer);
+        const std::array<const FogCase*, 2> cases{{&matched, &free}};
+        std::array<Camera, 2> halves;
+        std::array<Picture, 2> alone;
+        const auto draw = [&](std::size_t index) {
+            FogOfView fog;
+            fog.frame = DescribeFog(*cases[index]);
+            Shading shading = kQualities[index];
+            shading.fog = &fog;
+            FillGrid(session, fogRenderer, cases[index]->fog, halves[index], kQualities[index]);
+            CHECK(session.Render(DrawScene(solids, halves[index], {BrushColor, SmoothColor::Off, fog.frame}), error));
+            Shade(session, renderer, halves[index], shading);
+        };
+        for (std::size_t index = 0; index < halves.size(); ++index) {
+            halves[index] = MakeCamera(kSights[index], kWidth / 2, kHeight, samples);
+            halves[index].width = kWidth;
+            halves[index].left = static_cast<int>(index) * kWidth / 2;
+            draw(index);
+            alone[index] = ReadPicture(session);
+        }
+        draw(0);
+        draw(1);
+        const Picture both = ReadPicture(session);
+        for (std::size_t offset = 0; offset < both.size(); ++offset) {
+            const std::size_t index = offset / kChannels % kWidth < kWidth / 2 ? 0 : 1;
+            Require(both[offset] == alone[index][offset], "Two views in different fog disturb each other");
+        }
+        fogRenderer.Release(session);
+    }
+    renderer.Release();
+    session.Shutdown();
+}
+
+// No texture stays when another size, sample count, quality or format takes its place, and none after the renderer.
+void Memory() {
+    // One for flat fog, the three small pictures, and the copy of a scene with one sample.
+    const auto expected = [](std::uint32_t samples) { return samples == 1 ? std::size_t{5} : std::size_t{4}; };
+    const Solids solids = Hall();
+    GpuSession session;
+    CHECK(OpenSession(session, nullptr, error));
+    AmbientOcclusionRenderer renderer;
+    for (const std::uint32_t samples : {1u, kMultisample, 1u}) {
+        // The last size has more rows of texels when a view fills only a part of it.
+        for (const std::array<int, 2>& size : {std::array<int, 2>{{320, 240}}, {{640, 480}}, {{300, 1700}}}) {
+            CHECK(session.Resize(static_cast<std::uint32_t>(size[0]), static_cast<std::uint32_t>(size[1]), samples,
+                error));
+            Camera camera = MakeCamera(kSights[1], size[0], std::min(size[1], 1600), samples);
+            camera.height = size[1];
+            const FrameSnapshot walls = DrawScene(solids, camera);
+            trackTextures = true;
+            for (const OcclusionQuality quality : kQualities) {
+                CHECK(Prepare(renderer, session, quality));
+                CHECK(trackedTextures.size() == expected(samples));
+                trackTextures = false;
+                CHECK(session.Render(walls, error));
+                trackTextures = true;
+                Shade(session, renderer, camera, quality);
+                CHECK(trackedTextures.size() == expected(samples));
+            }
+            // The copy of the scene needs its format.
+            const auto access = session.EffectAccess();
+            const auto textures = trackedTextures;
+            CHECK(renderer.Prepare(access.device, SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM, access.samples, access.width,
+                access.height, OcclusionQuality::Low, error));
+            CHECK(trackedTextures.size() == expected(samples));
+            std::size_t kept = 0;
+            for (const auto& texture : trackedTextures) {
+                kept += textures.count(texture.first);
+            }
+            CHECK(kept == expected(kMultisample));
+            CHECK(Prepare(renderer, session, OcclusionQuality::Low));
+            trackTextures = false;
+        }
+    }
+    trackTextures = true;
+    renderer.Release();
+    CHECK(trackedTextures.empty());
+    trackTextures = false;
     session.Shutdown();
 }
 
@@ -868,8 +1407,8 @@ void Lifetime() {
         const unsigned pipelines = failures([](unsigned call) { pipelinesUntilFailure = call; });
         const unsigned shaders = failures([](unsigned call) { shadersUntilFailure = call; });
         std::printf("%u samples: %u textures, %u pipelines, %u shaders\n", samples, textures, pipelines, shaders);
-        CHECK(textures == (samples == 1 ? 4 : 3));
-        CHECK(pipelines == (samples == 1 ? 5 : 6));
+        CHECK(textures == (samples == 1 ? 5 : 4));
+        CHECK(pipelines == (samples == 1 ? 6 : 8));
         CHECK(shaders == 2 * pipelines);
     }
 
@@ -883,7 +1422,9 @@ void Lifetime() {
         [](OcclusionFrame& bad) { bad.farPlane = bad.nearPlane; }, [](OcclusionFrame& bad) { bad.nearPlane = 0; },
         [](OcclusionFrame& bad) { bad.depthRange[0] = bad.depthRange[1]; },
         [](OcclusionFrame& bad) { bad.tanHalfWidth = 0; },
-        [](OcclusionFrame& bad) { bad.tanHalfHeight = std::nanf(""); }};
+        [](OcclusionFrame& bad) { bad.tanHalfHeight = std::nanf(""); },
+        [](OcclusionFrame& bad) { bad.strength = 1.1f; },
+        [](OcclusionFrame& bad) { bad.strength = std::nanf(""); }};
     for (const auto& mistake : mistakes) {
         OcclusionFrame bad = frame;
         mistake(bad);
@@ -944,7 +1485,7 @@ struct Mode {
     void (*run)();
 };
 
-constexpr std::array<Mode, 9> kModes{{
+constexpr std::array<Mode, 13> kModes{{
     {"single", SinglePicture},
     {"multisample", MultisamplePicture},
     {"sample-counts", OtherSampleCounts},
@@ -952,7 +1493,11 @@ constexpr std::array<Mode, 9> kModes{{
     {"depth-ranges", DepthRanges},
     {"gradient", Gradient},
     {"scene-continues", SceneContinues},
+    {"darkest", Darkest},
     {"passes", Passes},
+    {"fog", PicturesInFog},
+    {"fog-changes", ChangesInFog},
+    {"memory", Memory},
     {"lifetime", Lifetime},
 }};
 

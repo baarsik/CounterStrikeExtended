@@ -1,10 +1,15 @@
 // The passes of ambient occlusion in the order in which ambient_occlusion_renderer.cpp draws them.
-// shared/ambient_occlusion.h has the formulas.
+// shared/ambient_occlusion.h has the formulas. Where a view has fog, the entries that end in Fog take the place of the
+// others.
 #include "bindings.hlsli"
 #include "../shared/ambient_occlusion.h"
 
 cbuffer OcclusionFragmentConstants : register(b0, space3) {
     OcclusionConstants u;
+};
+
+cbuffer OcclusionFogFragmentConstants : register(b1, space3) {
+    SmokeFogConstants fog;
 };
 
 // One triangle that covers the target; the scissor selects the part.
@@ -110,6 +115,7 @@ float4 OcclusionFilter(float4 position : SV_Position) : SV_Target0 {
 CSE_TEXTURE_TYPED(Texture2D<float>, Filtered, 1, space2);
 CSE_TEXTURE_TYPED(Texture2D<float>, TexelDepths, 2, space2);
 CSE_TEXTURE_TYPED(Texture2D<float4>, SceneColor, 3, space2);
+CSE_TEXTURE_TYPED(Texture3D<float4>, FogGrid, 4, space2);
 
 float ShadeAt(float2 position, float depth) {
     const int2 last = int2(u.view.zw) - 1;
@@ -127,48 +133,88 @@ float ShadeAt(float2 position, float depth) {
     return OcclusionShade(sum / weights, depth, u);
 }
 
+// What the shade must not take from a pixel in front of this depth.
+float3 FogLightBefore(float shade, float depth, float2 position) {
+    float4 grid = float4(0.0f, 0.0f, 0.0f, 1.0f);
+    if (fog.kind.x != kSmokeFlatFog) {
+        const float3 place = float3(FogViewPlace(position, fog.viewport), FogDepthCoordinate(depth));
+        grid = FogGrid.SampleLevel(FogGridSampler, place, 0.0f);
+    }
+    return OcclusionFogLight(shade, SmokeHazeAt(depth, grid, fog));
+}
+
+// The light to add to a surface at a depth, and in w the share of the scene that stays.
+float4 LayerAt(float2 position, float depth, bool inFog) {
+    float4 layer = float4(0.0f, 0.0f, 0.0f, 1.0f);
+    [branch] if (depth < u.shade.w) {
+        layer.w = ShadeAt(position, depth);
+        if (inFog) {
+            layer.xyz = FogLightBefore(layer.w, depth, position);
+        }
+    }
+    return layer;
+}
+
 // The blending multiplies the scene by alpha and adds the color.
-float4 Cover(float2 position, float shade) {
-    if (shade > kOcclusionUnshaded) {
+float4 Cover(float2 position, float4 layer) {
+    if (layer.w > kOcclusionUnshaded) {
         discard;
     }
     const float3 scene = SceneColor.Load(int3(position, 0)).xyz;
-    return float4(0.0f, 0.0f, 0.0f, OcclusionNoisyShade(shade, scene, position));
+    return float4(OcclusionLightToAdd(layer.xyz, layer.w, scene), OcclusionNoisyShade(layer.w, scene, position));
 }
 
-float4 CoverDepth(float2 position, float depth) {
-    float shade = 1.0f;
-    [branch] if (depth < u.shade.w) {
-        shade = ShadeAt(position, depth);
-    }
-    return Cover(position, shade);
-}
-
-// All samples of a pixel get the same shade: that at their mean depth where they show one surface, else the mean of
-// their shades.
-float4 OcclusionCompositeUsualSamples(float4 position : SV_Position) : SV_Target0 {
+// All samples of a pixel get the same layer: that at their mean depth where they show one surface, else the mean of
+// their layers.
+float4 CoverUsualSamples(float2 position, bool inFog) {
     float4 depths;
     [unroll] for (int number = 0; number < kSmokeUsualSamples; ++number) {
-        depths[number] = SmokeEyeDepth(SceneDepthSamples.Load(int2(position.xy), number), u.depthRange);
+        depths[number] = SmokeEyeDepth(SceneDepthSamples.Load(int2(position), number), u.depthRange);
     }
-    float shade = 1.0f;
+    float4 layer = float4(0.0f, 0.0f, 0.0f, 1.0f);
     [branch] if (any(depths < u.shade.w)) {
         [branch] if (OcclusionIsTogether(depths)) {
-            shade = ShadeAt(position.xy, dot(depths, float4(0.25f, 0.25f, 0.25f, 0.25f)));
+            layer = LayerAt(position, dot(depths, float4(0.25f, 0.25f, 0.25f, 0.25f)), inFog);
         } else {
-            shade = 0.0f;
+            layer = float4(0.0f, 0.0f, 0.0f, 0.0f);
             [unroll] for (int index = 0; index < kSmokeUsualSamples; ++index) {
-                shade += ShadeAt(position.xy, depths[index]) * 0.25f;
+                layer += LayerAt(position, depths[index], inFog) * 0.25f;
             }
         }
     }
-    return Cover(position.xy, shade);
+    return Cover(position, layer);
+}
+
+float4 CoverFirstSample(float2 position, bool inFog) {
+    const float depth = SmokeEyeDepth(SceneDepthSamples.Load(int2(position), 0), u.depthRange);
+    return Cover(position, LayerAt(position, depth, inFog));
+}
+
+float4 CoverSingle(float2 position, bool inFog) {
+    const float depth = SmokeEyeDepth(SceneDepth.Load(int3(position, 0)), u.depthRange);
+    return Cover(position, LayerAt(position, depth, inFog));
+}
+
+float4 OcclusionCompositeUsualSamples(float4 position : SV_Position) : SV_Target0 {
+    return CoverUsualSamples(position.xy, false);
 }
 
 float4 OcclusionCompositeFirstSample(float4 position : SV_Position) : SV_Target0 {
-    return CoverDepth(position.xy, SmokeEyeDepth(SceneDepthSamples.Load(int2(position.xy), 0), u.depthRange));
+    return CoverFirstSample(position.xy, false);
 }
 
 float4 OcclusionCompositeSingle(float4 position : SV_Position) : SV_Target0 {
-    return CoverDepth(position.xy, SmokeEyeDepth(SceneDepth.Load(int3(position.xy, 0)), u.depthRange));
+    return CoverSingle(position.xy, false);
+}
+
+float4 OcclusionCompositeUsualSamplesFog(float4 position : SV_Position) : SV_Target0 {
+    return CoverUsualSamples(position.xy, true);
+}
+
+float4 OcclusionCompositeFirstSampleFog(float4 position : SV_Position) : SV_Target0 {
+    return CoverFirstSample(position.xy, true);
+}
+
+float4 OcclusionCompositeSingleFog(float4 position : SV_Position) : SV_Target0 {
+    return CoverSingle(position.xy, true);
 }

@@ -405,8 +405,10 @@ void TestPipelines() {
         pipelines.Create(occlusion, fragment, SDL_GPU_TEXTUREFORMAT_R8_UNORM);
     }
     pipelines.Create(occlusion, GpuShaderId::OcclusionCompositeSingle);
+    pipelines.Create(occlusion, GpuShaderId::OcclusionCompositeSingleFog);
     for (const auto fragment : {GpuShaderId::OcclusionCompositeUsualSamples,
-        GpuShaderId::OcclusionCompositeFirstSample}) {
+        GpuShaderId::OcclusionCompositeFirstSample, GpuShaderId::OcclusionCompositeUsualSamplesFog,
+        GpuShaderId::OcclusionCompositeFirstSampleFog}) {
         pipelines.Create(occlusion, fragment, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, SDL_GPU_SAMPLECOUNT_4);
     }
     if (pipelines.Has(GpuShaderId::BlitVertex)) {
