@@ -5,6 +5,84 @@
       "version": "Microsoft (R) Direct3D Shader Compiler 10.1"
     },
     "families": {
+      "ambient_occlusion": {
+        "entries": {
+          "OcclusionCompositeFirstSample": {
+            "bytes": 4624,
+            "profile": "ps_5_1",
+            "sha256": "a81481d3f729e6eb742ffb0f0197ca2a47c03bf9783fb1aeb93b1de5859dd191"
+          },
+          "OcclusionCompositeFirstSampleFog": {
+            "bytes": 5884,
+            "profile": "ps_5_1",
+            "sha256": "755945b11c5a7b1cd91a54f722fc85e9a9f8d4aa905668d62a156948c94784f1"
+          },
+          "OcclusionCompositeSingle": {
+            "bytes": 4608,
+            "profile": "ps_5_1",
+            "sha256": "a8624432278e6543c4120ce86763e9a4e684f41721947ada95b29ac16ded312f"
+          },
+          "OcclusionCompositeSingleFog": {
+            "bytes": 5868,
+            "profile": "ps_5_1",
+            "sha256": "42c96905a82cf2fdf7b6105a5773d56e71084914b02235736ad3bec071986dca"
+          },
+          "OcclusionCompositeUsualSamples": {
+            "bytes": 16040,
+            "profile": "ps_5_1",
+            "sha256": "7d967cd46145d21869e6b076683cf6d466887f1b58c1faf54781596ddb499b44"
+          },
+          "OcclusionCompositeUsualSamplesFog": {
+            "bytes": 20752,
+            "profile": "ps_5_1",
+            "sha256": "e46d6b77043284656d3d6b45694adbfbd95d00d71c5ae41d13a69813fa858be8"
+          },
+          "OcclusionDepthSamples": {
+            "bytes": 1444,
+            "profile": "ps_5_1",
+            "sha256": "48187071265a39027616298eb72c395037beb277a2d774b802d3965ce448dcfb"
+          },
+          "OcclusionDepthSingle": {
+            "bytes": 1428,
+            "profile": "ps_5_1",
+            "sha256": "f5e409d12c80c2ccb047ba3fc5c22cf06e76e0df5583e175d03672b9a3e9c18a"
+          },
+          "OcclusionFilter": {
+            "bytes": 10564,
+            "profile": "ps_5_1",
+            "sha256": "c149b7e5a57a168a6bbf1c2df526bab110adf642c9e2f7a494d65774f0fa1884"
+          },
+          "OcclusionSearchHigh": {
+            "bytes": 40196,
+            "profile": "ps_5_1",
+            "sha256": "5bb143ce7f2e7102d7e88fdfffaf8bb0587dded3efda2226ed67ffbc21cfed31"
+          },
+          "OcclusionSearchLow": {
+            "bytes": 30504,
+            "profile": "ps_5_1",
+            "sha256": "3a8c431e2248619f0400879f217fd61f4fa6864a717aa929107c17c8b0a4a654"
+          },
+          "OcclusionVertex": {
+            "bytes": 724,
+            "profile": "vs_5_1",
+            "sha256": "8eee542e5f2d3807334024154a344e9614a2c87eb4a7c3806e898aec1d27587c"
+          }
+        },
+        "header": {
+          "file": "dxbc_ambient_occlusion.h",
+          "sha256": "ce33117082d7c1af3f8d126bc2ba94055bec27fc3407dea8b32a1f4e42259e08"
+        },
+        "sources": {
+          "hlsl/ambient_occlusion.hlsl": "9d6db63a1812fbfba02aa0eea3ede0b306e08347238033d38d696f9279553326",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
+          "shared/ambient_occlusion.h": "c55c20e2bbe4b3fd513927ba92c72ad5b86d95cdf4a40603f919372a45cdf784",
+          "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
+          "shared/smooth_light.h": "77f6b633dead787ae08c4a450b1294099c98d6755bfbcd907cf0dc08c9ab6df0",
+          "shared/soft_smoke.h": "8231424a1f5995b0a39bf9128e78bc55ee790b39206d386c511cb9fa112d3193",
+          "shared/volumetric_fog.h": "bc08bf79dad995482597b63f9f8174a4bdcc008cad53e35987cc4ff609cb4d5b"
+        }
+      },
       "blit": {
         "entries": {
           "BlitFragment": {
@@ -532,6 +610,84 @@
       "version": "dxcompiler.dll: 1.10(5607-b6a4228f)(1.10.2611.19) - 1.10.2611.19 (b6a4228f9)"
     },
     "families": {
+      "ambient_occlusion": {
+        "entries": {
+          "OcclusionCompositeFirstSample": {
+            "bytes": 6304,
+            "profile": "ps_6_0",
+            "sha256": "b939bf1e4f18ecfbaef8c501682c8d88c3a03520e6a0c796f781ce7d1f5b9f8b"
+          },
+          "OcclusionCompositeFirstSampleFog": {
+            "bytes": 8256,
+            "profile": "ps_6_0",
+            "sha256": "fbe285c26249afe26ddbba16066ff726a801c8a6e0f2880c92bc9c6b78bd31d3"
+          },
+          "OcclusionCompositeSingle": {
+            "bytes": 6184,
+            "profile": "ps_6_0",
+            "sha256": "c9d7168fd31b6032732d7db0d4510c101b490630dd24357884f0c4cfafcbb70d"
+          },
+          "OcclusionCompositeSingleFog": {
+            "bytes": 8128,
+            "profile": "ps_6_0",
+            "sha256": "1ae9c87a89383fc48219ea28e7ccda6afdf1454892807a9e0520764b92c7386d"
+          },
+          "OcclusionCompositeUsualSamples": {
+            "bytes": 19764,
+            "profile": "ps_6_0",
+            "sha256": "95e02f9b4849b1a85be7fd632395e998777c330d0ea943e16341efdb1b88b628"
+          },
+          "OcclusionCompositeUsualSamplesFog": {
+            "bytes": 26756,
+            "profile": "ps_6_0",
+            "sha256": "095343e9d8b077f52e2272b6e5f33778795204aaa4a49f0d62cb5ddee9cc130f"
+          },
+          "OcclusionDepthSamples": {
+            "bytes": 1900,
+            "profile": "ps_6_0",
+            "sha256": "b6baf02a4127a8e2822f766f7f053ef6636b57d7d58d70ade084ecf0af0d7abb"
+          },
+          "OcclusionDepthSingle": {
+            "bytes": 2000,
+            "profile": "ps_6_0",
+            "sha256": "26fff1f6825df6daf6b1ecfb9a21b9dfc227386f4fd0dd5a3d258f5d8138ae8a"
+          },
+          "OcclusionFilter": {
+            "bytes": 13624,
+            "profile": "ps_6_0",
+            "sha256": "1e6c393bd838cba6b90b80ab345213126dd971f08860df58e8181398ae58952a"
+          },
+          "OcclusionSearchHigh": {
+            "bytes": 40844,
+            "profile": "ps_6_0",
+            "sha256": "418b788257e65b85f469a14a1b70aa8cd122f4e6cdf7644fecd84e737cf123c3"
+          },
+          "OcclusionSearchLow": {
+            "bytes": 30916,
+            "profile": "ps_6_0",
+            "sha256": "8f532b80d525d45637ed5aaac37ff51dc36d4b55c13d129a7c4c7ef973a2f79f"
+          },
+          "OcclusionVertex": {
+            "bytes": 616,
+            "profile": "vs_6_0",
+            "sha256": "f772bfcb3b64db6c43bee5e8f76e4be91eac4170d17a2f16f1a9ac8d0de9c2c0"
+          }
+        },
+        "header": {
+          "file": "spirv_ambient_occlusion.h",
+          "sha256": "c907d5ce68c6ab14bd8f1dc86e7414498fe803c7805670d40e1f655b149d34a0"
+        },
+        "sources": {
+          "hlsl/ambient_occlusion.hlsl": "9d6db63a1812fbfba02aa0eea3ede0b306e08347238033d38d696f9279553326",
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
+          "shared/ambient_occlusion.h": "c55c20e2bbe4b3fd513927ba92c72ad5b86d95cdf4a40603f919372a45cdf784",
+          "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
+          "shared/smooth_light.h": "77f6b633dead787ae08c4a450b1294099c98d6755bfbcd907cf0dc08c9ab6df0",
+          "shared/soft_smoke.h": "8231424a1f5995b0a39bf9128e78bc55ee790b39206d386c511cb9fa112d3193",
+          "shared/volumetric_fog.h": "bc08bf79dad995482597b63f9f8174a4bdcc008cad53e35987cc4ff609cb4d5b"
+        }
+      },
       "blit": {
         "entries": {
           "BlitFragment": {
