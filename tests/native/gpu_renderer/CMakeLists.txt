@@ -179,7 +179,7 @@ target_compile_definitions(renderer_backend_tests PRIVATE CSE_ENABLE_GPU_RENDERE
   "CSE_GPU_DEBUG_DEVICE=$<IF:$<CONFIG:Debug>,1,0>" "CSE_EXPECT_GPU_DEBUG_DEVICE=$<IF:$<CONFIG:Debug>,1,0>")
 cse_add_driver_test(renderer-backend-lifecycle COMMAND renderer_backend_tests)
 cse_add_driver_test(renderer-backend-inline-lifecycle COMMAND renderer_backend_tests inline)
-foreach(case startup pacing present-limit large-precache ram-budget device-mode)
+foreach(case startup pacing present-limit smooth-color large-precache ram-budget device-mode)
   cse_add_driver_test(renderer-backend-${case} COMMAND renderer_backend_tests ${case})
   cse_add_driver_test(renderer-backend-inline-${case} COMMAND renderer_backend_tests ${case} inline)
 endforeach()
@@ -289,11 +289,22 @@ cse_add_fixture(gpu_fog_shader_tests SOURCES fog_shader_tests.cpp sdl_probe.cpp 
   LIBRARIES gpu_session)
 target_include_directories(gpu_fog_shader_tests PRIVATE "${fog_reference}" "${smoke_reference}"
   "${CSE_ROOT}/src/engine" "${CSE_ROOT}/src/public")
-# Metal shaders are not optimized in this configuration, see CheckSameSurface.
+# Metal shaders are not optimized in this configuration, see WithoutSeam.
 target_compile_definitions(gpu_fog_shader_tests PRIVATE $<$<CONFIG:Debug>:CSE_DEBUG_SHADERS=1>)
-foreach(case untouched constant other-fog additive free places sky mixed fill lifetime)
+foreach(case untouched constant other-fog additive free places sky mixed noise fill lifetime)
   cse_add_driver_test(fog-shader-${case} COMMAND gpu_fog_shader_tests ${case})
 endforeach()
+
+# Draws with noise and smooth light, with the reference of ../smooth_light.
+set(light_reference "${CSE_ROOT}/tests/native/smooth_light")
+cse_add_fixture(gpu_smooth_light_tests SOURCES smooth_light_tests.cpp sdl_probe.cpp "${light_reference}/reference.cpp"
+  "${CSE_ROOT}/src/engine/smooth_light_page.cpp" LIBRARIES gpu_session)
+target_include_directories(gpu_smooth_light_tests PRIVATE "${light_reference}" "${CSE_ROOT}/src/engine")
+target_compile_definitions(gpu_smooth_light_tests PRIVATE $<$<CONFIG:Debug>:CSE_DEBUG_SHADERS=1>)
+foreach(case untouched shaders greys gradient sample-counts reading decal failures lifetime)
+  cse_add_driver_test(smooth-light-${case} COMMAND gpu_smooth_light_tests ${case})
+endforeach()
+
 # The renderer that fills the grid, over a map whose light the engine's own code calculates.
 add_library(volumetric_fog STATIC "${CSE_ROOT}/src/engine/volumetric_fog_bake.cpp" "${CSE_ROOT}/src/public/cse_fog.cpp"
   "${native}/volumetric_fog_renderer.cpp")

@@ -12,6 +12,7 @@
 #include "render_thread.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -321,6 +322,8 @@ struct GpuSession::Impl {
         SDL_GPUGraphicsPipeline* pipeline = nullptr;
         // Whether the pipeline reads the grid of volumetric fog.
         bool fogGrid = false;
+        // Whether the pipeline takes a shader from smoothFragments. Those with fog from the grid need no other one.
+        bool smoothFragment = false;
         Uint32 vertexOffset = 0;
         Uint32 indexOffset = 0;
         std::uint32_t streamedBaseVertex = 0;
@@ -341,7 +344,7 @@ struct GpuSession::Impl {
                 !softwareBorder ? 1 : kTextureUnits;
         }
     };
-    using PipelineKey = std::array<std::uint32_t, 23>;
+    using PipelineKey = std::array<std::uint32_t, 24>;
     using SamplerKey = std::array<std::uint32_t, 7>;
     struct ResolvedMaterial {
         const TextureObject* object = nullptr;
@@ -403,6 +406,12 @@ struct GpuSession::Impl {
     static constexpr std::uint32_t kSkyFogFragment = kFragmentCount;
     std::array<SDL_GPUShader*, kFragmentCount + 1> fogFragments{};
     SceneFog fog;
+    // The ones for noise and smooth light in the same order, without those for software borders. Null until needed.
+    std::array<SDL_GPUShader*, kFragmentCount> smoothFragments{};
+    bool smoothFragmentsReady = false;
+    std::string smoothColorFailure;
+    // Set after the text, which stays as it is from then on.
+    std::atomic<bool> smoothColorFailed{false};
     SDL_GPUTexture* color = nullptr;
     SDL_GPUTexture* spareResolve = nullptr;
     SDL_GPUTexture* multisample = nullptr;
@@ -750,6 +759,58 @@ struct GpuSession::Impl {
             state.fogMode == FogMode::ExponentialSquared;
     }
 
+    bool FailSmoothColor(const char* stage) {
+        DeviceFailure(smoothColorFailure, stage);
+        smoothColorFailed = true;
+        return false;
+    }
+
+    bool LoadSmoothFragments() {
+        if (smoothFragmentsReady || smoothColorFailed) {
+            return !smoothColorFailed;
+        }
+        // In the order of the fragment indices that Pipeline() selects.
+        constexpr auto kNone = GpuShaderId::Count;
+        constexpr std::array<GpuShaderId, kFragmentCount> kSmoothFragments{{
+            GpuShaderId::LegacyFragmentHardwareSamplingSmooth,
+            GpuShaderId::LegacyFragmentAlphaTestHardwareSamplingSmooth, kNone, kNone,
+            GpuShaderId::LegacySingleTextureFragmentSmooth, GpuShaderId::LegacySingleTextureFragmentAlphaTestSmooth,
+            GpuShaderId::LegacyFragmentCoverageSmooth, GpuShaderId::LegacySingleTextureFragmentCoverageSmooth,
+            GpuShaderId::LegacyWaterFragmentSmooth}};
+        for (std::size_t index = 0; index < kSmoothFragments.size(); ++index) {
+            if (kSmoothFragments[index] == kNone) {
+                continue;
+            }
+            smoothFragments[index] = Shader(kSmoothFragments[index]);
+            if (!smoothFragments[index]) {
+                return FailSmoothColor("Load shaders for smooth colors and light");
+            }
+        }
+        smoothFragmentsReady = true;
+        return true;
+    }
+
+    // Tells the shaders of a marked draw what to do and returns whether there is anything. The depth test leaves out 2D
+    // drawing, whose colors are exact. Blended draws, as decals, get no noise but the same light as the wall below.
+    bool UseSmoothColor(Draw& prepared) {
+        const auto& state = prepared.data.raster;
+        auto& constants = prepared.data.fragment.legacy;
+        if (state.smoothColor == SmoothColor::Off || prepared.softwareBorder) {
+            return false;
+        }
+        const bool noise = prepared.data.topology == Primitive::Triangles &&
+            state.enabled[static_cast<std::size_t>(Capability::DepthTest)] &&
+            !state.enabled[static_cast<std::size_t>(Capability::Blend)] &&
+            (state.colorWrite[0] || state.colorWrite[1] || state.colorWrite[2]);
+        const bool light = state.smoothColor == SmoothColor::NoiseAndLight && constants.unit[1][0] != 0;
+        if ((!noise && !light) || !LoadSmoothFragments()) {
+            return false;
+        }
+        constants.components[0][3] = noise ? 1.0f : 0.0f;
+        constants.components[1][2] = light ? 1.0f : 0.0f;
+        return true;
+    }
+
     SDL_GPUGraphicsPipeline* Pipeline(const Draw& prepared, Preparation& pending) {
         const auto& draw = prepared.data;
         const bool softwareBorder = prepared.softwareBorder;
@@ -796,7 +857,7 @@ struct GpuSession::Impl {
             bias ? Bits(state.polygonOffset[0]) : 0, bias ? Bits(biasConstant) : 0,
             state.colorWrite[0], state.colorWrite[1],
             state.colorWrite[2], state.colorWrite[3], fragmentIndex, static_cast<std::uint32_t>(layout),
-            pending.depthAttachment, prepared.fogGrid}};
+            pending.depthAttachment, prepared.fogGrid, prepared.smoothFragment}};
         if (pending.pipeline && pending.pipelineKey == key) {
             return pending.pipeline;
         }
@@ -843,7 +904,8 @@ struct GpuSession::Impl {
         SDL_GPUGraphicsPipelineCreateInfo info{};
         info.vertex_shader = worldLayout ? worldVertex : compactSingleTexture ? compactSingleTextureVertex :
             singleTexture ? singleTextureVertex : vertex;
-        info.fragment_shader = prepared.fogGrid ? fogFragments[fragmentIndex] : fragments[fragmentIndex];
+        info.fragment_shader = prepared.fogGrid ? fogFragments[fragmentIndex] :
+            prepared.smoothFragment ? smoothFragments[fragmentIndex] : fragments[fragmentIndex];
         info.vertex_input_state.vertex_buffer_descriptions = &buffer;
         info.vertex_input_state.num_vertex_buffers = 1;
         constexpr std::array<SDL_GPUVertexAttribute, 3> compactAttributes{{
@@ -1329,7 +1391,14 @@ struct GpuSession::Impl {
                 VertexLayout::SingleTexture;
         }
         draw.fogGrid = UsesFogGrid(draw);
+        draw.smoothFragment = UseSmoothColor(draw) && !draw.fogGrid;
         draw.pipeline = Pipeline(draw, pending);
+        if (!draw.pipeline && draw.smoothFragment) {
+            // The draw still has its usual shader.
+            FailSmoothColor("Create pipeline for smooth colors and light");
+            draw.smoothFragment = false;
+            draw.pipeline = Pipeline(draw, pending);
+        }
         return draw.pipeline || DeviceFailure(error, "Create cached GPU pipeline");
     }
 
@@ -1743,6 +1812,21 @@ void GpuSession::SetSceneFog(const SceneFog& fog) {
 
 const SceneFog& GpuSession::CurrentSceneFog() const {
     return impl_->fog;
+}
+
+bool GpuSession::PrepareSmoothColor(std::string& error) {
+    if (!impl_->device) {
+        return Fail(error, "Smooth colors and light need a GPU device");
+    }
+    if (!impl_->LoadSmoothFragments()) {
+        return Fail(error, impl_->smoothColorFailure.c_str());
+    }
+    error.clear();
+    return true;
+}
+
+const std::string* GpuSession::SmoothColorFailure() const {
+    return impl_->smoothColorFailed ? &impl_->smoothColorFailure : nullptr;
 }
 
 const GpuBackendTraits& GpuSession::Traits() const {
@@ -3153,6 +3237,11 @@ void GpuSession::Shutdown() {
         }
     }
     for (auto* fragment : state.fogFragments) {
+        if (fragment) {
+            SDL_ReleaseGPUShader(state.device, fragment);
+        }
+    }
+    for (auto* fragment : state.smoothFragments) {
         if (fragment) {
             SDL_ReleaseGPUShader(state.device, fragment);
         }

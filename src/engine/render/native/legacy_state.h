@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../fog_grid.h"
+#include "../smooth_color.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -72,6 +73,8 @@ struct RasterState {
     float waterPhase = 0;
     // Not an OpenGL state either: where the fog of the following draws comes from.
     FogGrid fogGrid = FogGrid::None;
+    // Nor is this: whether the following draws use noise and smooth light.
+    SmoothColor smoothColor = SmoothColor::Off;
     HintQuality fogHint = HintQuality::DontCare;
     HintQuality perspectiveHint = HintQuality::DontCare;
 };

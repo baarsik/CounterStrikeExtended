@@ -1,10 +1,12 @@
 // Fragment shaders of the legacy scene. Shaders without an alpha test cannot discard, which keeps early depth
 // testing. Only the variants with software borders pay for GL_CLAMP. The coverage variants replace the alpha test of
 // opaque surfaces in multisampled scenes. The entries ending in Fog take their fog from the grid of volumetric fog.
+// Those ending in Smooth can add noise and read the light in unit 1 smoothly, and so can the ones ending in Fog.
 #include "legacy_types.hlsli"
 #include "legacy_border.hlsli"
 #include "../shared/compare.h"
 #include "../shared/legacy_shading.h"
+#include "../shared/smooth_light.h"
 #include "../shared/volumetric_fog.h"
 
 CSE_TEXTURE(Texture0, 0, space2);
@@ -39,14 +41,26 @@ float4 SampleUnit(Texture2D<float4> image, SamplerState state, float4 coordinate
     return result;
 }
 
+float4 SampleSmooth(Texture2D<float4> image, SamplerState state, float2 uv, float2 size) {
+    const float2 offset = SmoothLightOffset(uv, size);
+    return 0.25f * (image.Sample(state, uv - offset) + image.Sample(state, uv + float2(offset.x, -offset.y)) +
+        image.Sample(state, uv + float2(-offset.x, offset.y)) + image.Sample(state, uv + offset));
+}
+
 float4 ApplyTexture(float4 previous, Texture2D<float4> image, SamplerState state, float4 coordinate, const uint unit,
-    const bool softwareBorder) {
+    const bool softwareBorder, const bool smoothLight) {
     float4 result = previous;
     // The same enable bit applies to every fragment of the draw, including derivative-based sampling.
     [branch]
     if (constants.Unit[unit].x != 0.0f) {
-        const float4 texel = SampleUnit(image, state, coordinate, constants.TextureInfo[unit],
-            constants.Sampling[unit], softwareBorder);
+        float4 texel;
+        [branch]
+        if (smoothLight && constants.Components[unit].z != 0.0f) {
+            texel = SampleSmooth(image, state, coordinate.xy / coordinate.w, constants.TextureInfo[unit].xy);
+        } else {
+            texel = SampleUnit(image, state, coordinate, constants.TextureInfo[unit], constants.Sampling[unit],
+                softwareBorder);
+        }
         result = Environment(previous, texel, constants.Unit[unit], constants.Components[unit]);
     }
     return result;
@@ -56,24 +70,28 @@ float4 ApplyFog(float4 color, float eyeDepth) {
     return LegacyFog(color, eyeDepth, constants.FogColor, constants.Fog, constants.FogAlpha);
 }
 
-float4 ApplyFogGrid(float4 color, LegacyVarying input, Texture3D<float4> grid, SamplerState state) {
-    const float3 place = FogSurfacePlace(input.position.xy, input.eyeDepth, fogSurface);
-    return FogOverSurface(color, input.eyeDepth, grid.SampleLevel(state, place, 0.0f), constants.FogColor,
-        constants.Fog, constants.FogAlpha, fogSurface);
+float4 AddNoise(float4 color, LegacyVarying input) {
+    return float4(color.rgb + constants.Components[0].w * kColorNoise * ColorNoise(input.position.xy), color.a);
 }
 
-float4 ApplyTextures(LegacyVarying input, const bool softwareBorder) {
-    float4 result = ApplyTexture(input.color, Texture0, Texture0Sampler, input.uv0, 0, softwareBorder);
-    result = ApplyTexture(result, Texture1, Texture1Sampler, input.uv1, 1, softwareBorder);
-    return ApplyTexture(result, Texture2, Texture2Sampler, input.uv2, 2, softwareBorder);
+float4 ApplyFogGrid(float4 color, LegacyVarying input, Texture3D<float4> grid, SamplerState state) {
+    const float3 place = FogSurfacePlace(input.position.xy, input.eyeDepth, fogSurface);
+    return AddNoise(FogOverSurface(color, input.eyeDepth, grid.SampleLevel(state, place, 0.0f), constants.FogColor,
+        constants.Fog, constants.FogAlpha, fogSurface), input);
+}
+
+float4 ApplyTextures(LegacyVarying input, const bool softwareBorder, const bool smoothLight) {
+    float4 result = ApplyTexture(input.color, Texture0, Texture0Sampler, input.uv0, 0, softwareBorder, false);
+    result = ApplyTexture(result, Texture1, Texture1Sampler, input.uv1, 1, softwareBorder, smoothLight);
+    return ApplyTexture(result, Texture2, Texture2Sampler, input.uv2, 2, softwareBorder, false);
 }
 
 float4 ApplySingleTexture(LegacyVarying input) {
-    return ApplyTexture(input.color, Texture0, Texture0Sampler, input.uv0, 0, false);
+    return ApplyTexture(input.color, Texture0, Texture0Sampler, input.uv0, 0, false, false);
 }
 
 float4 LegacyColor(LegacyVarying input, const bool softwareBorder) {
-    return ApplyFog(ApplyTextures(input, softwareBorder), input.eyeDepth);
+    return ApplyFog(ApplyTextures(input, softwareBorder, false), input.eyeDepth);
 }
 
 float4 SingleTextureColor(LegacyVarying input) {
@@ -81,7 +99,7 @@ float4 SingleTextureColor(LegacyVarying input) {
 }
 
 float4 LegacyColorFog(LegacyVarying input, const bool softwareBorder) {
-    return ApplyFogGrid(ApplyTextures(input, softwareBorder), input, FogGrid, FogGridSampler);
+    return ApplyFogGrid(ApplyTextures(input, softwareBorder, !softwareBorder), input, FogGrid, FogGridSampler);
 }
 
 float4 SingleTextureColorFog(LegacyVarying input) {
@@ -203,5 +221,52 @@ float4 LegacySkyFragmentFog(LegacyVarying input) : SV_Target0 {
     const float4 color = ApplySingleTexture(input);
     const float4 haze = SingleTextureFogGrid.SampleLevel(SingleTextureFogGridSampler,
         FogSkyPlace(input.position.xy, fogSurface), 0.0f);
-    return FogOverSky(color, haze, FogRise(input.position.xy, fogSurface), fogSurface);
+    return AddNoise(FogOverSky(color, haze, FogRise(input.position.xy, fogSurface), fogSurface), input);
+}
+
+// Noise and smooth light ----------------------------------------------------------------------------------------------
+
+float4 SmoothColor(LegacyVarying input) {
+    return AddNoise(ApplyFog(ApplyTextures(input, false, true), input.eyeDepth), input);
+}
+
+float4 SmoothSingleTextureColor(LegacyVarying input) {
+    return AddNoise(SingleTextureColor(input), input);
+}
+
+float4 LegacyFragmentHardwareSamplingSmooth(LegacyVarying input) : SV_Target0 {
+    return SmoothColor(input);
+}
+
+float4 LegacyFragmentAlphaTestHardwareSamplingSmooth(LegacyVarying input) : SV_Target0 {
+    const float4 result = SmoothColor(input);
+    DiscardFailedAlpha(result.a);
+    return result;
+}
+
+float4 LegacyFragmentCoverageSmooth(LegacyVarying input) : SV_Target0 {
+    return CoverageResult(SmoothColor(input));
+}
+
+float4 LegacySingleTextureFragmentSmooth(LegacyVarying input) : SV_Target0 {
+    return SmoothSingleTextureColor(input);
+}
+
+float4 LegacySingleTextureFragmentAlphaTestSmooth(LegacyVarying input) : SV_Target0 {
+    const float4 result = SmoothSingleTextureColor(input);
+    DiscardFailedAlpha(result.a);
+    return result;
+}
+
+float4 LegacySingleTextureFragmentCoverageSmooth(LegacyVarying input) : SV_Target0 {
+    return CoverageResult(SmoothSingleTextureColor(input));
+}
+
+float4 LegacyWaterFragmentSmooth(LegacyVarying input) : SV_Target0 {
+    input.uv0 = float4(WaterCoordinate(input.uv0.xy / input.uv0.w, constants.Unit[0].w), 0.0f, 1.0f);
+    const float4 result = SmoothSingleTextureColor(input);
+    if (constants.FogAlpha.y != 0.0f) {
+        DiscardFailedAlpha(result.a);
+    }
+    return result;
 }

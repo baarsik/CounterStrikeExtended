@@ -15,7 +15,8 @@ struct LegacyVertexConstants {
 
 struct LegacyFragmentConstants {
     float4 Unit[3]; // enabled, environment (0 modulate, 1 replace, 2 combine), RGB scale, water phase (unit 0)
-    float4 Components[3]; // color present, alpha present, unused, unused
+    // color present, alpha present, 1 to read unit 1 smoothly, 1 for noise (unit 0)
+    float4 Components[3];
     float4 FogColor;
     float4 Fog; // enabled, mode (0 exp, 1 exp2, 2 linear), density, start
     float4 FogAlpha; // fog end, alpha test enabled, alpha comparison, alpha reference

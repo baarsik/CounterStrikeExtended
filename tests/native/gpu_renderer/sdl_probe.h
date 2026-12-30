@@ -18,6 +18,10 @@ inline unsigned depthAttachments = 0;
 inline bool mixedGeometryBufferUsage = false;
 // Fails the given upcoming GPU buffer allocation while nonzero.
 inline unsigned buffersUntilFailure = 0;
+// The same for shaders and graphics pipelines.
+inline unsigned shadersUntilFailure = 0;
+inline unsigned pipelinesUntilFailure = 0;
+inline unsigned createdShaders = 0;
 inline unsigned vertexSamplerBinds = 0;
 // Texels written by texture uploads.
 inline std::size_t uploadedTexels = 0;

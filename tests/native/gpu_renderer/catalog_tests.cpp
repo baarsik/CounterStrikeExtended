@@ -353,7 +353,10 @@ void TestPipelines() {
             GpuShaderId::LegacyFragmentAlphaTestFog, GpuShaderId::LegacyFragmentCoverageFog,
             GpuShaderId::LegacySingleTextureFragmentFog, GpuShaderId::LegacySingleTextureFragmentAlphaTestFog,
             GpuShaderId::LegacySingleTextureFragmentCoverageFog, GpuShaderId::LegacyWaterFragmentFog,
-            GpuShaderId::LegacySkyFragmentFog}) {
+            GpuShaderId::LegacySkyFragmentFog, GpuShaderId::LegacyFragmentHardwareSamplingSmooth,
+            GpuShaderId::LegacyFragmentAlphaTestHardwareSamplingSmooth, GpuShaderId::LegacyFragmentCoverageSmooth,
+            GpuShaderId::LegacySingleTextureFragmentSmooth, GpuShaderId::LegacySingleTextureFragmentAlphaTestSmooth,
+            GpuShaderId::LegacySingleTextureFragmentCoverageSmooth, GpuShaderId::LegacyWaterFragmentSmooth}) {
             for (const auto samples : {SDL_GPU_SAMPLECOUNT_1, SDL_GPU_SAMPLECOUNT_2, SDL_GPU_SAMPLECOUNT_4,
                 SDL_GPU_SAMPLECOUNT_8}) {
                 if (pipelines.Supports(samples)) {

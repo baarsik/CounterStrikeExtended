@@ -1,6 +1,7 @@
 #pragma once
 #include "backend_selection.h"
 #include "fog_grid.h"
+#include "smooth_color.h"
 #include <array>
 #include <cstddef>
 #include <string>
@@ -30,6 +31,8 @@ inline GpuSession* BackendGpuSession() {
 }
 inline void SetBackendFogGrid(FogGrid) {
 }
+inline void SetBackendSmoothColor(SmoothColor) {
+}
 #else
 // True when the engine draws through SDL_GPU and no OpenGL context exists.
 bool UsingGpu();
@@ -49,6 +52,9 @@ void EndBackendWater();
 // Marks the following draws for volumetric fog until the next call. Without a grid in the session, see
 // GpuSession::SetSceneFog, they look as usual. Does nothing on OpenGL.
 void SetBackendFogGrid(FogGrid mode);
+// Marks the following draws for noise and smooth light until the next call. If the session cannot create the shaders,
+// the draws look as usual and the console says so once. Does nothing on OpenGL.
+void SetBackendSmoothColor(SmoothColor mode);
 constexpr unsigned kDefaultSceneSamples = 4;
 constexpr unsigned kSingleSceneSample = 1;
 // Makes a renderer active on a window. OpenGL only becomes the active renderer, since its context belongs to the

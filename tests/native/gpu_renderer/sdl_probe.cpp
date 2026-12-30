@@ -183,6 +183,24 @@ extern "C" SDL_GPUBuffer* SDL_CreateGPUBuffer(SDL_GPUDevice* device, const SDL_G
     return Original<decltype(&SDL_CreateGPUBuffer)>("SDL_CreateGPUBuffer")(device, info);
 }
 
+extern "C" SDL_GPUShader* SDL_CreateGPUShader(SDL_GPUDevice* device, const SDL_GPUShaderCreateInfo* info) {
+    if (shadersUntilFailure > 0 && --shadersUntilFailure == 0) {
+        SDL_SetError("fixture shader failure");
+        return nullptr;
+    }
+    ++createdShaders;
+    return Original<decltype(&SDL_CreateGPUShader)>("SDL_CreateGPUShader")(device, info);
+}
+
+extern "C" SDL_GPUGraphicsPipeline* SDL_CreateGPUGraphicsPipeline(SDL_GPUDevice* device,
+    const SDL_GPUGraphicsPipelineCreateInfo* info) {
+    if (pipelinesUntilFailure > 0 && --pipelinesUntilFailure == 0) {
+        SDL_SetError("fixture pipeline failure");
+        return nullptr;
+    }
+    return Original<decltype(&SDL_CreateGPUGraphicsPipeline)>("SDL_CreateGPUGraphicsPipeline")(device, info);
+}
+
 extern "C" bool SDL_WaitAndAcquireGPUSwapchainTexture(SDL_GPUCommandBuffer* command, SDL_Window* window,
     SDL_GPUTexture** texture, Uint32* width, Uint32* height) {
     if (presentationProbe.active) {

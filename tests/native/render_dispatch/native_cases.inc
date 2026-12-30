@@ -265,6 +265,31 @@ void NativeFogGrid() {
     Check(events.empty(), "fog grid forwarded to GL");
 }
 
+void NativeSmoothColor() {
+    constexpr std::array<SmoothColor, 3> kModes{{SmoothColor::Noise, SmoothColor::NoiseAndLight, SmoothColor::Off}};
+    ResetDriver();
+    Check(SetNativeSmoothColor(SmoothColor::Noise) == Status::InvalidOperation,
+        "smooth color accepted without a renderer");
+    NativeFixture native;
+    native.Install();
+    for (const auto mode : kModes) {
+        Check(SetNativeSmoothColor(mode) == Status::Ok, "smooth color refused");
+        qglBegin(GL_TRIANGLES);
+        qglVertex3f(0, 0, 0);
+        qglVertex3f(1, 0, 0);
+        qglVertex3f(0, 1, 0);
+        qglEnd();
+    }
+    qglFinish();
+    Check(LegacyDispatchStatus() == Status::Ok && native.submitted.size() == 1, "smooth color frame failed");
+    const auto& draws = native.submitted.front().draws;
+    Check(draws.size() == kModes.size(), "smooth color draws missing");
+    for (std::size_t index = 0; index < kModes.size(); ++index) {
+        Check(draws[index].raster.smoothColor == kModes[index], "smooth color lost on the way to a draw");
+    }
+    Check(events.empty(), "smooth color forwarded to GL");
+}
+
 void NativeIndexed() {
     ResetDriver();
     NativeFixture native;

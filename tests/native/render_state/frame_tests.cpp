@@ -744,6 +744,25 @@ void QuadFogGrid() {
     }
 }
 
+void QuadSmoothColor() {
+    constexpr std::array<SmoothColor, 3> kModes{{SmoothColor::Noise, SmoothColor::NoiseAndLight, SmoothColor::Off}};
+    Recorder recorder;
+    std::array<Vertex, 4> quad{};
+    Check(recorder.SubmitQuad(quad) == Status::Ok, "quad with plain colors");
+    for (const auto mode : kModes) {
+        Check(recorder.Submit(Make(Op::SmoothColor, static_cast<std::uint32_t>(mode))) == Status::Ok,
+            "smooth color change");
+        Check(recorder.SubmitQuad(quad) == Status::Ok && recorder.SubmitQuad(quad) == Status::Ok,
+            "two quads with one smooth color");
+    }
+    const auto& draws = recorder.Draws();
+    Check(draws.size() == kModes.size() + 1, "quads with different smooth colors must not merge");
+    for (std::size_t index = 0; index < kModes.size(); ++index) {
+        Check(draws[index + 1].raster.smoothColor == kModes[index] &&
+            draws[index + 1].vertices.size() == 2 * quad.size(), "quads with one smooth color merge and keep it");
+    }
+}
+
 void QuadTextureVersions() {
     FrameRecorder frame;
     Begin(frame);
@@ -937,6 +956,10 @@ void RejectionPolicies() {
     const Command unknownFogGrid = Make(Op::FogGrid, static_cast<std::uint32_t>(FogGrid::Sky) + 1);
     Check(ignoring.Submit(unknownFogGrid) == Status::InvalidValue && ignoring.CaptureStatus() == Status::Ok &&
         ignoring.State().raster.fogGrid == FogGrid::None, "unknown fog grid ignored");
+    const Command unknownSmoothColor = Make(Op::SmoothColor,
+        static_cast<std::uint32_t>(SmoothColor::NoiseAndLight) + 1);
+    Check(ignoring.Submit(unknownSmoothColor) == Status::InvalidValue && ignoring.CaptureStatus() == Status::Ok &&
+        ignoring.State().raster.smoothColor == SmoothColor::Off, "unknown smooth color ignored");
     Check(ignoring.Submit(Make(Op::End)) == Status::InvalidOperation && ignoring.CaptureStatus() == Status::Ok,
         "end without begin ignored");
     Check(!ignoring.NearCapacity(kTriangleVertices), "empty frame has capacity");
@@ -964,6 +987,7 @@ int main(int argc, char** argv) {
         SampledTextureSnapshots();
         QuadExactState();
         QuadFogGrid();
+        QuadSmoothColor();
     } else if (name == "order") {
         Order();
     } else if (name == "owned") {

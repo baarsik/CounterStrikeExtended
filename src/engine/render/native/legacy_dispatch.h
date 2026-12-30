@@ -48,6 +48,8 @@ Status SubmitNativeSurface(const std::shared_ptr<const SurfaceMesh>& mesh, float
 Status SetNativeWaterWarp(bool enabled, float phase);
 // Says how the following draws use the grid of volumetric fog.
 Status SetNativeFogGrid(FogGrid mode);
+// Says whether the following draws use noise and smooth light.
+Status SetNativeSmoothColor(SmoothColor mode);
 bool InstallLegacyDispatch(DispatchMode mode, FrameRecorder* recorder, std::string& error);
 void RemoveLegacyDispatch();
 // Rebind after qgl logging changes without resetting the current frame or capture failure.

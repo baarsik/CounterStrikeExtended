@@ -97,6 +97,8 @@ same to the last bit and cost the same; a grid of the server's own color has to 
 fragment shader and sample count. The other cases compare places, sky, additive draws and the passes that fill a grid
 with the reference of `../volumetric_fog`. Debug builds leave out the pixels where two triangles meet for masked
 surfaces with MSAA: there the Metal driver treats shaders that were not optimized differently.
+`<driver>-smooth-light-*` draws with noise and smooth light. Draws without a mark, and those that never change, have to
+stay the same to the last bit and cost the same.
 `<driver>-mesh-pages` counts both GPU and transfer-buffer ownership/capacity.
 
 ## Running the fixtures
@@ -194,6 +196,15 @@ OpenGL is checked separately in the game.
 | `<driver>-fog-large-map` | A light grid that does not fit into one upload |
 | `<driver>-fog-failures`, `-fog-lifetime` | Every failed allocation and unusable frame is refused with a reason, and the renderer can start, stop and change its map |
 | `<driver>-fog-memory` | The textures of a view take 8.7 MB at High and 3.9 MB at Low, exist only while a map with fog is on, and name the color that a pass clears them to for Direct3D 12 |
+| `<driver>-fog-shader-noise` | Noise and smooth light over fog from the grid look as over flat fog of the same color: at most one value in a hundred is one level off. Surfaces with software borders get none, the sky gets noise |
+| `<driver>-smooth-light-untouched` | Unmarked draws, and marked ones that are blended, without depth test or color, lines or with software borders, stay byte for byte at each sample count and cost the same. They create no shader |
+| `<driver>-smooth-light-shaders` | Noise changes colors by at most one level in each fragment shader, keeps alpha and the alpha test, and costs no draw, pass, copy or binding |
+| `<driver>-smooth-light-greys` | All 256 greys stay as they are, plain, textured and lit |
+| `<driver>-smooth-light-gradient` | Dark light that rises slowly over a texture: seen through a blur of 3 pixels, noise leaves a mean error below 0.05 levels. Without noise the same wall has more than twice that |
+| `<driver>-smooth-light-sample-counts` | The noise is the same for every sample count |
+| `<driver>-smooth-light-reading` | Light pages with any light, read four times and once, against the reference of [smooth_light](../smooth_light): 99.9 percent of the colors within 1 level |
+| `<driver>-smooth-light-decal` | A blended decal over the edge of a shadow stays within 1 level of its wall, and does not if it reads the light in another way |
+| `<driver>-smooth-light-failures`, `-smooth-light-lifetime` | Without one of the shaders or the pipeline, marked draws look as unmarked ones. The shaders come with the first marked draw and go with the device |
 | `renderer-depth-shaders` | The committed Direct3D 12 and Vulkan code of the depth cases matches `shaders/hlsl/` and the production `bindings.hlsli`; `compile_shaders.py` rebuilds it |
 | `<driver>-mesh-pages` | Actual page rollover, bounded 128 MiB residency, equivalent streaming under cache pressure, sole-page retirement during pending work and balanced GPU buffer ownership |
 | `<driver>-renderer-backend-lifecycle` | Startup upload, flush/reopen, retained presentation capture across pending window resizes, absent-presentation handling, real-window resize/minimize/restore, teardown and sticky errors |
@@ -203,6 +214,7 @@ OpenGL is checked separately in the game.
 | `<driver>-renderer-backend-startup` | Startup failures are reported and leave nothing behind, the first frame is drawn, read back and presented, and a later start works |
 | `<driver>-renderer-backend-pacing` | Drawing happens on the render thread, at most one earlier frame or view is unfinished when the caller goes on, and VSync or a requested wait covers the caller's own frame |
 | `<driver>-renderer-backend-present-limit` | Metal game frames keep to the display's refresh rate without being reported as paused, and other frames ignore it; other drivers have no limit |
+| `<driver>-renderer-backend-smooth-color` | Without the shaders for noise and smooth light the picture is the usual one, and the console names the reason once per start |
 | `<driver>-renderer-backend-inline-*` | The `renderer-backend` cases above without the render thread, as `-norenderthread` runs the game |
 | `renderer-window-startup` | The engine's own window and renderer startup: flags, saved choices, fallback order, messages and one remaining window |
 | `renderer-window-switches` | `-norenderthread` and `-nomsaa` reach the renderer; needs no device and shows no window |

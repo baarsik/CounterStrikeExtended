@@ -444,6 +444,14 @@ void RasterAndSampler() {
         Triangle(recorder);
         Check(recorder.Draws().back().raster.fogGrid == mode, "fog grid captured with draw");
     }
+    Check(recorder.Draws().back().raster.smoothColor == SmoothColor::Off, "draws have plain colors unless they say so");
+    command.op = Op::SmoothColor;
+    for (const auto mode : {SmoothColor::Noise, SmoothColor::NoiseAndLight, SmoothColor::Off}) {
+        command.argument = static_cast<std::uint32_t>(mode);
+        Send(recorder, command);
+        Triangle(recorder);
+        Check(recorder.Draws().back().raster.smoothColor == mode, "smooth color captured with draw");
+    }
 }
 
 void Lifetime() {

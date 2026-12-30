@@ -1122,6 +1122,17 @@ Status SetNativeFogGrid(FogGrid mode) {
     return failure;
 }
 
+Status SetNativeSmoothColor(SmoothColor mode) {
+    operationContext = "SetNativeSmoothColor";
+    if (!Native()) {
+        return Status::InvalidOperation;
+    }
+    CaptureOwned([&] {
+        CaptureValues(Op::SmoothColor, {}, static_cast<std::uint32_t>(mode));
+    });
+    return failure;
+}
+
 Status LegacyDispatchStatus() {
     return failure;
 }

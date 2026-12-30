@@ -70,6 +70,13 @@
     SHADER(LegacySingleTextureFragmentCoverageFog, LegacyFragment, FRAGMENT, 2, 2) \
     SHADER(LegacyWaterFragmentFog, LegacyFragment, FRAGMENT, 2, 2) \
     SHADER(LegacySkyFragmentFog, LegacyFragment, FRAGMENT, 2, 2) \
+    SHADER(LegacyFragmentHardwareSamplingSmooth, LegacyFragment, FRAGMENT, 3, 1) \
+    SHADER(LegacyFragmentAlphaTestHardwareSamplingSmooth, LegacyFragment, FRAGMENT, 3, 1) \
+    SHADER(LegacyFragmentCoverageSmooth, LegacyFragment, FRAGMENT, 3, 1) \
+    SHADER(LegacySingleTextureFragmentSmooth, LegacyFragment, FRAGMENT, 1, 1) \
+    SHADER(LegacySingleTextureFragmentAlphaTestSmooth, LegacyFragment, FRAGMENT, 1, 1) \
+    SHADER(LegacySingleTextureFragmentCoverageSmooth, LegacyFragment, FRAGMENT, 1, 1) \
+    SHADER(LegacyWaterFragmentSmooth, LegacyFragment, FRAGMENT, 1, 1) \
     SHADER(RadarVertex, EffectVertex, VERTEX, 0, 1) \
     SHADER(RadarPrimitive, RadarPrimitive, FRAGMENT, 1, 1) \
     SHADER(RadarMask, RadarMask, FRAGMENT, 1, 1) \
