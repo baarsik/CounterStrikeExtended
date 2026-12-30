@@ -383,7 +383,9 @@ choose so in `cse_features.json`:
   "Only with high effect quality." If the server requires bloom, Low draws it as High does.
 - **Views.** The player's view has the glow, also through a zoom, as a spectator, through HLTV and in demos. The
   spectator's inset picture, overview pictures, `envmap`, views under water and views with fewer than 64 rows or
-  columns have none. Night vision has a glow of its own, so it leaves bloom out.
+  columns have none.
+- **Night vision.** While it is on, there is no bloom, whatever its style, also for a spectator who sees through the
+  eyes of a player with night vision.
 - **HLTV and demos.** The viewer's own setting decides. HLTV viewers need a server that allows or requires bloom.
 - **Time.** On an Apple M5 Max with 4x antialiasing the glow takes 0.15 to 0.29 ms for a picture of 1920x1080 and 0.38
   to 0.85 ms at 3840x2160, depending on how many lamps are in view. A lamp right before your eyes that fills the view

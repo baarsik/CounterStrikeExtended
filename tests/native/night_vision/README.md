@@ -26,6 +26,14 @@ The `night-vision-policy-*` cases compile `src/engine/night_vision_policy.h` and
   and adaptation resets after gaps, size changes and explicit resets.
 - `query`, `frame`: optional interface validation and the per-frame values handed to the renderers.
 
+The `night-vision-request-*` cases run `src/engine/night_vision.cpp` with the functions of the client library that
+receive the switch and draw night vision, for every style. They pin what the engine tells bloom, which has no glow in a
+view with night vision:
+
+- `toggle`: on from the first picture after the message that switches it on, and off from the second picture after the
+  one that switches it off. The client library draws the overlay of Classic alone, the engine the phosphor styles.
+- `fallback`, `views`, `change-style`: also without the phosphor pass, for spectators, and while the style changes.
+
 These tests do not establish appearance, GPU or driver behavior, performance, or that the shaders match
 the policy math. The renderers and in-game checks cover those separately.
 

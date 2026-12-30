@@ -19,6 +19,8 @@ namespace {
 
 render::NightVisionGl renderer;
 RequestSlot slot;
+// The client library draws the Classic style itself. It submits it so that other effects know of it.
+RequestSlot classicSlot;
 AdaptationClock adaptationClock;
 FadeHoldClock fadeHoldClock;
 // Set by the first failure and kept until Shutdown, so a failing renderer is not retried every frame.
@@ -69,6 +71,10 @@ bool CSE_ABI_CALL Available() {
 }
 
 bool CSE_ABI_CALL Submit(const Request* request) {
+    if (IsClassic(request)) {
+        classicSlot.Submit(*request, FrameNumber());
+        return false;
+    }
     const std::optional<Request> sanitized = Sanitize(request);
     if (!sanitized || !Available()) {
         return false;
@@ -126,8 +132,10 @@ void ApplyToView(int x, int y, int width, int height) {
     }
 }
 
-bool WillApply() {
-    return R_IsMainView() && !unavailable && slot.Current(FrameNumber()).has_value();
+bool IsOn() {
+    const std::uint64_t frameNumber = FrameNumber();
+    return R_IsMainView() && (classicSlot.Current(frameNumber).has_value() ||
+        (!unavailable && slot.Current(frameNumber).has_value()));
 }
 
 void Shutdown() {
@@ -135,6 +143,7 @@ void Shutdown() {
         renderer.Shutdown();
     } // GPU night vision resources retire with their owning session, before its device.
     slot.Clear();
+    classicSlot.Clear();
     adaptationClock.Reset();
     fadeHoldClock.Reset();
     unavailable = false;

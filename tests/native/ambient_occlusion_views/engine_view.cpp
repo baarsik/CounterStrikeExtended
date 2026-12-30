@@ -364,7 +364,7 @@ void cse::nightvision::ApplyToView(int x, int y, int width, int height) {
     }
 }
 
-bool cse::nightvision::WillApply() {
+bool cse::nightvision::IsOn() {
     return settings.wantsNightVision && R_IsMainView();
 }
 

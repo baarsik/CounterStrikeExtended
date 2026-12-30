@@ -222,6 +222,11 @@ inline std::optional<Request> Sanitize(const Request* request) {
     return result;
 }
 
+// Whether the client library draws night vision itself.
+inline bool IsClassic(const Request* request) {
+    return request && request->size >= sizeof(Request) && request->style == static_cast<std::uint32_t>(Style::Classic);
+}
+
 // Holds the latest request; it stays current for the frame it was submitted in and the next one.
 class RequestSlot {
 public:

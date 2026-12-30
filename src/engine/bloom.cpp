@@ -207,8 +207,8 @@ void Bloom_ClearMap() {
 }
 
 void Bloom_BeginView() {
-    // Night vision has a glow of its own.
-    view.glows = cse::IsViewForWorldEffects() && Bloom_Allowed() && !cse::nightvision::WillApply() &&
+    // Night vision shows lamps in its own way.
+    view.glows = cse::IsViewForWorldEffects() && Bloom_Allowed() && !cse::nightvision::IsOn() &&
         !LampsOfMap().Empty() && Bloom_Support() == cse::EffectSupport::Yes;
     if (view.glows) {
         view.frame = {};
