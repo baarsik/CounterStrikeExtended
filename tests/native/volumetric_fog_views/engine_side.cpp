@@ -11,6 +11,7 @@
 #include "host.h"
 #include "night_vision.h"
 #include "render.h"
+#include "smooth_light.h"
 #include "soft_smoke.h"
 #include "sound.h"
 #include "sys.h"
@@ -277,6 +278,12 @@ void R_PreDrawViewModel() {
 }
 
 void R_SetFrustum() {
+}
+
+void SmoothLight_BeginView() {
+}
+
+void SmoothLight_EndView() {
 }
 
 void S_ExtraUpdate() {

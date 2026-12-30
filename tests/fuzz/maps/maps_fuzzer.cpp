@@ -5,6 +5,8 @@
 #else
 #include "gl_model.h"
 #include "glquake.h"
+#include "smooth_light.h"
+#include "smooth_light_border.h"
 #endif
 #include "common.h"
 #include "client.h"
@@ -45,6 +47,7 @@ constexpr const char* MapName = "maps/fuzz.bsp";
 constexpr const char* GameFolder = "valve";
 // Stores the planes and the entities in each other's place.
 constexpr const char* BlueShiftFolder = "bshift";
+constexpr int LightmapUnits = 16; // Between two values of a light map.
 constexpr std::size_t HunkBytes = 16 * 1024 * 1024;
 
 std::vector<std::unique_ptr<byte[]>> hunk;
@@ -302,6 +305,7 @@ int lightmap_bytes;
 int lightmap_used;
 int lightmap_textures[MAX_LIGHTMAPS];
 int allocated[MAX_LIGHTMAPS][BLOCK_WIDTH];
+int lowest_free[MAX_LIGHTMAPS][BLOCK_WIDTH];
 qboolean lightmap_modified[MAX_LIGHTMAPS];
 byte lightmaps[LightMapPixelBytes * MAX_LIGHTMAPS * BLOCK_WIDTH * BLOCK_HEIGHT];
 qboolean filterMode;
@@ -526,6 +530,35 @@ void See(model_t* map, const std::vector<Point>& places) {
 }
 
 #if !defined(CSE_DEDICATED_ENGINE)
+// Reads all light that smooth light takes from other faces, and checks where it goes.
+void ReadBorders(const model_t& map) {
+    const auto luxelsAlong = [](const msurface_t& face, int axis) { return face.extents[axis] / LightmapUnits + 1; };
+    const cse::smoothlight::Borders borders = cse::smoothlight::FindBorders(map);
+    for (std::size_t lit = 0; lit + 1 < borders.firstRun.size(); ++lit) {
+        const int width = luxelsAlong(map.surfaces[lit], 0) + 2;
+        const int height = luxelsAlong(map.surfaces[lit], 1) + 2;
+        for (int index = borders.firstRun[lit]; index < borders.firstRun[lit + 1]; ++index) {
+            const cse::smoothlight::BorderRun& run = borders.runs[index];
+            const msurface_t& face = map.surfaces[run.surface];
+            const int size = luxelsAlong(face, 0) * luxelsAlong(face, 1);
+            for (int number = 0; number < run.count; ++number) {
+                const int luxel = run.firstLuxel + number * run.luxelStep;
+                const int place = run.firstPlace + number * run.placeStep;
+                const int x = place % width;
+                const int y = place / width;
+                const bool isInBorder = place >= 0 && y < height
+                    && (x == 0 || x == width - 1 || y == 0 || y == height - 1);
+                if (luxel < 0 || luxel >= size || !isInBorder) {
+                    std::abort();
+                }
+                for (int style = 0; style < MAXLIGHTMAPS && face.styles[style] != UINT8_MAX; ++style) {
+                    readBytes = readBytes + face.samples[style * size + luxel].r;
+                }
+            }
+        }
+    }
+}
+
 void Draw(model_t* map, const std::vector<Point>& places) {
     constexpr int FirstModel = 1;
     std::fill(std::begin(d_lightstylevalue), std::end(d_lightstylevalue), NormalLight);
@@ -541,6 +574,7 @@ void Draw(model_t* map, const std::vector<Point>& places) {
     skychain = nullptr;
     waterchain = nullptr;
     GL_BuildLightmaps();
+    ReadBorders(*map);
     for (int index = 0; index < map->numtextures; ++index) {
         if (map->textures[index]) {
             map->textures[index]->texturechain = nullptr;

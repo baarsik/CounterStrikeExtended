@@ -269,6 +269,14 @@ int main() {
     object->levels[1] = mip;
     CHECK(PrepareSceneTexture(*object, palette, texture, error));
     CHECK(!texture.incomplete && texture.levels.size() == 2);
+    // Packed texels reach the renderer as they are, and all levels need the same format.
+    image->internal = InternalFormat::RGB10A2;
+    CHECK(PrepareSceneTexture(*object, palette, texture, error));
+    CHECK(texture.incomplete);
+    mip->internal = InternalFormat::RGB10A2;
+    CHECK(PrepareSceneTexture(*object, palette, texture, error));
+    CHECK(!texture.incomplete && texture.levels[0] == image && texture.levels[1] == mip);
+    CHECK((texture.components == std::array<float, 4>{{1, 1, 0, 0}}));
     image->pixels.pop_back();
     CHECK(!PrepareSceneTexture(*object, palette, texture, error));
     draw.vertices[0].position[0] = std::numeric_limits<float>::infinity();

@@ -58,6 +58,51 @@ of the GPU.
 call it) with stand-ins for the renderer and for the work on a map's light: which fog every surface of a view gets, the
 first view of a map, water, waiting, failures, and leaving a map or the game while the light is being worked out.
 
+`smooth_light` compares the engine's gamma tables and light pages with values that were recorded before smooth light
+existed, for five gamma settings, light styles, moving lights, the color filter and `gl_monolights`. It checks the
+writer of the smooth light pages (`smooth_light_page.*`) against formulas in double precision, with even light, at the
+edges of a surface, and with the light of the surfaces beside it known, known in part and unknown. The cases
+`smooth-light-view-*` draw a small map with the engine's own functions and check which draws are marked for smooth
+colors and what each wall's light is: with the setting off and on, after switching, a new gamma, a new map or a failure,
+and with lights that move or flicker. They also check that each page is uploaded at most once for the world and once for
+each brush model in a view, also when the light has changed while its walls were hidden, that views without new light do
+not search the map for it, and that the shaders are created on the render thread together with the light of the map.
+
+The cases `smooth-light-seam-*` light walls that are cut into pieces, as the map compiler cuts them. The two pieces must
+have the same light on their shared edge beside a hard shadow, with mirrored and turned textures, with a piece between
+them that is narrower than a luxel, under a moving light, and after a lamp that only one of them has is switched, also
+while the wall is hidden. They check which surfaces a piece takes no light from, among them one whose light differs at the
+edge by more than 24 of 255 steps, such as a lamp in a ceiling, that the light comes from the piece across the edge if
+several have it, and that nothing is searched with the setting off.
+Damaged maps with all surfaces at one place, in many models at once, with more than 65535 surfaces, with 32767 edges for
+a surface or with a texture whose two axes are the same must stay within the limits of memory and time and read no light
+outside a surface.
+
+Two cases use the 25 stock maps, with the light that the engine's functions give them. They look for the maps in the
+usual Steam folder, or in the folder that `CSE_LIGHT_MAPS` names, and are skipped without them. `smooth-light-maps`
+measures how much brighter or darker the walls get, also behind a player, and compares that with fixed limits.
+`smooth-light-map-seams` follows every edge that two surfaces share in one plane and compares the step of the light
+across it with the setting off and on. No step may grow by more than 2 levels, except on the counted units of edge where
+the light grids differ, where the map file holds two values for one place, or where a surface does not know the light
+beyond its edge. It also limits the memory for finding the surfaces beside each other, and the time so generously that
+only a far slower search fails on a busy computer.
+
+The limit of 24 steps comes from these maps, at High. Without light from the next surface, a step grows by more than 2
+levels on 159,327 units of edge. A new line stands on an edge that is smooth with the setting off, where the light from
+the next surface makes the step larger than it is without that light.
+
+| Largest difference | Units with a larger step | Units with a new line |
+|---:|---:|---:|
+| 16 | 76,059 | 1,805 |
+| 20 | 72,660 | 1,899 |
+| 24 | 70,727 | 1,993 |
+| 28 | 69,447 | 2,153 |
+| 32 | 68,670 | 2,277 |
+| 48 | 67,904 | 2,537 |
+| no limit | 68,014 | 2,902 |
+
+A limit that shrinks where the light at the edge is dark gives more units with a larger step, also on dark walls.
+
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the
 same through the actual dialog and its controls on macOS.

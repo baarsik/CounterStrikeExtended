@@ -97,6 +97,8 @@ same to the last bit and cost the same; a grid of the server's own color has to 
 fragment shader and sample count. The other cases compare places, sky, additive draws and the passes that fill a grid
 with the reference of `../volumetric_fog`. Debug builds leave out the pixels where two triangles meet for masked
 surfaces with MSAA: there the Metal driver treats shaders that were not optimized differently.
+`<driver>-smooth-light-*` draws with noise and smooth light. Draws without a mark, and those that never change, have to
+stay the same to the last bit and cost the same.
 `<driver>-mesh-pages` counts both GPU and transfer-buffer ownership/capacity.
 
 ## Running the fixtures
@@ -194,6 +196,18 @@ OpenGL is checked separately in the game.
 | `<driver>-fog-large-map` | A light grid that does not fit into one upload |
 | `<driver>-fog-failures`, `-fog-lifetime` | Every failed allocation and unusable frame is refused with a reason, and the renderer can start, stop and change its map |
 | `<driver>-fog-memory` | The textures of a view take 8.7 MB at High and 3.9 MB at Low, exist only while a map with fog is on, and name the color that a pass clears them to for Direct3D 12 |
+| `<driver>-fog-shader-noise` | Noise and smooth light over fog from the grid look as over flat fog of the same color: at most one value in a hundred is one level off. Surfaces with software borders get none, the sky gets noise |
+| `<driver>-smooth-light-untouched` | Unmarked draws, and marked ones that are blended, without depth test or color, lines or with software borders, stay byte for byte at each sample count and cost the same. They create no shader |
+| `<driver>-smooth-light-shaders` | Noise changes colors by at most one level in each fragment shader, keeps alpha and the alpha test, and costs no draw, pass, copy or binding |
+| `<driver>-smooth-light-greys` | All 256 greys stay as they are, plain, textured and lit |
+| `<driver>-smooth-light-gradient` | Dark light that rises slowly over a texture: seen through a blur of 3 pixels, noise leaves a mean error below 0.05 levels. Without noise the same wall has more than twice that |
+| `<driver>-smooth-light-sample-counts` | The noise is the same for every sample count |
+| `<driver>-smooth-light-reading` | Light pages with any light, read four times and once, against the reference of [smooth_light](../smooth_light): 99.9 percent of the colors within 1 level |
+| `<driver>-smooth-light-fallback` | The same with a driver that does not sample RGB10A2, where the pages have 8 bits |
+| `<driver>-smooth-light-values` | All 1024 values of each color and the four of alpha in an RGB10A2 page reach the picture |
+| `<driver>-smooth-light-updates` | An RGB10A2 page that is made, changed in part, given again and made in the other format looks like a new one. A part uploads only its texels, and the same texels again upload nothing |
+| `<driver>-smooth-light-decal` | A blended decal over the edge of a shadow stays within 1 level of its wall, and does not if it reads the light in another way |
+| `<driver>-smooth-light-failures`, `-smooth-light-lifetime` | Without one of the shaders or the pipeline, marked draws look as unmarked ones. The shaders come with the first marked draw and go with the device |
 | `renderer-depth-shaders` | The committed Direct3D 12 and Vulkan code of the depth cases matches `shaders/hlsl/` and the production `bindings.hlsli`; `compile_shaders.py` rebuilds it |
 | `<driver>-mesh-pages` | Actual page rollover, bounded 128 MiB residency, equivalent streaming under cache pressure, sole-page retirement during pending work and balanced GPU buffer ownership |
 | `<driver>-renderer-backend-lifecycle` | Startup upload, flush/reopen, retained presentation capture across pending window resizes, absent-presentation handling, real-window resize/minimize/restore, teardown and sticky errors |
@@ -203,13 +217,14 @@ OpenGL is checked separately in the game.
 | `<driver>-renderer-backend-startup` | Startup failures are reported and leave nothing behind, the first frame is drawn, read back and presented, and a later start works |
 | `<driver>-renderer-backend-pacing` | Drawing happens on the render thread, at most one earlier frame or view is unfinished when the caller goes on, and VSync or a requested wait covers the caller's own frame |
 | `<driver>-renderer-backend-present-limit` | Metal game frames keep to the display's refresh rate without being reported as paused, and other frames ignore it; other drivers have no limit |
+| `<driver>-renderer-backend-smooth-color` | Without the shaders for noise and smooth light the picture is the usual one, and the console names the reason once per start |
 | `<driver>-renderer-backend-inline-*` | The `renderer-backend` cases above without the render thread, as `-norenderthread` runs the game |
 | `renderer-window-startup` | The engine's own window and renderer startup: flags, saved choices, fallback order, messages and one remaining window |
 | `renderer-window-switches` | `-norenderthread` and `-nomsaa` reach the renderer; needs no device and shows no window |
 | `renderer-policy` | Rules that need no device: backend traits, samplers, depth bias, upload rows and the parity mode |
 | `renderer-selection` | Default/override/conflict policy, Metal-disabled and non-Apple behavior |
 | `radar-public-release` | Actual engine interface factory/table callback: null, half-null, stale and current-unavailable handles |
-| `<driver>-radar-effects` | Layer depth/order, independent base/lightmap modulation, tone, texture lifetime, generated-image retirement, aggregate map-index/per-draw expansion bounds, one geometry upload for a map of thousands of polygons, glyph shadow, pre-HUD blur and odd resize |
+| `<driver>-radar-effects` | Layer depth/order, independent base/lightmap modulation, the same map colors from light pages with 8 and 10 bits, tone, texture lifetime, generated-image retirement, aggregate map-index/per-draw expansion bounds, one geometry upload for a map of thousands of polygons, glyph shadow, pre-HUD blur and odd resize |
 | `<driver>-lifetime-names` | 131,072 generations with one live reservation, all 65,535 simultaneous names, explicit exhaustion and reuse |
 | `<driver>-lifetime-session` | 96 completed NPOT updates under a three-image source budget, exact retained bytes, persistent live-cache reuse and no image reupload after redundant sampler parameters |
 | `<driver>-lifetime-radar` | 96 register/upload/delete cycles without querying stale handles, exact source reclamation and balanced actual SDL GPU ownership |
@@ -271,6 +286,8 @@ bit of a sum into different noise, and shading languages do not fix how its `dot
 - WARP gave the same reset and step numbers, and a difference of two in the viewport cases that fits 8-bit filter
   weights. Both were measured against Parallels' OpenGL and its intermediate passes were not captured, so the
   causes are inferred there.
+- WARP cuts the weights of linear filtering to 8 bits. Light that is read four times is then up to 1.3 levels away from
+  exact weights where neighboring texels differ by the whole range, so the smooth light cases accept both.
 - Parallels' OpenGL appears to treat `GL_CLAMP`, flat provoking vertices and the grain hash differently from every
   other driver here. Both cases report themselves as skipped when `GL_RENDERER` names Parallels.
   `radar-gl-parity` agrees with that driver and still runs, and the night vision cases with a computed oracle do

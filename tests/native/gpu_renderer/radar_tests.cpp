@@ -17,6 +17,135 @@ using namespace cse::render;
 
 namespace {
 
+// The map shader brightens the center by this factor and darkens towards the mask's edge. With the edge far away and
+// the factor divided out, the scene shows the colors of the image.
+CseRadarMapTextureDraw WholeMap(int side, std::uint64_t epoch, CseRadarTexture image) {
+    constexpr float kCenterBrightness = 1.15f;
+    constexpr float kFarEdge = 1.0e6f;
+    const auto edge = static_cast<float>(side);
+    CseRadarMapTextureDraw tile{};
+    tile.size = sizeof(tile);
+    tile.rendererEpoch = epoch;
+    tile.hud = {edge, edge};
+    tile.texture = image;
+    tile.mode = CSE_RADAR_MAP_PREMULTIPLIED_IMAGE;
+    tile.mask = {{edge / 2, edge / 2}, kFarEdge, 1, CSE_RADAR_SHAPE_SQUARE, 0};
+    std::fill(tile.modulation, tile.modulation + 3, 1 / kCenterBrightness);
+    tile.modulation[3] = 1;
+    tile.vertexCount = 4;
+    tile.vertices[0] = {{0, 0}, {0, 0}};
+    tile.vertices[1] = {{edge, 0}, {1, 0}};
+    tile.vertices[2] = {{edge, edge}, {1, 1}};
+    tile.vertices[3] = {{0, edge}, {0, 1}};
+    return tile;
+}
+
+// The map has the same colors with light pages of 8 and of 10 bits.
+void LightPages() {
+    constexpr int kSide = 64;
+    constexpr std::uint64_t kEpoch = 3;
+    constexpr int kColors = 3;
+    constexpr std::size_t kTexels = 4;
+    constexpr int kFullLight = 1023;
+    constexpr int kFullByte = 255;
+    constexpr int kTolerance = 1;
+    constexpr std::array<std::array<int, kColors>, kTexels> kLight{{{{1000, 300, 90}}, {{60, 1023, 500}},
+        {{0, 0, 1023}}, {{341, 682, 170}}}};
+    std::string error;
+    GpuSession session;
+    CHECK(fixture::OpenSession(session, nullptr, error));
+    CHECK(session.SamplesRgb10A2());
+    CHECK(session.Resize(kSide, kSide, 1, error));
+    RadarRendererGpu effects(session, kEpoch);
+    // Each texel of the light covers a quarter of the map.
+    std::array<CseRadarMapVertex, 4> vertices{};
+    for (std::size_t corner = 0; corner < vertices.size(); ++corner) {
+        auto& vertex = vertices[corner];
+        vertex.position[0] = corner == 1 || corner == 2 ? 1.0f : 0.0f;
+        vertex.position[1] = corner >= 2 ? 1.0f : 0.0f;
+        vertex.position[2] = 1;
+        vertex.lightmapUv[0] = vertex.position[0];
+        vertex.lightmapUv[1] = 0.5f;
+        std::fill(vertex.color, vertex.color + 4, 1.0f);
+    }
+    constexpr std::array<std::uint32_t, 6> kIndices{{0, 1, 2, 0, 2, 3}};
+    FrameSnapshot frame;
+    frame.info.width = kSide;
+    frame.info.height = kSide;
+    FrameEvent clear;
+    clear.kind = FrameEventKind::Clear;
+    clear.clear.mask = kClearColor;
+    frame.events.push_back(clear);
+    RasterState raster;
+    raster.viewport = {{0, 0, kSide, kSide}};
+    const auto nearest = [](std::shared_ptr<const TextureImage> image) {
+        auto texture = std::make_shared<TextureObject>();
+        texture->levels[0] = std::move(image);
+        texture->sampler.minification = Filter::Nearest;
+        texture->sampler.magnification = Filter::Nearest;
+        return texture;
+    };
+    auto whiteTexel = std::make_shared<TextureImage>();
+    whiteTexel->width = 1;
+    whiteTexel->height = 1;
+    whiteTexel->defined = true;
+    whiteTexel->pixels = {255, 255, 255, 255};
+    const auto white = nearest(whiteTexel);
+    std::uint32_t name = 0;
+    const auto base = effects.RegisterTexture(++name, RadarRendererGpu::TextureRole::World, white, nullptr);
+    for (const auto internal : {InternalFormat::RGBA8, InternalFormat::RGB10A2}) {
+        const bool packed = internal == InternalFormat::RGB10A2;
+        auto image = std::make_shared<TextureImage>();
+        image->width = static_cast<int>(kTexels);
+        image->height = 1;
+        image->defined = true;
+        image->internal = internal;
+        for (const auto& light : kLight) {
+            std::uint32_t texel = packed ? 3u << 30 : 255u << 24;
+            for (std::size_t color = 0; color < light.size(); ++color) {
+                const int value = packed ? light[color] : (light[color] * kFullByte + kFullLight / 2) / kFullLight;
+                texel |= static_cast<std::uint32_t>(value) << color * (packed ? 10 : 8);
+            }
+            for (const int shift : {0, 8, 16, 24}) {
+                image->pixels.push_back(static_cast<unsigned char>(texel >> shift));
+            }
+        }
+        const auto page = nearest(image);
+        CseRadarMapDraw draw{};
+        draw.indexCount = static_cast<std::uint32_t>(kIndices.size());
+        draw.base = base;
+        draw.lightmap = effects.RegisterTexture(++name, RadarRendererGpu::TextureRole::World, page, nullptr);
+        draw.textureFlags = CSE_RADAR_MAP_USE_BASE | CSE_RADAR_MAP_USE_LIGHTMAP;
+        const CseRadarMapPass pass{0, 0, 1, 1, 0, 2, 0, 1, CSE_RADAR_DEPTH_TOPMOST, 1};
+        CseRadarMapImageBuild build{};
+        build.size = sizeof(build);
+        build.rendererEpoch = kEpoch;
+        build.tone = CSE_RADAR_TONE_FLAT;
+        build.vertexCount = static_cast<std::uint32_t>(vertices.size());
+        build.indexCount = draw.indexCount;
+        build.drawCount = 1;
+        build.passCount = 1;
+        build.vertices = vertices.data();
+        build.indices = kIndices.data();
+        build.draws = &draw;
+        build.passes = &pass;
+        CseRadarTexture map{};
+        CHECK(effects.BuildMapImage(build, map) == CSE_RADAR_OK);
+        CHECK(session.Render(frame, error));
+        CHECK(effects.DrawMapTexture(WholeMap(kSide, kEpoch, map), raster) == CSE_RADAR_OK);
+        for (std::size_t texel = 0; texel < kTexels; ++texel) {
+            const int x = static_cast<int>(texel * 2 + 1) * kSide / static_cast<int>(kTexels * 2);
+            std::array<unsigned char, 4> pixel{};
+            CHECK(session.ReadPixels(x, kSide / 2, 1, 1, 4, 1, pixel.data(), error));
+            for (std::size_t color = 0; color < kColors; ++color) {
+                const int expected = (kLight[texel][color] * kFullByte + kFullLight / 2) / kFullLight;
+                CHECK(std::abs(pixel[color] - expected) <= kTolerance);
+            }
+        }
+        CHECK(effects.ReleaseImage(map) == CSE_RADAR_OK);
+    }
+}
+
 // A stock map has thousands of polygons. One upload has to serve all of them, because every buffer costs at least
 // 64 KiB on Direct3D 12, and neighbors with the same textures have to share a draw.
 void ManyMapPolygons() {
@@ -32,10 +161,6 @@ void ManyMapPolygons() {
     constexpr int kTolerance = 1;
     constexpr std::size_t kChannels = 4;
     constexpr std::uint64_t kEpoch = 9;
-    // The map shader brightens the center by this factor and darkens towards the mask's edge. With the edge far away
-    // and the factor divided out, the scene shows the colors of the image.
-    constexpr float kCenterBrightness = 1.15f;
-    constexpr float kFarEdge = 1.0e6f;
     constexpr std::array<std::uint32_t, 6> kCorners{{0, 1, 2, 0, 2, 3}};
     // The clear and the final tone pass.
     constexpr std::uint64_t kFixedPasses = 2;
@@ -111,19 +236,6 @@ void ManyMapPolygons() {
     frame.events.push_back(clear);
     RasterState raster;
     raster.viewport = {{0, 0, kSide, kSide}};
-    CseRadarMapTextureDraw tile{};
-    tile.size = sizeof(tile);
-    tile.rendererEpoch = kEpoch;
-    tile.hud = {kSide, kSide};
-    tile.mode = CSE_RADAR_MAP_PREMULTIPLIED_IMAGE;
-    tile.mask = {{kSide / 2, kSide / 2}, kFarEdge, 1, CSE_RADAR_SHAPE_SQUARE, 0};
-    std::fill(tile.modulation, tile.modulation + 3, 1 / kCenterBrightness);
-    tile.modulation[3] = 1;
-    tile.vertexCount = 4;
-    tile.vertices[0] = {{0, 0}, {0, 0}};
-    tile.vertices[1] = {{kSide, 0}, {1, 0}};
-    tile.vertices[2] = {{kSide, kSide}, {1, 1}};
-    tile.vertices[3] = {{0, kSide}, {0, 1}};
     std::vector<unsigned char> pixels(static_cast<std::size_t>(kSide) * kSide * kChannels);
     // The first build uploads the renderer's white texture. The last one changes the texture at every polygon, which
     // binds more samplers in one submission than a Direct3D 12 heap holds.
@@ -141,8 +253,7 @@ void ManyMapPolygons() {
         CHECK(after.streamAllocations - before.streamAllocations <= kGeometryUploads);
         CHECK(after.renderPasses - before.renderPasses == kFixedPasses + (textured ? kPolygons : 1));
         CHECK(session.Render(frame, error));
-        tile.texture = image;
-        CHECK(effects.DrawMapTexture(tile, raster) == CSE_RADAR_OK);
+        CHECK(effects.DrawMapTexture(WholeMap(kSide, kEpoch, image), raster) == CSE_RADAR_OK);
         CHECK(session.ReadPixels(0, 0, kSide, kSide, static_cast<unsigned>(kChannels), 1, pixels.data(), error));
         for (unsigned index = 0; index < kPolygons; ++index) {
             const int column = static_cast<int>(index) % kColumns;
@@ -168,6 +279,7 @@ int main() {
         return SDL_ASSERTION_ABORT;
     }, nullptr);
     ManyMapPolygons();
+    LightPages();
     GpuSession session;
     CHECK(fixture::OpenSession(session, nullptr, error));
     CHECK(session.Resize(64, 64, 4, error));

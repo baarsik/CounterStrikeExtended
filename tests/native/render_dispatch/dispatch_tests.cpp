@@ -676,6 +676,10 @@ int main(int argc, char** argv) {
         NativeIndexed();
     } else if (name == "native-fog-grid") {
         NativeFogGrid();
+    } else if (name == "native-smooth-color") {
+        NativeSmoothColor();
+    } else if (name == "native-packed-page") {
+        NativePackedPage();
     } else if (name == "native-readback") {
         NativeReadback();
     } else if (name == "native-failure") {

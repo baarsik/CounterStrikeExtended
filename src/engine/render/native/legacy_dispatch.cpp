@@ -389,7 +389,8 @@ constexpr GLenum kTextureTargets[] = {GL_TEXTURE_2D, GL_TEXTURE_RECTANGLE_ARB};
 constexpr GLenum kPixelFormats[] = {GL_RGBA, GL_BGRA, GL_RGB, GL_LUMINANCE, GL_ALPHA,
     GL_LUMINANCE_ALPHA, GL_COLOR_INDEX};
 constexpr GLenum kInternalFormats[] = {GL_RGBA8, GL_RGB8, GL_RGB5_A1, GL_RGB5, GL_RGBA4, GL_LUMINANCE8,
-    GL_ALPHA8, GL_INTENSITY8, GL_COLOR_INDEX8_EXT, GL_RGBA, GL_RGB, GL_LUMINANCE, GL_ALPHA, GL_INTENSITY};
+    GL_ALPHA8, GL_INTENSITY8, GL_COLOR_INDEX8_EXT, GL_RGBA, GL_RGB, GL_LUMINANCE, GL_ALPHA, GL_INTENSITY,
+    GL_RGB10_A2};
 constexpr GLenum kTextureParameters[] = {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER, GL_TEXTURE_WRAP_S,
     GL_TEXTURE_WRAP_T, GL_TEXTURE_MAX_LEVEL, GL_TEXTURE_MAX_ANISOTROPY_EXT};
 constexpr GLenum kFilters[] = {GL_NEAREST, GL_LINEAR, GL_NEAREST_MIPMAP_NEAREST, GL_LINEAR_MIPMAP_NEAREST,
@@ -462,7 +463,8 @@ void CaptureUpload(GLenum target, GLint level, GLint internalFormat, GLint x, GL
             Refuse(Status::InvalidValue);
             return;
         }
-        if (type != GL_UNSIGNED_BYTE || border != 0) {
+        const bool packed = format == GL_RGBA && type == GL_UNSIGNED_INT_2_10_10_10_REV;
+        if ((type != GL_UNSIGNED_BYTE && !packed) || border != 0) {
             Refuse(Status::InvalidOperation);
             return;
         }
@@ -490,12 +492,12 @@ void CaptureUpload(GLenum target, GLint level, GLint internalFormat, GLint x, GL
         upload.y = y;
         upload.width = width;
         upload.height = height;
-        upload.format = static_cast<cse::render::PixelFormat>(mappedFormat);
+        upload.format = packed ? cse::render::PixelFormat::RGB10A2 :
+            static_cast<cse::render::PixelFormat>(mappedFormat);
         upload.internal = subimage ? cse::render::InternalFormat::RGBA8 :
             static_cast<cse::render::InternalFormat>(mappedInternal);
         upload.allocateOnly = !subimage && !pixels;
-        if (!subimage && ((upload.internal == cse::render::InternalFormat::ColorIndex8) !=
-            (upload.format == cse::render::PixelFormat::ColorIndex))) {
+        if (!subimage && !cse::render::FormatsMatch(upload.internal, upload.format)) {
             Refuse(Status::InvalidOperation);
             return;
         }
@@ -1118,6 +1120,17 @@ Status SetNativeFogGrid(FogGrid mode) {
     }
     CaptureOwned([&] {
         CaptureValues(Op::FogGrid, {}, static_cast<std::uint32_t>(mode));
+    });
+    return failure;
+}
+
+Status SetNativeSmoothColor(SmoothColor mode) {
+    operationContext = "SetNativeSmoothColor";
+    if (!Native()) {
+        return Status::InvalidOperation;
+    }
+    CaptureOwned([&] {
+        CaptureValues(Op::SmoothColor, {}, static_cast<std::uint32_t>(mode));
     });
     return failure;
 }

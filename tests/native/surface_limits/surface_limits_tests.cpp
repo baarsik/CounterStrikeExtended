@@ -500,6 +500,7 @@ static int lightmap_textures[MAX_LIGHTMAPS] = {1};
 static qboolean lightmap_modified[MAX_LIGHTMAPS];
 static byte lightmaps[4 * MAX_LIGHTMAPS * BLOCK_WIDTH * BLOCK_HEIGHT];
 static int allocated[MAX_LIGHTMAPS][BLOCK_WIDTH];
+static int lowest_free[MAX_LIGHTMAPS][BLOCK_WIDTH];
 static int lightmap_bytes;
 static int lightmap_used;
 static qboolean wasUsingShaders;
@@ -522,6 +523,10 @@ namespace cse {
 namespace render {
 void ClearBackendSurfaceMeshes() {}
 }
+}
+void SmoothLight_BeginPages() {}
+bool SmoothLight_CreateTexture(int) {
+    return false;
 }
 void R_LoadShaders() {}
 qboolean R_UsingShaders() {

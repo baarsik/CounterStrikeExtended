@@ -94,6 +94,8 @@ private:
     bool GammaChanged() const;
     void UpdateRows();
     void UpdateShaderRow();
+    bool SmoothLightSupported() const;
+    void UpdateSmoothLightRow();
     void UpdatePictureValues();
     void ResetEffectQuality();
     bool EffectQualityChanged() const;
@@ -125,7 +127,7 @@ private:
     vgui2::Label* m_pRestartNote;
     CCvarToggleCheckButton* m_pVsync;
     vgui2::ComboBox* m_pFrameRate;
-    // Shown only if the renderer can draw a server feature that has a cheaper version.
+    // Shown only if the renderer can draw something that has a cheaper version.
     vgui2::ComboBox* m_pEffectQuality;
     CCvarToggleCheckButton* m_pLowLatency;
     CCvarToggleCheckButton* m_pShowFrameRate;
@@ -135,6 +137,8 @@ private:
     vgui2::Label* m_pGammaValue;
     CCvarToggleCheckButton* m_pWidescreenFOV;
     CCvarToggleCheckButton* m_pTextureFiltering;
+    CCvarToggleCheckButton* m_pSmoothLight;
+    vgui2::Label* m_pSmoothLightNote;
     CCvarToggleCheckButton* m_pUseShaders;
     vgui2::Label* m_pServerShadersNote;
     // Empty when the engine offers no features or the game is not Counter-Strike.

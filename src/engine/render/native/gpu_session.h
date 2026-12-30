@@ -163,6 +163,8 @@ public:
     // Describe the initialized device. The name is empty, and the traits are OpenGL's, before initialization.
     const GpuBackendTraits& Traits() const;
     const char* DeviceName() const;
+    // Whether draws can sample textures with InternalFormat::RGB10A2. Do not draw with one otherwise.
+    bool SamplesRgb10A2() const;
     // Accepts 1, 2, 4 or 8 samples and uses the largest count up to it that the device supports.
     bool Resize(std::uint32_t width, std::uint32_t height, std::uint32_t samples, std::string& error);
     // The count the last successful Resize used.
@@ -205,6 +207,11 @@ public:
     void SetSceneFog(const SceneFog& fog);
     // What the last SetSceneFog left, without a grid if marked draws look like unmarked ones.
     const SceneFog& CurrentSceneFog() const;
+    // Creates the shaders of draws marked with RasterState::smoothColor, which otherwise the first of them does.
+    bool PrepareSmoothColor(std::string& error);
+    // Why such a shader or its pipeline could not be created, or null. Marked draws look like unmarked ones after that.
+    // Other threads may ask while the render thread works.
+    const std::string* SmoothColorFailure() const;
     // Encodes a scaled color copy outside any pass and counts its render pass. GpuBlit::Blit explains the arguments.
     bool Blit(const SDL_GPUBlitInfo& info, unsigned sourceWidth, unsigned sourceHeight,
         SDL_GPUTextureFormat destinationFormat, std::string& error);

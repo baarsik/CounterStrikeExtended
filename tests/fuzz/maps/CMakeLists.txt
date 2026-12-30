@@ -33,7 +33,7 @@ extract_functions(lights.inc gl_rlight.cpp R_MarkLights RecursiveLightPoint)
 extract_functions(water.inc gl_warp.cpp "line:^#define SUBDIVIDE_SIZE" BoundPoly SubdividePolygon GL_SubdivideSurface)
 extract_functions(surfaces.inc gl_rsurf.cpp "line:^#define MAX_BLOCK_LIGHTS"
     "line:^colorVec blocklights" R_MarkLeaves R_RecursiveWorldNode
-    R_TextureAnimation LightmapColor R_AddDynamicLights R_BuildLightMap AllocBlock GL_CreateSurfaceLightmap
+    R_TextureAnimation LightTableValue LightmapColor R_AddDynamicLights R_BuildLightMap AllocBlock GL_CreateSurfaceLightmap
     BuildSurfaceDisplayList GL_BuildLightmaps)
 
 # The client and the dedicated server each have their own loader and their own layout of a loaded map.
@@ -53,5 +53,6 @@ foreach(program IN ITEMS client server)
             -fno-sanitize=float-cast-overflow,signed-integer-overflow)
     endif()
 endforeach()
+target_sources(maps_client_fuzzer PRIVATE "${engine}/smooth_light_border.cpp")
 target_compile_definitions(maps_client_fuzzer PRIVATE HL25_HW_ENGINE)
 target_compile_definitions(maps_server_fuzzer PRIVATE CSE_DEDICATED_ENGINE)

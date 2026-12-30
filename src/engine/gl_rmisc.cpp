@@ -10,6 +10,7 @@
 #include "glquake.h"
 #include "ivideomode.h"
 #include "render.h"
+#include "smooth_light.h"
 #include "sys.h"
 #include "vid.h"
 #include "volumetric_fog.h"
@@ -305,6 +306,7 @@ void R_Init()
 	Cvar_RegisterVariable( &gl_use_shaders );
     Cvar_RegisterVariable(&gl_shaders_supported);
     Cvar_RegisterVariable(&gl_envmapsize);
+    SmoothLight_Init();
     R_InitShaders();
 	Cvar_RegisterVariable( &gl_reduce_shader_changes );
 	Cvar_RegisterVariable( &gl_display_lists );

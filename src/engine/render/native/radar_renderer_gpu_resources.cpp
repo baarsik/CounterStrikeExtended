@@ -81,7 +81,7 @@ bool RadarRendererGpu::Impl::Upload(Texture& texture) {
     const auto levelCount = static_cast<Uint32>(data.levels.size());
     SDL_GPUTextureCreateInfo info{};
     info.type = SDL_GPU_TEXTURETYPE_2D;
-    info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    info.format = SampledFormat(base.internal);
     info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
     info.width = static_cast<Uint32>(base.width);
     info.height = static_cast<Uint32>(base.height);

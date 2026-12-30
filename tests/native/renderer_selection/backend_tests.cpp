@@ -75,6 +75,8 @@ std::atomic<std::thread::id> passThread;
 std::atomic<unsigned> prefetchedAcquisitions{0};
 // Reports the window presentable, whatever covers it, on a display so slow that every later frame comes too soon.
 bool slowDisplay = false;
+// Refuses the shaders for noise and smooth light.
+std::atomic<bool> failSmoothShaders{false};
 // Every case runs with the render thread and, given a last argument "inline", without it.
 bool threaded = true;
 
@@ -103,6 +105,14 @@ extern "C" SDL_GPUDevice* SDLCALL SDL_CreateGPUDeviceWithProperties(SDL_Properti
     createdDeviceDebugMode = SDL_GetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, true);
     return cse::render::fixture::Original<decltype(&SDL_CreateGPUDeviceWithProperties)>(
         "SDL_CreateGPUDeviceWithProperties")(properties);
+}
+
+extern "C" SDL_GPUShader* SDLCALL SDL_CreateGPUShader(SDL_GPUDevice* device, const SDL_GPUShaderCreateInfo* info) {
+    if (failSmoothShaders && std::strstr(info->entrypoint, "Smooth")) {
+        SDL_SetError("fixture shader failure");
+        return nullptr;
+    }
+    return cse::render::fixture::Original<decltype(&SDL_CreateGPUShader)>("SDL_CreateGPUShader")(device, info);
 }
 
 extern "C" bool SDLCALL SDL_WaitAndAcquireGPUSwapchainTexture(SDL_GPUCommandBuffer* command, SDL_Window* window,
@@ -394,6 +404,51 @@ void PresentLimit() {
     slowDisplay = false;
 }
 
+// The console says once per renderer that smooth colors are missing, and the picture is the usual one.
+void SmoothColorNotice(SDL_Window* window) {
+    using namespace cse::render;
+    constexpr int kFrameDimension = 16;
+    constexpr int kFrames = 3;
+    constexpr char kNotice[] = "smooth colors and light unavailable: ";
+    const auto draw = [](SmoothColor mode) {
+        BeginBackendFrame(kFrameDimension, kFrameDimension);
+        CseRenderClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        CseRenderViewport(0, 0, kFrameDimension, kFrameDimension);
+        CseRenderEnable(GL_DEPTH_TEST);
+        SetBackendSmoothColor(mode);
+        CseRenderColor4f(0.3f, 0.5f, 0.7f, 1.0f);
+        CseRenderBegin(GL_TRIANGLES);
+        CseRenderVertex3f(-1, -1, 0);
+        CseRenderVertex3f(3, -1, 0);
+        CseRenderVertex3f(-1, 3, 0);
+        CseRenderEnd();
+        SetBackendSmoothColor(SmoothColor::Off);
+        std::vector<unsigned char> picture(kFrameDimension * kFrameDimension * 4);
+        CHECK(BackendReadPixels(false, 0, 0, kFrameDimension, kFrameDimension, 4, 1, picture.data()));
+        return picture;
+    };
+    CseRenderDisable(GL_CULL_FACE);
+    const auto usual = draw(SmoothColor::Off);
+    CHECK(draw(SmoothColor::Noise) != usual);
+    CHECK(consoleText.find(kNotice) == std::string::npos);
+    ShutdownBackend();
+    failSmoothShaders = true;
+    for (int start = 0; start < 2; ++start) {
+        std::string error;
+        CHECK(StartBackend(window, error));
+        CseRenderDisable(GL_CULL_FACE);
+        consoleText.clear();
+        for (int frame = 0; frame < kFrames; ++frame) {
+            CHECK(draw(SmoothColor::NoiseAndLight) == usual);
+        }
+        const auto notice = consoleText.find(kNotice);
+        CHECK(notice != std::string::npos && consoleText.find(kNotice, notice + 1) == std::string::npos);
+        CHECK(consoleText.find("fixture shader failure") != std::string::npos);
+        ShutdownBackend();
+    }
+    failSmoothShaders = false;
+}
+
 void LargeTexturePrecache() {
     using namespace cse::render;
     constexpr GLsizei kPrecacheDimension = 1024;
@@ -498,6 +553,13 @@ int main(int argc, char** argv) {
         SDL_DestroyWindow(window);
         SDL_Quit();
         std::cout << "presentation limit passed\n";
+        return 0;
+    }
+    if (argc == 2 && std::string(argv[1]) == "smooth-color") {
+        SmoothColorNotice(window);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        std::cout << "missing smooth colors are reported once\n";
         return 0;
     }
     if (argc == 2 && std::string(argv[1]) == "large-precache") {

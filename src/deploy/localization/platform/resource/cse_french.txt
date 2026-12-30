@@ -173,6 +173,7 @@
         "CSEVideo_VSync" "Synchronisation verticale"
         "CSEVideo_ShowFrameRate" "Afficher les FPS"
         "CSEVideo_TextureFiltering" "Textures lissées"
+        "CSEVideo_SmoothLight" "Couleurs et lumière lissées"
         "CSEVideo_WidescreenFOV" "Champ de vision panoramique"
         "CSEVideo_UseShaders" "Utiliser les shaders"
         "CSEVideo_ServerShadersNote" "Ce serveur désactive ces shaders."

@@ -197,6 +197,7 @@ bool presentationPaused = false;
 Uint64 staleWindowFlagsSince = 0;
 bool reportedStaleWindowFlags = false;
 bool reportedDrawableMisses = false;
+bool reportedSmoothColor = false;
 
 void ResetPresentationReports() {
     presentationPaused = false;
@@ -494,6 +495,26 @@ void SetBackendFogGrid(FogGrid mode) {
 #endif
 }
 
+void SetBackendSmoothColor(SmoothColor mode) {
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    if (UsingGpu()) {
+        if (const std::string* reason = mode == SmoothColor::Off ? nullptr : session->SmoothColorFailure()) {
+            mode = SmoothColor::Off;
+            if (!reportedSmoothColor) {
+                Con_Printf("%s: smooth colors and light unavailable: %s\n", BackendLabel(), reason->c_str());
+                reportedSmoothColor = true;
+            }
+        }
+        const auto status = SetNativeSmoothColor(mode);
+        if (status != Status::Ok) {
+            Sys_Error("%s smooth color state failed (status %u)", BackendLabel(), static_cast<unsigned>(status));
+        }
+    }
+#else
+    (void)mode;
+#endif
+}
+
 bool UsingGpu() {
     return selected != Backend::OpenGL;
 }
@@ -772,6 +793,7 @@ void ShutdownBackend() {
         recording = false;
         deviceName.clear();
         ResetPresentationReports();
+        reportedSmoothColor = false;
     }
 #endif
     backendWindow = nullptr;

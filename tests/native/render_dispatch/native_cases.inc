@@ -265,6 +265,66 @@ void NativeFogGrid() {
     Check(events.empty(), "fog grid forwarded to GL");
 }
 
+void NativeSmoothColor() {
+    constexpr std::array<SmoothColor, 3> kModes{{SmoothColor::Noise, SmoothColor::NoiseAndLight, SmoothColor::Off}};
+    ResetDriver();
+    Check(SetNativeSmoothColor(SmoothColor::Noise) == Status::InvalidOperation,
+        "smooth color accepted without a renderer");
+    NativeFixture native;
+    native.Install();
+    for (const auto mode : kModes) {
+        Check(SetNativeSmoothColor(mode) == Status::Ok, "smooth color refused");
+        qglBegin(GL_TRIANGLES);
+        qglVertex3f(0, 0, 0);
+        qglVertex3f(1, 0, 0);
+        qglVertex3f(0, 1, 0);
+        qglEnd();
+    }
+    qglFinish();
+    Check(LegacyDispatchStatus() == Status::Ok && native.submitted.size() == 1, "smooth color frame failed");
+    const auto& draws = native.submitted.front().draws;
+    Check(draws.size() == kModes.size(), "smooth color draws missing");
+    for (std::size_t index = 0; index < kModes.size(); ++index) {
+        Check(draws[index].raster.smoothColor == kModes[index], "smooth color lost on the way to a draw");
+    }
+    Check(events.empty(), "smooth color forwarded to GL");
+}
+
+// A light page with 10 bits a color, all of it and then one row out of the whole page.
+void NativePackedPage() {
+    constexpr GLsizei kSide = 2;
+    constexpr GLenum kPacked = GL_UNSIGNED_INT_2_10_10_10_REV;
+    ResetDriver();
+    NativeFixture native;
+    native.Install();
+    std::array<std::uint32_t, kSide * kSide> page{{0xc0000001u, 0xc00ffc00u, 0xfff00000u, 0xffffffffu}};
+    qglBindTexture(GL_TEXTURE_2D, 1);
+    qglTexImage2D(GL_TEXTURE_2D, 0, GL_RGB10_A2, kSide, kSide, 0, GL_RGBA, kPacked, page.data());
+    page[2] = 0xc0000003u;
+    qglTexSubImage2D(GL_TEXTURE_2D, 0, 0, 1, kSide, 1, GL_RGBA, kPacked, &page[2]);
+    Check(LegacyDispatchStatus() == Status::Ok, "packed page refused");
+    const auto image = native.frame.Textures().Bound(native.frame.State(), TextureTarget::Texture2D)->levels.at(0);
+    Check(image->internal == InternalFormat::RGB10A2 && image->pixels.size() == sizeof(page) &&
+        std::memcmp(image->pixels.data(), page.data(), sizeof(page)) == 0, "packed page changed on the way");
+    Check(events.empty(), "packed page forwarded to GL");
+
+    struct Refused {
+        GLint internal;
+        GLenum format;
+        GLenum type;
+    };
+    constexpr std::array<Refused, 5> kRefused{{{GL_RGB10_A2, GL_RGBA, GL_UNSIGNED_BYTE},
+        {GL_RGBA8, GL_RGBA, kPacked}, {GL_RGB10_A2, GL_BGRA, kPacked}, {GL_RGB10_A2, GL_RGB, kPacked},
+        {GL_RGBA8, GL_RGBA, GL_UNSIGNED_SHORT}}};
+    for (const auto& refused : kRefused) {
+        ResetDriver();
+        NativeFixture other;
+        other.Install();
+        qglTexImage2D(GL_TEXTURE_2D, 0, refused.internal, kSide, kSide, 0, refused.format, refused.type, page.data());
+        Check(LegacyDispatchStatus() == Status::InvalidOperation, "page with an unknown layout accepted");
+    }
+}
+
 void NativeIndexed() {
     ResetDriver();
     NativeFixture native;

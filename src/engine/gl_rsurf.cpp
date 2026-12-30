@@ -10,6 +10,7 @@
 #include "glquake.h"
 #include "render.h"
 #include "server.h"
+#include "smooth_light.h"
 #include "sys.h"
 #include "world_shader.h"
 #include "zone.h"
@@ -558,6 +559,7 @@ void R_DrawWorld()
 		}
 	}
 
+    SmoothLight_UpdateWorld();
 	gDecalSurfCount = 0;
 	R_RecursiveWorldNode( cl.worldmodel->nodes, !gl_reduce_shader_changes.value );
 	R_UseProgram( 0 );
@@ -650,6 +652,8 @@ void R_DrawBrushModel( cl_entity_t* e )
 			VectorCopy( saveOrigin, cl_dlights[k].origin );
 		}
 	}
+
+    SmoothLight_UpdateModel(*clmodel);
 
 	qglPushMatrix();
 
@@ -1050,6 +1054,23 @@ static void R_DrawSurfaceWireframe( glpoly_t* p )
 		qglEnable( GL_DEPTH_TEST );
 }
 
+// Gives the bound texture the rows of a lightmap that have changed since its last upload.
+void R_UploadLightmap(int page) {
+    if (!lightmap_modified[page]) {
+        return;
+    }
+    lightmap_modified[page] = FALSE;
+    glRect_t& changed = lightmap_rectchange[page];
+    if (!SmoothLight_UpdateTexture(page, changed.t, changed.h)) {
+        qglTexSubImage2D(GL_TEXTURE_2D, 0, 0, changed.t, BLOCK_WIDTH, changed.h, gl_lightmap_format, GL_UNSIGNED_BYTE,
+            lightmaps + (page * BLOCK_HEIGHT + changed.t) * BLOCK_WIDTH * lightmap_bytes);
+    }
+    changed.l = BLOCK_WIDTH;
+    changed.t = BLOCK_HEIGHT;
+    changed.h = 0;
+    changed.w = 0;
+}
+
 /*
 ================
 R_DrawSequentialPoly
@@ -1064,7 +1085,6 @@ void R_DrawSequentialPoly( msurface_t* s, int face, qboolean cleanUpShaderState 
 	float* v;
 	int i;
 	texture_t* t;
-	glRect_t* theRect;
 	int textureMask;
 	int renderDetailTexture;
 	float sOffset;
@@ -1133,18 +1153,7 @@ void R_DrawSequentialPoly( msurface_t* s, int face, qboolean cleanUpShaderState 
 		textureMask |= TEXTURE_MASK_LIGHTMAP;
 		GL_Bind( filterMode ? gl_FilterTexture : lightmap_textures[s->lightmaptexturenum] );
 
-		i = s->lightmaptexturenum;
-		if ( lightmap_modified[i] )
-		{
-			lightmap_modified[i] = FALSE;
-			theRect = &lightmap_rectchange[i];
-			qglTexSubImage2D( GL_TEXTURE_2D, 0, 0, theRect->t, BLOCK_WIDTH, theRect->h, gl_lightmap_format,
-				GL_UNSIGNED_BYTE, lightmaps + ( i * BLOCK_HEIGHT + theRect->t ) * BLOCK_WIDTH * lightmap_bytes );
-			theRect->l = BLOCK_WIDTH;
-			theRect->t = BLOCK_HEIGHT;
-			theRect->h = 0;
-			theRect->w = 0;
-		}
+        R_UploadLightmap(s->lightmaptexturenum);
 
 		qglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
 
@@ -1298,6 +1307,20 @@ void R_ReUploadLightmap( msurface_t* fa )
 	R_BuildLightMap( fa, base, BLOCK_WIDTH * lightmap_bytes );
 }
 
+// Whether the light of a surface differs from its lightmap: a light style has changed, or a dynamic light reaches it now
+// or did so when the lightmap was built.
+bool R_LightHasChanged(const msurface_t& surface) {
+    if (surface.dlightframe == r_framecount || surface.cached_dlight) {
+        return true;
+    }
+    for (int map = 0; map < MAXLIGHTMAPS && surface.styles[map] != 255; ++map) {
+        if (d_lightstylevalue[surface.styles[map]] != surface.cached_light[map]) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /*
 ================
 R_RenderDynamicLightmaps
@@ -1306,9 +1329,6 @@ Multitexture
 */
 void R_RenderDynamicLightmaps( msurface_t* fa )
 {
-	int maps;
-	qboolean dynamic;
-
 	c_brush_polys++;
 
 	if ( fa->flags & ( SURF_DRAWSKY | SURF_DRAWTURB ) )
@@ -1317,19 +1337,9 @@ void R_RenderDynamicLightmaps( msurface_t* fa )
 	fa->polys->chain = lightmap_polys[fa->lightmaptexturenum];
 	lightmap_polys[fa->lightmaptexturenum] = fa->polys;
 
-	// check for lightmap modification
-	dynamic = FALSE;
-	for ( maps = 0; maps < MAXLIGHTMAPS && fa->styles[maps] != 255; maps++ )
-	{
-		if ( d_lightstylevalue[fa->styles[maps]] != fa->cached_light[maps] )
-		{
-			dynamic = TRUE;
-			break;
-		}
-	}
-
-	if ( ( dynamic || fa->dlightframe == r_framecount || fa->cached_dlight ) && r_dynamic.value )
-		R_ReUploadLightmap( fa );
+    if (r_dynamic.value && R_LightHasChanged(*fa) && !SmoothLight_BringUpToDate(*fa)) {
+        R_ReUploadLightmap(fa);
+    }
 }
 
 float ScrollOffset( msurface_t* psurface, cl_entity_t* pEntity )
@@ -1624,6 +1634,9 @@ void R_BlendLightmaps()
 
 colorVec blocklights[MAX_BLOCK_LIGHTS];
 int allocated[MAX_LIGHTMAPS][BLOCK_WIDTH];
+// The lowest row where a block of each width can still lie in a page, as far as AllocBlock knows from its searches. The
+// true one can only be higher, as the pages fill from row 0 up.
+static int lowest_free[MAX_LIGHTMAPS][BLOCK_WIDTH];
 int lightmap_used;
 model_t* currentmodel;
 mvertex_t* r_pcurrentvertbase;
@@ -1634,17 +1647,22 @@ extern int lightgammatable[1024];
 extern cvar_t v_lightgamma;
 extern cvar_t gl_keeptjunctions;
 extern float filterColorRed, filterColorGreen, filterColorBlue, filterBrightness;
-void R_AddDynamicLights( msurface_t* surface );
+void R_AddDynamicLights( msurface_t* surface, colorVec* light, int border );
 void BuildSurfaceDisplayList( msurface_t* surface );
 
-static byte LightmapColor( unsigned int color, unsigned int scale )
+int LightTableValue( unsigned int color, unsigned int scale )
 {
 	unsigned int index;
 
 	index = ( scale * color ) >> 14;
 	if ( index > 1023 )
 		index = 1023;
-	return (byte)( lightgammatable[index] >> 2 );
+	return lightgammatable[index];
+}
+
+static byte LightmapColor( unsigned int color, unsigned int scale )
+{
+	return (byte)( LightTableValue( color, scale ) >> 2 );
 }
 
 void R_BuildLightMap( msurface_t* psurf, byte* dest, int stride )
@@ -1658,6 +1676,7 @@ void R_BuildLightMap( msurface_t* psurf, byte* dest, int stride )
 	int maps;
 	unsigned int r, g, b;
 	byte red, green, blue;
+	bool fromMap = false;
 
 	scale = 256;
 	if ( !R_UsingShaders() && ( !gl_overbright.value || !gl_texsort ) )
@@ -1687,6 +1706,7 @@ void R_BuildLightMap( msurface_t* psurf, byte* dest, int stride )
 	}
 	else if ( !r_fullbright.value && cl.worldmodel->lightdata )
 	{
+		fromMap = true;
 		// clear to no light
 		for ( i = 0; i < size; i++ )
 			blocklights[i].r = blocklights[i].g = blocklights[i].b = 0;
@@ -1709,9 +1729,9 @@ void R_BuildLightMap( msurface_t* psurf, byte* dest, int stride )
 			}
 		}
 
-		// add all the dynamic lights
-		if ( psurf->dlightframe == r_framecount )
-			R_AddDynamicLights( psurf );
+		// add all the dynamic lights; a page adds them itself, also to the luxels around the surface
+		if ( psurf->dlightframe == r_framecount && !SmoothLight_HasPages() )
+			R_AddDynamicLights( psurf, blocklights, 0 );
 	}
 	else
 	{
@@ -1719,6 +1739,15 @@ void R_BuildLightMap( msurface_t* psurf, byte* dest, int stride )
 		for ( i = 0; i < size; i++ )
 			blocklights[i].r = blocklights[i].g = blocklights[i].b = 255 * 256;
 	}
+
+    if (SmoothLight_HasPages()) {
+        if (psurf->dlightframe != r_framecount) {
+            // A light that has moved on stays marked as long as it burns, but the page no longer holds it.
+            psurf->cached_dlight = FALSE;
+        }
+        SmoothLight_Store(*psurf, blocklights, scale, fromMap);
+        return;
+    }
 
 	// bound, invert, and shift
 	bl = blocklights;
@@ -1782,6 +1811,11 @@ int AllocBlock( int w, int h, int* x, int* y )
 
 	for ( texnum = 0; texnum < MAX_LIGHTMAPS; texnum++ )
 	{
+		if ( w < BLOCK_WIDTH && lowest_free[texnum][w] + h > BLOCK_HEIGHT )
+		{
+			continue;
+		}
+
 		best = BLOCK_HEIGHT;
 
 		for ( i = 0; i < BLOCK_WIDTH - w; i++ )
@@ -1801,6 +1835,12 @@ int AllocBlock( int w, int h, int* x, int* y )
 				*x = i;
 				*y = best = best2;
 			}
+		}
+
+		// A wider block finds no lower row.
+		for ( i = w; i < BLOCK_WIDTH && lowest_free[texnum][i] < best; i++ )
+		{
+			lowest_free[texnum][i] = best;
 		}
 
 		if ( best + h > BLOCK_HEIGHT )
@@ -1845,6 +1885,7 @@ with all the surfaces from all brush models
 void GL_BuildLightmaps()
 {
     cse::render::ClearBackendSurfaceMeshes();
+    SmoothLight_BeginPages();
 	int i, j;
 	model_t* m;
 	msurface_t* surface;
@@ -1853,6 +1894,7 @@ void GL_BuildLightmaps()
 	wasUsingShaders = R_UsingShaders();
 
 	Q_memset( allocated, 0, sizeof( allocated ) );
+	Q_memset( lowest_free, 0, sizeof( lowest_free ) );
 
 	r_framecount = 1; // no dlightcache
 
@@ -1919,8 +1961,10 @@ void GL_BuildLightmaps()
 		qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
 		qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
 		qglPixelStorei( GL_UNPACK_ALIGNMENT, 4 );
-		qglTexImage2D( GL_TEXTURE_2D, 0, lightmap_used, BLOCK_WIDTH, BLOCK_HEIGHT, 0, gl_lightmap_format,
-			GL_UNSIGNED_BYTE, lightmaps + i * BLOCK_WIDTH * BLOCK_HEIGHT * lightmap_bytes );
+        if (!SmoothLight_CreateTexture(i)) {
+            qglTexImage2D(GL_TEXTURE_2D, 0, lightmap_used, BLOCK_WIDTH, BLOCK_HEIGHT, 0, gl_lightmap_format,
+                GL_UNSIGNED_BYTE, lightmaps + i * BLOCK_WIDTH * BLOCK_HEIGHT * lightmap_bytes);
+        }
 	}
 
 	if ( !gl_texsort )
@@ -1932,7 +1976,8 @@ void GL_BuildLightmaps()
 R_AddDynamicLights
 ===============
 */
-void R_AddDynamicLights( msurface_t* surf )
+// Adds to one value for each luxel of the surface, row by row, and for a border of luxels around it.
+void R_AddDynamicLights( msurface_t* surf, colorVec* light, int border )
 {
 	int lnum;
 	int sd, td;
@@ -1966,11 +2011,11 @@ void R_AddDynamicLights( msurface_t* surf )
 		s = DotProduct( impact, tex->vecs[0] ) + tex->vecs[0][3] - surf->texturemins[0];
 		t = DotProduct( impact, tex->vecs[1] ) + tex->vecs[1][3] - surf->texturemins[1];
 
-		bl = blocklights;
-		for ( y = 0; y < tmax; y++ )
+		bl = light;
+		for ( y = -border; y < tmax + border; y++ )
 		{
 			td = abs( (int)( t - (float)( y * 16 ) ) );
-			for ( x = 0; x < smax; x++, bl++ )
+			for ( x = -border; x < smax + border; x++, bl++ )
 			{
 				sd = abs( (int)( s - (float)( x * 16 ) ) );
 				if ( sd > td )

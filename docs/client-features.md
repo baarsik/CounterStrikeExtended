@@ -186,8 +186,8 @@ allows or requires it. Overview pictures always show the usual smoke.
 
 **Effect quality** in Options > Video, or `cl_effect_quality`, makes the smoke cheaper for slow graphics cards: `1` is
 High, the default, and `0` is Low. Low hides nearly the same. Single points can differ, mostly on thin things far away
-such as fences. A change applies at once. The option counts for volumetric fog too, and is hidden only if the renderer
-can draw neither.
+such as fences. A change applies at once. The option counts for volumetric fog and "Smooth colors and light" too, and is
+hidden only if the renderer can draw none of them.
 
 ## Volumetric fog
 

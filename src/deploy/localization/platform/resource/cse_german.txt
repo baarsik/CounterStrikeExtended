@@ -173,6 +173,7 @@
         "CSEVideo_VSync" "Vertikale Synchronisation"
         "CSEVideo_ShowFrameRate" "Bildrate anzeigen"
         "CSEVideo_TextureFiltering" "Geglättete Texturen"
+        "CSEVideo_SmoothLight" "Weiche Farb- und Lichtverläufe"
         "CSEVideo_WidescreenFOV" "Breitbild-Sichtfeld"
         "CSEVideo_UseShaders" "Shader verwenden"
         "CSEVideo_ServerShadersNote" "Dieser Server schaltet diese Shader aus."
