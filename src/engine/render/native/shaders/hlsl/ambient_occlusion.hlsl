@@ -58,13 +58,14 @@ float4 Search(int2 texel, int steps) {
     float lost = 0.0f;
     [branch] if (depth < u.shade.w) {
         const OcclusionSurface surface = OcclusionSurfaceAt(texel, depth, DepthsAround(texel, size), u);
-        const float2 pattern = OcclusionPattern(texel);
+        const int pattern = OcclusionPattern(texel);
+        const float start = OcclusionStart(pattern);
         [branch] if (surface.reach >= kOcclusionSmallestReach) {
             [unroll] for (int index = 0; index < kOcclusionDirections; ++index) {
-                const OcclusionSlice slice = OcclusionSliceAt(surface, index, pattern.x);
+                const OcclusionSlice slice = OcclusionSliceAt(surface, index, pattern);
                 float2 horizons = slice.lowest;
                 [unroll] for (int number = 0; number < steps; ++number) {
-                    const int2 offset = OcclusionStep(slice, surface.reach, number, steps, pattern.y);
+                    const int2 offset = OcclusionStep(slice, surface.reach, number, steps, start);
                     [unroll] for (int side = 0; side < 2; ++side) {
                         const int2 other = side == 0 ? texel + offset : texel - offset;
                         // Nothing outside the picture shades.

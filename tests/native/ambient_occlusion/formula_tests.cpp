@@ -81,6 +81,68 @@ void TestPattern(Checks& checks) {
     checks.True("every 4x4 texels hold each of the 16 values once", isComplete);
 }
 
+// The table in the shaders holds the floats that are closest to the exact values.
+void TestDirections(Checks& checks) {
+    constexpr double FloatError = 1.0 / (1 << 25); // Of a float below 1.
+    double worst = 0.0;
+    for (int number = 0; number < Directions; ++number) {
+        for (int index = 0; index < PatternSize; ++index) {
+            const double angle = (number + static_cast<double>(index) / PatternSize) * smoke_test::Pi / Directions;
+            const Direction direction = SearchDirection(number, index);
+            worst = std::max({worst, std::abs(direction.right - std::cos(angle)),
+                std::abs(direction.down - std::sin(angle))});
+        }
+    }
+    checks.AtMost("difference of the table from cosine and sine", worst, FloatError);
+    const Direction right = SearchDirection(0, 0);
+    const Direction down = SearchDirection(1, 0);
+    checks.True("the first directions lie exactly on the axes",
+        right.right == 1.0 && right.down == 0.0 && down.right == 0.0 && down.down == 1.0);
+}
+
+// How close the steps come to half a texel, where rounding decides which texel they read.
+void TestSteps(Checks& checks) {
+    constexpr int Heights[] = {480, 600, 720, 768, 800, 864, 900, 960, 1024, 1050, 1080, 1117, 1200, 1440, 1600, 1692,
+        1800, 1964, 2160};
+    constexpr double RoundingError = 1.5e-5; // Of the largest step in single precision, as far as Vulkan allows.
+    const auto toHalf = [](double distance) {
+        const double shifted = distance + 0.5;
+        return std::abs(shifted - std::round(shifted));
+    };
+    // The smallest distance of all steps with this reach. Steps along an axis stay at exactly 0 on the other one.
+    const auto closest = [&toHalf](double reach, int steps) {
+        double least = 1.0;
+        for (int number = 0; number < Directions; ++number) {
+            for (int index = 0; index < PatternSize; ++index) {
+                const Direction direction = SearchDirection(number, index);
+                for (int step = 0; step < steps; ++step) {
+                    const double distance = StepDistance(reach, step, steps, index);
+                    least = std::min({least, toHalf(direction.right * distance), toHalf(direction.down * distance)});
+                }
+            }
+        }
+        return least;
+    };
+    const Constants constants;
+    const auto wall = [](int, int, int) { return 100.0; };
+    for (const Quality quality : Qualities) {
+        const int steps = quality == Quality::High ? constants.stepsHigh : constants.stepsLow;
+        double least = 1.0;
+        for (const int height : Heights) {
+            View view;
+            view.width = 1;
+            view.height = height;
+            const int rows = Occlusion(view, quality, constants, wall, {0, 0, 1, 1}).Rows();
+            const double reach = std::min(constants.largestRadiusShare * rows, constants.largestRadius);
+            least = std::min(least, closest(reach, steps));
+        }
+        checks.AtLeast(NameOf(quality) + ", texels from a half, close to the eye", least, 5.0 * RoundingError);
+        // With the shortest reach every step is as far as its number.
+        checks.AtLeast(NameOf(quality) + ", the same far away", closest(constants.smallestRadius, steps),
+            5.0 * RoundingError);
+    }
+}
+
 // A single plane loses nothing, whatever the depth buffer rounds. Where the plane ends, at the horizon or at the near
 // plane, a texel can lack the neighbors that tell its slope.
 void TestFlatWall(Checks& checks) {
@@ -259,6 +321,47 @@ void TestRailing(Checks& checks) {
             checks.AtLeast(name + ", lowest visibility of the wall", lowest, 1.0);
             checks.AtMost(name + ", texels that show the wall alone", alone, MostAlone);
         }
+    }
+}
+
+// Beside a post thinner than a texel, the same row of the floor lies equally far away on both sides. The last bits of
+// the depths there must not decide how the post lies and what shade it gets.
+void TestThinPosts(Checks& checks) {
+    constexpr int Width = 256;
+    constexpr int Height = 192;
+    constexpr int Apart = 48; // Pixels from one post to the next, a multiple of the texels of both qualities.
+    constexpr double EyeHeight = 64.0;
+    constexpr double Post = 100.0;
+    constexpr double LastBits = 5e-7; // Share of the depth.
+    constexpr double MostChange = 1.0 / 255.0;
+    View view;
+    view.width = Width;
+    view.height = Height;
+    for (const Quality quality : Qualities) {
+        // The floor is farther by the last bits to the right of each post, or nearer.
+        const auto shadeWith = [&](double error) {
+            const auto depth = [=](int x, int y, int) {
+                const double down = ((y + 0.5) / Height * 2.0 - 1.0) * view.tanHalfHeight;
+                const double floor = down > EyeHeight / FarPlane ? EyeHeight / down : FarPlane;
+                const int place = x % Apart;
+                if (place == 0) {
+                    return std::min(floor, Post);
+                }
+                return floor * (place < Apart / 2 ? 1.0 + error : 1.0 - error);
+            };
+            return Occlusion(view, quality, {}, depth, Whole(view));
+        };
+        const Occlusion farther = shadeWith(LastBits);
+        const Occlusion nearer = shadeWith(-LastBits);
+        double lowest = 1.0;
+        double largest = 0.0;
+        ForEachTexel(farther, [&](int column, int row) {
+            const double visibility = farther.Visibility(column, row);
+            lowest = std::min(lowest, visibility);
+            largest = std::max(largest, std::abs(visibility - nearer.Visibility(column, row)));
+        });
+        checks.AtMost(NameOf(quality) + ", lowest visibility", lowest, 0.95);
+        checks.AtMost(NameOf(quality) + ", change of the visibility with the last bits", largest, MostChange);
     }
 }
 
@@ -552,10 +655,13 @@ void TestNoise(Checks& checks) {
 int main(int argumentCount, char** arguments) {
     return smoke_test::RunCase(argumentCount, arguments, {
         {"pattern", TestPattern},
+        {"directions", TestDirections},
+        {"steps", TestSteps},
         {"flat-wall", TestFlatWall},
         {"edge-of-two-walls", TestEdge},
         {"corner", TestCorner},
         {"railing", TestRailing},
+        {"thin-posts", TestThinPosts},
         {"limits", TestLimits},
         {"fog", TestFog},
         {"noise", TestNoise},

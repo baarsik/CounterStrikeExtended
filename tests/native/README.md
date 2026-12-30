@@ -105,10 +105,13 @@ the next surface makes the step larger than it is without that light.
 A limit that shrinks where the light at the edge is dark gives more units with a larger step, also on dark walls.
 
 `ambient_occlusion` holds the formulas of ambient occlusion in double precision (`occlusion_reference.*`) for the tests
-of the GPU. The cases `ambient-occlusion-*` check them against values that follow from the shape of a scene: a flat wall
-loses nothing at any angle and distance, the shade grows evenly toward the edge of two walls and is deepest where three
-meet, and a railing leaves the wall far behind it alone. They also check the sizes of the small pictures, the darkest
-shade, the fade with the distance, the shade behind flat, matched and free fog (with the fog of
+of the GPU. It takes only the table of search directions from the shaders, and `directions` compares that with exact
+cosines and sines. `steps` checks that no graphics card has to round a step close to half a texel where many texels
+share the same step. The other cases `ambient-occlusion-*` check the formulas against values that follow from the shape
+of a scene: a flat wall loses nothing at any angle and distance, the shade grows evenly toward the edge of two walls and
+is deepest where three meet, and a railing leaves the wall far behind it alone. The shade of posts thinner than a texel
+must not depend on the last bits of the depths beside them. The cases also check the sizes of the small pictures, the
+darkest shade, the fade with the distance, the shade behind flat, matched and free fog (with the fog of
 `../volumetric_fog/fog_reference.*`), and that the noise hides the steps of a dark wall under shade without making a
 pixel brighter.
 
@@ -125,6 +128,8 @@ picture around players: the mean difference along the outline of a figure, and t
 the ring around it. `night-vision` measures how much darker whole views of the same rooms get. The styles of night
 vision with phosphor amplify by a number divided by the mean brightness of the view, so they take a part of the shade
 back. That brightness falls by 0.2 to 0.6 levels on average and by at most 1.8 levels, or 1 percent, in one view.
+Figures of the real player models on stock maps were measured in the running game, outside these tests; the
+[documentation of the effect](../../docs/client-features.md#ambient-occlusion) has both tables.
 
 `ambient_occlusion_views` draws whole views of a small map with the engine's own functions, `ambient_occlusion.cpp` and
 the real recorder of graphics calls, but without a graphics card. The cases check the order of drawing with and without

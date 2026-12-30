@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <numeric>
 
 namespace occlusion_test {
@@ -15,16 +16,27 @@ using smoke_test::Pi;
 
 constexpr double White = 255.0;
 constexpr int PatternSide = 4;
-constexpr int PatternSize = PatternSide * PatternSide;
-constexpr int Directions = 2;
-constexpr int StepsHigh = 6;
-constexpr int StepsLow = 4;
+static_assert(PatternSize == PatternSide * PatternSide);
 constexpr int EdgeHigh = 2;
 constexpr int EdgeLow = 4;
 constexpr int LargestUsualHeight = 1600; // Higher views have texels twice as large.
 constexpr int UsualSamples = 4;
 constexpr int FilterBefore = 2; // The filter reads the texels from this many before to one after.
 constexpr int FilterAfter = 1;
+
+// A pair of numbers as the shaders write it.
+struct float2 {
+    constexpr float2(float newX, float newY) : x(newX), y(newY) {
+    }
+
+    float x;
+    float y;
+};
+
+constexpr float2 DirectionTable[] = {
+#include "occlusion_directions.inc"
+};
+static_assert(std::size(DirectionTable) == Directions * PatternSize);
 
 double Clamp01(double value) {
     return std::clamp(value, 0.0, 1.0);
@@ -60,6 +72,24 @@ int PatternIndex(int column, int row) {
     return ((column + row) % PatternSide) * PatternSide + column % PatternSide;
 }
 
+Direction SearchDirection(int number, int patternIndex) {
+    const float2& direction = DirectionTable[number * PatternSize + patternIndex];
+    return {direction.x, direction.y};
+}
+
+double StepDistance(double reach, int step, int steps, int patternIndex) {
+    constexpr int Counts = 65536;
+    constexpr int GoldenRatio = 40503;
+    constexpr int First = Counts / 32;
+    const double start = static_cast<double>((patternIndex * GoldenRatio + First) % Counts) / Counts;
+    const double part = (step + start) / steps;
+    return std::max(reach * part * part, 1.0 + step);
+}
+
+int WholeTexels(double distance) {
+    return static_cast<int>(std::floor(distance + 0.5));
+}
+
 double ColorNoise(double x, double y) {
     return 2.0 * Fraction(52.9829189 * Fraction(0.06711056 * x + 0.00583715 * y)) - 1.0;
 }
@@ -84,7 +114,7 @@ Occlusion::Occlusion(const View& view, Quality quality, const Constants& constan
     if (view.height > LargestUsualHeight) {
         edge *= 2;
     }
-    steps = quality == Quality::High ? StepsHigh : StepsLow;
+    steps = quality == Quality::High ? constants.stepsHigh : constants.stepsLow;
     columns = DividedUp(view.width, edge);
     rows = DividedUp(view.height, edge);
     texelsPerUnit = static_cast<double>(view.height) / edge / (2.0 * view.tanHalfHeight);
@@ -157,7 +187,8 @@ int Occlusion::CloserNeighbor(Texel texel, int stepX, int stepY) const {
     const double inverse = 1.0 / Depth(texel.column, texel.row);
     const double changeBefore = std::abs(1.0 / Depth(before.column, before.row) - inverse);
     const double changeAfter = std::abs(1.0 / Depth(after.column, after.row) - inverse);
-    return changeAfter < changeBefore ? 1 : -1;
+    constexpr double Closer = 1.0 - 1.0 / 1024.0; // Rounded depths must not choose between equal changes.
+    return changeAfter < Closer * changeBefore ? 1 : -1;
 }
 
 Vec Occlusion::Tangent(Texel texel, int stepX, int stepY) const {
@@ -186,14 +217,10 @@ double Occlusion::Search(Texel texel) const {
     }
 
     const int index = PatternIndex(texel.column, texel.row);
-    const double turn = static_cast<double>(index) / PatternSize;
-    const double start = Fraction(index * 0.61803399 + 0.03125);
     double lost = 0.0;
-    for (int direction = 0; direction < Directions; ++direction) {
-        const double angle = (direction + turn) * Pi / Directions;
-        const double right = std::cos(angle);
-        const double down = std::sin(angle);
-        const Vec along = {right, -down, 0.0};
+    for (int number = 0; number < Directions; ++number) {
+        const Direction direction = SearchDirection(number, index);
+        const Vec along = {direction.right, -direction.down, 0.0};
         const Vec across = along - toEye * Dot(along, toEye);
         const Vec axis = Normalized(Cross(across, toEye));
         const Vec inSlice = normal - axis * Dot(normal, axis);
@@ -206,10 +233,9 @@ double Occlusion::Search(Texel texel) const {
         const std::array<double, 2> lowest = {std::cos(tilt + Pi / 2.0), std::cos(tilt - Pi / 2.0)};
         std::array<double, 2> horizon = lowest;
         for (int step = 0; step < steps; ++step) {
-            const double part = (step + start) / steps;
-            const double distance = std::max(reach * part * part, 1.0 + step);
-            const int columnOffset = static_cast<int>(std::nearbyint(right * distance));
-            const int rowOffset = static_cast<int>(std::nearbyint(down * distance));
+            const double distance = StepDistance(reach, step, steps, index);
+            const int columnOffset = WholeTexels(direction.right * distance);
+            const int rowOffset = WholeTexels(direction.down * distance);
             for (const int half : {0, 1}) {
                 const int way = half == 0 ? 1 : -1;
                 const Texel other = {texel.column + way * columnOffset, texel.row + way * rowOffset};

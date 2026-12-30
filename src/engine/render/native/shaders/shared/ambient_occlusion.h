@@ -14,7 +14,7 @@ struct OcclusionConstants {
     float4 depthRange; // As in SmokeConstants
     float4 view;       // tan(half the width), tan(half the height), columns and rows of the small pictures
     float4 texel;      // Pixels along the edge of a texel, texels for each unit at depth 1, the farthest reach of the
-                       // search in texels; w is unused
+                       // search in texels, and 1 / x, which is exact because x is a power of two
     float4 shade;      // Share of the hidden light that a pixel loses, the most that it can lose, and the depths where
                        // the shade begins to fade and where it ends
     float4 search;     // The farthest surface that shades in units, what every horizon loses against rounded depths,
@@ -30,12 +30,43 @@ CSE_CONSTANT float kOcclusionSmallestLength = 1.0e-5f;
 
 // The search differs between the texels in a pattern of 4x4, and the filter takes the mean of one whole pattern.
 CSE_CONSTANT int kOcclusionPatternSide = 4;
-CSE_CONSTANT float kOcclusionPatternSize = 16.0f;
-CSE_CONSTANT float kOcclusionGoldenRatio = 0.61803399f;
-CSE_CONSTANT float kOcclusionFirstStart = 0.03125f;
+CSE_CONSTANT int kOcclusionPatternSize = 16;
+
+// Where between two steps each place in the pattern begins: 1/32 and then on by the golden ratio, without the whole
+// part. Counted in whole numbers, so every graphics card gets the same value.
+CSE_CONSTANT int kOcclusionStartCount = 65536;
+CSE_CONSTANT int kOcclusionGoldenRatio = 40503;
+CSE_CONSTANT int kOcclusionFirstStart = 2048;
+
+// The cosine and the sine of index * pi / 32: the first direction of each place in the pattern, then the second one, a
+// quarter turn farther. Graphics cards may round cos() and sin() differently, and a step would then read another texel.
+// The reference of the tests takes these rows from here.
+CSE_CONSTANT float2 kOcclusionDirectionTable[32] = {
+    float2(1.0f, 0.0f), float2(0.995184727f, 0.098017140f),
+    float2(0.980785280f, 0.195090322f), float2(0.956940336f, 0.290284677f),
+    float2(0.923879533f, 0.382683432f), float2(0.881921264f, 0.471396737f),
+    float2(0.831469612f, 0.555570233f), float2(0.773010453f, 0.634393284f),
+    float2(0.707106781f, 0.707106781f), float2(0.634393284f, 0.773010453f),
+    float2(0.555570233f, 0.831469612f), float2(0.471396737f, 0.881921264f),
+    float2(0.382683432f, 0.923879533f), float2(0.290284677f, 0.956940336f),
+    float2(0.195090322f, 0.980785280f), float2(0.098017140f, 0.995184727f),
+    float2(0.0f, 1.0f), float2(-0.098017140f, 0.995184727f),
+    float2(-0.195090322f, 0.980785280f), float2(-0.290284677f, 0.956940336f),
+    float2(-0.382683432f, 0.923879533f), float2(-0.471396737f, 0.881921264f),
+    float2(-0.555570233f, 0.831469612f), float2(-0.634393284f, 0.773010453f),
+    float2(-0.707106781f, 0.707106781f), float2(-0.773010453f, 0.634393284f),
+    float2(-0.831469612f, 0.555570233f), float2(-0.881921264f, 0.471396737f),
+    float2(-0.923879533f, 0.382683432f), float2(-0.956940336f, 0.290284677f),
+    float2(-0.980785280f, 0.195090322f), float2(-0.995184727f, 0.098017140f),
+};
+
 CSE_CONSTANT int kOcclusionFilterBefore = 2;
 CSE_CONSTANT int kOcclusionFilterAfter = 1;
 CSE_CONSTANT float kOcclusionSmallestFilterWeight = 1.0e-4f;
+
+// The neighbor after a texel is only chosen if it is closer than the one before by this factor. Behind a post thinner
+// than a texel, both can show the same floor equally far away, and the rounding of depths must not choose there.
+CSE_CONSTANT float kOcclusionCloser = 1.0f - 1.0f / 1024.0f;
 
 // How the texels around a pixel share it.
 CSE_CONSTANT float kOcclusionSmallestShare = 0.001f;
@@ -58,10 +89,10 @@ float3 OcclusionPlace(int2 texel, float depth, OcclusionConstants u) {
 }
 
 // Which neighbor of a texel on one axis lies more likely on the same surface: 1 for the one after it, -1 for the one
-// before. Along a plane 1/depth changes evenly.
+// before. Along a plane 1/depth changes evenly, and both give the same slope.
 int OcclusionSide(float before, float depth, float after, int index, int count) {
     const float inverse = 1.0f / depth;
-    const bool closer = abs(1.0f / after - inverse) < abs(1.0f / before - inverse);
+    const bool closer = abs(1.0f / after - inverse) < kOcclusionCloser * abs(1.0f / before - inverse);
     return index == 0 || (index < count - 1 && closer) ? 1 : -1;
 }
 
@@ -100,11 +131,16 @@ float OcclusionAcos(float value) {
     return value < 0.0f ? kOcclusionPi - angle : angle;
 }
 
-// How a texel turns its directions, and where between two steps it begins. Both go from 0 to 1.
-float2 OcclusionPattern(int2 texel) {
+// The place of a texel in the pattern, which chooses its directions.
+int OcclusionPattern(int2 texel) {
     const int side = kOcclusionPatternSide;
-    const float index = float(((texel.x + texel.y) & (side - 1)) * side + (texel.x & (side - 1)));
-    return float2(index / kOcclusionPatternSize, frac(index * kOcclusionGoldenRatio + kOcclusionFirstStart));
+    return ((texel.x + texel.y) & (side - 1)) * side + (texel.x & (side - 1));
+}
+
+// Where between two steps the search begins, from 0 to 1.
+float OcclusionStart(int pattern) {
+    const int count = (pattern * kOcclusionGoldenRatio + kOcclusionFirstStart) & (kOcclusionStartCount - 1);
+    return float(count) * (1.0f / float(kOcclusionStartCount));
 }
 
 // The plane through the eye and a direction on the screen. The first of each pair of numbers belongs to the side of the
@@ -117,10 +153,9 @@ struct OcclusionSlice {
     float2 lowest; // Cosines of the horizons that an open surface has
 };
 
-OcclusionSlice OcclusionSliceAt(OcclusionSurface surface, int index, float turn) {
+OcclusionSlice OcclusionSliceAt(OcclusionSurface surface, int index, int pattern) {
     OcclusionSlice slice;
-    const float angle = (float(index) + turn) * kOcclusionPi / float(kOcclusionDirections);
-    slice.direction = float2(cos(angle), sin(angle));
+    slice.direction = kOcclusionDirectionTable[index * kOcclusionPatternSize + pattern];
     const float3 along = float3(slice.direction.x, -slice.direction.y, 0.0f);
     const float3 across = along - surface.toEye * dot(along, surface.toEye);
     const float3 axis = normalize(cross(across, surface.toEye));
@@ -134,9 +169,11 @@ OcclusionSlice OcclusionSliceAt(OcclusionSurface surface, int index, float turn)
 }
 
 // From the texel to the one that a step reads, on the side of the direction. The steps lie closer together near the
-// texel, and each is at least one texel farther away than the one before.
+// texel, and each is at least one texel farther away than the one before. All texels close to the eye share one reach,
+// so a step that lands near half a texel there could look different on another graphics card in a large part of the
+// picture. The starts keep such steps away from halves at the usual heights of a view, which the tests check.
 int2 OcclusionStep(OcclusionSlice slice, float reach, int index, int steps, float start) {
-    const float part = (float(index) + start) / float(steps);
+    const float part = (float(index) + start) * (1.0f / float(steps));
     const float distance = max(reach * part * part, 1.0f + float(index));
     return int2(floor(slice.direction * distance + 0.5f));
 }
@@ -194,9 +231,9 @@ float OcclusionFilterWeight(int2 offset, float other, float depth, float2 slope,
 // Composite -----------------------------------------------------------------------------------------------------------
 
 // place counts pixels from the corner of the viewport, with the middle of a pixel at 0.5. The four texels around it
-// begin at the whole part of the result.
+// begin at the whole part of the result. A division may round to just below a whole number, the product is exact.
 float2 OcclusionTexelPlace(float2 place, OcclusionConstants u) {
-    return (place - 0.5f) / u.texel.x;
+    return (place - 0.5f) * u.texel.w;
 }
 
 // corner is 0 or 1 on each axis, part the place between the four texels.

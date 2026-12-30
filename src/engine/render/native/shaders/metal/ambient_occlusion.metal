@@ -54,13 +54,14 @@ static float4 Search(int2 texel, constant OcclusionConstants& u, texture2d<float
     if (surface.reach < kOcclusionSmallestReach) {
         return float4(1.0f);
     }
-    const float2 pattern = OcclusionPattern(texel);
+    const int pattern = OcclusionPattern(texel);
+    const float start = OcclusionStart(pattern);
     float lost = 0.0f;
     for (int index = 0; index < kOcclusionDirections; ++index) {
-        const OcclusionSlice slice = OcclusionSliceAt(surface, index, pattern.x);
+        const OcclusionSlice slice = OcclusionSliceAt(surface, index, pattern);
         float2 horizons = slice.lowest;
         for (int step = 0; step < Steps; ++step) {
-            const int2 offset = OcclusionStep(slice, surface.reach, step, Steps, pattern.y);
+            const int2 offset = OcclusionStep(slice, surface.reach, step, Steps, start);
             for (int side = 0; side < 2; ++side) {
                 const int2 other = side == 0 ? texel + offset : texel - offset;
                 // Nothing outside the picture shades.

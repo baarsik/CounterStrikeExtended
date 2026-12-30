@@ -12,7 +12,10 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${extract}" "${C
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${CMAKE_CURRENT_BINARY_DIR}/gamma.inc"
     "${CSE_SRC}/engine/view.cpp" BuildGammaTable COMMAND_ERROR_IS_FATAL ANY)
 
+include(occlusion_directions.cmake)
+cse_extract_occlusion_directions("${CMAKE_CURRENT_BINARY_DIR}/shaders")
 add_library(occlusion_reference STATIC occlusion_reference.cpp scene.cpp)
+target_include_directories(occlusion_reference PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 target_include_directories(occlusion_reference PUBLIC "${CMAKE_CURRENT_LIST_DIR}"
     "${CMAKE_CURRENT_LIST_DIR}/../soft_smoke")
 # The fog of the reference of ../volumetric_fog.
@@ -38,7 +41,7 @@ foreach(target occlusion_formula_tests occlusion_fairness_tests)
     target_link_libraries(${target} PRIVATE occlusion_reference Threads::Threads)
 endforeach()
 
-foreach(case pattern flat-wall edge-of-two-walls corner railing limits fog noise)
+foreach(case pattern directions steps flat-wall edge-of-two-walls corner railing thin-posts limits fog noise)
     add_test(NAME ambient-occlusion-${case} COMMAND occlusion_formula_tests ${case})
 endforeach()
 foreach(case standing standing-in-corner crouching-in-corner zoomed brightest mistakes night-vision)

@@ -1,7 +1,7 @@
 #pragma once
 
 // The formulas of ambient occlusion (section 6 of the design) in double precision, written on their own. They share
-// nothing with the production code or the shaders, which are compared with them. Colors go from 0 to 255.
+// only the table of directions with the shaders, which are compared with them. Colors go from 0 to 255.
 //
 // The horizon of a sample comes from its height over the surface, not from its direction to the eye. The sample is a
 // whole texel and can lie beside the slice, where the lowest horizon of the slice is not that of the wall, so its
@@ -24,6 +24,8 @@ struct Constants {
     double largestRadiusShare = 0.1185; // Of the rows of the small picture.
     double largestRadius = 64.0;        // Texels.
     double smallestRadius = 1.5;        // Texels.
+    int stepsHigh = 6;
+    int stepsLow = 4;
     double bias = 0.02;                 // Subtracted from each cosine.
     double filterTolerance = 8.0;       // Units of depth across which the filter stops.
     double strength = 0.4;              // With 0.45 the brightest pictures miss a limit of the fairness tests.
@@ -79,6 +81,23 @@ using FogAt = std::function<Haze(double depth)>;
 
 // k, the place of a texel in the pattern that repeats every 4x4 texels.
 int PatternIndex(int column, int row);
+
+// On the screen, where y points down.
+struct Direction {
+    double right;
+    double down;
+};
+
+constexpr int Directions = 2; // Of each texel.
+constexpr int PatternSize = 16;
+
+// The direction with a number below Directions for a place in the pattern.
+Direction SearchDirection(int number, int patternIndex);
+// How far from the texel a step reads, in texels.
+double StepDistance(double reach, int step, int steps, int patternIndex);
+// The texel for a distance along one axis. A half counts up.
+int WholeTexels(double distance);
+
 // From -1 to 1. x and y are the middle of the pixel in the whole scene.
 double ColorNoise(double x, double y);
 

@@ -137,7 +137,8 @@ OcclusionConstants MakeConstants(const OcclusionFrame& frame, int edge, Extent t
             static_cast<float>(viewport.height)},
         {frame.depthRange[0], 1.0f / (frame.depthRange[1] - frame.depthRange[0]), frame.nearPlane, frame.farPlane},
         {frame.tanHalfWidth, frame.tanHalfHeight, static_cast<float>(texels.columns), rows},
-        {static_cast<float>(edge), texelsPerUnit, std::min(kLargestReachShare * rows, kLargestReach), 0.0f},
+        {static_cast<float>(edge), texelsPerUnit, std::min(kLargestReachShare * rows, kLargestReach),
+            1.0f / static_cast<float>(edge)},
         {frame.strength, kLargestShade, kFadeStart, kFadeEnd},
         {kRadius, kBias, kFilterTolerance, 0.0f}};
 }

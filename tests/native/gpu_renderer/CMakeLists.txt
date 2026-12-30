@@ -287,6 +287,8 @@ endforeach()
 # Ambient occlusion with the reference of ../ambient_occlusion. In fog it reads the grid that the renderer of the fog
 # fills.
 set(occlusion_reference "${CSE_ROOT}/tests/native/ambient_occlusion")
+include("${occlusion_reference}/occlusion_directions.cmake")
+cse_extract_occlusion_directions("${CMAKE_CURRENT_BINARY_DIR}/occlusion_directions")
 add_library(ambient_occlusion STATIC "${native}/ambient_occlusion_renderer.cpp")
 target_link_libraries(ambient_occlusion PUBLIC gpu_session)
 cse_fixture_policy(ambient_occlusion)
@@ -295,7 +297,7 @@ cse_add_fixture(gpu_occlusion_tests SOURCES occlusion_tests.cpp sdl_probe.cpp
   "${fog_reference}/fog_reference.cpp" "${fog_reference}/test_map.cpp"
   LIBRARIES ambient_occlusion volumetric_fog Threads::Threads)
 target_include_directories(gpu_occlusion_tests PRIVATE "${occlusion_reference}" "${smoke_reference}"
-  "${fog_reference}")
+  "${fog_reference}" "${CMAKE_CURRENT_BINARY_DIR}/occlusion_directions")
 if(APPLE)
   cse_add_fixture_metal(gpu_occlusion_tests "${CMAKE_CURRENT_SOURCE_DIR}/shaders/metal/depth_read.metal"
     kMetalDepthRead)
