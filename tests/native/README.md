@@ -140,6 +140,12 @@ it, the quality, and that queued work keeps the values of its own view. `engine_
 whose cases `occlusion-view-*` compare the pictures. `ambient_occlusion_views_tests print-calls` writes every graphics
 call of a view without shade, to compare two versions of the engine by hand.
 
+The cases `bloom-views-*` do the same for bloom over a map with a lamp on a wall, a lantern, a see-through lamp and a
+sprite: without the feature, without lamps, with night vision and with a renderer that cannot draw it, every graphics
+call is as before. They also check which lamps the renderer gets, with their places and colors, that a lamp that is
+broken, dark or faded is not among them and one that moves is in its new place, and that the glow comes after the weapon
+and before night vision and the colors that lie over the whole view, such as those of a flash bang.
+
 `bloom` holds the formulas of bloom in double precision (`bloom_reference.*`) for the tests of the GPU. It gets the lamps
 as the renderer does. The cases `bloom-*` check that nothing but lamps glows, that a lamp behind a wall or a player does
 not, that every smaller picture holds the same light, how strong the glow is beside a lamp at 720 to 2160 rows, how much
@@ -160,6 +166,12 @@ unless its owner does. The cases fail when the numbers get clearly worse than th
 figures beside a lamp stand out from the ring around them up to 2.9 times and 11.3 levels more. `bright-figures` makes
 sure that bright players away from lamps get no halo, and `hidden-figures` that a figure that hardly differs from the lamp
 behind it stays hidden.
+
+The cases `bloom-lamps-*` check how the client finds the lamps of a map: what a texture shows, how bright a surface is
+lit, each rule and what must not count, the sun, the entities, and maps made to do harm. `bloom-lamps-stock-maps`
+prints a table with the lamps of the installed stock maps and their textures, and fails if their number changes much,
+if a wall that is known to look like a lamp becomes one, or if a lamp would shine into its wall. It looks for the maps
+as `smooth_light` does and is skipped without them.
 
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the
