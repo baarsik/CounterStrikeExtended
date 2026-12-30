@@ -117,19 +117,23 @@ stairs, with three wall and three figure brightnesses, at High and at Low, and c
 without the shade. The rooms are matched to the stock maps in how well figures stand out without the shade, how many are
 hard to see, and how much darker a map's light is near corners. The limits come from the design: at most 0.5 percent of
 the figures may go from clearly visible to weak along their outline, and 1 percent against the ring around them. When a
-limit fails, lower the strength of the effect, not the limit: 0.4 is the highest in steps of 0.05 that keeps all of them.
-`mistakes` makes sure that the checks notice shade without its limits and shade that is calculated after the players are
-drawn. `figure_test.h` holds the measurement for every effect that changes the picture around players: the mean
-difference along the outline of a figure, and the difference between its outline and the ring around it.
+limit fails, lower the strength of the effect, not the limit: 0.4 is the highest in steps of 0.05 that keeps all of
+them. These two limits count the figures that fall from 8 levels or more to below 7.2. `became weak` in the output is
+the share of all that drop below 8. `mistakes` makes sure that the checks notice shade without its limits and shade that
+is calculated after the players are drawn. `figure_test.h` holds the measurement for every effect that changes the
+picture around players: the mean difference along the outline of a figure, and the difference between its outline and
+the ring around it. `night-vision` measures how much darker whole views of the same rooms get. The styles of night
+vision with phosphor amplify by a number divided by the mean brightness of the view, so they take a part of the shade
+back. That brightness falls by 0.2 to 0.6 levels on average and by at most 1.8 levels, or 1 percent, in one view.
 
 `ambient_occlusion_views` draws whole views of a small map with the engine's own functions, `ambient_occlusion.cpp` and
 the real recorder of graphics calls, but without a graphics card. The cases check the order of drawing with and without
-the shade for every mix of entities, the color that water leaves for the view under water, which views get shade, the
-fog that the shade has to know, the marks of volumetric fog and smooth colors on every draw, that a failure turns the
-shade off until the next map with one line in the console, which renderers can draw it, the quality, and that queued
-work keeps the values of its own view. `engine_view.*` is shared with `gpu_renderer`, whose cases `occlusion-view-*`
-compare the pictures. `ambient_occlusion_views_tests print-calls` writes every graphics call of a view without shade, to
-compare two versions of the engine by hand.
+the shade for every mix of entities, the place and the strength of sprites, the color that water leaves for the view
+under water, which views get shade, the fog that the shade has to know, the marks of volumetric fog and smooth colors on
+every draw, that a failure turns the shade off until the next map with one line in the console, which renderers can draw
+it, the quality, and that queued work keeps the values of its own view. `engine_view.*` is shared with `gpu_renderer`,
+whose cases `occlusion-view-*` compare the pictures. `ambient_occlusion_views_tests print-calls` writes every graphics
+call of a view without shade, to compare two versions of the engine by hand.
 
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the

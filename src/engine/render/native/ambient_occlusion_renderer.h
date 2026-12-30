@@ -50,8 +50,8 @@ public:
     // count as flat fog if it has none. Color and depth of the scene stay usable; its depth and the alpha of its color
     // are unchanged. Reads the resolved color of a multisampled scene. If the last draws of the scene did not leave one
     // (SceneOutput::Resolved), it costs a pass of its own, and GpuEffectAccess can name another color texture
-    // afterwards. After a false the error says why and the scene looks as before; the caller treats it like any other
-    // failed scene draw.
+    // afterwards. After a false the error says why and the scene looks as before, so the caller can go on without the
+    // shade.
     bool Draw(render::GpuSession& session, const render::GpuEffectAccess& access, const OcclusionFrame& frame,
         std::string& error);
     // Call it while the device still exists, so before GpuSession::Shutdown.

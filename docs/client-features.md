@@ -251,7 +251,9 @@ ground. A stronger one would change too much about who is easy to see.
 
 - Players, hostages, weapons, dropped items and everything else made of models neither get nor cast any. The round
   shadow under players is something else: the game has always had it, and `cl_shadows` turns it off.
-- Fences, glass, water, sky, sprites and smoke stay as they are.
+- Fences, glass, water, sky, sprites and smoke stay as they are, with one exception: water that a map has as an object
+  of its own (`func_water`) and that is not see-through gives and gets shade like a floor. Its shore then has a faint
+  shade.
 - Surfaces more than 2000 units away. The shade fades from 1000 units on.
 - What the screen does not show casts none. At the edge of the screen the shade can therefore change while you turn.
 - Up close and through a zoom the shade reaches less far than 40 units, and very thin things far away can miss it.
@@ -261,21 +263,26 @@ Lamps and walls in the sun get the shade too, because a map does not tell where 
 gets weaker with distance, as the wall behind it does.
 
 **Fairness.** The shade is calculated and drawn before any player. So it never changes a player, never draws an outline,
-and never gives away one who is hidden. But the wall behind a player can get darker. Dark figures then stand out a
-little less and bright ones a little more.
+and never gives away one who is hidden. But the wall behind a player can get darker. A figure that is darker than what
+is behind it then stands out a little less, and one that is brighter a little more. So the same player can gain in front
+of one wall and lose in front of another.
 
 This was calculated for 3600 figures in generated rooms that resemble the stock maps, for each case and with both effect
 qualities. A level is one of the 255 steps of brightness on the screen. Contrast is how many levels a figure differs
 from what lies right beside its outline, and from the ring around it. The numbers cover both. Below 8 levels a figure is
-hard to see, and the last column counts those that fall from 8 or more to below 7.2. A few go the other way.
+hard to see. The last column gives the share of such figures without and with the shade, first beside the outline, then
+against the ring, for the effect quality with more of them.
 
-| Case | Contrast without the shade | Average change | Largest changes | Figures that become hard to see |
+| Case | Contrast without the shade | Average change | Largest changes | Figures hard to see, without and with the shade |
 | --- | --- | --- | --- | --- |
-| Standing anywhere | 31 to 33 levels | -0.2 to 0 | -5.8 and +3.9 | at most 0.06 % |
-| Standing in a corner | 31 levels | -0.7 to -0.6 | -8.6 and +4.4 | at most 0.14 % |
-| Crouching in a corner | 28 levels | -0.8 to -0.6 | -7.8 and +4.9 | at most 0.61 % |
-| Far away in a corner, through a zoom | 30 to 31 levels | -0.6 to -0.5 | -8.8 and +3.7 | at most 0.19 % |
-| Crouching in a corner, highest gamma and brightness | 42 levels | -1.8 to -1.5 | -11.9 and +8.8 | at most 0.86 % |
+| Standing anywhere | 31 to 33 levels | -0.2 to 0 | -5.8 and +3.9 | 7.3 and 7.1 %; 18.8 and 19.3 % |
+| Standing in a corner | 31 levels | -0.7 to -0.6 | -8.6 and +4.4 | 10.5 and 10.3 %; 18.0 and 18.4 % |
+| Crouching in a corner | 28 levels | -0.8 to -0.6 | -7.8 and +4.9 | 12.7 and 12.7 %; 19.5 and 20.5 % |
+| Far away in a corner, through a zoom | 30 to 31 levels | -0.6 to -0.5 | -8.8 and +3.7 | 11.6 and 11.4 %; 17.7 and 18.5 % |
+| Crouching in a corner, highest gamma and brightness | 42 levels | -1.8 to -1.5 | -11.9 and +8.8 | 2.5 and 2.0 %; 12.1 and 12.6 % |
+
+These shares are a balance. Against the ring, 0.6 to 1.7 % of the figures become hard to see, depending on the case, and
+others stop being so. Most of them were close to 8 levels before: at most 0.9 % fall from 8 or more to below 7.2.
 
 Stock maps, real player models, moving players and human eyes were not part of this. `"require"` is not recommended: it
 gains little fairness and keeps everybody without CounterStrikeExtended out. Use `"off"` if everybody has to see exactly
