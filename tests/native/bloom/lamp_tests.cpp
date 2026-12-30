@@ -285,6 +285,17 @@ void TestHostile(Checks& checks) {
     checks.True("the most surfaces", lamps.surfaces.size() == kMostSurfaceLamps);
     checks.True("the most sprites", lamps.sprites.size() == kMostSpriteLamps);
 
+    TestMap round;
+    for (std::size_t index = 0; index < kMostSurfaceLamps; ++index) {
+        round.Add(wall);
+        MapSurface& surface = round.map.surfaces.back();
+        // The first corner once more, as often as a lamp can have it.
+        const Place corner = round.map.corners[surface.firstCorner];
+        round.map.corners.insert(round.map.corners.end(), kMostLampCorners - surface.corners, corner);
+        surface.corners = kMostLampCorners;
+    }
+    checks.True("the most corners", round.Find().surfaces.size() == kMostSurfaceLampCorners / kMostLampCorners);
+
     TestMap broken;
     for (const float value : {std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN(),
             1.0e30f}) {

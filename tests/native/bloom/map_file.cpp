@@ -28,8 +28,8 @@ constexpr std::size_t kChannels = 3;
 constexpr int kLuxelSize = 16; // Units of a texture between two places of a lightmap.
 
 // Parts of a map file.
-enum Lump { Entities = 0, Planes = 1, Textures = 2, Corners = 3, TextureUses = 6, Faces = 7, Light = 8, Edges = 12,
-    SurfaceEdges = 13, Models = 14 };
+enum Lump { Entities = 0, Planes = 1, Textures = 2, Corners = 3, Sight = 4, Nodes = 5, TextureUses = 6, Faces = 7,
+    Light = 8, Leaves = 10, LeafSurfaces = 11, Edges = 12, SurfaceEdges = 13, Models = 14 };
 
 struct Range {
     std::int32_t offset;
@@ -63,6 +63,23 @@ struct Face {
     std::uint16_t textureUse;
     std::uint8_t styles[4];
     std::int32_t light;
+};
+
+struct Node {
+    std::int32_t plane;
+    std::int16_t children[2];
+    std::int16_t box[6];
+    std::uint16_t firstFace;
+    std::uint16_t faces;
+};
+
+struct Leaf {
+    std::int32_t contents;
+    std::int32_t sight; // Where the list of the leaves begins that are seen from here, or -1.
+    std::int16_t box[6];
+    std::uint16_t firstSurface;
+    std::uint16_t surfaces;
+    std::uint8_t sounds[4];
 };
 
 struct Model {
@@ -234,7 +251,54 @@ public:
         }
     }
 
+    void ReadSpace() {
+        constexpr std::int32_t kSolid = -2;
+        const auto leafSurfaces = ReadAll<std::uint16_t>(bytes, At(LeafSurfaces));
+        const auto leaves = ReadAll<Leaf>(bytes, At(Leaves));
+        for (const Node& node : ReadAll<Node>(bytes, At(Nodes))) {
+            const Plane& plane = planes.at(static_cast<std::size_t>(node.plane));
+            map.space.nodes.push_back({{plane.normal[0], plane.normal[1], plane.normal[2]}, plane.distance,
+                {node.children[0], node.children[1]}});
+        }
+        for (const Leaf& leaf : leaves) {
+            MapSpace::Leaf copy;
+            for (std::size_t axis = 0; axis < copy.middle.size(); ++axis) {
+                copy.middle[axis] = static_cast<float>(leaf.box[axis] + leaf.box[axis + 3]) / 2.0f;
+            }
+            copy.isOpen = leaf.contents != kSolid && !map.space.leaves.empty();
+            for (std::size_t index = 0; index < leaf.surfaces; ++index) {
+                copy.surfaces.push_back(leafSurfaces.at(leaf.firstSurface + index));
+            }
+            map.space.leaves.push_back(copy);
+        }
+        const auto withSight = static_cast<std::size_t>(ReadAll<Model>(bytes, At(Models)).at(0).leaves);
+        for (const Leaf& leaf : leaves) {
+            map.space.seenLeaves.push_back(LeavesFrom(leaf, withSight));
+        }
+    }
+
 private:
+    // One bit for each leaf after the first, where a 0 comes with the number of bytes that are 0.
+    std::vector<std::size_t> LeavesFrom(const Leaf& leaf, std::size_t withSight) const {
+        constexpr std::size_t kBits = 8;
+        std::vector<std::size_t> seen;
+        auto place = static_cast<std::size_t>(At(Sight).offset) + static_cast<std::size_t>(std::max(leaf.sight, 0));
+        for (std::size_t first = 0; first < withSight;) {
+            const auto bits = leaf.sight < 0 ? std::uint8_t{0xFF} : Read<std::uint8_t>(bytes, place++);
+            if (bits == 0) {
+                first += kBits * Read<std::uint8_t>(bytes, place++);
+                continue;
+            }
+            for (std::size_t bit = 0; bit < kBits && first + bit < withSight; ++bit) {
+                if ((bits >> bit & 1) != 0) {
+                    seen.push_back(first + bit + 1);
+                }
+            }
+            first += kBits;
+        }
+        return seen;
+    }
+
     Range At(Lump lump) const {
         return Read<Range>(bytes, sizeof(std::int32_t) + static_cast<std::size_t>(lump) * sizeof(Range));
     }
@@ -298,6 +362,17 @@ private:
 
 } // namespace
 
+std::size_t MapSpace::LeafAt(const Place& place) const {
+    std::int32_t index = 0;
+    while (index >= 0) {
+        const Node& node = nodes.at(static_cast<std::size_t>(index));
+        const float side = node.normal[0] * place[0] + node.normal[1] * place[1] + node.normal[2] * place[2] -
+            node.distance;
+        index = node.children[side > 0.0f ? 0 : 1];
+    }
+    return static_cast<std::size_t>(-1 - index);
+}
+
 void ReadMap(const std::filesystem::path& path, const std::vector<std::filesystem::path>& textureFolders,
     MapFile& map) {
     static std::vector<std::filesystem::path> lastFolders;
@@ -311,6 +386,7 @@ void ReadMap(const std::filesystem::path& path, const std::vector<std::filesyste
     reader.ReadEntities();
     reader.ReadTextures(*files);
     reader.ReadSurfaces();
+    reader.ReadSpace();
 }
 
 } // namespace bloom_test

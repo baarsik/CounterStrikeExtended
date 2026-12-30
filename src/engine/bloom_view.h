@@ -8,9 +8,9 @@
 namespace cse {
 namespace bloom {
 
-// More than any view of a stock map has. The work of the renderer grows with the square of the corners of a lamp.
-constexpr std::size_t kMostLampsInView = 2048;
-constexpr std::size_t kMostCornersInView = 16384;
+// All lamps that a map can have. Only a server that shows the same part of a map as several entities can ask for more.
+constexpr std::size_t kMostLampsInView = kMostSurfaceLamps + kMostSpriteLamps;
+constexpr std::size_t kMostCornersInView = kMostSurfaceLampCorners + kMostSpriteLamps;
 
 // Call it after the world has been drawn, which marks its visible surfaces and completes the list of the visible
 // entities. A lamp whose entity is broken or hidden is not on that list. One that shows the texture of a lamp that is

@@ -215,9 +215,13 @@ public:
         CountFullBright();
         MapLamps lamps;
         std::vector<Place> middles;
+        std::size_t corners = 0;
         for (std::size_t index = 0; index < map.surfaces.size(); ++index) {
             LampSign sign = LampSign::Marked;
-            if (lamps.surfaces.size() < kMostSurfaceLamps && IsLamp(index, sign)) {
+            const std::size_t more = map.surfaces[index].corners;
+            if (lamps.surfaces.size() < kMostSurfaceLamps && more <= kMostSurfaceLampCorners - corners &&
+                IsLamp(index, sign)) {
+                corners += more;
                 lamps.surfaces.push_back({index, sign});
                 middles.push_back(MiddleOf(index));
             }

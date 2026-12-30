@@ -95,6 +95,8 @@ struct MapLamps {
 // A map can be made to have more, but no stock map has a fifth of the lamps.
 constexpr std::size_t kMostSurfaceLamps = 2048;
 constexpr std::size_t kMostSpriteLamps = 256;
+// Of all surfaces that are lamps. Those of a stock map have less than a tenth of them.
+constexpr std::size_t kMostSurfaceLampCorners = 16384;
 // Every lamp is cut along its corners, so the work grows with their square.
 constexpr std::size_t kMostLampCorners = 64;
 

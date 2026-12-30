@@ -82,6 +82,10 @@ struct LampTriangles {
     double top = 0.0;
     double right = 0.0;
     double bottom = 0.0;
+    // The work for what is drawn. Up to 1 every lamp has all of its light. If the view asks for more, the farthest
+    // lamps fade, and the load stays below 4 / 3 whatever the map holds.
+    double load = 0.0;
+    bool areAllLit = true;
 };
 
 // Lamps behind the eye, outside the view, seen from behind or with values that are not numbers leave nothing.

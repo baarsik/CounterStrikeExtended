@@ -24,6 +24,15 @@ constexpr std::size_t kDiscCorners = 12;
 constexpr double kNearestShareOfDisc = 0.5; // Of its distance: a disc comes no nearer to the eye by its radius.
 constexpr double kPi = 3.14159265358979323846;
 
+// How much a view may cost with all the light of every lamp: a load of 1, which no view of a stock map reaches.
+constexpr double kFullPictures = 2.5; // Texels of all lamps, as a multiple of those of the small picture.
+constexpr double kFullCuts = 12288.0; // The sum of the squares of the corners of each lamp, for the processor.
+// With a larger load the farthest lamps fade, and those that are drawn have at most this one.
+constexpr double kMostLoad = 4.0 / 3.0;
+// A lamp that is farther away by this factor does not count for a nearer one. In between it counts for a part, so that
+// two lamps can change places without a jump.
+constexpr double kSameNearness = 1.1;
+
 struct Point {
     double x = 0.0;
     double y = 0.0;
@@ -55,7 +64,7 @@ double Dot(const float* a, const double* b) {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
-Seen See(const Place& place, const render::EffectView& view) {
+Seen SeenFrom(const Place& place, const render::EffectView& view) {
     const double offset[3] = {static_cast<double>(place[0]) - view.eye[0], static_cast<double>(place[1]) - view.eye[1],
         static_cast<double>(place[2]) - view.eye[2]};
     return {Dot(view.right, offset), Dot(view.up, offset), Dot(view.forward, offset)};
@@ -126,31 +135,158 @@ void RemoveStraightCorners(std::vector<Point>& polygon) {
     }
 }
 
+// A lamp as the view shows it.
+struct Outline {
+    const BloomLamp* lamp = nullptr;
+    // Of its corners in the list of all outlines.
+    std::size_t firstPoint = 0;
+    std::size_t points = 0;
+    Even inverseDepth;
+    double nearness = 0.0; // 1 / the depth of its nearest place in the view.
+    double load = 0.0;     // Of the view, where 1 is the most with all the light of every lamp.
+};
+
+// The share of its light that each lamp keeps. Every lamp adds up the load of those that are as near as itself or
+// nearer, because near lamps hide those behind them. The shares change evenly with the view, so no lamp comes or goes at
+// once.
+std::vector<double> LightsOf(const std::vector<Outline>& outlines) {
+    struct Entry {
+        std::size_t outline = 0;
+        double nearness = 0.0; // Its logarithm.
+    };
+    std::vector<double> lights(outlines.size(), 1.0);
+    double load = 0.0;
+    std::vector<Entry> entries;
+    entries.reserve(outlines.size());
+    for (const Outline& outline : outlines) {
+        load += outline.load;
+        entries.push_back({entries.size(), std::log(outline.nearness)});
+    }
+    if (load <= 1.0) {
+        return lights;
+    }
+    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+        return a.nearness > b.nearness;
+    });
+
+    const double range = std::log(kSameNearness);
+    // Of the entries before end, and of those between them and partlyEnd, which count for a part.
+    double nearLoad = 0.0;
+    double partLoad = 0.0;
+    double partMoment = 0.0; // Each load times its nearness.
+    std::size_t end = 0;
+    std::size_t partlyEnd = 0;
+    for (const Entry& entry : entries) {
+        const auto loadOf = [&](std::size_t index) {
+            return outlines[entries[index].outline].load;
+        };
+        for (; partlyEnd < entries.size() && entries[partlyEnd].nearness > entry.nearness - range; ++partlyEnd) {
+            partLoad += loadOf(partlyEnd);
+            partMoment += loadOf(partlyEnd) * entries[partlyEnd].nearness;
+        }
+        for (; end < entries.size() && entries[end].nearness >= entry.nearness; ++end) {
+            nearLoad += loadOf(end);
+            partLoad -= loadOf(end);
+            partMoment -= loadOf(end) * entries[end].nearness;
+        }
+        const double counted = nearLoad + partLoad * (1.0 - entry.nearness / range) + partMoment / range;
+        lights[entry.outline] = std::clamp((kMostLoad - counted) / (kMostLoad - 1.0), 0.0, 1.0);
+    }
+    return lights;
+}
+
 class LampCutter {
 public:
-    LampCutter(const render::EffectView& view, const LampGrid& grid, LampTriangles& triangles) : view_(view),
-        grid_(grid), triangles_(triangles), width_(view.viewport.width), height_(view.viewport.height) {
-        triangles_.left = std::numeric_limits<double>::infinity();
-        triangles_.top = triangles_.left;
-        triangles_.right = -triangles_.left;
-        triangles_.bottom = -triangles_.left;
+    LampCutter(const render::EffectView& view, const LampGrid& grid) : view_(view), grid_(grid),
+        width_(view.viewport.width), height_(view.viewport.height) {
     }
 
-    void Add(const BloomLamps& lamps, const BloomLamp& lamp) {
+    void See(const BloomLamps& lamps, const BloomLamp& lamp) {
         if (lamp.firstCorner > lamps.corners.size() || lamp.corners > lamps.corners.size() - lamp.firstCorner) {
             return;
         }
         const Place* corners = lamps.corners.data() + lamp.firstCorner;
         const bool isUsable = lamp.radius > 0.0f ? lamp.corners == 1 && SeeDisc(corners[0], lamp.radius) :
             SeePolygon(corners, lamp.corners);
-        if (isUsable && FindEdges()) {
-            CutPieces(lamp);
+        if (!isUsable) {
+            return;
+        }
+        RemoveStraightCorners(points_);
+        if (points_.size() >= 3 && AreaOf(points_) > kSmallestArea) {
+            AddOutline(lamp);
         }
     }
 
+    LampTriangles Cut() {
+        LampTriangles triangles;
+        triangles.left = std::numeric_limits<double>::infinity();
+        triangles.top = triangles.left;
+        triangles.right = -triangles.left;
+        triangles.bottom = -triangles.left;
+        const std::vector<double> lights = LightsOf(outlines_);
+        for (std::size_t index = 0; index < outlines_.size(); ++index) {
+            const Outline& outline = outlines_[index];
+            const double light = lights[index];
+            triangles.load += light > 0.0 ? outline.load : 0.0;
+            triangles.areAllLit = triangles.areAllLit && light >= 1.0;
+            if (light > 0.0) {
+                const auto first = outlinePoints_.begin() + static_cast<std::ptrdiff_t>(outline.firstPoint);
+                points_.assign(first, first + static_cast<std::ptrdiff_t>(outline.points));
+                inverseDepth_ = outline.inverseDepth;
+                FindEdges();
+                CutPieces(*outline.lamp, light, triangles);
+            }
+            if (!outline.lamp->isLate) {
+                triangles.earlyVertices = triangles.vertices.size();
+            }
+        }
+        return triangles;
+    }
+
 private:
+    void AddOutline(const BloomLamp& lamp) {
+        piece_ = points_;
+        for (const Even& edge : {Even{0.0, 1.0, 0.0}, Even{0.0, 0.0, 1.0}, Even{width_, -1.0, 0.0},
+            Even{height_, 0.0, -1.0}}) {
+            ClipEven(piece_, spare_, edge);
+        }
+        // With half a texel around it, where a texel can belong to the lamp.
+        const double beyond = grid_.pixels / 2.0;
+        double around = 0.0;
+        double nearness = 0.0;
+        for (std::size_t index = 0; index < piece_.size(); ++index) {
+            around += Length(piece_[index], piece_[(index + 1) % piece_.size()]);
+            nearness = std::max(nearness, inverseDepth_.At(piece_[index]));
+        }
+        double area = AreaOf(piece_) + around * beyond;
+        // A corner with a smaller angle belongs to a lamp that is too narrow to be drawn.
+        const double sharpest = around / (2.0 * kNarrowest);
+        for (std::size_t index = 0; index < piece_.size(); ++index) {
+            const Point& before = piece_[(index + piece_.size() - 1) % piece_.size()];
+            const Point& after = piece_[(index + 1) % piece_.size()];
+            area += std::min(CornerBeyond(before, piece_[index], after), sharpest) * beyond * beyond;
+        }
+        if (!(nearness > 0.0) || !std::isfinite(area)) {
+            return;
+        }
+        const double pictures = area / (grid_.columns * grid_.pixels * grid_.rows * grid_.pixels);
+        const double cuts = static_cast<double>(points_.size() * points_.size());
+        outlines_.push_back({&lamp, outlinePoints_.size(), points_.size(), inverseDepth_, nearness,
+            std::max(pictures / kFullPictures, cuts / kFullCuts)});
+        outlinePoints_.insert(outlinePoints_.end(), points_.begin(), points_.end());
+    }
+
+    // The area between the ends of two edges that both move away by 1.
+    static double CornerBeyond(const Point& before, const Point& corner, const Point& after) {
+        const Point in{corner.x - before.x, corner.y - before.y};
+        const Point out{after.x - corner.x, after.y - corner.y};
+        const double turn = in.x * out.y - in.y * out.x;
+        const double ahead = std::hypot(in.x, in.y) * std::hypot(out.x, out.y) + in.x * out.x + in.y * out.y;
+        return std::max(turn / std::max(ahead, std::numeric_limits<double>::min()), 0.0);
+    }
+
     bool SeeDisc(const Place& middle, double radius) {
-        const Seen seen = See(middle, view_);
+        const Seen seen = SeenFrom(middle, view_);
         // Written so that a value that is not a number fails, here and below.
         if (!(seen.z > view_.nearPlane) || !std::isfinite(seen.x) || !std::isfinite(seen.y)) {
             return false;
@@ -174,7 +310,7 @@ private:
         }
         seen_.clear();
         for (std::size_t index = 0; index < count; ++index) {
-            const Seen seen = See(corners[index], view_);
+            const Seen seen = SeenFrom(corners[index], view_);
             if (!std::isfinite(seen.x) || !std::isfinite(seen.y) || !std::isfinite(seen.z)) {
                 return false;
             }
@@ -215,11 +351,7 @@ private:
     }
 
     // The distance to each edge, positive inside, and half the width of the lamp where it is narrowest.
-    bool FindEdges() {
-        RemoveStraightCorners(points_);
-        if (points_.size() < 3 || !(AreaOf(points_) > kSmallestArea)) {
-            return false;
-        }
+    void FindEdges() {
         edges_.clear();
         halfWidth_ = std::numeric_limits<double>::infinity();
         for (std::size_t index = 0; index < points_.size(); ++index) {
@@ -235,11 +367,10 @@ private:
             halfWidth_ = std::min(halfWidth_, farthest / 2.0);
             edges_.push_back(edge);
         }
-        return true;
     }
 
-    void CutPieces(const BloomLamp& lamp) {
-        const double share = std::clamp((halfWidth_ - kNarrowest) / kNarrowRange, 0.0, 1.0);
+    void CutPieces(const BloomLamp& lamp, double light, LampTriangles& triangles) {
+        const double share = std::clamp((halfWidth_ - kNarrowest) / kNarrowRange, 0.0, 1.0) * light;
         if (share <= 0.0) {
             return;
         }
@@ -251,10 +382,10 @@ private:
             ClipEven(whole_, spare_, {edge.atOrigin + beyond, edge.x, edge.y});
         }
         for (const Point& point : whole_) {
-            triangles_.left = std::min(triangles_.left, point.x);
-            triangles_.top = std::min(triangles_.top, point.y);
-            triangles_.right = std::max(triangles_.right, point.x);
-            triangles_.bottom = std::max(triangles_.bottom, point.y);
+            triangles.left = std::min(triangles.left, point.x);
+            triangles.top = std::min(triangles.top, point.y);
+            triangles.right = std::max(triangles.right, point.x);
+            triangles.bottom = std::max(triangles.bottom, point.y);
         }
         for (std::size_t index = 0; index < edges_.size() && whole_.size() >= 3; ++index) {
             piece_ = whole_;
@@ -265,7 +396,7 @@ private:
             }
             for (std::size_t corner = 2; corner < piece_.size(); ++corner) {
                 for (const Point& point : {piece_[0], piece_[corner - 1], piece_[corner]}) {
-                    triangles_.vertices.push_back(VertexOf(point, edges_[index], share, lamp));
+                    triangles.vertices.push_back(VertexOf(point, edges_[index], share, lamp));
                 }
             }
         }
@@ -286,9 +417,11 @@ private:
 
     const render::EffectView& view_;
     const LampGrid& grid_;
-    LampTriangles& triangles_;
     double width_;
     double height_;
+
+    std::vector<Outline> outlines_;
+    std::vector<Point> outlinePoints_;
 
     // Of the lamp at hand.
     std::vector<Seen> seen_;
@@ -318,19 +451,15 @@ LampGrid GridOf(const render::EffectViewport& viewport) {
 }
 
 LampTriangles MakeLampTriangles(const BloomLamps& lamps, const render::EffectView& view, const LampGrid& grid) {
-    LampTriangles triangles;
-    LampCutter cutter(view, grid, triangles);
+    LampCutter cutter(view, grid);
     for (const bool isLate : {false, true}) {
         for (const BloomLamp& lamp : lamps.lamps) {
             if (lamp.isLate == isLate) {
-                cutter.Add(lamps, lamp);
+                cutter.See(lamps, lamp);
             }
         }
-        if (!isLate) {
-            triangles.earlyVertices = triangles.vertices.size();
-        }
     }
-    return triangles;
+    return cutter.Cut();
 }
 
 } // namespace bloom
