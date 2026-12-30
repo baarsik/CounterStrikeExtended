@@ -6,6 +6,7 @@
 
 #include "smooth_light_page.h"
 
+struct model_s;
 struct msurface_s;
 
 #if defined(CSE_ENABLE_GPU_RENDERER)
@@ -27,6 +28,14 @@ void SmoothLight_Store(const msurface_s& surface, const cse::smoothlight::Luxel*
 // does nothing, without pages.
 bool SmoothLight_CreateTexture(int page);
 bool SmoothLight_UpdateTexture(int page, int firstRow, int rowCount);
+
+// Before the world or a brush model is drawn, with its lights marked. Changes the light of all surfaces that the player
+// can see first, so that each page is uploaded once and not again for each surface. What this leaves out is changed
+// when it is drawn.
+void SmoothLight_UpdateWorld();
+void SmoothLight_UpdateModel(const model_s& model);
+// Whether the last of these updates has changed the light of the surface.
+bool SmoothLight_IsUpToDate(const msurface_s& surface);
 #else
 // OpenGL has no place for the noise and draws the lightmaps.
 inline void SmoothLight_Init() {
@@ -53,6 +62,16 @@ inline bool SmoothLight_CreateTexture(int) {
 }
 
 inline bool SmoothLight_UpdateTexture(int, int, int) {
+    return false;
+}
+
+inline void SmoothLight_UpdateWorld() {
+}
+
+inline void SmoothLight_UpdateModel(const model_s&) {
+}
+
+inline bool SmoothLight_IsUpToDate(const msurface_s&) {
     return false;
 }
 #endif

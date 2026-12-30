@@ -63,10 +63,11 @@ existed, for five gamma settings, light styles, moving lights, the color filter 
 writer of the smooth light pages (`smooth_light_page.*`) against formulas in double precision, with even light, at the
 edges of a surface and beside other surfaces. The cases `smooth-light-view-*` draw a small map with the engine's own
 functions and check which draws are marked for smooth colors and what each wall's light is: with the setting off and on,
-after switching, a new gamma, a new map or a failure, and with lights that move or flicker. Its case `smooth-light-maps`
-measures how much brighter or darker the walls of the 25 stock maps get, also behind a player, and compares that with
-fixed limits. It looks for the maps in the usual Steam folder, or in the folder that `CSE_LIGHT_MAPS` names, and is
-skipped without them.
+after switching, a new gamma, a new map or a failure, and with lights that move or flicker. They also check that each
+page is uploaded at most once for the world and once for each brush model. Its case `smooth-light-maps` measures how
+much brighter or darker the walls of the 25 stock maps get, also behind a player, and compares that with fixed limits.
+It looks for the maps in the usual Steam folder, or in the folder that `CSE_LIGHT_MAPS` names, and is skipped without
+them.
 
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the

@@ -15,7 +15,7 @@ using cse::render::SmoothColor;
 
 constexpr int LuxelsPerPage = 128; // Along each axis.
 constexpr int WallCount = 60;      // Of the world, all in one plane and more than one page can hold.
-constexpr int BoxFaces = 1;        // Of the brush model behind them.
+constexpr int BoxFaces = 3;        // Of the brush model behind them.
 constexpr int SurfaceCount = WallCount + BoxFaces;
 
 struct Texture {
@@ -51,6 +51,7 @@ struct Settings {
     float effectQuality = 1.0f;
     float lightInAlpha = 0.0f; // gl_monolights
     float gamma = 2.2f;
+    float dynamicLight = 1.0f; // r_dynamic
 };
 
 // Starts a renderer with a map whose stored light depends on the seed. Without a renderer the engine uses OpenGL.
@@ -66,8 +67,10 @@ void SetMovingLight(bool on, Place place = {});
 void SetLightStyle(int brightness);
 // A hidden wall is behind something and not drawn.
 void HideWalls(bool hidden);
+// Draws the walls although no visible part of the map holds them, so that the early update does not find them.
+void MissWalls(bool missed);
 // Each place shows the brush model once.
-void SetBoxes(const std::vector<Place>& places);
+void SetBoxes(const std::vector<Place>& places, bool glass = false);
 
 enum class ViewKind {
     Player,
@@ -78,12 +81,15 @@ enum class ViewKind {
 // One picture can have several views.
 void DrawView(ViewKind kind = ViewKind::Player);
 std::vector<Draw> TakeDraws();
+// Runs only the early update of a view. Returns whether it left everything that decides what is drawn as it was.
+bool UpdateWorldOnlyReads();
 
 // The light pages on the graphics card, only those in use.
 std::vector<Texture> Pages();
 struct Uploads {
     int whole = 0;
     int parts = 0;
+    int mostPartsOfAPage = 0;
 };
 Uploads TakeUploads();
 // How often the draws of the view were marked, also with Off.

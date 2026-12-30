@@ -43,6 +43,7 @@ int boundTextures[TextureUnits];
 int unit = 0;
 int lastTexture = 0;
 Uploads uploads;
+std::map<int, int> partsOfPages;
 
 std::vector<Draw> draws;
 SmoothColor mark = SmoothColor::Off;
@@ -53,6 +54,7 @@ const std::string failure = "test shader";
 bool shadersFail = false;
 bool highQuality = true;
 bool wallsHidden = false;
+bool wallsMissed = false;
 bool overview = false;
 std::vector<cl_entity_t> boxes;
 cse::render::GpuSession* session = nullptr;
@@ -94,6 +96,7 @@ void APIENTRY UpdateTexture(GLenum, GLint level, GLint x, GLint y, GLsizei width
     std::copy_n(first, static_cast<std::size_t>(width) * height,
         texture.texels.begin() + static_cast<std::ptrdiff_t>(y) * width);
     ++uploads.parts;
+    uploads.mostPartsOfAPage = std::max(uploads.mostPartsOfAPage, ++partsOfPages[boundTextures[unit]]);
 }
 
 void Record(const char* what) {
@@ -244,7 +247,6 @@ void R_LoadShaders() {}
 void R_RenderBrushPoly(msurface_t*) {}
 void R_ReUploadLightmaps() {}
 void R_RotateForEntity(vec_t*, cl_entity_t*) {}
-void R_StoreEfrags(efrag_t**) {}
 void R_UseProgram(GLuint) {}
 void S_ExtraUpdate() {}
 
@@ -377,6 +379,10 @@ void SetBackendSmoothColor(SmoothColor mode) {
 
 // The draws of a view. ----------------------------------------------------------
 
+void R_StoreEfrags(efrag_t**) {
+    Record("entity");
+}
+
 void VolumetricFog_BeginView() {}
 void VolumetricFog_EndView() {}
 
@@ -437,6 +443,7 @@ struct Map {
     texture_t texture = {};
     mnode_t nodes[2] = {}; // Of the world and of the box.
     mleaf_t open = {};
+    efrag_t entity = {};
     mleaf_t solid = {};
     msurface_t surfaces[view_test::SurfaceCount] = {};
     msurface_t* marked[view_test::WallCount] = {};
@@ -532,6 +539,7 @@ void LoadMap(int seed) {
     map->solid.contents = CONTENTS_SOLID;
     map->open.contents = CONTENTS_EMPTY;
     map->open.visframe = r_visframecount;
+    map->open.efrags = &map->entity;
     map->open.firstmarksurface = map->marked;
     map->open.nummarksurfaces = view_test::WallCount;
     AddNode(map->nodes[0], 0, view_test::WallCount);
@@ -599,10 +607,10 @@ void Start(bool withRenderer, bool tenBits, const Settings& settings, int seed) 
     SmoothLight_Init();
     v_lightgamma.value = 2.5f;
     v_texgamma.value = 2.0f;
-    r_dynamic.value = 1.0f;
     SetLightStyle(NormalStyle);
     SetMovingLight(false);
     HideWalls(false);
+    MissWalls(false);
     LoadMap(seed);
     Change(settings);
     GL_BuildLightmaps();
@@ -623,6 +631,7 @@ void Change(const Settings& settings) {
     highQuality = settings.effectQuality != 0.0f;
     gl_monolights.value = settings.lightInAlpha;
     v_gamma.value = settings.gamma;
+    r_dynamic.value = settings.dynamicLight;
     // As before each picture. Builds the light again if the gamma has changed.
     V_CheckGamma();
 }
@@ -658,10 +667,15 @@ void HideWalls(bool hidden) {
     wallsHidden = hidden;
 }
 
-void SetBoxes(const std::vector<Place>& places) {
+void MissWalls(bool missed) {
+    wallsMissed = missed;
+}
+
+void SetBoxes(const std::vector<Place>& places, bool glass) {
     boxes.assign(places.size(), {});
     for (std::size_t index = 0; index < places.size(); ++index) {
         boxes[index].model = &map->box;
+        boxes[index].curstate.rendermode = glass ? kRenderTransTexture : kRenderNormal;
         boxes[index].origin[0] = places[index].x;
         boxes[index].origin[1] = places[index].y;
         boxes[index].origin[2] = places[index].z;
@@ -672,7 +686,12 @@ void DrawView(ViewKind kind) {
     envmap = kind == ViewKind::EnvironmentMap ? TRUE : FALSE;
     overview = kind == ViewKind::DeveloperOverview;
     r_refdef.onlyClientDraws = kind == ViewKind::OnlyClientDraws ? TRUE : FALSE;
-    map->open.visframe = wallsHidden ? 0 : r_visframecount;
+    map->open.visframe = wallsHidden || wallsMissed ? 0 : r_visframecount;
+    if (wallsMissed) {
+        for (msurface_t& surface : map->surfaces) {
+            surface.visframe = r_framecount + 1;
+        }
+    }
     R_PushDlights();
     R_RenderView();
     Require(mark == SmoothColor::Off, "no draw is marked after the view");
@@ -680,6 +699,23 @@ void DrawView(ViewKind kind) {
 
 std::vector<Draw> TakeDraws() {
     return std::exchange(draws, {});
+}
+
+bool UpdateWorldOnlyReads() {
+    const auto marks = [] {
+        std::vector<int> frames = {map->nodes[0].visframe, map->open.visframe, map->solid.visframe};
+        for (const msurface_t& surface : map->surfaces) {
+            frames.push_back(surface.visframe);
+        }
+        return frames;
+    };
+    currententity = &r_worldentity;
+    R_PushDlights();
+    ++r_framecount;
+    const std::vector<int> before = marks();
+    const std::size_t drawn = draws.size();
+    SmoothLight_UpdateWorld();
+    return marks() == before && draws.size() == drawn;
 }
 
 std::vector<Texture> Pages() {
@@ -691,6 +727,7 @@ std::vector<Texture> Pages() {
 }
 
 Uploads TakeUploads() {
+    partsOfPages.clear();
     return std::exchange(uploads, {});
 }
 

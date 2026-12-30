@@ -17,11 +17,26 @@
 #include <cstdint>
 #include <memory>
 #include <new>
+#include <unordered_set>
 
 extern cvar_t gl_monolights;
+extern cvar_t r_dynamic;
+extern cl_entity_t* currententity;
+extern vec3_t modelorg;
 extern qboolean envmap;
+extern qboolean filterMode;
+extern int d_lightstylevalue[256];
+extern int lightmap_textures[MAX_LIGHTMAPS];
+extern qboolean lightmap_modified[MAX_LIGHTMAPS];
+extern int r_dlightactive;
+extern int r_visframecount;
 
+void GL_Bind(int texture);
 void GL_BuildLightmaps();
+qboolean R_CullBox(vec_t* mins, vec_t* maxs);
+bool R_LightHasChanged(const msurface_t& surface);
+void R_ReUploadLightmap(msurface_t* surface);
+void R_UploadLightmap(int page);
 
 namespace {
 
@@ -47,6 +62,10 @@ PageFormat pageFormat = PageFormat::RGBA8;
 bool hasPages = false;
 bool viewMarked = false;
 
+std::unordered_set<const msurface_t*> updatedSurfaces;
+std::array<int, MAX_LIGHTSTYLES> lastStyles = {};
+bool hadMovingLight = false;
+
 bool IsSupported() {
     return cse::render::UsingGpu() && !cse::render::BackendGpuSession()->SmoothColorFailure();
 }
@@ -58,6 +77,47 @@ bool IsSwitchedOn() {
 
 GLenum TexelType() {
     return pageFormat == PageFormat::RGB10A2 ? GL_UNSIGNED_INT_2_10_10_10_REV : GL_UNSIGNED_BYTE;
+}
+
+// Without these, drawing does not change the light either.
+bool CanUpdate() {
+    return hasPages && !filterMode && r_dynamic.value != 0.0f;
+}
+
+void UpdateSurface(msurface_t& surface) {
+    if ((surface.flags & (SURF_DRAWSKY | SURF_DRAWTURB | SURF_UNDERWATER)) || !R_LightHasChanged(surface)) {
+        return;
+    }
+    const bool behindPlane = DotProduct(modelorg, surface.plane->normal) < surface.plane->dist;
+    const bool facesBack = (surface.flags & SURF_PLANEBACK) != 0;
+    if (behindPlane == facesBack && updatedSurfaces.insert(&surface).second) {
+        R_ReUploadLightmap(&surface);
+    }
+}
+
+// Goes where R_RecursiveWorldNode goes, but leaves the marks and entities for drawing alone.
+void UpdateNode(mnode_t* node) {
+    while (node->contents != CONTENTS_SOLID && node->visframe == r_visframecount
+        && !R_CullBox(node->minmaxs, node->minmaxs + 3)) {
+        if (node->contents < 0) {
+            const mleaf_t* leaf = reinterpret_cast<const mleaf_t*>(node);
+            for (int index = 0; index < leaf->nummarksurfaces; ++index) {
+                UpdateSurface(*leaf->firstmarksurface[index]);
+            }
+            return;
+        }
+        UpdateNode(node->children[0]);
+        node = node->children[1];
+    }
+}
+
+void UploadChangedPages() {
+    for (int page = 0; page < MAX_LIGHTMAPS; ++page) {
+        if (lightmap_modified[page]) {
+            GL_Bind(lightmap_textures[page]);
+            R_UploadLightmap(page);
+        }
+    }
 }
 
 } // namespace
@@ -96,6 +156,7 @@ void SmoothLight_EndView() {
 
 void SmoothLight_BeginPages() {
     pages = {};
+    updatedSurfaces.clear();
     hasPages = IsSwitchedOn() && IsSupported();
     if (hasPages) {
         pageFormat = cse::render::BackendGpuSession()->SamplesRgb10A2() ? PageFormat::RGB10A2 : PageFormat::RGBA8;
@@ -144,4 +205,39 @@ bool SmoothLight_UpdateTexture(int page, int firstRow, int rowCount) {
             pages[page].get() + static_cast<std::ptrdiff_t>(firstTexelRow) * kPageWidth);
     }
     return true;
+}
+
+void SmoothLight_UpdateWorld() {
+    updatedSurfaces.clear();
+    if (!CanUpdate()) {
+        return;
+    }
+    const bool hasMovingLight = r_dlightactive != 0;
+    const bool sameStyles = std::equal(lastStyles.begin(), lastStyles.end(), d_lightstylevalue);
+    // The light of the last view has to go again.
+    if (hasMovingLight || hadMovingLight || !sameStyles) {
+        UpdateNode(cl.worldmodel->nodes);
+        UploadChangedPages();
+    }
+    hadMovingLight = hasMovingLight;
+    std::copy_n(d_lightstylevalue, lastStyles.size(), lastStyles.begin());
+}
+
+void SmoothLight_UpdateModel(const model_t& model) {
+    updatedSurfaces.clear();
+    const int renderMode = currententity->curstate.rendermode;
+    // Other modes are drawn without the light of the map.
+    if (!CanUpdate() || (renderMode != kRenderNormal && renderMode != kRenderTransAlpha)) {
+        return;
+    }
+    for (int index = 0; index < model.nummodelsurfaces; ++index) {
+        UpdateSurface(model.surfaces[model.firstmodelsurface + index]);
+    }
+    if (!updatedSurfaces.empty()) {
+        UploadChangedPages();
+    }
+}
+
+bool SmoothLight_IsUpToDate(const msurface_t& surface) {
+    return updatedSurfaces.count(&surface) != 0;
 }

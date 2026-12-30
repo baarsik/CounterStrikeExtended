@@ -559,6 +559,7 @@ void R_DrawWorld()
 		}
 	}
 
+    SmoothLight_UpdateWorld();
 	gDecalSurfCount = 0;
 	R_RecursiveWorldNode( cl.worldmodel->nodes, !gl_reduce_shader_changes.value );
 	R_UseProgram( 0 );
@@ -651,6 +652,8 @@ void R_DrawBrushModel( cl_entity_t* e )
 			VectorCopy( saveOrigin, cl_dlights[k].origin );
 		}
 	}
+
+    SmoothLight_UpdateModel(*clmodel);
 
 	qglPushMatrix();
 
@@ -1051,6 +1054,23 @@ static void R_DrawSurfaceWireframe( glpoly_t* p )
 		qglEnable( GL_DEPTH_TEST );
 }
 
+// Gives the bound texture the rows of a lightmap that have changed since its last upload.
+void R_UploadLightmap(int page) {
+    if (!lightmap_modified[page]) {
+        return;
+    }
+    lightmap_modified[page] = FALSE;
+    glRect_t& changed = lightmap_rectchange[page];
+    if (!SmoothLight_UpdateTexture(page, changed.t, changed.h)) {
+        qglTexSubImage2D(GL_TEXTURE_2D, 0, 0, changed.t, BLOCK_WIDTH, changed.h, gl_lightmap_format, GL_UNSIGNED_BYTE,
+            lightmaps + (page * BLOCK_HEIGHT + changed.t) * BLOCK_WIDTH * lightmap_bytes);
+    }
+    changed.l = BLOCK_WIDTH;
+    changed.t = BLOCK_HEIGHT;
+    changed.h = 0;
+    changed.w = 0;
+}
+
 /*
 ================
 R_DrawSequentialPoly
@@ -1065,7 +1085,6 @@ void R_DrawSequentialPoly( msurface_t* s, int face, qboolean cleanUpShaderState 
 	float* v;
 	int i;
 	texture_t* t;
-	glRect_t* theRect;
 	int textureMask;
 	int renderDetailTexture;
 	float sOffset;
@@ -1134,20 +1153,7 @@ void R_DrawSequentialPoly( msurface_t* s, int face, qboolean cleanUpShaderState 
 		textureMask |= TEXTURE_MASK_LIGHTMAP;
 		GL_Bind( filterMode ? gl_FilterTexture : lightmap_textures[s->lightmaptexturenum] );
 
-		i = s->lightmaptexturenum;
-		if ( lightmap_modified[i] )
-		{
-			lightmap_modified[i] = FALSE;
-			theRect = &lightmap_rectchange[i];
-            if (!SmoothLight_UpdateTexture(i, theRect->t, theRect->h)) {
-                qglTexSubImage2D(GL_TEXTURE_2D, 0, 0, theRect->t, BLOCK_WIDTH, theRect->h, gl_lightmap_format,
-                    GL_UNSIGNED_BYTE, lightmaps + (i * BLOCK_HEIGHT + theRect->t) * BLOCK_WIDTH * lightmap_bytes);
-            }
-			theRect->l = BLOCK_WIDTH;
-			theRect->t = BLOCK_HEIGHT;
-			theRect->h = 0;
-			theRect->w = 0;
-		}
+        R_UploadLightmap(s->lightmaptexturenum);
 
 		qglTexEnvf( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
 
@@ -1301,6 +1307,20 @@ void R_ReUploadLightmap( msurface_t* fa )
 	R_BuildLightMap( fa, base, BLOCK_WIDTH * lightmap_bytes );
 }
 
+// Whether the light of a surface differs from its lightmap: a light style has changed, or a dynamic light reaches it now
+// or did so when the lightmap was built.
+bool R_LightHasChanged(const msurface_t& surface) {
+    if (surface.dlightframe == r_framecount || surface.cached_dlight) {
+        return true;
+    }
+    for (int map = 0; map < MAXLIGHTMAPS && surface.styles[map] != 255; ++map) {
+        if (d_lightstylevalue[surface.styles[map]] != surface.cached_light[map]) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /*
 ================
 R_RenderDynamicLightmaps
@@ -1309,9 +1329,6 @@ Multitexture
 */
 void R_RenderDynamicLightmaps( msurface_t* fa )
 {
-	int maps;
-	qboolean dynamic;
-
 	c_brush_polys++;
 
 	if ( fa->flags & ( SURF_DRAWSKY | SURF_DRAWTURB ) )
@@ -1320,19 +1337,9 @@ void R_RenderDynamicLightmaps( msurface_t* fa )
 	fa->polys->chain = lightmap_polys[fa->lightmaptexturenum];
 	lightmap_polys[fa->lightmaptexturenum] = fa->polys;
 
-	// check for lightmap modification
-	dynamic = FALSE;
-	for ( maps = 0; maps < MAXLIGHTMAPS && fa->styles[maps] != 255; maps++ )
-	{
-		if ( d_lightstylevalue[fa->styles[maps]] != fa->cached_light[maps] )
-		{
-			dynamic = TRUE;
-			break;
-		}
-	}
-
-	if ( ( dynamic || fa->dlightframe == r_framecount || fa->cached_dlight ) && r_dynamic.value )
-		R_ReUploadLightmap( fa );
+    if (r_dynamic.value && R_LightHasChanged(*fa) && !SmoothLight_IsUpToDate(*fa)) {
+        R_ReUploadLightmap(fa);
+    }
 }
 
 float ScrollOffset( msurface_t* psurface, cl_entity_t* pEntity )
@@ -1729,6 +1736,10 @@ void R_BuildLightMap( msurface_t* psurf, byte* dest, int stride )
 	}
 
     if (SmoothLight_HasPages()) {
+        if (psurf->dlightframe != r_framecount) {
+            // A light that has moved on stays marked as long as it burns, but the page no longer holds it.
+            psurf->cached_dlight = FALSE;
+        }
         cse::smoothlight::Luxel luxels[MAX_BLOCK_LIGHTS];
         for (i = 0; i < size; i++) {
             luxels[i].color[0] = static_cast<std::uint16_t>(LightTableValue(blocklights[i].r, scale));

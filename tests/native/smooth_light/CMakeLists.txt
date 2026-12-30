@@ -23,8 +23,8 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${CMAKE_CURRENT_BI
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${CMAKE_CURRENT_BINARY_DIR}/view_surfaces.inc"
     "${CSE_SRC}/engine/gl_rsurf.cpp" "line:^#define (MAX_BLOCK_LIGHTS|BACKFACE_EPSILON|TEXTURE_MASK_)"
     "line:^colorVec blocklights" LightTableValue LightmapColor R_AddDynamicLights R_BuildLightMap AllocBlock
-    GL_CreateSurfaceLightmap BuildSurfaceDisplayList GL_BuildLightmaps R_ReUploadLightmap R_RenderDynamicLightmaps
-    R_DrawSequentialPoly R_RecursiveWorldNode R_SetRenderMode R_DrawWorld R_DrawBrushModel
+    GL_CreateSurfaceLightmap BuildSurfaceDisplayList GL_BuildLightmaps R_ReUploadLightmap R_LightHasChanged
+    R_RenderDynamicLightmaps R_UploadLightmap R_DrawSequentialPoly R_RecursiveWorldNode R_SetRenderMode R_DrawWorld R_DrawBrushModel
     COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${CMAKE_CURRENT_BINARY_DIR}/view_picture.inc"
     "${CSE_SRC}/engine/gl_rmain.cpp" R_ForceCVars R_RenderView COMMAND_ERROR_IS_FATAL ANY)
@@ -80,7 +80,8 @@ endforeach()
 foreach(case writer even-light edges other-surfaces smooth-curve)
     add_test(NAME smooth-light-page-${case} COMMAND smooth_light_page_tests ${case})
 endforeach()
-foreach(case setting-off marks new-pages switching failure gamma map-change moving-light flicker several-views)
+foreach(case setting-off marks new-pages switching failure gamma map-change moving-light flicker several-views
+        fewest-uploads early-update)
     add_test(NAME smooth-light-view-${case} COMMAND smooth_light_view_tests ${case})
 endforeach()
 # Needs the maps of an installed Counter-Strike.

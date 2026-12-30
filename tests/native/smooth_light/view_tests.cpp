@@ -298,6 +298,13 @@ void MovingLight(Checks& checks) {
         SetMovingLight(false);
         DrawView();
     });
+    CompareLight(checks, "a light on walls that the early update misses", [] {
+        MissWalls(true);
+        SetMovingLight(true, WallCenter(0));
+        DrawView();
+        SetMovingLight(false);
+        DrawView();
+    });
 
     for (const bool tenBits : {true, false}) {
         const std::string bits = tenBits ? ", 10 bits" : ", 8 bits";
@@ -363,10 +370,124 @@ void SeveralViews(Checks& checks) {
     Start(true, true, On);
     showBoxTwice();
     std::vector<Draw> boxes = Surfaces(TakeDraws());
-    boxes.erase(std::remove_if(boxes.begin(), boxes.end(), [](const Draw& draw) { return draw.surface < WallCount; }),
+    boxes.erase(std::remove_if(boxes.begin(), boxes.end(), [](const Draw& draw) { return draw.surface != WallCount; }),
         boxes.end());
     checks.True("each place has its own light, and later the same",
         boxes.size() == 4 && boxes[0].light != boxes[1].light && boxes[2].light == boxes[3].light);
+}
+
+int ChangedPages(const std::vector<Texture>& first, const std::vector<Texture>& second) {
+    int changed = 0;
+    for (std::size_t page = 0; page < std::min(first.size(), second.size()); ++page) {
+        changed += !(first[page] == second[page]);
+    }
+    return changed;
+}
+
+void FewestUploads(Checks& checks) {
+    Start(true, true, On);
+    DrawView();
+    std::vector<Draw> lastDraws = Surfaces(TakeDraws());
+    std::vector<Texture> lastPages = Pages();
+    TakeUploads();
+    int mostPartsOfAPage = 0;
+    int mostPages = 0;
+    int mostWalls = 0;
+    int missing = 0;
+    for (int wall = 0; wall <= WallCount; ++wall) {
+        // After the last wall the light goes out.
+        SetMovingLight(wall < WallCount, WallCenter(wall % WallCount));
+        DrawView();
+        const std::vector<Draw> draws = Surfaces(TakeDraws());
+        const std::vector<Texture> pages = Pages();
+        const Uploads uploads = TakeUploads();
+        const int changed = ChangedPages(lastPages, pages);
+        missing += uploads.parts < changed || uploads.whole != 0;
+        mostPartsOfAPage = std::max(mostPartsOfAPage, uploads.mostPartsOfAPage);
+        mostPages = std::max(mostPages, changed);
+        mostWalls = std::max(mostWalls, ChangedDraws(lastDraws, draws));
+        lastDraws = draws;
+        lastPages = pages;
+    }
+    checks.InRange("most uploads of one page in one view", mostPartsOfAPage, 1, 1);
+    checks.AtMost("views with fewer uploads than changed pages", missing, 0);
+    checks.AtLeast("pages that change in one view", mostPages, 2);
+    checks.AtLeast("walls that change in one view", mostWalls, mostPages + 1);
+
+    for (const int wall : {WallCount - 1, 0}) {
+        SetMovingLight(true, WallCenter(wall));
+        DrawView();
+    }
+    TakeUploads();
+    DrawView();
+    checks.InRange("uploads when the light has left one page for another", TakeUploads().parts, 1, 1);
+
+    HideWalls(true);
+    SetBoxes({{0.0f, 0.0f, 0.0f}, {40.0f, 60.0f, -30.0f}});
+    SetMovingLight(true, WallCenter(WallCount + 1));
+    DrawView();
+    lastDraws = Surfaces(TakeDraws());
+    checks.InRange("uploads for two lit brush models on one page", TakeUploads().parts, 2, 2);
+    SetMovingLight(false);
+    DrawView();
+    checks.AtLeast("faces that were lit", ChangedDraws(lastDraws, Surfaces(TakeDraws())), 3);
+    checks.InRange("uploads when their light goes out", TakeUploads().parts, 1, 2);
+    DrawView();
+    checks.AtMost("uploads after that", TakeUploads().parts, 0);
+    SetBoxes({{0.0f, 0.0f, 0.0f}}, true);
+    SetMovingLight(true, WallCenter(WallCount));
+    DrawView();
+    checks.AtMost("uploads for lit glass, which does not show its light", TakeUploads().parts, 0);
+
+    // With the setting off each surface still changes its lightmap when it is drawn.
+    Start(true, true, Off);
+    DrawView();
+    lastDraws = Surfaces(TakeDraws());
+    SetMovingLight(true, WallCenter(0));
+    DrawView();
+    checks.AtLeast("off: uploads", TakeUploads().parts, ChangedDraws(lastDraws, Surfaces(TakeDraws())));
+
+    Settings still = On;
+    still.dynamicLight = 0.0f;
+    Start(true, true, still);
+    SetMovingLight(true, WallCenter(0));
+    SetLightStyle(100);
+    DrawView();
+    checks.AtMost("uploads without r_dynamic", TakeUploads().parts, 0);
+}
+
+void EarlyUpdate(Checks& checks) {
+    // The same pictures without the update, which the old lightmaps do not have, and with it.
+    std::vector<std::vector<Draw>> pictures;
+    for (const Settings& settings : {Off, On}) {
+        Start(true, true, settings);
+        SetBoxes({{0.0f, 0.0f, 0.0f}});
+        for (const int wall : {0, 20, 40}) {
+            SetMovingLight(true, WallCenter(wall));
+            DrawView();
+        }
+        HideWalls(true);
+        DrawView();
+        pictures.push_back(TakeDraws());
+    }
+    checks.True("the same draws and entities in the same order", Drew(pictures[0], "entity")
+        && std::equal(pictures[0].begin(), pictures[0].end(), pictures[1].begin(), pictures[1].end(),
+            [](const Draw& first, const Draw& second) {
+                return first.what == second.what && first.surface == second.surface;
+            }));
+
+    Start(true, true, On);
+    DrawView();
+    SetMovingLight(true, WallCenter(0));
+    const std::vector<Texture> before = Pages();
+    checks.True("the update marks and stores nothing for drawing", UpdateWorldOnlyReads());
+    checks.True("the update changes the pages", Pages() != before);
+    DrawView();
+    TakeUploads();
+    HideWalls(true);
+    SetMovingLight(true, WallCenter(1));
+    DrawView();
+    checks.AtMost("uploads for hidden walls", TakeUploads().parts, 0);
 }
 
 } // namespace
@@ -383,5 +504,7 @@ int main(int argumentCount, char** arguments) {
         {"moving-light", MovingLight},
         {"flicker", Flicker},
         {"several-views", SeveralViews},
+        {"fewest-uploads", FewestUploads},
+        {"early-update", EarlyUpdate},
     });
 }
