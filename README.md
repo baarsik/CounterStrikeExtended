@@ -107,7 +107,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | HTTP downloads that resume after an interruption, with parallel requests, size checks, retries with backoff and progress, speed and ETA | Client | On | `http_max_active_requests`, `http_max_requests_retries` |
 | Smoother movement of other players: curved paths between snapshots, coasting and blending through late or lost packets, with the same interpolation delay reported to lag compensation | Client | On | Options → Interface, `cl_smoothinterp` |
 | Even client clock: other players, animations and effects no longer step with the arrival of each packet. Demos and single player keep their timing | Client | On | `cl_smoothclock` |
-| Feature file: a server allows, requires or turns off extended features and sets fog, also for single maps | Client, server | Soft smoke and volumetric fog allowed, no fog, nothing required. The module allows no feature until the owner chooses | `cse_features.json`, `cse_feature_list`, `cse_status` ([details](docs/client-features.md)) |
+| Feature file: a server allows, requires or turns off extended features and sets fog, also for single maps | Client, server | Soft smoke, volumetric fog and ambient occlusion allowed, no fog, nothing required. The module allows no feature until the owner chooses | `cse_features.json`, `cse_feature_list`, `cse_status` ([details](docs/client-features.md)) |
 | Raised client limits for temporary entities, beams, visible entities, models, BSP leaves and studio model vertices | Client | Always | [Engine limits](docs/engine-limits.md) |
 
 ### Rendering and media
@@ -119,6 +119,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | Keep the aspect ratio of a fullscreen resolution with black bars, or stretch it over the monitor; switches live | Client | Keep | Options → Video → Scaling, `vid_stretch_aspect`, `-stretchaspect` |
 | Soft smoke: smoke grenades fade out at walls and floors instead of ending in a hard edge. Not with OpenGL; the server has to allow it | Client | On if the server allows it | Options → Video → Soft smoke and Effect quality, `cl_cse_soft_smoke`, `cl_effect_quality` ([details](docs/client-features.md#soft-smoke)) |
 | Volumetric fog: a server's fog takes its light from the sun and sky of the map. Not with OpenGL; the server has to allow it and set fog, or the map has its own | Client | On if the server allows it | Options → Video → Volumetric fog and Effect quality, `cl_cse_volumetric_fog`, `cl_effect_quality` ([details](docs/client-features.md#volumetric-fog)) |
+| Ambient occlusion: corners and the places where walls, floors and crates meet get a soft shade. It never changes players themselves, and what is behind them only a little. Not with OpenGL; the server has to allow it | Client | On if the server allows it | Options → Video → Ambient occlusion and Effect quality, `cl_cse_ambient_occlusion`, `cl_effect_quality` ([details](docs/client-features.md#ambient-occlusion)) |
 | Smooth colors and light: the light of the map changes softly at lamps and shadow edges instead of in creases, and fine noise hides the steps between similar colors in dark walls and fog. The average brightness stays the same. Not with OpenGL | Client | On | Options → Video → Smooth colors and light, and Effect quality, `gl_smooth_light`, `cl_effect_quality` |
 | Batched, indexed studio-model drawing | Client | On | `r_studio_batch` |
 | WebP images for UI, fonts, logos and HLTV banners; lossless WebP screenshots | Client, HLTV | On | — |
@@ -313,9 +314,10 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 
 | Cvar | Default | Description |
 | --- | --- | --- |
+| `cl_cse_ambient_occlusion` | `1` | Draw [ambient occlusion](docs/client-features.md#ambient-occlusion) where the server allows it; `0` leaves it out unless the server requires it. Applies from the next map or connection. Privileged. |
 | `cl_cse_soft_smoke` | `1` | Draw [soft smoke](docs/client-features.md#soft-smoke) where the server allows it; `0` keeps the usual smoke unless the server requires it. Applies from the next map or connection. Privileged. |
 | `cl_cse_volumetric_fog` | `1` | Draw the server's fog as [volumetric fog](docs/client-features.md#volumetric-fog) where the server allows it; `0` keeps flat fog unless the server requires the feature. Applies from the next map or connection. Privileged. |
-| `cl_effect_quality` | `1` | Quality of soft smoke, volumetric fog and smooth light: `1` High, `0` Low, which is cheaper for slow graphics cards. With Low the light of the map keeps its creases. Applies at once, except for the detail of the sunlight in free fog, which changes with the next map. Privileged. |
+| `cl_effect_quality` | `1` | Quality of soft smoke, volumetric fog, ambient occlusion and smooth light: `1` High, `0` Low, which is cheaper for slow graphics cards. With Low the light of the map keeps its creases. Applies at once, except for the detail of the sunlight in free fog, which changes with the next map. Privileged. |
 | `cl_movcmd_rate_fixed` | `1` | With `fps_override 1`, send movement at a fixed 100 Hz; `0` sends one command per frame. Privileged. |
 | `cl_regamedll_pmove` | `1` | Negotiate ReGameDLL movement version 1.0 with servers that advertise it. Reconnect after changing. Privileged. |
 | `cl_smoothclock` | `1` | Run the client clock evenly in multiplayer and correct it slowly from the recent packets; `0` follows each packet, as before. While on, `cl_fixtimerate` and `cl_clockreset` only affect demos. Cannot be set by servers. |

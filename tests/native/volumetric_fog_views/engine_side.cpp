@@ -352,6 +352,14 @@ void AmbientOcclusion_StopRenderer() {
 void AmbientOcclusion_BeginView() {
 }
 
+cse::EffectSupport AmbientOcclusion_Support() {
+    return cse::EffectSupport::No;
+}
+
+bool AmbientOcclusion_MayDraw() {
+    return false;
+}
+
 bool AmbientOcclusion_InView() {
     return false;
 }

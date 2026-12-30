@@ -181,6 +181,7 @@
         "CSEVideo_ServerNote" "Un serveur peut imposer ou interdire chacune de ces fonctions."
         "CSEVideo_Feature_soft_smoke" "Fumée douce"
         "CSEVideo_Feature_volumetric_fog" "Brouillard volumétrique"
+        "CSEVideo_Feature_ambient_occlusion" "Occlusion ambiante"
         "CSEVideo_FeatureOff" "Désactivé"
         "CSEVideo_FeatureIfAllowed" "Si le serveur l’autorise"
         "CSEVideo_FeatureOn" "Activé"

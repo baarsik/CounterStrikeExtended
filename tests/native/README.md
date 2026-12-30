@@ -45,9 +45,10 @@ AMXX module's per-player HUD state, batching and bomb handling.
 map, including the fog. `cse_features` checks the commands that carry the decision to players and to HLTV, the version
 choice, the client marker and who is refused. It also runs the parts of the engine and of the AMXX module that send and
 read it; `amxx/amxxmodule.h` stands in for the AMXX SDK and the test itself for ReHLDS. Its cases `drawing`
-(soft smoke) and `fog_feature` (volumetric fog) take the real features and let a stand-in for the renderer say what it
-can draw. `client_fog` runs the fog code of the client library and the engine with and without a server's fog.
-`tests/fuzz/cse_feature_file` and `tests/fuzz/cse_policy` search the parsers.
+(soft smoke, volumetric fog and ambient occlusion), `fog_feature` (volumetric fog) and `occlusion_feature` (ambient
+occlusion) take the real features and let a stand-in for the renderer say what it can draw. `client_fog` runs the fog
+code of the client library and the engine with and without a server's fog. `tests/fuzz/cse_feature_file` and
+`tests/fuzz/cse_policy` search the parsers.
 
 `volumetric_fog` checks what volumetric fog reads from a map (the sun, and the grids of sun and sky) against plain
 traces and values worked out by hand, how fast it stops, broken and costly map data, the limits of matched fog and

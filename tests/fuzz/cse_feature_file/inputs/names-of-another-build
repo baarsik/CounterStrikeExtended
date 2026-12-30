@@ -1,0 +1,4 @@
+{
+  "features": { "soft_smoke": "allow", "volumetric_fog": "default", "ambient_occlusion": "off", "example_radar": "allow" },
+  "maps": { "de_*": { "features": { "ambient_occlusion": "require" } } }
+}

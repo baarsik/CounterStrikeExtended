@@ -14,6 +14,8 @@ constexpr Feature kFeatures[] = {
      "Smoke grenades fade out at walls and floors instead of ending in a hard edge.", ""},
     {2, "volumetric_fog", 1, 1, true, true, true,
      "Fog takes its light from the sun and sky of the map. \"fog\" below decides whether there is any.", ""},
+    {3, "ambient_occlusion", 1, 1, true, false, true,
+     "Corners and the places where things touch get a soft shade.", ""},
 };
 }
 

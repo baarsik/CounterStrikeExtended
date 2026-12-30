@@ -181,6 +181,7 @@
         "CSEVideo_ServerNote" "Un servidor puede exigir o prohibir cualquiera de estas funciones."
         "CSEVideo_Feature_soft_smoke" "Humo suave"
         "CSEVideo_Feature_volumetric_fog" "Niebla volumétrica"
+        "CSEVideo_Feature_ambient_occlusion" "Oclusión ambiental"
         "CSEVideo_FeatureOff" "Desactivado"
         "CSEVideo_FeatureIfAllowed" "Si el servidor lo permite"
         "CSEVideo_FeatureOn" "Activado"

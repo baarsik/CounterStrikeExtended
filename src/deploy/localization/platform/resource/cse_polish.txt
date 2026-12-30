@@ -181,6 +181,7 @@
         "CSEVideo_ServerNote" "Serwer może wymagać lub zabronić każdej z tych funkcji."
         "CSEVideo_Feature_soft_smoke" "Miękki dym"
         "CSEVideo_Feature_volumetric_fog" "Mgła wolumetryczna"
+        "CSEVideo_Feature_ambient_occlusion" "Okluzja otoczenia"
         "CSEVideo_FeatureOff" "Wyłączone"
         "CSEVideo_FeatureIfAllowed" "Jeśli serwer pozwala"
         "CSEVideo_FeatureOn" "Włączone"

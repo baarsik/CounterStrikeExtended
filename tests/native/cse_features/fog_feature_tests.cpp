@@ -118,7 +118,8 @@ void TestDefaults() {
     std::vector<cse::features::Message> messages;
     assert(cse::features::ReadFeatureFile(created, table, messages) != nullptr && messages.empty());
     assert(cse::features::ReadFeatureFile("{\"features\": {\"soft_smoke\": \"allow\"}}", table, messages) != nullptr);
-    assert(messages.size() == 1 && !messages[0].mistake && messages[0].line == 0);
+    // One note for each feature that is missing, in the order of the table.
+    assert(messages.size() == table.size - 1 && !messages[0].mistake && messages[0].line == 0);
     assert(messages[0].text.find("\"volumetric_fog\": \"default\"") != std::string::npos);
     // Then a map's own fog is matched fog on our own server.
     Join(DecideOn(created, kOwnServer, kMapFog));

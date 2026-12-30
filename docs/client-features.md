@@ -7,6 +7,7 @@ which of them its players may use. A server that knows nothing about them plays 
 | --- | --- | --- | --- |
 | [`soft_smoke`](#soft-smoke) | Smoke grenades fade out at walls and floors instead of ending in a hard edge | Allowed | Off until you choose |
 | [`volumetric_fog`](#volumetric-fog) | Fog takes its light from the sun and sky of the map | Allowed | Off until you choose |
+| [`ambient_occlusion`](#ambient-occlusion) | Corners and the places where things touch get a soft shade | Allowed | Off until you choose |
 
 The file also decides [whether there is fog](#fog), and which.
 
@@ -30,8 +31,9 @@ One file, `cse_features.json`, decides everything. The server creates it at the 
 {
   // "default", "off", "allow" or "require"
   "features": {
-    "soft_smoke":     "allow",
-    "volumetric_fog": "require"
+    "soft_smoke":        "allow",
+    "volumetric_fog":    "require",
+    "ambient_occlusion": "allow"
   },
 
   "fog": {
@@ -186,8 +188,8 @@ allows or requires it. Overview pictures always show the usual smoke.
 
 **Effect quality** in Options > Video, or `cl_effect_quality`, makes the smoke cheaper for slow graphics cards: `1` is
 High, the default, and `0` is Low. Low hides nearly the same. Single points can differ, mostly on thin things far away
-such as fences. A change applies at once. The option counts for volumetric fog and "Smooth colors and light" too, and is
-hidden only if the renderer can draw none of them.
+such as fences. A change applies at once. The option counts for volumetric fog, ambient occlusion and "Smooth colors
+and light" too, and is hidden only if the renderer can draw none of them.
 
 ## Volumetric fog
 
@@ -234,6 +236,66 @@ nothing is worked out and no memory is used.
 **Effect quality** makes the fog cheaper as well. With Low the edges between light and shade are coarser, above all in
 free fog. A change applies at once, except for the detail of the sunlight in free fog, which changes with the next map.
 
+## Ambient occlusion
+
+The light of a map has broad shadows, but hardly any fine shade where things touch, so crates seem to float and corners
+look flat. With `ambient_occlusion` walls, floors, crates, doors and window frames get a soft shade within 40 units of
+each other, on every map. Beside the edge of a wall and a floor a surface loses about 15 % of its brightness, in a
+corner where three surfaces meet about 25 %, and nowhere more than 35 %. The strength is fixed, for players and for
+servers.
+
+The effect is quiet: next to a picture without it, it is easy to see, but alone it mainly makes things stand on the
+ground. A stronger one would change too much about who is easy to see.
+
+**What gets no shade**
+
+- Players, hostages, weapons, dropped items and everything else made of models neither get nor cast any. The round
+  shadow under players is something else: the game has always had it, and `cl_shadows` turns it off.
+- Fences, glass, water, sky, sprites and smoke stay as they are.
+- Surfaces more than 2000 units away. The shade fades from 1000 units on.
+- What the screen does not show casts none. At the edge of the screen the shade can therefore change while you turn.
+- Up close and through a zoom the shade reaches less far than 40 units, and very thin things far away can miss it.
+- The spectator's inset picture, overview pictures, `envmap` and views under water have none.
+
+Lamps and walls in the sun get the shade too, because a map does not tell where its light comes from. In fog the shade
+gets weaker with distance, as the wall behind it does.
+
+**Fairness.** The shade is calculated and drawn before any player. So it never changes a player, never draws an outline,
+and never gives away one who is hidden. But the wall behind a player can get darker. Dark figures then stand out a
+little less and bright ones a little more.
+
+This was calculated for 3600 figures in generated rooms that resemble the stock maps, for each case and with both effect
+qualities. A level is one of the 255 steps of brightness on the screen. Contrast is how many levels a figure differs
+from what lies right beside its outline, and from the ring around it. The numbers cover both. Below 8 levels a figure is
+hard to see, and the last column counts those that fall from 8 or more to below 7.2. A few go the other way.
+
+| Case | Contrast without the shade | Average change | Largest changes | Figures that become hard to see |
+| --- | --- | --- | --- | --- |
+| Standing anywhere | 31 to 33 levels | -0.2 to 0 | -5.8 and +3.9 | at most 0.06 % |
+| Standing in a corner | 31 levels | -0.7 to -0.6 | -8.6 and +4.4 | at most 0.14 % |
+| Crouching in a corner | 28 levels | -0.8 to -0.6 | -7.8 and +4.9 | at most 0.61 % |
+| Far away in a corner, through a zoom | 30 to 31 levels | -0.6 to -0.5 | -8.8 and +3.7 | at most 0.19 % |
+| Crouching in a corner, highest gamma and brightness | 42 levels | -1.8 to -1.5 | -11.9 and +8.8 | at most 0.86 % |
+
+Stock maps, real player models, moving players and human eyes were not part of this. `"require"` is not recommended: it
+gains little fairness and keeps everybody without CounterStrikeExtended out. Use `"off"` if everybody has to see exactly
+the same.
+
+**Renderers.** Metal, Direct3D 12 and Vulkan draw ambient occlusion; OpenGL does not. As with [soft smoke](#soft-smoke),
+Vulkan needs 4x antialiasing or none, and `-nomsaa` turns antialiasing off. A server that requires ambient occlusion
+cannot be joined without it, and the message says what to change. If the graphics card fails to draw it during a map,
+the shade stays off until the next map, the console says why, and nobody has to leave.
+
+**HLTV and demos.** Ambient occlusion works in both, and the viewer's own setting decides. HLTV viewers need a server
+that allows or requires it.
+
+**Effect quality** makes the shade cheaper as well. Low is a little coarser and slightly weaker, and hides and shows
+players about the same. A change applies at once. The time on weak graphics cards has not been measured. If the game
+gets slow, choose Low or turn the feature off.
+
+**Memory.** At 1920x1080 the feature needs about 3 MB of graphics memory at High and 1 MB at Low, and 8 MB more without
+antialiasing. Maps where it is not in use need none.
+
 ## For plugin authors
 
 | Native | What it does |
@@ -279,8 +341,8 @@ the natives in full.
 
 Options > Video lists these features under **Depends on the server**. Each is **Off** or **If server allows**, which is
 the default. During a game the line below shows what the current server does with it. The console names are
-`cl_cse_<name>`, such as `cl_cse_soft_smoke` and `cl_cse_volumetric_fog`. A change applies from the next map or
-connection.
+`cl_cse_<name>`: `cl_cse_soft_smoke`, `cl_cse_volumetric_fog` and `cl_cse_ambient_occlusion`. A change applies from the
+next map or connection.
 
 `cse_status` in the console shows every feature of this client, the version in use or the reason why it is off, and the
 server's fog.
