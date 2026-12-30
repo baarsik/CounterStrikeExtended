@@ -223,7 +223,8 @@ void BotBrainSenses_Count(CCSBot *bot, bool breaks, bool heldShot) {
         return;
     }
 
-    if (fired || heldAnew || life.sight != Sight::None || life.sightTime < 0.0f || now - life.sightTime >= LookSeconds) {
+    if (fired || heldAnew || life.sight != Sight::None || life.sightTime < 0.0f
+        || now - life.sightTime >= LookSeconds) {
         life.sight = LookForEnemies(bot);
         life.sightTime = now;
     }

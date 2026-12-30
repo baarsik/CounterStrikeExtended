@@ -865,7 +865,7 @@ These figures are rebuilt, not measured: shots and views come from the play reco
 
 Until then a helper was chosen anew ten times a second. It turned back to the plan at each burst of
 its own and swapped places with others as they moved. Now it stays, and calls last 3 s instead of
-4, so that bots are sent for the same share of their life. Rebuilt the same way:
+4, so that bots are sent for about the same share of their life. Rebuilt the same way:
 
 | An hour of a bot's life | Chosen anew | Stays |
 | --- | --- | --- |

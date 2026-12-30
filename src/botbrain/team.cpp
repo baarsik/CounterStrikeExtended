@@ -1049,7 +1049,7 @@ void Coordinator::Update(const World &world, const TeamModel &model, const bb_pl
 
 void Coordinator::AssignSupport(const bb_player_state *players, std::uint32_t count, float time) {
     // A fight or a teammate's death draws help this long after it; then he is safe, or nobody is left to trade. It
-    // was 4 s while helpers kept being swapped. Now that they stay, 3 s send bots for the same share of their life.
+    // was 4 s while helpers kept being swapped. Now that they stay, 3 s send bots for about as much of their life.
     constexpr float TroubleSeconds = 3.0f;
     // A shot is a fight only of one who saw an enemy this lately, both of the one who calls and of one who might
     // come: long enough for an enemy just killed or gone behind a corner. Bots that also fire at nothing were sent

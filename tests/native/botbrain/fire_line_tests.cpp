@@ -262,6 +262,22 @@ void TestMateInLine() {
     CHECK(!Blocks({ Mate(100.0f, 0.0f) }, -20.0f));
 }
 
+// A teammate on the head of a ducked player, whose gun is 6 units under his feet, is in no shot but one upwards.
+void TestMateOnHead() {
+    constexpr float DuckedGunHeight = 30.0f;
+    constexpr float DuckedTop = 36.0f;
+    constexpr bb_vec3 DuckedGun = { 0.0f, 0.0f, DuckedGunHeight };
+    Body above = Mate(0.0f, 0.0f);
+    above.low.z += DuckedTop;
+    above.high.z += DuckedTop;
+    constexpr float Turn = 10.0f;
+    for (float yaw = 0.0f; yaw < 360.0f; yaw += Turn) {
+        CHECK(!MateBlocks(DuckedGun, Direction(0.0f, yaw), &above, 1));
+    }
+
+    CHECK(MateBlocks(DuckedGun, Direction(-60.0f, 0.0f), &above, 1));
+}
+
 // Whoever the line meets first counts.
 void TestEnemyBeforeMate() {
     CHECK(!Blocks({ Enemy(150.0f, 0.0f) }));
@@ -326,6 +342,7 @@ int main() {
     TestAsideBehind();
     TestKnife();
     TestMateInLine();
+    TestMateOnHead();
     TestEnemyBeforeMate();
     TestGuard();
     if (g_failures != 0) {

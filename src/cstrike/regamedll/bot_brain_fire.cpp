@@ -31,13 +31,14 @@ bool Narrow(float start, float direction, float low, float high, float &enters, 
 }
 
 // How far along a line somebody's box begins, made wider by the margin; infinity when the line does not meet it.
+// It is not made higher: a ducked player's gun is only 6 units under a teammate who stands on his head.
 float MetAt(const bb_vec3 &gun, const bb_vec3 &direction, const Body &body) {
     constexpr float Never = std::numeric_limits<float>::infinity();
     float enters = 0.0f;
     float leaves = Never;
     const bool meets = Narrow(gun.x, direction.x, body.low.x - NearMargin, body.high.x + NearMargin, enters, leaves)
         && Narrow(gun.y, direction.y, body.low.y - NearMargin, body.high.y + NearMargin, enters, leaves)
-        && Narrow(gun.z, direction.z, body.low.z - NearMargin, body.high.z + NearMargin, enters, leaves);
+        && Narrow(gun.z, direction.z, body.low.z, body.high.z, enters, leaves);
     return meets ? enters : Never;
 }
 
