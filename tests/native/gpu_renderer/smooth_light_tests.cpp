@@ -395,9 +395,9 @@ DrawPacket Blended(DrawPacket draw) {
     return draw;
 }
 
-using Reading = double (*)(const light_test::Image&, double, double);
+using Reading = double (*)(const light_test::Image&, double, double, light_test::Weights);
 
-// The share of colors within one level of the reference.
+// The share of colors within one level of the reference, with exact weights or with those of 8 bits.
 double ShareWithinLevel(const Picture& picture, const Wall& wall, Reading read) {
     int within = 0;
     for (int y = 0; y < kSide; ++y) {
@@ -405,8 +405,11 @@ double ShareWithinLevel(const Picture& picture, const Wall& wall, Reading read) 
             const double s = (x + 0.5) / kSide * (wall.width - 1);
             const double t = (y + 0.5) / kSide * (wall.height - 1);
             for (int color = 0; color < kColors; ++color) {
-                const double expected = kFullLevel * read(wall.light[static_cast<std::size_t>(color)], s, t);
-                within += std::fabs(Level(picture, x, y, color) - expected) <= 1.0;
+                const auto matches = [&](light_test::Weights weights) {
+                    const auto& light = wall.light[static_cast<std::size_t>(color)];
+                    return std::fabs(Level(picture, x, y, color) - kFullLevel * read(light, s, t, weights)) <= 1.0;
+                };
+                within += matches(light_test::Weights::Exact) || matches(light_test::Weights::EightBits);
             }
         }
     }

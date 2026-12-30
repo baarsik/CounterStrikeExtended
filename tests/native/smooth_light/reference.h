@@ -30,13 +30,17 @@ double Light(int tableValue);
 // The block that the page writer should produce, before it is rounded to the page's format.
 Image ReferenceBlock(const Image& light);
 
+// How exactly a graphics card weighs neighboring values. Direct3D asks for no more than 8 bits, and WARP cuts off the
+// rest.
+enum class Weights { Exact, EightBits };
+
 // Reads between the four nearest values, as a graphics card does. Whole numbers are the middles of the values.
-double ReadStraight(const Image& image, double x, double y);
+double ReadStraight(const Image& image, double x, double y, Weights weights = Weights::Exact);
 
 // A place on a surface, in luxels from its first luxel, on a page with four texels for each luxel. ReadLow reads once
 // and ReadHigh four times.
-double ReadLow(const Image& block, double s, double t);
-double ReadHigh(const Image& block, double s, double t);
+double ReadLow(const Image& block, double s, double t, Weights weights = Weights::Exact);
+double ReadHigh(const Image& block, double s, double t, Weights weights = Weights::Exact);
 
 // What ReadHigh should give: a quadratic B-spline through the light, which continues in a straight line at the edges.
 double Spline(const Image& light, double s, double t);

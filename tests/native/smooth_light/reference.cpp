@@ -88,11 +88,15 @@ Image ReferenceBlock(const Image& light) {
     return block;
 }
 
-double ReadStraight(const Image& image, double x, double y) {
+double ReadStraight(const Image& image, double x, double y, Weights weights) {
+    const auto weight = [weights](double fraction) {
+        constexpr double kEightBitSteps = 256.0;
+        return weights == Weights::Exact ? fraction : std::floor(fraction * kEightBitSteps) / kEightBitSteps;
+    };
     const int column = static_cast<int>(std::floor(x));
     const int row = static_cast<int>(std::floor(y));
-    const double right = x - column;
-    const double down = y - row;
+    const double right = weight(x - column);
+    const double down = weight(y - row);
     const int left = std::clamp(column, 0, image.width - 1);
     const int next = std::clamp(column + 1, 0, image.width - 1);
     const int top = std::clamp(row, 0, image.height - 1);
@@ -101,11 +105,11 @@ double ReadStraight(const Image& image, double x, double y) {
         + (image.At(left, below) * (1.0 - right) + image.At(next, below) * right) * down;
 }
 
-double ReadLow(const Image& block, double s, double t) {
-    return ReadStraight(block, TexelPosition(s), TexelPosition(t));
+double ReadLow(const Image& block, double s, double t, Weights weights) {
+    return ReadStraight(block, TexelPosition(s), TexelPosition(t), weights);
 }
 
-double ReadHigh(const Image& block, double s, double t) {
+double ReadHigh(const Image& block, double s, double t, Weights weights) {
     const auto offset = [](double texel) {
         const double place = Fraction(texel + 0.5);
         return place * (place - 1.0) + 0.5;
@@ -114,8 +118,9 @@ double ReadHigh(const Image& block, double s, double t) {
     const double y = TexelPosition(t);
     const double right = offset(x);
     const double down = offset(y);
-    return (ReadStraight(block, x - right, y - down) + ReadStraight(block, x + right, y - down)
-               + ReadStraight(block, x - right, y + down) + ReadStraight(block, x + right, y + down)) / 4.0;
+    return (ReadStraight(block, x - right, y - down, weights) + ReadStraight(block, x + right, y - down, weights)
+               + ReadStraight(block, x - right, y + down, weights)
+               + ReadStraight(block, x + right, y + down, weights)) / 4.0;
 }
 
 double Spline(const Image& light, double s, double t) {

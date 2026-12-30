@@ -286,6 +286,8 @@ bit of a sum into different noise, and shading languages do not fix how its `dot
 - WARP gave the same reset and step numbers, and a difference of two in the viewport cases that fits 8-bit filter
   weights. Both were measured against Parallels' OpenGL and its intermediate passes were not captured, so the
   causes are inferred there.
+- WARP cuts the weights of linear filtering to 8 bits. Light that is read four times is then up to 1.3 levels away from
+  exact weights where neighboring texels differ by the whole range, so the smooth light cases accept both.
 - Parallels' OpenGL appears to treat `GL_CLAMP`, flat provoking vertices and the grain hash differently from every
   other driver here. Both cases report themselves as skipped when `GL_RENDERER` names Parallels.
   `radar-gl-parity` agrees with that driver and still runs, and the night vision cases with a computed oracle do
