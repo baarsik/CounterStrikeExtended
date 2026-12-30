@@ -1823,6 +1823,37 @@ void TestGapRunUp() {
     CHECK(!ChooseGap(narrow.map, narrow.state, narrow.params, takeoff, landing, plan, progress));
 }
 
+// From a sill before a wall, where there is no room to run up, a player jumps down over a gap
+// from a stand.
+void TestGapFromSill() {
+    constexpr float SillTop = 150.0f;
+    constexpr float LandingTop = 80.0f;
+    constexpr float East = 200.0f;
+    constexpr float HalfWidth = 16.0f;
+    constexpr float Deep = 20.0f;
+    constexpr float WallTop = 230.0f;
+    constexpr float Wide = 44.0f;
+    constexpr float MostSeconds = 4.0f;
+    // A second spawn, so that the graph has places up there.
+    const std::string spawn = "{\n\"classname\" \"info_player_start\"\n\"origin\" \"200 0 187\"\n}\n";
+    const std::vector<TestBox> boxes = {
+        { East - Deep, -HalfWidth, East, HalfWidth, SillTop },
+        { East - 2.0f * Deep, -HalfWidth, East - Deep, HalfWidth, WallTop },
+        { East + Wide, -150.0f, 480.0f, 150.0f, LandingTop },
+    };
+    const Vec3 goal(400.0f, 0.0f, LandingTop);
+    Walker walker(BoxesMap(boxes, {}, spawn), Vec3(East, 0.0f, SillTop));
+    walker.route.SetGoal(goal);
+    const float end = walker.time + MostSeconds;
+    while (!walker.At(goal) && walker.time < end) {
+        walker.Frame();
+    }
+
+    CHECK(walker.At(goal));
+    CHECK(walker.events.size() == 1 && walker.events[0].kind == BB_ROUTE_EVENT_LANDED);
+    CHECK(!walker.events.empty() && walker.events[0].move == static_cast<int>(NavMove::Gap));
+}
+
 // Two platforms with a pit too deep to climb out of between them, the far one
 // higher than a jump lifts the feet: only a jump that lands ducked gets there.
 // The stair is a beam that leads straight to where that jump starts from.
@@ -8884,6 +8915,7 @@ int main() {
     TestFollowsRunner();
     TestGapUp();
     TestGapRunUp();
+    TestGapFromSill();
     TestDuckedDrop();
     TestDuckedDropEnds();
     TestDuckedDropCost();

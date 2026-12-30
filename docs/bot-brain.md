@@ -134,9 +134,9 @@ jump height, as `World::BuildGraph` does for every world the server creates
   [`map/gaps.h`](../src/botbrain/map/gaps.h): from a stand at the takeoff and 24
   units around it. Of the places two areas have for one, those that ask for the shortest
   leap come first. A gap that never lands is left out where there is another way.
-  On the 25 stock maps this leaves 3,566 of 4,050 links, and simulated players that begin
-  them from anywhere near land 91 times in 100, against 18 before, when the route
-  jumped from where it was.
+  On the 25 stock maps this leaves 3,619 of 4,050 links, and simulated players that begin
+  them from anywhere near land about nine times in ten, against 18 in 100 before, when the
+  route jumped from where it was.
 - **Areas.** Samples that walk to each other both ways on one plane merge
   into rectangles of up to 16 by 16 cells; ground no player reaches from a
   spawn (roofs, sealed spaces) is dropped. An area link keeps the boundary
@@ -254,8 +254,9 @@ off the ground is no try, and it lines up again: while a bot throws a grenade th
 takes its jumps away, for a second or more. The view stays the policy's.
 
 Over a gap a bot goes at once if it comes running fast enough along it. Any other steps
-back first, 24 to 96 units as there is ground for, runs up and jumps at the edge, ducks
-in the air where only that gets it up there, and brakes to come down where it should.
+back first, 24 to 96 units as there is ground for, runs up and jumps at the edge, or from a
+stand where only that lands. It ducks in the air where only that gets it up there, and
+brakes to come down where it should.
 The route tries by the game's rules which of these lands from where the bot is; if none
 does, it takes another way for 20 s without a jump.
 

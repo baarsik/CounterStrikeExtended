@@ -149,7 +149,7 @@ bool Crosses(const PlayerMover &mover, const GapPlan &plan, PlayerMoveState stat
 }
 
 // Finds a way over for a player in this state: at once, then by each run-up there is ground
-// for, each without a duck first.
+// for, then from a stand at the takeoff, each without a duck first.
 bool Choose(const Bsp &map, const PlayerMover &mover, const PlayerMoveState &player, const Vec3 &takeoff,
     const Vec3 &landing, GapPlan &plan, GapProgress &progress, float &seconds, int &frameBudget) {
     plan = GapPlan();
@@ -191,7 +191,10 @@ bool Choose(const Bsp &map, const PlayerMover &mover, const PlayerMoveState &pla
         }
     }
 
-    return false;
+    // Where there is no room to run up, as on a sill, a jump from a stand may do: down over
+    // a gap it carries far enough.
+    plan.start = takeoff;
+    return crosses();
 }
 
 } // namespace
