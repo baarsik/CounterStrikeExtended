@@ -183,9 +183,12 @@ float VisibleShare(const Fog& fog, bool drawnAsFree, const float (&eye)[3], cons
     if (fog.kind == Kind::Free && drawnAsFree) {
         constexpr int kUp = 2;
         const double density = static_cast<double>(fog.density) / kDensityScale;
-        const double share = MeanFreeDensity(static_cast<double>(eye[kUp]) - fog.base,
-            static_cast<double>(point[kUp]) - fog.base, fog.falloff);
-        return static_cast<float>(std::exp(-density * share * std::sqrt(distanceSquared)));
+        // The part of the way to the point that has fog in the picture.
+        const double part = depth > kFreeFogDepth ? kFreeFogDepth / depth : 1.0;
+        const double eyeHeight = static_cast<double>(eye[kUp]) - fog.base;
+        const double climb = static_cast<double>(point[kUp]) - eye[kUp];
+        const double share = MeanFreeDensity(eyeHeight, eyeHeight + climb * part, fog.falloff);
+        return static_cast<float>(std::exp(-density * share * std::sqrt(distanceSquared) * part));
     }
     // Nothing behind the eye is hidden.
     const double thickness = ToFlatFog(fog).density * std::max(depth, 0.0);

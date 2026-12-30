@@ -452,6 +452,8 @@ void MatchedLimits(Checks& checks) {
 
 // Visible share ---------------------------------------------------------------
 
+static_assert(cse::fog::kFreeFogDepth == fog_test::GridDepth);
+
 float ShareBetween(const Fog& fog, bool drawnAsFree, Vec from, Vec to, Vec forward) {
     const float eye[3] = {static_cast<float>(from.x), static_cast<float>(from.y), static_cast<float>(from.z)};
     const float point[3] = {static_cast<float>(to.x), static_cast<float>(to.y), static_cast<float>(to.z)};
@@ -472,7 +474,9 @@ void FreeShare(Checks& checks) {
             const Ray ray = RandomRay(random);
             const double depth = random.Between(1.0, fog_test::GridDepth);
             const Vec end = ray.eye + ray.direction * (depth / ray.depthPerUnit);
-            const double closed = ShareBetween(MakeFog(Kind::Free, density), true, ray.eye, end, ray.direction);
+            // Its product with the way to the end is the depth.
+            const Vec forward = ray.direction * ray.depthPerUnit;
+            const double closed = ShareBetween(MakeFog(Kind::Free, density), true, ray.eye, end, forward);
             error = std::max(error, std::fabs(reference.March(ray, depth, Steps).share - closed));
             const FogReference::Column column = reference.MakeColumn(ray);
             double before = 1.0;
@@ -501,7 +505,7 @@ void VisibleShare(Checks& checks) {
         if (Dot(toward, forward) < 0.0) {
             toward = toward * -1.0;
         }
-        const double distance = random.Between(1.0, 5000.0);
+        const double distance = random.Between(1.0, 2.0 * fog_test::GridDepth);
         const double depth = distance * Dot(toward, forward);
         const Vec point = eye + toward * distance;
 
@@ -519,7 +523,9 @@ void VisibleShare(Checks& checks) {
         replacedError = std::max(replacedError, std::fabs(ShareBetween(free, false, eye, point, forward)
             - fog_test::FlatShare(1.5 * free.density / 1.0e6, depth)));
         const double share = ShareBetween(free, true, eye, point, forward);
-        freeError = std::max(freeError, std::fabs(share - fog_test::FreeShareInSteps(free, eye, point, 20000)));
+        // Behind the last slice of the grid the picture gets no more fog.
+        const Vec last = eye + toward * (distance * std::min(fog_test::GridDepth / depth, 1.0));
+        freeError = std::max(freeError, std::fabs(share - fog_test::FreeShareInSteps(free, eye, last, 20000)));
         rise = std::max(rise, share - ShareBetween(free, true, eye, eye + toward * (distance * 0.9), forward));
     }
     checks.AtMost("matched", matchedError, Limit);
@@ -536,6 +542,11 @@ void VisibleShare(Checks& checks) {
     Near(checks, "free by hand",
         ShareBetween(MakeFog(Kind::Free, 400), true, {0.0, 0.0, 250.0}, {1500.0, 0.0, 250.0}, forward), 0.694948,
         1.0e-6);
+    // Drawn, 8000 units straight ahead have the fog of 4096: exp(-1.6384). To the side it is the depth that counts.
+    Near(checks, "free far away", ShareBetween(MakeFog(Kind::Free, 400), true, {}, {8000.0, 0.0, 0.0}, {1.0, 0.0, 0.0}),
+        std::exp(-1.6384), 1.0e-6);
+    Near(checks, "free far away to the side",
+        ShareBetween(MakeFog(Kind::Free, 400), true, {}, {8000.0, 0.0, 0.0}, forward), std::exp(-0.4 * 5.12), 1.0e-6);
     checks.True("a point behind the eye",
         ShareBetween(MakeFog(Kind::Matched, 10000), false, {}, {-900.0, 0.0, 0.0}, forward) == 1.0f);
     checks.True("the eye itself", ShareBetween(MakeFog(Kind::Free, 1000), true, {}, {}, forward) == 1.0f
