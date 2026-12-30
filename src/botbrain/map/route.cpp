@@ -2786,9 +2786,11 @@ void Route::SteerClimb(const NavGraph &graph, const RouteInput &input, const Bsp
     // that has come to its place before the box and touches nothing goes on into the face.
     // Turned back to that place it would touch the ladder with its keys away from it, which
     // throws a player off, again and again.
+    // Only before such a ladder: from behind one the face is the other way.
     const auto mount = [&] {
         const Vec3 place = before(MountInset);
-        const bool isBeforeFace = std::fabs(Dot(input.feet - climb.middle, climb.across)) <= climb.halfWidth;
+        const bool isBeforeFace = ladder.lean > 0.0f && inFront
+            && std::fabs(Dot(input.feet - climb.middle, climb.across)) <= climb.halfWidth;
         if (isBeforeFace && Dot(input.feet - place, climb.out) <= LineReached) {
             head(climb.out * -1.0f, 0.0f);
         } else {

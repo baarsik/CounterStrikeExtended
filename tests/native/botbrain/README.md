@@ -32,7 +32,8 @@ fall on the way down, a corner does not hold it and a narrow ledge does, and of 
 places as near to a ladder every platform takes the same; it fails at
 once where it is cut off from the ladder, and leaves the exit with a level view. A ladder that leans away from
 its climbers, as on de_inferno, is touched only inside its box, by the game's rule
-and by `ladder_climber.h`: a bot that looks elsewhere gets onto it and up it. They
+and by `ladder_climber.h`: a bot that looks elsewhere gets onto it and up it. A free-standing upright ladder is
+climbed from behind too. They
 also cover which ladders the graph lists and on which side each is climbed. Further
 checks cover paths with delayed links, how a route reports moves that landed or
 failed and what it then avoids, that it starts afresh in a new round or when its
