@@ -42,7 +42,7 @@ function(cse_add_metal_shaders target)
     # Any header can reach any library, so editing one rebuilds them all.
     file(GLOB headers CONFIGURE_DEPENDS "${shaders}/metal/*.h" "${shaders}/shared/*.h")
     # Exact arithmetic makes the many logarithms and exponentials of soft smoke more than twice as expensive. Ambient
-    # occlusion has as many square roots, sines and cosines.
+    # occlusion has many square roots.
     set(fast_math_shaders soft_smoke ambient_occlusion)
     # gpu_shader_catalog.cpp includes these headers and uses these symbols.
     foreach(shader legacy_vertex:LegacyVertex legacy_fragment:LegacyFragment effect_vertex:EffectVertex

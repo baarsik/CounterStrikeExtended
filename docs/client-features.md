@@ -314,11 +314,20 @@ the shade stays off until the next map, the console says why, and nobody has to 
 that allows or requires it.
 
 **Effect quality** makes the shade cheaper as well. Low is a little coarser and slightly weaker, and hides and shows
-players about the same. A change applies at once. The time on weak graphics cards has not been measured. If the game
-gets slow, choose Low or turn the feature off.
+players about the same. A change applies at once.
 
-**Memory.** At 1920x1080 the feature needs about 3 MB of graphics memory at High and 1 MB at Low, and 8 MB more without
-antialiasing. Maps where it is not in use need none.
+**Time and memory.** Measured in five views on an Apple M5 Max with Metal. The time is what the graphics chip needs more
+for each picture, and the memory is the median of what the graphics driver takes more.
+
+| Size | Antialiasing | Time at Low | Time at High | Memory at Low | Memory at High |
+| --- | --- | --- | --- | --- | --- |
+| 1920x1080 | 4x | 0.12 to 0.16 ms | 0.20 to 0.24 ms | 5 MB | 7 MB |
+| 1920x1080 | none | 0.06 to 0.09 ms | 0.13 to 0.16 ms | 13 MB | 16 MB |
+| 3840x2160 | 4x | 0.44 to 0.72 ms | 0.57 to 0.86 ms | 5 MB | 7 MB |
+| 3840x2160 | none | 0.18 to 0.25 ms | 0.21 to 0.32 ms | 39 MB | 41 MB |
+
+Weaker graphics cards need more time, which has not been measured. If the game gets slow, choose Low, use less
+antialiasing or turn the feature off. Maps where it is not in use need neither time nor memory.
 
 ## For plugin authors
 
