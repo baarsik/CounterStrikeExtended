@@ -9,6 +9,7 @@
 #include "conprint.h"
 #include "cvar.h"
 #include "host.h"
+#include "ref_params.h"
 
 #include <cassert>
 #include <cmath>
@@ -20,7 +21,9 @@
 
 client_static_t cls;
 cvar_t gl_fog = {const_cast<char*>("gl_fog"), const_cast<char*>("1"), 0, 1.0f, nullptr};
-int g_iWaterLevel = 0;
+// Set by the production V_CalcRefdef. A value that hides all fog shows if that does not happen.
+int g_iWaterLevel = 3;
+int g_iUser1 = 0;
 extern qboolean g_bFogSkybox;
 extern qboolean g_bUserFogOn;
 extern float flFogDensity;
@@ -105,6 +108,13 @@ bool g_bUnassigned;
 void CSE_ResetExtendedStats(bool) {}
 void NativeRadar_InitHud() {}
 
+#undef CL_DLLEXPORT
+#define CL_DLLEXPORT
+void V_CalcIntermissionRefdef(ref_params_s*) {}
+void V_CalcSpectatorRefdef(ref_params_s*) {}
+void V_CalcNormalRefdef(ref_params_s*) {}
+void NativeRadar_SetView(const float*, const float*) {}
+
 const byte* messageNext = nullptr;
 const byte* messageEnd = nullptr;
 bool messageComplete = true;
@@ -136,6 +146,8 @@ constexpr char kMapFog[] = "0 1 200 190 170 500 15 90 15 100";
 constexpr char kFreeFog[] = "1 2 200 100 50 400 0 500 300";
 
 CHud hud;
+// Of the player, as the engine knows it.
+int waterLevel = 0;
 
 struct Drawn {
     bool on;
@@ -145,6 +157,9 @@ struct Drawn {
 
 // The fog that the next picture has.
 Drawn Draw() {
+    ref_params_s view{};
+    view.waterlevel = waterLevel;
+    V_CalcRefdef(&view);
     RenderFog();
     Drawn drawn{g_bUserFogOn != 0, flFogDensity, {}};
     for (int channel = 0; channel < 3; ++channel) {
@@ -179,7 +194,7 @@ void Connect() {
     CL_ResetCseFeatures();
     cls.demoplayback = false;
     gl_fog.value = 1.0f;
-    g_iWaterLevel = 0;
+    waterLevel = 0;
     featureVariables.at(kFogFeature)->value = 1.0f;
 }
 
@@ -197,11 +212,11 @@ void TestGameFog() {
     RequireNone();
     ReceiveFog(10, 20, 30, 0.002f);
     RequireFog(0.002f, 10, 20, 30);
-    g_iWaterLevel = 1;
+    waterLevel = 1;
     RequireFog(0.002f, 10, 20, 30);
-    g_iWaterLevel = 2;
+    waterLevel = 2;
     RequireNone();
-    g_iWaterLevel = 0;
+    waterLevel = 0;
     gl_fog.value = 0.0f;
     RequireNone();
     gl_fog.value = 1.0f;
@@ -247,11 +262,13 @@ void TestLocked() {
     Join("1", kLockedFog);
     gl_fog.value = 0.0f;
     RequireFog(0.0005f, 200, 190, 170);
-    g_iWaterLevel = 2;
+    waterLevel = 2;
     RequireFog(0.0005f, 200, 190, 170);
-    // Under water the water's own fog counts.
-    g_iWaterLevel = 3;
+    // Under water the water's own fog counts, and out of it the server's again, also without a weapon.
+    waterLevel = 3;
     RequireNone();
+    waterLevel = 0;
+    RequireFog(0.0005f, 200, 190, 170);
     // The player's own setting for the feature only changes how the fog looks.
     Connect();
     featureVariables.at(kFogFeature)->value = 0.0f;
@@ -263,11 +280,11 @@ void TestLocked() {
 void TestNotLocked() {
     Join("1,01", kMapFog);
     RequireFog(0.0005f, 200, 190, 170);
-    g_iWaterLevel = 1;
+    waterLevel = 1;
     RequireFog(0.0005f, 200, 190, 170);
-    g_iWaterLevel = 2;
+    waterLevel = 2;
     RequireNone();
-    g_iWaterLevel = 0;
+    waterLevel = 0;
     gl_fog.value = 0.0f;
     RequireNone();
 }
@@ -284,7 +301,7 @@ void TestViewers() {
     Connect();
     CL_SetCseServerinfo("\\proxy\\10.0.0.1:27015\\cse\\1,0!1\\csefog\\1 1 200 190 170 500 15 90 15 100");
     RequireFog(0.0005f, 200, 190, 170);
-    g_iWaterLevel = 2;
+    waterLevel = 2;
     RequireNone();
 }
 

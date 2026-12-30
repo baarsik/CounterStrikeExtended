@@ -14,6 +14,8 @@ tri = (CLIENT / 'tri.cpp').read_text(encoding='cp1252')
 constants = re.search(r'^namespace \{.*?^\}', tri, re.M | re.S)[0]
 parts = [constants] + [function(tri, name, 'tri.cpp')
                        for name in ('Fog_SetEngineFactory', 'RenderServerFog', 'RenderFog')]
+view = (CLIENT / 'view.cpp').read_text(encoding='cp1252')
+parts.append(function(view, 'V_CalcRefdef', 'view.cpp'))
 messages = (CLIENT / 'hud_msg.cpp').read_text(encoding='cp1252')
 parts += [function(messages, name, 'hud_msg.cpp') for name in ('MsgFunc_InitHUD', 'MsgFunc_Fog')]
 (OUTPUT / 'client_fog.inc').write_text('\n\n'.join(parts) + '\n')

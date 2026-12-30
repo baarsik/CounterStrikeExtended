@@ -38,7 +38,6 @@
 static entvars_t ev[32];
 static int num_ents;
 bool g_bInBombZone;
-int g_iWaterLevel;
 int g_iFreezeTimeOver;
 extern int g_iPlayerFlags;
 extern int g_iWeaponFlags;
@@ -741,7 +740,6 @@ void HUD_WeaponsPostThink( local_state_s* from, local_state_s* to, usercmd_t* cm
 	g_iPlayerFlags = player.pev->flags;
 	player.pev->deadflag = from->client.deadflag;
 	player.pev->waterlevel = from->client.waterlevel;
-	g_iWaterLevel = player.pev->waterlevel;
 	player.pev->maxspeed = from->client.maxspeed;
 	player.pev->punchangle = from->client.punchangle;
 	player.pev->fov = from->client.fov;
