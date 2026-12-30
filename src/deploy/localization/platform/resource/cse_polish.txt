@@ -173,6 +173,7 @@
         "CSEVideo_VSync" "Synchronizacja pionowa"
         "CSEVideo_ShowFrameRate" "Pokazuj liczbę klatek"
         "CSEVideo_TextureFiltering" "Wygładzone tekstury"
+        "CSEVideo_SmoothLight" "Płynne kolory i światło"
         "CSEVideo_WidescreenFOV" "Panoramiczne pole widzenia"
         "CSEVideo_UseShaders" "Używaj shaderów"
         "CSEVideo_ServerShadersNote" "Ten serwer wyłącza te shadery."

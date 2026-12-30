@@ -216,6 +216,7 @@ COptionsSubVideo::COptionsSubVideo(vgui2::Panel* parent) : BaseClass(parent, nul
         "gl_widescreen_yfov");
     m_pTextureFiltering = new CCvarToggleCheckButton(this, "TextureFiltering", "#CSEVideo_TextureFiltering",
         "r_prefertexturefiltering");
+    m_pSmoothLight = new CCvarToggleCheckButton(this, "SmoothLight", "#CSEVideo_SmoothLight", "gl_smooth_light");
     m_pUseShaders = new CCvarToggleCheckButton(this, "UseShaders", "#CSEVideo_UseShaders", "gl_use_shaders");
 
     m_pRestartNote = AddNotice("RestartNote", "#CSEVideo_RestartNote");
@@ -236,6 +237,8 @@ COptionsSubVideo::COptionsSubVideo(vgui2::Panel* parent) : BaseClass(parent, nul
     AddRow("#GameUI_Brightness", m_pBrightnessSlider, m_pBrightnessValue);
     AddRow("#GameUI_Gamma", m_pGammaSlider, m_pGammaValue);
     AddRow(nullptr, m_pTextureFiltering);
+    AddRow(nullptr, m_pSmoothLight);
+    m_pSmoothLightNote = AddNote("SmoothLightNote", "#CSEVideo_FeatureRenderer");
     AddRow(nullptr, m_pWidescreenFOV);
     AddRow(nullptr, m_pUseShaders);
     m_pServerShadersNote = AddNote("ServerShadersNote", "#CSEVideo_ServerShadersNote");
@@ -243,7 +246,8 @@ COptionsSubVideo::COptionsSubVideo(vgui2::Panel* parent) : BaseClass(parent, nul
 
     for (vgui2::Panel* control : std::initializer_list<vgui2::Panel*>{m_pDisplay, m_pDisplayMode, m_pMode,
              m_pScaling, m_pRenderer, m_pVsync, m_pFrameRate, m_pEffectQuality, m_pLowLatency, m_pShowFrameRate,
-             m_pBrightnessSlider, m_pGammaSlider, m_pWidescreenFOV, m_pTextureFiltering, m_pUseShaders}) {
+             m_pBrightnessSlider, m_pGammaSlider, m_pWidescreenFOV, m_pTextureFiltering, m_pSmoothLight,
+             m_pUseShaders}) {
         control->AddActionSignalTarget(this);
     }
 
@@ -294,6 +298,7 @@ void COptionsSubVideo::OnResetData() {
     m_pShowFrameRate->Reset();
     m_pWidescreenFOV->Reset();
     m_pTextureFiltering->Reset();
+    m_pSmoothLight->Reset();
     m_pUseShaders->Reset();
     ResetEffectQuality();
     ResetServerFeatures();
@@ -509,6 +514,7 @@ void COptionsSubVideo::UpdateRows() {
     SetRowShown(m_pScalingNote, fullscreen && reshaped);
     SetRowShown(m_pRestartNote, RestartPending());
     UpdateShaderRow();
+    UpdateSmoothLightRow();
     UpdateServerFeatures();
 }
 
@@ -516,6 +522,7 @@ void COptionsSubVideo::OnThink() {
     BaseClass::OnThink();
     // The page stays open while the player joins or leaves a server.
     UpdateShaderRow();
+    UpdateSmoothLightRow();
     UpdateServerFeatures();
 }
 
@@ -528,6 +535,16 @@ void COptionsSubVideo::UpdateShaderRow() {
     SetRowShown(m_pUseShaders, supported);
     m_pUseShaders->SetEnabled(!serverDisallows);
     SetRowShown(m_pServerShadersNote, supported && serverDisallows);
+}
+
+bool COptionsSubVideo::SmoothLightSupported() const {
+    return CvarInt("gl_smooth_light_supported") != 0;
+}
+
+void COptionsSubVideo::UpdateSmoothLightRow() {
+    const bool supported = SmoothLightSupported();
+    m_pSmoothLight->SetEnabled(supported);
+    SetRowShown(m_pSmoothLightNote, !supported);
 }
 
 void COptionsSubVideo::ResetEffectQuality() {
@@ -588,7 +605,7 @@ void COptionsSubVideo::ResetServerFeatures() {
 }
 
 void COptionsSubVideo::UpdateServerFeatures() {
-    bool effectQualityUsed = false;
+    bool effectQualityUsed = SmoothLightSupported();
     for (ServerFeature& feature : m_serverFeatures) {
         cse::clientfeatures::FeatureState state{};
         state.size = sizeof(state);
@@ -790,6 +807,7 @@ void COptionsSubVideo::OnApplyChanges() {
     m_pGammaSlider->ApplyChanges();
     m_pWidescreenFOV->ApplyChanges();
     m_pTextureFiltering->ApplyChanges();
+    m_pSmoothLight->ApplyChanges();
     m_pUseShaders->ApplyChanges();
     m_pLowLatency->ApplyChanges();
     // cl_showfps has detailed levels above 1; keep them unless the box was changed.

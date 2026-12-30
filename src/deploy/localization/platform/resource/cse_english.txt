@@ -173,6 +173,7 @@
         "CSEVideo_VSync" "Vertical sync"
         "CSEVideo_ShowFrameRate" "Show frame rate"
         "CSEVideo_TextureFiltering" "Smooth textures"
+        "CSEVideo_SmoothLight" "Smooth colors and light"
         "CSEVideo_WidescreenFOV" "Widescreen field of view"
         "CSEVideo_UseShaders" "Use shaders"
         "CSEVideo_ServerShadersNote" "This server turns these shaders off."

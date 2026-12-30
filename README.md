@@ -119,6 +119,7 @@ Defaults apply to a fresh configuration; existing archived values are kept.
 | Keep the aspect ratio of a fullscreen resolution with black bars, or stretch it over the monitor; switches live | Client | Keep | Options → Video → Scaling, `vid_stretch_aspect`, `-stretchaspect` |
 | Soft smoke: smoke grenades fade out at walls and floors instead of ending in a hard edge. Not with OpenGL; the server has to allow it | Client | On if the server allows it | Options → Video → Soft smoke and Effect quality, `cl_cse_soft_smoke`, `cl_effect_quality` ([details](docs/client-features.md#soft-smoke)) |
 | Volumetric fog: a server's fog takes its light from the sun and sky of the map. Not with OpenGL; the server has to allow it and set fog, or the map has its own | Client | On if the server allows it | Options → Video → Volumetric fog and Effect quality, `cl_cse_volumetric_fog`, `cl_effect_quality` ([details](docs/client-features.md#volumetric-fog)) |
+| Smooth colors and light: no visible steps in dark walls, fog and other slow gradients, and no creases in the light of the map. The average brightness stays the same. Not with OpenGL | Client | On | Options → Video → Smooth colors and light, and Effect quality, `gl_smooth_light`, `cl_effect_quality` |
 | Batched, indexed studio-model drawing | Client | On | `r_studio_batch` |
 | WebP images for UI, fonts, logos and HLTV banners; lossless WebP screenshots | Client, HLTV | On | — |
 | SDL3 windowing, input, audio and video playback | All | Always | — |
@@ -314,13 +315,14 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | --- | --- | --- |
 | `cl_cse_soft_smoke` | `1` | Draw [soft smoke](docs/client-features.md#soft-smoke) where the server allows it; `0` keeps the usual smoke unless the server requires it. Applies from the next map or connection. Privileged. |
 | `cl_cse_volumetric_fog` | `1` | Draw the server's fog as [volumetric fog](docs/client-features.md#volumetric-fog) where the server allows it; `0` keeps flat fog unless the server requires the feature. Applies from the next map or connection. Privileged. |
-| `cl_effect_quality` | `1` | Quality of soft smoke and volumetric fog: `1` High, `0` Low, which is cheaper for slow graphics cards. Applies at once, except for the detail of the sunlight in free fog, which changes with the next map. Privileged. |
+| `cl_effect_quality` | `1` | Quality of soft smoke, volumetric fog and smooth light: `1` High, `0` Low, which is cheaper for slow graphics cards. With Low the light of the map keeps its creases. Applies at once, except for the detail of the sunlight in free fog, which changes with the next map. Privileged. |
 | `cl_movcmd_rate_fixed` | `1` | With `fps_override 1`, send movement at a fixed 100 Hz; `0` sends one command per frame. Privileged. |
 | `cl_regamedll_pmove` | `1` | Negotiate ReGameDLL movement version 1.0 with servers that advertise it. Reconnect after changing. Privileged. |
 | `cl_smoothclock` | `1` | Run the client clock evenly in multiplayer and correct it slowly from the recent packets; `0` follows each packet, as before. While on, `cl_fixtimerate` and `cl_clockreset` only affect demos. Cannot be set by servers. |
 | `cl_smoothinterp` | `1` | Smooth other players between snapshots and through late or lost packets; `0` draws straight segments. Keeps the `ex_interp` delay that `lerp_msec` reports; between snapshots the drawn model can differ from the straight path lag compensation rewinds by a unit or two. Cannot be set by servers. |
 | `cl_verifyplayers` | `1` | Query server status to find bots and SteamIDs hidden by faked player info. |
 | `fps_sleep` | `1` | Sleep until the next capped frame instead of busy-waiting. Cannot be set by servers. |
+| `gl_smooth_light` | `1` | Smooth colors and light: fine noise hides the steps between similar colors, and the light of the map is drawn without creases; `0` draws both as before. Not with OpenGL. Applies at once. Cannot be set by servers. |
 | `http_max_active_requests` | `5` | Parallel HTTP resource downloads (1–30). |
 | `http_max_requests_retries` | `3` | Retries for a failed HTTP download (0–10). |
 | `r_studio_batch` | `1` | Draw studio-model meshes as batched, indexed draws. |

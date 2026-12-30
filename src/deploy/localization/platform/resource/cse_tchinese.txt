@@ -173,6 +173,7 @@
         "CSEVideo_VSync" "垂直同步"
         "CSEVideo_ShowFrameRate" "顯示影格率"
         "CSEVideo_TextureFiltering" "平滑材質"
+        "CSEVideo_SmoothLight" "平滑色彩與光照"
         "CSEVideo_WidescreenFOV" "寬螢幕視野"
         "CSEVideo_UseShaders" "使用著色器"
         "CSEVideo_ServerShadersNote" "此伺服器已停用這些著色器。"

@@ -173,6 +173,7 @@
         "CSEVideo_VSync" "수직 동기화"
         "CSEVideo_ShowFrameRate" "프레임 속도 표시"
         "CSEVideo_TextureFiltering" "부드러운 텍스처"
+        "CSEVideo_SmoothLight" "부드러운 색상과 빛"
         "CSEVideo_WidescreenFOV" "와이드스크린 시야"
         "CSEVideo_UseShaders" "셰이더 사용"
         "CSEVideo_ServerShadersNote" "이 서버에서는 이 셰이더를 사용할 수 없습니다."

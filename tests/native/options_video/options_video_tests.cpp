@@ -1,5 +1,6 @@
 #include "model_fixture.inc"
 #include "controls.h"
+#include "CheckButton.h"
 #include "../server_browser_ui/check.h"
 #include "../server_browser_ui/geometry_fixture.h"
 #include "../server_browser_ui/system_fixture.h"
@@ -35,8 +36,8 @@
 #include <string>
 #include <vector>
 
-// Checks the section "Depends on the server" of the actual Video page with actual controls and translations. The
-// engine's cvars and its feature service are the test's own.
+// Checks the section "Depends on the server" and the box for smooth colors and light of the actual Video page with
+// actual controls and translations. The engine's cvars and its feature service are the test's own.
 
 extern "C" void CseSteamModuleInitialize() {}
 
@@ -69,6 +70,10 @@ constexpr char FogStatus[] = "Feature_volumetric_fogStatus";
 constexpr char QualityCvar[] = "cl_effect_quality";
 constexpr char QualityList[] = "EffectQuality";
 constexpr char QualityLabel[] = "EffectQualityLabel";
+constexpr char SmoothLightCvar[] = "gl_smooth_light";
+constexpr char SmoothLightSupportedCvar[] = "gl_smooth_light_supported";
+constexpr char SmoothLightBox[] = "SmoothLight";
+constexpr char SmoothLightNote[] = "SmoothLightNote";
 
 const char* gameDirectory = "cstrike";
 std::map<std::string, float> cvars;
@@ -323,8 +328,8 @@ void Prepare() {
     featureStates.clear();
     SetState("example_smoke", Status::NoServer);
     SetState(FogFeature, Status::NoServer);
-    cvars = {{SmokeCvar, 1.0f}, {FogCvar, 1.0f}, {QualityCvar, 1.0f}, {"brightness", 1.0f}, {"gamma", 2.5f},
-        {"fps_max", 100.0f}};
+    cvars = {{SmokeCvar, 1.0f}, {FogCvar, 1.0f}, {QualityCvar, 1.0f}, {SmoothLightCvar, 1.0f},
+        {"brightness", 1.0f}, {"gamma", 2.5f}, {"fps_max", 100.0f}};
     featureWrites.clear();
     commands.clear();
 }
@@ -472,6 +477,87 @@ void TestEffectQuality(Fixture& fixture) {
     RequireFits(fixture.Get<vgui2::Label>(QualityLabel), "the name of the quality fits");
     Require(Bottom(fixture.Get<vgui2::Panel>("FrameRateLimit")) <= Top(list) &&
         Bottom(list) <= Top(fixture.Get<vgui2::Panel>("Vsync")), "the row belongs to Performance");
+}
+
+bool SmoothLightSaved() {
+    return cvars.at(SmoothLightCvar) != 0.0f;
+}
+
+// Presses and releases Space with the keyboard focus on the box, as a player does.
+void PressSpace(Fixture& fixture, vgui2::Panel& box) {
+    box.OnKeyCodePressed(vgui2::KEY_SPACE);
+    box.OnKeyCodeReleased(vgui2::KEY_SPACE);
+    fixture.Settle();
+}
+
+void TestSmoothLight(Fixture& fixture) {
+    // It depends on the renderer alone: not on the game, the server or the features.
+    for (const char* game : {"cstrike", "czero", "valve"}) {
+        for (const bool saved : {true, false}) {
+            Prepare();
+            gameDirectory = game;
+            cvars[SmoothLightCvar] = saved ? 1.0f : 0.0f;
+            cvars[SmoothLightSupportedCvar] = 1.0f;
+            fixture.Open();
+            auto& box = fixture.Get<vgui2::CheckButton>(SmoothLightBox);
+            Require(box.IsVisible() && box.IsEnabled() && box.IsSelected() == saved, "the box shows the saved setting");
+            Require(!fixture.Find(SmoothLightNote)->IsVisible(), "no line under a box that works");
+            Require(QualityShown(fixture), "the quality counts for smooth light, whether it is on or off");
+            Require(fixture.Owner().applyEnabled == 0, "opening the page changes nothing");
+
+            PressSpace(fixture, box);
+            Require(box.IsSelected() != saved && fixture.Owner().applyEnabled > 0, "a changed box turns on Apply");
+            Require(SmoothLightSaved() == saved, "nothing is saved before Apply");
+            fixture.Page().OnResetData();
+            fixture.Settle();
+            Require(box.IsSelected() == saved, "a discarded change is gone");
+
+            PressSpace(fixture, box);
+            fixture.Page().OnApplyChanges();
+            Require(SmoothLightSaved() != saved, "Apply saves the change");
+            Require(commands.empty(), "smooth light never restarts the game");
+        }
+    }
+
+    for (const bool saved : {true, false}) {
+        Prepare();
+        cvars[SmoothLightCvar] = saved ? 1.0f : 0.0f;
+        fixture.Open();
+        auto& box = fixture.Get<vgui2::CheckButton>(SmoothLightBox);
+        Require(box.IsVisible() && !box.IsEnabled() && box.IsSelected() == saved,
+            "a renderer without it greys the box out");
+        Require(fixture.Find(SmoothLightNote)->IsVisible() &&
+            fixture.LabelText(SmoothLightNote) == Fixture::Localized("#CSEVideo_FeatureRenderer"), "the line says why");
+        Require(!QualityShown(fixture), "no quality for what the renderer cannot draw");
+        PressSpace(fixture, box);
+        Require(box.IsSelected() == saved && fixture.Owner().applyEnabled == 0, "a key does not change a grey box");
+        fixture.Page().OnApplyChanges();
+        Require(SmoothLightSaved() == saved, "Apply keeps the setting for another renderer");
+    }
+
+    // The renderer can fail while the page is open.
+    Prepare();
+    cvars[SmoothLightSupportedCvar] = 1.0f;
+    fixture.Open();
+    cvars[SmoothLightSupportedCvar] = 0.0f;
+    fixture.Settle();
+    Require(!fixture.Get<vgui2::CheckButton>(SmoothLightBox).IsEnabled() &&
+        fixture.Find(SmoothLightNote)->IsVisible() && !QualityShown(fixture), "a failure greys the box out at once");
+}
+
+void TestSmoothLightLayout(Fixture& fixture) {
+    Prepare();
+    fixture.Open();
+    auto& box = fixture.Get<vgui2::CheckButton>(SmoothLightBox);
+    auto& note = fixture.Get<vgui2::Label>(SmoothLightNote);
+    Require(fixture.LabelText(SmoothLightBox) == Fixture::Localized("#CSEVideo_SmoothLight"), "the text of the box");
+    int width = 0;
+    int height = 0;
+    box.GetContentSize(width, height);
+    Require(width > 0 && width <= box.GetWide() && height <= box.GetTall(), "the text of the box fits");
+    RequireFits(note, "the line under the box fits");
+    Require(Bottom(fixture.Get<vgui2::Panel>("TextureFiltering")) <= Top(box) && Bottom(box) <= Top(note) &&
+        Bottom(note) <= Top(fixture.Get<vgui2::Panel>("WidescreenFOV")), "the box stands below Smooth textures");
 }
 
 void TestStatusLines(Fixture& fixture) {
@@ -767,11 +853,14 @@ int main(int argc, char** argv) {
             TestStatusLines(fixture);
             TestRealNames(fixture);
             TestEffectQuality(fixture);
+            TestSmoothLight(fixture);
+            TestSmoothLightLayout(fixture);
             TestApply(fixture);
             TestFixedByServer(fixture);
             TestKeysOnDisabledList(fixture);
             TestLayout(fixture, *root, output / "server-features.bmp");
             cse::ui::ControlsStyle() = &SmokedStyleService;
+            TestSmoothLightLayout(fixture);
             TestLayout(fixture, *root, output / "server-features-smoked.bmp");
             fixture.Close();
             cse::ui::ControlsStyle() = nullptr;
@@ -786,6 +875,6 @@ int main(int argc, char** argv) {
         vgui2::VGuiControls_Shutdown();
         fs->Unmount();
         privateSystem.Restore();
-        std::printf("PASS: server features on the Video page, %s\n", argv[5]);
+        std::printf("PASS: server features and smooth light on the Video page, %s\n", argv[5]);
     });
 }

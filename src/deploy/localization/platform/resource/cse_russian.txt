@@ -172,6 +172,7 @@
         "CSEVideo_VSync" "Вертикальная синхронизация"
         "CSEVideo_ShowFrameRate" "Показывать FPS"
         "CSEVideo_TextureFiltering" "Сглаженные текстуры"
+        "CSEVideo_SmoothLight" "Плавные цвета и освещение"
         "CSEVideo_WidescreenFOV" "Широкоэкранный угол обзора"
         "CSEVideo_UseShaders" "Использовать шейдеры"
         "CSEVideo_ServerShadersNote" "Этот сервер отключает эти шейдеры."
