@@ -26,6 +26,11 @@ cvar_t cv_bot_brain_grenade_places = { g_placesCVarName, g_placesCVarDefault, 0,
 char g_leadCVarName[] = "bot_brain_grenade_lead";
 char g_leadCVarDefault[] = "1";
 cvar_t cv_bot_brain_grenade_lead = { g_leadCVarName, g_leadCVarDefault, 0, 0.0f, nullptr };
+// Whether a bot on its way runs on while it throws, one that stands stays, and a throw is
+// given up as soon as the bot's brain sees an enemy.
+char g_runCVarName[] = "bot_brain_grenade_run";
+char g_runCVarDefault[] = "1";
+cvar_t cv_bot_brain_grenade_run = { g_runCVarName, g_runCVarDefault, 0, 0.0f, nullptr };
 
 // How a thrown grenade flies, as CGrenade and the engine move it.
 struct GrenadeKind {
@@ -139,6 +144,23 @@ constexpr float DoubtSeconds = 0.5f;
 // The thrower runs on while the fuse burns. A flash has to stay out of its sight, and an
 // explosive NearestThrow from it, at this many moments until it goes off.
 constexpr int LaterEyes = 3;
+
+// With bot_brain_grenade_run. The policy, whose self-play had no grenades, lets go of the
+// movement keys once it holds one: in 997 throws of 18 games a fifth of the bots stood as the
+// grenade came to hand and 44 per cent as it left, four in five of them without a key. Of 5331
+// throws by professionals 18 per cent were made standing, no kind of grenade more than another.
+// A bot at least this fast, in units per second, is on its way. So is one that the policy has
+// set out, as half of the slower ones were when they planned a throw.
+constexpr float OnTheWaySpeed = 50.0f;
+// About what it runs until the grenade leaves.
+constexpr float RunReach = 325.0f;
+// A way is free if the map leaves the bot this share of its run. With half of it, 9 of 126
+// running bots stood at a wall as the grenade left.
+constexpr float FreeShare = 0.9f;
+// Nearer its end than this a route shows no way any more.
+constexpr float RouteEnd = 64.0f;
+// One that gets nowhere for so long runs into something, and moves as it otherwise would.
+constexpr float RunsIntoSeconds = 0.3f;
 
 // An enemy the bot saw within RememberSeconds but not for HiddenSeconds has
 // taken cover where the bot last saw it.
@@ -277,9 +299,21 @@ struct PeopleSearch {
     Plan plan;
 };
 
+// How the bot moves while it plans and makes a throw.
+struct Feet {
+    BotBrainGrenadeFeet move = BotBrainGrenadeFeet::Own;
+    // With Run: whether it follows its route, the way it runs, and since when it has been
+    // slower than OnTheWaySpeed, 0 while it is not.
+    bool follows = false;
+    float yaw = 0.0f;
+    float slowSince = 0.0f;
+};
+
 struct GrenadeSlot {
     Plan plan;
     PeopleSearch search;
+    BotBrainGrenadeFacts facts;
+    Feet feet;
     float nextPlanTime = 0.0f;
     // When the log next counts that it carries the bomb.
     float carrierLogTime = 0.0f;
@@ -321,6 +355,10 @@ bool RecentlyNear(const std::array<Recent, RecentThrows> &recent, const Vector &
 
 bool LeadOn() {
     return cv_bot_brain_grenade_lead.value != 0.0f;
+}
+
+bool RunOn() {
+    return cv_bot_brain_grenade_run.value != 0.0f;
 }
 
 // Whether one of the settings decides: today's rules stay as they are without.
@@ -375,9 +413,84 @@ void Walk(CCSBot *bot, float seconds, Vector &origin, Vector &velocity) {
     move(Vector(0.0f, 0.0f, -StepHeight - StepDown));
 }
 
-// The bot's stance in seconds, going on at share of its speed; as it is now without
-// bot_brain_grenade_lead. It takes some 25 traces, less than half a flight.
-Stance StanceIn(CCSBot *bot, float seconds, float share = AheadShare) {
+Vector VelocityAt(float yaw, float speed) {
+    return Vector(std::cos(yaw / DegreesPerRadian), std::sin(yaw / DegreesPerRadian), 0.0f) * speed;
+}
+
+// Whether the map leaves a run of seconds toward yaw free.
+bool RunsFree(CCSBot *bot, float yaw, float seconds) {
+    Vector origin = bot->pev->origin;
+    Vector velocity = VelocityAt(yaw, bot->pev->maxspeed);
+    const int steps = static_cast<int>(std::ceil(seconds / WalkStepSeconds));
+    for (int step = 0; step < steps; step++) {
+        Walk(bot, seconds / static_cast<float>(steps), origin, velocity);
+    }
+
+    return (origin - bot->pev->origin).Length2D() >= bot->pev->maxspeed * seconds * FreeShare;
+}
+
+// How a bot without a throw would move if it planned one now: one that stands stays, and one on
+// its way follows its route. Where that is about to end, is missing or leads back, as it did in
+// two plans of five, the bot goes on the way it runs, if the map leaves it free.
+Feet FeetFor(CCSBot *bot, const BotBrainGrenadeFacts &facts) {
+    Feet feet;
+    if (!RunOn()) {
+        return feet;
+    }
+
+    const bool runs = bot->pev->velocity.Length2D() >= OnTheWaySpeed;
+    if (!runs && !facts.wantsToMove) {
+        feet.move = BotBrainGrenadeFeet::Stand;
+        return feet;
+    }
+
+    feet.yaw = UTIL_VecToYaw(bot->pev->velocity);
+    const bool leads = facts.hasWay && facts.wayLeft >= RunReach;
+    const bool back =
+        runs && std::fabs(static_cast<float>(NormalizeAngle(facts.wayYaw - feet.yaw))) > RightAngle;
+    if (leads && !back) {
+        feet.move = BotBrainGrenadeFeet::Run;
+        feet.follows = true;
+        feet.yaw = facts.wayYaw;
+        return feet;
+    }
+
+    const bool free = runs && RunsFree(bot, feet.yaw, ReadySeconds);
+    if (free || leads) {
+        feet.move = BotBrainGrenadeFeet::Run;
+        feet.follows = !free;
+        feet.yaw = free ? feet.yaw : facts.wayYaw;
+    }
+
+    return feet;
+}
+
+// Turns a running bot with its route, has one whose own way ends at a wall take the route, and
+// leaves one that runs into something to its other rules.
+void KeepRunning(CCSBot *bot, const BotBrainGrenadeFacts &facts, Feet &feet) {
+    if (feet.move != BotBrainGrenadeFeet::Run) {
+        return;
+    }
+
+    const bool leads = facts.hasWay && facts.wayLeft > RouteEnd;
+    feet.follows = leads && (feet.follows || !RunsFree(bot, feet.yaw, WalkStepSeconds));
+    if (feet.follows) {
+        feet.yaw = facts.wayYaw;
+    }
+
+    if (bot->pev->velocity.Length2D() >= OnTheWaySpeed) {
+        feet.slowSince = 0.0f;
+    } else if (feet.slowSince == 0.0f) {
+        feet.slowSince = gpGlobals->time;
+    } else if (gpGlobals->time - feet.slowSince >= RunsIntoSeconds) {
+        feet = Feet();
+    }
+}
+
+// The bot's stance in seconds, going on at share of its speed, or of a run where feet has it
+// run; as it is now without bot_brain_grenade_lead. It takes some 25 traces, less than half a
+// flight.
+Stance StanceIn(CCSBot *bot, const Feet &feet, float seconds, float share) {
     Stance stance;
     stance.eye = EyeOf(bot);
     stance.velocity = bot->pev->velocity;
@@ -385,7 +498,9 @@ Stance StanceIn(CCSBot *bot, float seconds, float share = AheadShare) {
         return stance;
     }
 
-    const Vector level(bot->pev->velocity.x, bot->pev->velocity.y, 0.0f);
+    const Vector level = feet.move == BotBrainGrenadeFeet::Run
+        ? VelocityAt(feet.yaw, bot->pev->maxspeed)
+        : Vector(bot->pev->velocity.x, bot->pev->velocity.y, 0.0f);
     Vector origin = bot->pev->origin;
     Vector velocity = level * share;
     const int steps = static_cast<int>(std::ceil(seconds / WalkStepSeconds));
@@ -407,6 +522,11 @@ Stance StanceIn(CCSBot *bot, float seconds, float share = AheadShare) {
     }
 
     return stance;
+}
+
+// The same where it most likely is by then: one that is led there runs at full speed.
+Stance StanceIn(CCSBot *bot, const Feet &feet, float seconds) {
+    return StanceIn(bot, feet, seconds, feet.move == BotBrainGrenadeFeet::Run ? FullShare : AheadShare);
 }
 
 // Whether the thrower sees a burst from its stance or from where it is after it.
@@ -738,7 +858,7 @@ void GiveUp(CCSBot *bot, GrenadeSlot &slot, GrenadeReason reason) {
 void Doubt(CCSBot *bot, GrenadeSlot &slot) {
     Plan &plan = slot.plan;
     Plan tried = plan;
-    Reaim(bot, StanceIn(bot, ReadySeconds, DoubtShares[static_cast<std::size_t>(plan.doubts)]), tried);
+    Reaim(bot, StanceIn(bot, slot.feet, ReadySeconds, DoubtShares[static_cast<std::size_t>(plan.doubts)]), tried);
     if (tried.blockedSince != 0.0f) {
         if (tried.aimsAtTarget) {
             GrenadeLog_Refused(bot, plan.why, GrenadeReason::Narrow);
@@ -1302,6 +1422,11 @@ bool PinPulled(const CCSBot *bot, const Plan &plan) {
     return weapon != nullptr && weapon->m_iId == plan.kind->weaponId && weapon->m_flStartThrow != 0.0f;
 }
 
+// Whether the bot's brain sees an enemy, where bot_brain_grenade_run asks it.
+bool SeesEnemy(const GrenadeSlot &slot) {
+    return RunOn() && slot.facts.seesEnemy;
+}
+
 void CarryOut(CCSBot *bot, GrenadeSlot &slot, bool climbs) {
     Plan &plan = slot.plan;
     const float now = gpGlobals->time;
@@ -1322,13 +1447,17 @@ void CarryOut(CCSBot *bot, GrenadeSlot &slot, bool climbs) {
     // a plan does not wait for ever.
     const float patience = LeadOn() ? LeadBlockedSeconds : BlockedSeconds;
     const bool blocked = plan.blockedSince != 0.0f && now - plan.blockedSince >= patience;
-    if (now - plan.since > PlanSeconds || blocked || bot->IsEnemyVisible() || bot->IsEscapingFromBomb()
+    // ZBot takes no enemy while it holds a grenade, so its own word almost never came: an enemy
+    // had a clear line to the bot in the last second of 18 throws in a hundred. A grenade whose
+    // pin is out cannot be put away, and is thrown as planned.
+    const bool enemy = bot->IsEnemyVisible() || (SeesEnemy(slot) && !PinPulled(bot, plan));
+    if (now - plan.since > PlanSeconds || blocked || enemy || bot->IsEscapingFromBomb()
         || (climbs && !PinPulled(bot, plan))) {
-        const GrenadeReason reason = bot->IsEnemyVisible() ? GrenadeReason::Enemy
-            : bot->IsEscapingFromBomb()                    ? GrenadeReason::Bomb
-            : blocked                                      ? GrenadeReason::Blocked
-            : now - plan.since > PlanSeconds               ? GrenadeReason::TooLong
-                                                           : GrenadeReason::Ladder;
+        const GrenadeReason reason = enemy   ? GrenadeReason::Enemy
+            : bot->IsEscapingFromBomb()      ? GrenadeReason::Bomb
+            : blocked                        ? GrenadeReason::Blocked
+            : now - plan.since > PlanSeconds ? GrenadeReason::TooLong
+                                             : GrenadeReason::Ladder;
         GiveUp(bot, slot, reason);
         if (bot->IsUsingGrenade()) {
             bot->EquipBestWeapon(MUST_EQUIP);
@@ -1359,6 +1488,7 @@ void BotBrainGrenades_RegisterCVars() {
     CVAR_REGISTER(&cv_bot_brain_grenade_presence);
     CVAR_REGISTER(&cv_bot_brain_grenade_places);
     CVAR_REGISTER(&cv_bot_brain_grenade_lead);
+    CVAR_REGISTER(&cv_bot_brain_grenade_run);
     GrenadeLog_RegisterCVars();
 }
 
@@ -1403,13 +1533,15 @@ void BotBrainGrenades_Reset() {
     }
 }
 
-void BotBrainGrenades_Update(CCSBot *bot, const bb_world *world, const bb_coordinator *shared, bool climbs) {
+void BotBrainGrenades_Update(CCSBot *bot, const bb_world *world, const bb_coordinator *shared, bool climbs,
+    const BotBrainGrenadeFacts &facts) {
     const int index = bot->entindex();
     if (index <= 0 || index >= static_cast<int>(g_grenadeSlots.size())) {
         return;
     }
 
     GrenadeSlot &slot = g_grenadeSlots[index];
+    slot.facts = facts;
     GrenadeLog_Live(bot);
     BuyGrenades(bot, slot);
     if (CSGameRules()->IsFreezePeriod()) {
@@ -1419,6 +1551,7 @@ void BotBrainGrenades_Update(CCSBot *bot, const bb_world *world, const bb_coordi
     }
 
     if (BotBrainGrenades_Throwing(bot)) {
+        KeepRunning(bot, facts, slot.feet);
         CarryOut(bot, slot, climbs);
         return;
     }
@@ -1439,7 +1572,8 @@ void BotBrainGrenades_Update(CCSBot *bot, const bb_world *world, const bb_coordi
 
     const bool doubts = slot.plan.kind != nullptr;
     const bool looks = slot.search.count > 0 || doubts;
-    if (climbs || (!looks && now < slot.nextPlanTime) || bot->IsThrowingGrenade() || bot->IsEnemyVisible()
+    const bool enemy = bot->IsEnemyVisible() || SeesEnemy(slot);
+    if (climbs || (!looks && now < slot.nextPlanTime) || bot->IsThrowingGrenade() || enemy
         || bot->IsDefusingBomb() || bot->IsEscapingFromBomb() || bot->IsCarryingBomb()
         || BotBrainSenses_Blind(bot)) {
         slot.search = PeopleSearch();
@@ -1453,11 +1587,13 @@ void BotBrainGrenades_Update(CCSBot *bot, const bb_world *world, const bb_coordi
     }
 
     if (doubts) {
+        KeepRunning(bot, facts, slot.feet);
         Doubt(bot, slot);
         return;
     }
 
-    const Stance stance = StanceIn(bot, ReadySeconds);
+    slot.feet = FeetFor(bot, facts);
+    const Stance stance = StanceIn(bot, slot.feet, ReadySeconds);
     if (!looks) {
         slot.nextPlanTime = now + PlanIntervalSeconds;
         GrenadeLog_Asked(bot);
@@ -1482,12 +1618,27 @@ bool BotBrainGrenades_Throwing(CCSBot *bot) {
         && g_grenadeSlots[index].plan.kind != nullptr && g_grenadeSlots[index].plan.begun;
 }
 
+bool BotBrainGrenades_KeepsFromZBot(CCSBot *bot) {
+    return RunOn() && BotBrainGrenades_Throwing(bot);
+}
+
+BotBrainGrenadeFeet BotBrainGrenades_Feet(CCSBot *bot, float &yaw) {
+    if (!RunOn() || !BotBrainGrenades_Throwing(bot)) {
+        return BotBrainGrenadeFeet::Own;
+    }
+
+    const Feet &feet = g_grenadeSlots[bot->entindex()].feet;
+    yaw = feet.yaw;
+    return feet.move;
+}
+
 bool BotBrainGrenades_Command(CCSBot *bot, const Vector &view, float seconds, bool climbs, usercmd_t &cmd) {
     if (!BotBrainGrenades_Throwing(bot)) {
         return false;
     }
 
     Plan &plan = g_grenadeSlots[bot->entindex()].plan;
+    const Feet &feet = g_grenadeSlots[bot->entindex()].feet;
     if (climbs) {
         cmd.buttons = static_cast<unsigned short>(cmd.buttons & ~(IN_ATTACK | IN_ATTACK2));
         if (plan.releasedAt == 0.0f && PinPulled(bot, plan)) {
@@ -1519,7 +1670,7 @@ bool BotBrainGrenades_Command(CCSBot *bot, const Vector &view, float seconds, bo
     const bool triesTarget = LeadOn() && plan.blockedSince != 0.0f && !plan.aimsAtTarget;
     const float interval = pinOut ? ReaimSeconds : RecheckSeconds;
     if ((pinOut || LeadOn()) && (triesTarget || now - plan.aimedAt >= interval)) {
-        Reaim(bot, StanceIn(bot, SecondsToReady(bot, *plan.kind)), plan);
+        Reaim(bot, StanceIn(bot, feet, SecondsToReady(bot, *plan.kind)), plan);
     }
 
     Vector turned(view.x, view.y, 0.0f);
@@ -1533,14 +1684,14 @@ bool BotBrainGrenades_Command(CCSBot *bot, const Vector &view, float seconds, bo
     Vector burst;
     const bool lands =
         pinOut && Burst(*plan.kind, bot->edict(), EyeOf(bot), bot->pev->velocity, turned.x, turned.y, burst);
-    const float miss = lands ? ReplanMiss(bot, StanceIn(bot, 0.0f), plan, burst) : -1.0f;
+    const float miss = lands ? ReplanMiss(bot, StanceIn(bot, feet, 0.0f), plan, burst) : -1.0f;
     if (miss >= 0.0f && miss <= plan.aimedMiss + ReleaseReach) {
         // The view the grenade left along is the one the bot keeps a moment.
         plan.pitch = turned.x;
         plan.yaw = turned.y;
         plan.releasedAt = now;
         g_throws++;
-        GrenadeLog_Released(bot, plan.why, plan.kind->weaponId);
+        GrenadeLog_Released(bot, plan.why, plan.kind->weaponId, plan.burst, plan.target);
     } else if (!LeadOn() || weapon->m_flStartThrow != 0.0f || plan.blockedSince == 0.0f) {
         cmd.buttons = static_cast<unsigned short>(cmd.buttons | IN_ATTACK);
     }

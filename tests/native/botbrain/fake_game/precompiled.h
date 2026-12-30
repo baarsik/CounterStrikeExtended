@@ -68,6 +68,10 @@ public:
         return std::sqrt(x * x + y * y + z * z);
     }
 
+    float Length2D() const {
+        return std::sqrt(x * x + y * y);
+    }
+
     float x = 0.0f;
     float y = 0.0f;
     float z = 0.0f;
@@ -106,6 +110,7 @@ struct entvars_t {
     Vector view_ofs { 0.0f, 0.0f, 17.0f };
     Vector v_angle;
     float health = 100.0f;
+    float maxspeed = 250.0f;
     float dmgtime = 0.0f;
     int flags = FL_ONGROUND;
     int model = 0;

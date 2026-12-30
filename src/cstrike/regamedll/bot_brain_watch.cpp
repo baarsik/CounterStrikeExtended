@@ -13,7 +13,7 @@ namespace {
 constexpr float HalfShare = 0.5f;
 
 constexpr std::array<const char *, BotMoverCount> MoverNames = { "policy", "hurry", "edge", "walk-on", "unstick",
-    "route", "fetch", "regroup", "errand", "talk", "task", "zbot" };
+    "route", "fetch", "regroup", "errand", "talk", "task", "zbot", "throw" };
 constexpr std::array<const char *, 7> RuleNames = { "none", "blocked", "opening", "hurry", "far", "bomb", "walk-on" };
 constexpr std::array<const char *, 7> ResetNames = { "none", "moving", "keys", "near", "took-over", "held", "freeze" };
 constexpr std::array<const char *, BotSentCount> SentNames = { "nowhere", "lead", "bomb", "hostage", "zbot" };

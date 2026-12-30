@@ -394,6 +394,7 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | `bot_brain_looks_rein` | `0.3` | With `bot_brain_looks 1`, the factor on the odds of turns that leave the look. |
 | `bot_brain_grenade_presence` | `1` | Learned bots throw ahead and smoke only where an enemy is likely at that time of the round (`maps/<map>.bbpresence`, shipped for de_dust2, de_inferno, de_nuke and de_train). `0` turns this off. |
 | `bot_brain_grenade_lead` | `1` | Learned bots plan a throw from where they will be when they let go. `0` plans it from where they stand. |
+| `bot_brain_grenade_run` | `1` | A learned bot that is on its way runs on while it throws a grenade, and puts one away whose pin is still in as soon as it sees an enemy. With `0` the policy moves it, which often stops. |
 | `bot_brain_grenade_places` | `0` | With `1` learned bots first try throws that people made from where they are (`maps/<map>.bbnadeplaces`, not shipped). |
 | `bot_brain_grenade_log` | `0` | Print what learned bots plan, throw and give up. See [Grenade log](docs/bot-brain.md#grenade-log). |
 | `bot_brain_hurry` | `0` | Run learned bots along their route in quiet parts of the map when their own keys do not. The rule takes and returns their keys so often that they seem to change their minds. |

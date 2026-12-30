@@ -41,9 +41,10 @@ enum class BotMover : std::uint8_t {
     Talk,        // to a hostage
     Task,        // ZBot, to finish what it is about
     ZBot,        // ZBot runs the bot outright
+    Throw,       // the rules for throws, while it throws a grenade
 };
 
-constexpr std::size_t BotMoverCount = 12;
+constexpr std::size_t BotMoverCount = 13;
 
 // The rule that moves on a bot that stands, whose clock runs.
 enum class StallRule : std::uint8_t { None = 0, Blocked, Opening, Hurry, Far, Bomb, WalkOn };
