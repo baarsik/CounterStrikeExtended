@@ -7,6 +7,8 @@
 #include "volumetric_fog.h"
 #include "render/backend.h"
 #include "render/native/frame_stream.h"
+#include "render/native/gpu_device.h"
+#include "render/native/gpu_effect_access.h"
 #include "render/native/gpu_session.h"
 #include <array>
 #include <cstddef>
@@ -88,6 +90,16 @@ bool DescribeEffectView(const render::SceneExtent& scene, render::EffectView& vi
     }
     view.fog = DescribeFog(raster);
     return true;
+}
+
+EffectSupport DepthSupport(const render::GpuSession& session) {
+    const render::GpuEffectAccess scene = session.EffectAccess();
+    if (scene.depth) {
+        return EffectSupport::Undecided;
+    }
+    const bool antialiased = scene.samples != SDL_GPU_SAMPLECOUNT_1;
+    return antialiased && render::SupportsDepthReads(scene.device, session.Traits(), SDL_GPU_SAMPLECOUNT_1) ?
+        EffectSupport::OnlyWithoutAntialiasing : EffectSupport::No;
 }
 
 } // namespace cse

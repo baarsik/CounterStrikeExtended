@@ -12,7 +12,6 @@
 #include "soft_smoke_shape.h"
 #include "render/backend.h"
 #include "render/native/frame_stream.h"
-#include "render/native/gpu_device.h"
 #include "render/native/gpu_effect_access.h"
 #include "render/native/gpu_session.h"
 #include "render/native/render_thread.h"
@@ -61,20 +60,9 @@ bool HasScene() {
     return scene.width > 0 && scene.height > 0;
 }
 
-// On the render thread. Undecided if nothing speaks against soft smoke so far.
-SoftSmokeSupport DepthSupport() {
-    const render::GpuEffectAccess scene = drawing.session->EffectAccess();
-    if (scene.depth) {
-        return SoftSmokeSupport::Undecided;
-    }
-    const bool antialiased = scene.samples != SDL_GPU_SAMPLECOUNT_1;
-    return antialiased && render::SupportsDepthReads(scene.device, drawing.session->Traits(), SDL_GPU_SAMPLECOUNT_1) ?
-        SoftSmokeSupport::OnlyWithoutAntialiasing : SoftSmokeSupport::No;
-}
-
 // On the render thread. The error stays empty if the renderer never could.
 SoftSmokeSupport Decide(std::string& error) {
-    const SoftSmokeSupport depth = DepthSupport();
+    const SoftSmokeSupport depth = DepthSupport(*drawing.session);
     if (depth != SoftSmokeSupport::Undecided) {
         return depth;
     }
@@ -347,7 +335,7 @@ void SoftSmoke_StartRenderer(cse::render::GpuSession& session, cse::render::Rend
     drawing.renderer = new SoftSmokeRenderer;
     if (HasScene()) {
         thread.Run([]() {
-            support = DepthSupport();
+            support = cse::DepthSupport(*drawing.session);
         });
     }
 }
