@@ -242,10 +242,20 @@ struct NavWaypoint {
     NavModels breaks {};
 };
 
-// Walks a player's body, ducked, from feet straight toward a place, up and down steps and
-// slopes, as far as it comes and no farther than most units. Whether it gets that far; end
-// is where its feet are then. A wall stops it, and so does a ledge it would fall off. What
-// players can break is a wall too, unless brushes tells that it is gone.
+// What stops a straight walk.
+enum class WalkStop {
+    Nothing,
+    Wall,
+    Ledge,    // it would fall off, or down a slope too steep to stand on
+};
+
+// Walks a player's body, standing or ducked, from feet straight toward a place, up and down
+// steps and slopes, as far as it comes and no farther than most units; end is where its feet
+// are then. What players can break is a wall too, unless brushes tells that it is gone.
+WalkStop WalkStraight(const Bsp &map, const Vec3 &feet, const Vec3 &place, float most, Hull body, Vec3 &end,
+    const NavBrushes *brushes = nullptr);
+
+// Whether nothing stops a ducked one.
 bool WalksStraight(const Bsp &map, const Vec3 &feet, const Vec3 &place, float most, Vec3 &end,
     const NavBrushes *brushes = nullptr);
 

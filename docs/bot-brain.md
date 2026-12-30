@@ -210,6 +210,7 @@ jump height, as `World::BuildGraph` does for every world the server creates
   wall's corner. Given the map, `Smooth` moves a ducked body along each line
   (`WalksStraight`) and has the way go round what is hit: up to 40 units aside, or
   through the middles of the boundaries.
+  Where something breakable is gone, only the breakables by the line are tried one by one.
 
 [`map/route.h`](../src/botbrain/map/route.h) leads one bot along such a path
 (`bb_route_*` in the interface): it plans for the bot's movement, replans when
@@ -217,7 +218,11 @@ the destination moves, the bot strays or falls, and every three seconds, and
 gives the goal a distance ahead along the way. Before a corner the bot heads for that
 until the way behind it is clear. Beside its line, with a wall between it and the next
 point, it is led back onto the line, and if a wall hides all of that it gets a new way
-after half a second. Walking stays the policy's;
+after half a second. Along a wall to a doorway it presses into the wall too for the last 40
+units, and so slides in: one that turned only once it was there ran past by all it runs
+until it reacts, turned back and ran past again, for good. At rest against the edge of an opening
+it steps aside by as much as it takes. A bot that runs for 1.25 s and does not come 32 units
+nearer to its goal is led straight from point to point for 2 s. Walking stays the policy's;
 through a jump, crouch jump, gap, drop, ladder, lift or teleport the route moves the bot
 itself, from the takeoff to the landing, jumping at the edge and ducking in
 the air where the move needs it, and aims the view on ladders. A drop off

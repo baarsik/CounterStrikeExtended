@@ -1568,11 +1568,15 @@ struct Portal {
     Vec3 right;
 };
 
-// Whether a ducked body on its way from start to end comes near a breakable.
-bool ComesNear(const Vec3 &start, const Vec3 &end, const Breakable &breakable) {
+float HalfHeight(Hull body) {
+    return body == Hull::Ducking ? DuckingHalfHeight : StandingHalfHeight;
+}
+
+// Whether a body on its way from start to end comes near a breakable.
+bool ComesNear(const Vec3 &start, const Vec3 &end, Hull body, const Breakable &breakable) {
     // More than a trace asks for, so that this leaves out nothing which one would meet.
     constexpr float Slack = 1.0f;
-    const Vec3 reach(HullHalfWidth + Slack, HullHalfWidth + Slack, DuckingHalfHeight + Slack);
+    const Vec3 reach(HullHalfWidth + Slack, HullHalfWidth + Slack, HalfHeight(body) + Slack);
     for (int axis = 0; axis < 3; axis++) {
         if (std::max(start[axis], end[axis]) + reach[axis] < breakable.mins[axis]
             || std::min(start[axis], end[axis]) - reach[axis] > breakable.maxs[axis]) {
@@ -1583,23 +1587,23 @@ bool ComesNear(const Vec3 &start, const Vec3 &end, const Breakable &breakable) {
     return true;
 }
 
-// Moves a ducked body through a map in which some of what players can break may be gone.
-TraceResult TraceBody(const Bsp &map, const Vec3 &start, const Vec3 &end, const NavBrushes *brushes) {
-    const TraceResult whole = map.Trace(start, end, Hull::Ducking, TraceMask::Navigation);
+// Moves a body through a map in which some of what players can break may be gone.
+TraceResult TraceBody(const Bsp &map, const Vec3 &start, const Vec3 &end, Hull body, const NavBrushes *brushes) {
+    const TraceResult whole = map.Trace(start, end, body, TraceMask::Navigation);
     if (brushes == nullptr || !brushes->AnyGone() || (!whole.startSolid && whole.fraction >= 1.0f)) {
         return whole;
     }
 
     // Every trace goes through the whole map, which may have a hundred breakables: only those
     // by the way are tried.
-    TraceResult nearest = map.Trace(start, end, Hull::Ducking, TraceMask::Broken);
+    TraceResult nearest = map.Trace(start, end, body, TraceMask::Broken);
     for (const Breakable &breakable : map.Breakables()) {
-        if (!ComesNear(start, end, breakable) || brushes->Gone(breakable.model)) {
+        if (!ComesNear(start, end, body, breakable) || brushes->Gone(breakable.model)) {
             continue;
         }
 
         const ExtraBrush still { breakable.model, Vec3() };
-        const TraceResult trace = map.Trace(start, end, Hull::Ducking, TraceMask::Broken, &still);
+        const TraceResult trace = map.Trace(start, end, body, TraceMask::Broken, &still);
         if (trace.startSolid || trace.fraction < nearest.fraction) {
             nearest = trace;
         }
@@ -1976,7 +1980,7 @@ void Reach(const std::vector<int> &areas, std::vector<std::uint8_t> &reached, co
 
 } // namespace
 
-bool WalksStraight(const Bsp &map, const Vec3 &feet, const Vec3 &place, float most, Vec3 &end,
+WalkStop WalkStraight(const Bsp &map, const Vec3 &feet, const Vec3 &place, float most, Hull body, Vec3 &end,
     const NavBrushes *brushes) {
     // As far apart as the samples of the ground, so that a step is no higher than one there.
     constexpr float Piece = 16.0f;
@@ -1989,26 +1993,26 @@ bool WalksStraight(const Bsp &map, const Vec3 &feet, const Vec3 &place, float mo
     // Farther apart than two places of a map, whose bounds are 16-bit numbers.
     constexpr float LongestWalk = 65536.0f;
     const float step = MovementParams().stepSize;
-    const Vec3 half(0.0f, 0.0f, DuckingHalfHeight);
+    const Vec3 half(0.0f, 0.0f, HalfHeight(body));
     const Vec3 lift(0.0f, 0.0f, step);
     end = feet;
     // The middle between two steps is a little inside the higher one.
     Vec3 at = feet + half + Vec3(0.0f, 0.0f, RestHeight);
     const Vec3 bottom = at - Vec3(0.0f, 0.0f, LandingReach);
-    TraceResult ground = TraceBody(map, at + lift, bottom, brushes);
+    TraceResult ground = TraceBody(map, at + lift, bottom, body, brushes);
     if (ground.startSolid) {
-        ground = TraceBody(map, at, bottom, brushes);
+        ground = TraceBody(map, at, bottom, body, brushes);
     }
 
     if (ground.startSolid || ground.fraction >= 1.0f) {
-        return false;
+        return ground.startSolid ? WalkStop::Wall : WalkStop::Ledge;
     }
 
     at = ground.end;
     const Vec3 way(place.x - feet.x, place.y - feet.y, 0.0f);
     const float length = Length2D(way);
     if (!std::isfinite(length)) {
-        return false;
+        return WalkStop::Ledge;
     }
 
     const float wanted = std::min(length, most);
@@ -2017,51 +2021,58 @@ bool WalksStraight(const Bsp &map, const Vec3 &feet, const Vec3 &place, float mo
     const auto move = [&](float gone) {
         const Vec3 next = feet + way * (gone / length);
         // One that stands against a wall slides along it.
-        const auto crosses = [&map, &next, brushes](const Vec3 &from, Vec3 &across) {
+        const auto crosses = [&map, &next, body, brushes](const Vec3 &from, Vec3 &across) {
             across = Vec3(next.x, next.y, from.z);
-            const TraceResult straight = TraceBody(map, from, across, brushes);
+            const TraceResult straight = TraceBody(map, from, across, body, brushes);
             if (!straight.startSolid && straight.fraction >= 1.0f) {
                 return true;
             }
 
             const Vec3 off = Vec3(straight.normal.x, straight.normal.y, 0.0f) * Graze;
             across = across + off;
-            const TraceResult slide = TraceBody(map, straight.end + off, across, brushes);
+            const TraceResult slide = TraceBody(map, straight.end + off, across, body, brushes);
             return !straight.startSolid && !slide.startSolid && slide.fraction >= 1.0f;
         };
         Vec3 across;
         if (!crosses(at, across)) {
-            const TraceResult raised = TraceBody(map, at, at + lift, brushes);
+            const TraceResult raised = TraceBody(map, at, at + lift, body, brushes);
             if (raised.startSolid || !crosses(raised.end, across)) {
-                return false;
+                return WalkStop::Wall;
             }
         }
 
         const Vec3 below(across.x, across.y, at.z - step - LandTolerance);
-        const TraceResult settle = TraceBody(map, across, below, brushes);
+        const TraceResult settle = TraceBody(map, across, below, body, brushes);
         if (settle.startSolid || settle.fraction >= 1.0f || settle.normal.z < MinGroundNormal) {
-            return false;
+            return settle.startSolid ? WalkStop::Wall : WalkStop::Ledge;
         }
 
         at = settle.end;
         end = at - half;
-        return true;
+        return WalkStop::Nothing;
     };
     for (float gone = 0.0f; gone < reach;) {
         const float from = gone;
         gone = std::min(gone + Piece, reach);
-        if (move(gone)) {
+        if (move(gone) == WalkStop::Nothing) {
             continue;
         }
 
         for (int part = 1; part <= PieceParts; part++) {
-            if (!move(from + (gone - from) * static_cast<float>(part) / static_cast<float>(PieceParts))) {
-                return false;
+            const float share = static_cast<float>(part) / static_cast<float>(PieceParts);
+            const WalkStop stop = move(from + (gone - from) * share);
+            if (stop != WalkStop::Nothing) {
+                return stop;
             }
         }
     }
 
-    return reach >= wanted;
+    return reach >= wanted ? WalkStop::Nothing : WalkStop::Ledge;
+}
+
+bool WalksStraight(const Bsp &map, const Vec3 &feet, const Vec3 &place, float most, Vec3 &end,
+    const NavBrushes *brushes) {
+    return WalkStraight(map, feet, place, most, Hull::Ducking, end, brushes) == WalkStop::Nothing;
 }
 
 bool IsWalkClear(const Bsp &map, const Vec3 &feet, const Vec3 &place, const NavBrushes *brushes) {

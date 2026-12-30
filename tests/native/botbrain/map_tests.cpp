@@ -1604,6 +1604,44 @@ void TestWalksNowhere() {
     CHECK(WalksStraight(map, WestStart, Vec3(WestStart.x, 1.0e6f, 0.0f), Near, end));
 }
 
+// Players that see where their way leads only some frames later run along a wall to a doorway in
+// it. None runs past it, back and past it again for good.
+void TestLateThroughDoorway() {
+    constexpr float Wall = 100.0f;
+    constexpr float Thick = 16.0f;
+    constexpr float HalfDoor = 24.0f;
+    constexpr float Side = 500.0f;
+    constexpr float Top = 128.0f;
+    constexpr int UpdateFrames = 3;
+    constexpr float MostSeconds = 5.0f;
+    const std::vector<std::uint8_t> file = BoxesMap(
+        { { Wall, -Side, Wall + Thick, -HalfDoor, Top }, { Wall, HalfDoor, Wall + Thick, Side, Top } });
+    const Vec3 goal(Wall + Thick + 100.0f, 0.0f, 0.0f);
+    for (const std::size_t late : { 0, 3, 12 }) {
+        for (const Vec3 &from : { Vec3(80.0f, -160.0f, 0.0f), Vec3(80.0f, 100.0f, 0.0f), Vec3(60.0f, -100.0f, 0.0f),
+                 Vec3(60.0f, 160.0f, 0.0f) }) {
+            Walker walker(file, from);
+            walker.followsYaw = true;
+            walker.route.SetGoal(goal);
+            std::vector<float> yaws;
+            const float end = walker.time + MostSeconds;
+            for (int frame = 0; !walker.At(goal) && walker.time < end; frame++) {
+                if (frame % UpdateFrames == 0) {
+                    walker.Update();
+                }
+
+                yaws.push_back(walker.output.pathYaw);
+                const std::size_t seen = yaws.size() > late ? yaws.size() - 1 - late : 0;
+                walker.output.pathYaw = yaws[seen];
+                walker.Move();
+                walker.output.pathYaw = yaws.back();
+            }
+
+            CHECK(walker.At(goal));
+        }
+    }
+}
+
 // A gap that takes a run-up, for players that stand anywhere near its takeoff: they run
 // up from where there is room for that. Nobody is sent over one that no run-up is enough for.
 void TestGapRunUp() {
@@ -8702,6 +8740,7 @@ int main() {
     TestWalksThroughBroken();
     TestBrokenAreCheap();
     TestWalksNowhere();
+    TestLateThroughDoorway();
     TestGapUp();
     TestGapRunUp();
     TestDuckedDrop();

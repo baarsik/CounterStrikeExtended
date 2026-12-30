@@ -380,6 +380,10 @@ private:
     void LeaveLadder(const NavGraph &graph, const RouteInput &input, const Bsp *map, RouteOutput &output);
     // Update without that.
     void Lead(const NavGraph &graph, const RouteInput &input, RouteOutput &output, const Bsp *map, NavLive *live);
+    // Whether the bot goes straight from point to point for some time, as it got nowhere before.
+    bool IsLedPlainly(float time) const;
+    // Watches whether a bot that walks gets on along its way, remaining units long.
+    void FollowHeadway(const RouteInput &input, float remaining, float elapsed);
     // Toward the next point of the way (degrees).
     float WayYaw(const RouteInput &input, const Bsp *map, const NavLive *live);
     // Finds the step of the path the bot has to take next, from the area it
@@ -598,6 +602,11 @@ private:
     float m_wayYaw = 0.0f;
     // Whether a wall keeps it from every place of its line.
     bool m_wallAhead = false;
+    // The least that was left of its way since it last got on (infinite before), for how long
+    // it has walked since, and until when it is led without a look at walls.
+    float m_leastLeft = std::numeric_limits<float>::infinity();
+    float m_vainSeconds = 0.0f;
+    float m_plainUntil = std::numeric_limits<float>::lowest();
     // For Flight: where the bot stood in the update before, whether on the ground and
     // since when (long ago when nobody saw it land), and whether the route had it jump.
     Vec3 m_lastFeet;
