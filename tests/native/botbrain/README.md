@@ -30,7 +30,10 @@ the server does when the first update gives no way, and is slow for no more than
 moment where it has to turn round. From places around the takeoff, standing and running, nothing throws it up or lets it
 fall on the way down, a corner does not hold it and a narrow ledge does, and of two
 places as near to a ladder every platform takes the same; it fails at
-once where it is cut off from the ladder, and leaves the exit with a level view. They
+once where it is cut off from the ladder, and leaves the exit with a level view. A ladder that leans away from
+its climbers, as on de_inferno, is touched only inside its box, by the game's rule
+and by `ladder_climber.h`: a bot that looks elsewhere gets onto it and up it. A free-standing upright ladder is
+climbed from behind too. They
 also cover which ladders the graph lists and on which side each is climbed. Further
 checks cover paths with delayed links, how a route reports moves that landed or
 failed and what it then avoids, that it starts afresh in a new round or when its

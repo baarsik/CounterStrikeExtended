@@ -30,6 +30,9 @@ struct LadderShape {
     // Of a box as thick as it is wide: whether a climber has more room before
     // its sides along x.
     bool roomierX = false;
+    // How much farther inside the box the climbed face is at the top than at the bottom: 0
+    // for an upright ladder.
+    float lean = 0.0f;
 
     // The ladder's face looks along the axis its box is thinner in.
     bool FacesX() const {

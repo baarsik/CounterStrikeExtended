@@ -365,6 +365,7 @@ private:
     void FindHurts();
     int LadderRoom(const LadderShape &ladder, bool alongX, int side, float distance) const;
     void FaceLadder(LadderShape &ladder) const;
+    float LadderLean(const LadderShape &ladder, int model) const;
     bool GetsOn(const LadderShape &ladder, const Vec3 &feet) const;
     void FindFloors(int column, TraceMask mask, std::vector<Candidate> &floors) const;
     bool AddSample(int column, const Candidate &floor, TraceMask mask, const NavModels &needs = {});
@@ -1099,6 +1100,39 @@ void Generator::FaceLadder(LadderShape &ladder) const {
     ladder.front = roomier > 0 ? 1 : (roomier < 0 ? -1 : 0);
 }
 
+// How much farther inside its box the front of a ladder is at the top than at the bottom: 0
+// for one without a front, and where something else is before it.
+float Generator::LadderLean(const LadderShape &ladder, int model) const {
+    // This far from the ends of the box, and before it.
+    static constexpr float Margin = 1.0f;
+    // Less comes from the rounding of upright ladders.
+    constexpr float LeastLean = 1.0f;
+    static constexpr float Unknown = -Margin;
+    const float boxHeight = ladder.maxs.z - ladder.mins.z - 2.0f * Margin;
+    if (ladder.front == 0 || boxHeight <= 0.0f) {
+        return 0.0f;
+    }
+
+    const bool facesX = ladder.FacesX();
+    const Vec3 middle = (ladder.mins + ladder.maxs) * 0.5f;
+    const Vec3 out = (facesX ? Vec3(1.0f, 0.0f, 0.0f) : Vec3(0.0f, 1.0f, 0.0f)) * static_cast<float>(ladder.front);
+    const float half = (facesX ? ladder.maxs.x - ladder.mins.x : ladder.maxs.y - ladder.mins.y) * 0.5f;
+    const ExtraBrush brush { model, Vec3() };
+    // How far inside the box the face is at a height, or Unknown.
+    const auto depthAt = [&](float z) {
+        const Vec3 start = Vec3(middle.x, middle.y, z) + out * (half + Margin);
+        const Vec3 end = start - out * (2.0f * (half + Margin));
+        const TraceResult face = m_map.Trace(start, end, Hull::Point, TraceMask::Navigation, &brush);
+        const TraceResult other = m_map.Trace(start, end, Hull::Point, TraceMask::Navigation);
+        const bool found = !face.startSolid && face.fraction < other.fraction;
+        return found ? face.fraction * 2.0f * (half + Margin) - Margin : Unknown;
+    };
+    const float low = depthAt(ladder.mins.z + Margin);
+    const float high = depthAt(ladder.maxs.z - Margin);
+    const float lean = high - low;
+    return low <= Unknown || high <= Unknown || lean < LeastLean ? 0.0f : lean;
+}
+
 // Whether a player at feet, not behind a ladder, gets to touch it.
 bool Generator::GetsOn(const LadderShape &ladder, const Vec3 &feet) const {
     // A body has to overlap the box; one that only leans against what is before it does not.
@@ -1150,6 +1184,7 @@ void Generator::FindLadders() {
         }
 
         FaceLadder(ladder);
+        ladder.lean = LadderLean(ladder, entity.BrushModel());
         ladders.push_back(ladder);
     }
 }
@@ -1989,7 +2024,7 @@ WalkStop WalkStraight(const Bsp &map, const Vec3 &feet, const Vec3 &place, float
     // One that jumps or falls comes down first.
     constexpr float LandingReach = 72.0f;
     // Ways run along walls where a body just fits, and bodies touch those.
-    constexpr float Graze = 1.0f;
+    static constexpr float Graze = 1.0f;
     // Farther apart than two places of a map, whose bounds are 16-bit numbers.
     constexpr float LongestWalk = 65536.0f;
     const float step = MovementParams().stepSize;

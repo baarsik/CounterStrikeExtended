@@ -1127,7 +1127,7 @@ double SlowDecisionsOf(const NavGame &game) {
     // game measured 29.8 times. The log tells the rate of models that have another than these 32,
     // and of the terrorists' where they have one of their own; an older log that of the slower one.
     constexpr double DecisionRate = 32.0;
-    constexpr double LeastShare = 30.0 / DecisionRate;
+    static constexpr double LeastShare = 30.0 / DecisionRate;
     constexpr double NoneSlow = -1.0;
     const auto rateOf = [&game](const char *name, double otherwise) {
         for (const auto &[key, value] : game.settings) {

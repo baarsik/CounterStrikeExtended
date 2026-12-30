@@ -20,10 +20,11 @@ constexpr float ClimberHalfWidth = 16.0f;
 constexpr float StandingClimberHalfHeight = 36.0f;
 constexpr float DuckedClimberHalfHeight = 18.0f;
 
-// The box of a func_ladder in the world.
+// The box of a func_ladder in the world, and its brush model.
 struct LadderBox {
     cse::botbrain::Vec3 mins;
     cse::botbrain::Vec3 maxs;
+    int model = -1;
 };
 
 inline std::vector<LadderBox> LadderBoxes(const cse::botbrain::Bsp &map) {
@@ -33,6 +34,7 @@ inline std::vector<LadderBox> LadderBoxes(const cse::botbrain::Bsp &map) {
         if (entity.ClassName() == "func_ladder" && map.ModelBounds(entity.BrushModel(), box.mins, box.maxs)) {
             box.mins = box.mins + entity.Origin();
             box.maxs = box.maxs + entity.Origin();
+            box.model = entity.BrushModel();
             boxes.push_back(box);
         }
     }
@@ -63,6 +65,31 @@ inline cse::botbrain::Vec3 LadderFace(const LadderBox &box, const cse::botbrain:
     }
 
     return face;
+}
+
+// Whether a player's hull at origin touches the ladder, as the game tests it: with the brush
+// itself, which a ladder that leans fills only a part of its box with.
+inline bool TouchesLadder(const cse::botbrain::Bsp &map, const LadderBox &box, const cse::botbrain::Vec3 &origin,
+    bool ducked, cse::botbrain::TraceMask mask) {
+    using namespace cse::botbrain;
+    const float half = ducked ? DuckedClimberHalfHeight : StandingClimberHalfHeight;
+    const bool inBox = origin.x >= box.mins.x - ClimberHalfWidth && origin.x <= box.maxs.x + ClimberHalfWidth
+        && origin.y >= box.mins.y - ClimberHalfWidth && origin.y <= box.maxs.y + ClimberHalfWidth
+        && origin.z >= box.mins.z - half && origin.z <= box.maxs.z + half;
+    const ExtraBrush brush { box.model, Vec3() };
+    return inBox && map.Trace(origin, origin, ducked ? Hull::Ducking : Hull::Standing, mask, &brush).startSolid;
+}
+
+// The face of the ladder a climber climbs, as LadderFace, but of the brush itself: that of a
+// ladder that leans is not upright.
+inline cse::botbrain::Vec3 ClimbedFace(const cse::botbrain::Bsp &map, const LadderBox &box,
+    const cse::botbrain::Vec3 &origin, cse::botbrain::TraceMask mask) {
+    using namespace cse::botbrain;
+    const Vec3 middle = (box.mins + box.maxs) * 0.5f;
+    const ExtraBrush brush { box.model, Vec3() };
+    const TraceResult hit = map.Trace(origin, middle, Hull::Point, mask, &brush);
+    const bool found = !hit.startSolid && hit.fraction < map.Trace(origin, middle, Hull::Point, mask).fraction;
+    return found ? hit.normal : LadderFace(box, origin);
 }
 
 // Moves the player along its velocity for a frame, sliding along what it hits.
@@ -132,13 +159,10 @@ inline bool ClimbStep(const cse::botbrain::Bsp &map, const std::vector<LadderBox
     constexpr float LeaveGroundSpeed = 180.0f;
     constexpr float MinGroundNormal = 0.7f;
     constexpr float RadiansPerDegree = 3.14159265f / 180.0f;
-    const float half = state.ducked ? DuckedClimberHalfHeight : StandingClimberHalfHeight;
     const Vec3 origin = state.origin;
-    const auto touched = std::find_if(ladders.begin(), ladders.end(), [&origin, half](const LadderBox &box) {
-        return origin.x >= box.mins.x - ClimberHalfWidth && origin.x <= box.maxs.x + ClimberHalfWidth
-            && origin.y >= box.mins.y - ClimberHalfWidth && origin.y <= box.maxs.y + ClimberHalfWidth
-            && origin.z >= box.mins.z - half && origin.z <= box.maxs.z + half;
-    });
+    const bool ducked = state.ducked;
+    const auto touched = std::find_if(ladders.begin(), ladders.end(),
+        [&map, &origin, ducked, mask](const LadderBox &box) { return TouchesLadder(map, box, origin, ducked, mask); });
     if (touched == ladders.end()) {
         return false;
     }
@@ -169,7 +193,7 @@ inline bool ClimbStep(const cse::botbrain::Bsp &map, const std::vector<LadderBox
         }
     }
 
-    const Vec3 face = LadderFace(*touched, state.origin);
+    const Vec3 face = ClimbedFace(map, *touched, state.origin, mask);
     if (keys.jump) {
         // PlayerMover does the rest, but no jump: that is for players on the
         // ground beside a ladder.
@@ -193,8 +217,11 @@ inline bool ClimbStep(const cse::botbrain::Bsp &map, const std::vector<LadderBox
         const Vec3 view = ahead * pressed(std::cos(turn)) + left * pressed(std::sin(turn));
         const float away = Dot(view, face);
         const float speed = state.ducked ? KeySpeed * DuckedShare : KeySpeed;
-        // Nothing becomes speed up on a ladder's top or bottom.
-        const Vec3 climb(0.0f, 0.0f, face.z == 0.0f ? away : 0.0f);
+        // Along the face, down it for what goes away from it; nothing becomes speed up on a
+        // ladder's top or bottom.
+        const float flat = std::sqrt(face.x * face.x + face.y * face.y);
+        const float slope = flat > 0.0f ? face.z / flat : 0.0f;
+        const Vec3 climb = Vec3(-face.x * slope, -face.y * slope, flat) * away;
         state.velocity = (view - face * away - climb) * speed;
         const float middle = state.ducked ? DuckedClimberHalfHeight : StandingClimberHalfHeight;
         const Vec3 below = state.origin - Vec3(0.0f, 0.0f, middle + 1.0f);

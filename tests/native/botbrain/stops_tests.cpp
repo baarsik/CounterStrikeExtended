@@ -191,7 +191,7 @@ float StandingShare(const Action &previous, const Bias &bias) {
 
 void TestOddsOfStops() {
     // Five standard errors of the share of so many draws.
-    constexpr float Tolerance = 0.012f;
+    static constexpr float Tolerance = 0.012f;
     const auto near = [](float left, float right) { return std::fabs(left - right) < Tolerance; };
     Action still;
     Action forward;

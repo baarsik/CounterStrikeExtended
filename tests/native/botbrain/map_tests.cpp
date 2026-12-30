@@ -1484,9 +1484,9 @@ void TestWalksStraight() {
 void TestWalksThroughBroken() {
     constexpr float North = 200.0f;
     constexpr float South = -200.0f;
-    constexpr float HalfWidth = 60.0f;
-    constexpr float Near = 204.0f;
-    constexpr float Far = 212.0f;
+    static constexpr float HalfWidth = 60.0f;
+    static constexpr float Near = 204.0f;
+    static constexpr float Far = 212.0f;
     const auto grate = [](float y) {
         return TestBrush { { Near, y - HalfWidth, 0.0f }, { Far, y + HalfWidth, RoomHeight }, "func_breakable",
             Key("health", "20") };
@@ -1525,8 +1525,8 @@ void TestBrokenAreCheap() {
     constexpr float Size = 8.0f;
     constexpr float FirstX = -480.0f;
     constexpr float FirstY = -480.0f;
-    constexpr int Rounds = 20;
-    constexpr int Walks = 200;
+    static constexpr int Rounds = 20;
+    static constexpr int Walks = 200;
     // Far less than one more trace for each of them, and more than chance makes of two.
     constexpr double MostTimes = 10.0;
     std::vector<TestBrush> brushes;
@@ -2400,6 +2400,141 @@ void TestLadderSides() {
 
         CHECK(below > 0);
     }
+}
+
+// A ladder that leans away from its climbers, as on de_inferno: a body touches it only some
+// way inside its box, 5 units on that map, and higher up hangs inside the box. A bot that
+// looks elsewhere gets onto it without being thrown off again and again, and up it through an
+// opening beside the ladder's middle, also when its route is asked less often than it moves.
+void TestLeaningLadder() {
+    constexpr float Top = 224.0f;
+    constexpr float West = 250.0f;
+    constexpr float East = 282.0f;
+    constexpr float Half = 16.0f;
+    constexpr float Lean = 28.0f;
+    // Walls beside it leave a body this much room to each side of its middle.
+    constexpr float Room = 30.0f;
+    constexpr float Side = 100.0f;
+    // The opening at the top leaves the ladder's middle covered.
+    constexpr float Edge = 12.0f;
+    constexpr float MostSeconds = 4.0f;
+    constexpr float QuarterTurn = 90.0f;
+    constexpr float FirstYaw = 22.0f;
+    constexpr float OffGround = 40.0f;
+    constexpr int MostTouches = 2;
+    const std::vector<TestBox> boxes = {
+        { West - Side, -Side, West, Side, Top },
+        { West, -Side, East, -Room, LiftRoomHeight },
+        { West, Room, East, Side, LiftRoomHeight },
+    };
+    TestBrush ladder { { West, -Half, 0.0f }, { East, Half, Top }, "func_ladder", "" };
+    ladder.lean = Lean;
+    const TestBrush cover { { West - Side, Edge, Top }, { East + Side, Side, LiftRoomHeight }, "func_wall", "" };
+    const Vec3 goal(West - 2.0f * HullHalfWidth, -Half, Top);
+    const std::vector<std::uint8_t> file = BoxesMap(boxes, { ladder, cover }, "", LiftRoomHeight);
+    Walker walker(file, Vec3(East + Side, 0.0f, 0.0f));
+    CHECK(walker.graph.Ladders().size() == 1);
+    if (walker.graph.Ladders().size() != 1) {
+        return;
+    }
+
+    const LadderShape &shape = walker.graph.Ladders()[0];
+    CHECK(shape.IsSquare() && shape.FacesX() && shape.front == 1);
+    CHECK(std::fabs(shape.lean - Lean) < 1.0f);
+    int climbs = 0;
+    int landed = 0;
+    int thrown = 0;
+    for (const int movesAnUpdate : { 1, 3 }) {
+        for (const float out : { 30.0f, 45.0f, 80.0f }) {
+            for (const float aside : { -40.0f, -10.0f, 0.0f, 15.0f, 40.0f }) {
+                for (int turn = 0; turn < 4; turn++) {
+                    walker.Place(Vec3(East + out, aside, 0.0f));
+                    walker.route = Route();
+                    walker.events.clear();
+                    walker.view = ClimberView();
+                    walker.view.yaw = FirstYaw + QuarterTurn * static_cast<float>(turn);
+                    walker.time += MostSeconds;
+                    walker.route.SetGoal(goal);
+                    const float start = walker.time;
+                    int touches = 0;
+                    while (walker.time < start + MostSeconds && !walker.At(goal)) {
+                        walker.Update();
+                        for (int move = 0; move < movesAnUpdate; move++) {
+                            const bool touched = walker.OnLadder();
+                            walker.Move();
+                            touches += !touched && walker.OnLadder() && walker.Feet().z < OffGround ? 1 : 0;
+                        }
+                    }
+
+                    climbs++;
+                    landed += walker.At(goal) ? 1 : 0;
+                    thrown += touches > MostTouches ? 1 : 0;
+                }
+            }
+        }
+    }
+
+    if (landed != climbs || thrown != 0) {
+        std::fprintf(stderr, "leaning ladder: %d climbs, %d landed, %d thrown off again and again\n", climbs, landed,
+            thrown);
+    }
+
+    CHECK(landed == climbs);
+    CHECK(thrown == 0);
+}
+
+// A thin upright ladder with as much room on both its sides, up to a platform beside it: a bot
+// that starts behind it goes through it onto it, not away from it.
+void TestLadderFromBehind() {
+    constexpr float Top = 224.0f;
+    constexpr float West = 300.0f;
+    constexpr float East = 302.0f;
+    constexpr float Half = 24.0f;
+    constexpr float Floor = 16.0f;
+    // The platform begins a little beside the ladder.
+    constexpr float South = 36.0f;
+    constexpr float Side = 100.0f;
+    constexpr float North = 200.0f;
+    constexpr float Inside = 40.0f;
+    constexpr float MostSeconds = 4.0f;
+    const TestBrush ladder { { West, -Half, 0.0f }, { East, Half, Top }, "func_ladder", "" };
+    const TestBrush platform { { West - Side, South, Top - Floor }, { West + Side, North, Top }, "func_wall", "" };
+    const Vec3 goal(West, South + Inside, Top);
+    const std::vector<std::uint8_t> file = BoxesMap({}, { ladder, platform }, "", LiftRoomHeight);
+    Walker walker(file, Vec3(West - Side, 0.0f, 0.0f));
+    CHECK(walker.graph.Ladders().size() == 1);
+    if (walker.graph.Ladders().size() != 1) {
+        return;
+    }
+
+    CHECK(walker.graph.Ladders()[0].front == 0 && walker.graph.Ladders()[0].lean == 0.0f);
+    int climbs = 0;
+    int landed = 0;
+    for (const float out : { -60.0f, -36.0f, -24.0f, 24.0f, 36.0f, 60.0f }) {
+        for (const float aside : { -12.0f, 0.0f, 12.0f }) {
+            for (const float yaw : { 22.0f, 202.0f }) {
+                walker.Place(Vec3(West + out, aside, 0.0f));
+                walker.route = Route();
+                walker.view = ClimberView();
+                walker.view.yaw = yaw;
+                walker.time += MostSeconds;
+                walker.route.SetGoal(goal);
+                const float end = walker.time + MostSeconds;
+                while (walker.time < end && !walker.At(goal)) {
+                    walker.Frame();
+                }
+
+                climbs++;
+                landed += walker.At(goal) ? 1 : 0;
+            }
+        }
+    }
+
+    if (landed != climbs) {
+        std::fprintf(stderr, "ladder from behind: %d climbs, %d landed\n", climbs, landed);
+    }
+
+    CHECK(landed == climbs);
 }
 
 // Ladders without a box of finite size are left out, and those beyond the most.
@@ -8923,6 +9058,8 @@ int main() {
     TestLadders();
     TestDuckedLadderEdge();
     TestLadderSides();
+    TestLeaningLadder();
+    TestLadderFromBehind();
     TestLadderLimits();
     TestClimbing();
     TestHangsStill();

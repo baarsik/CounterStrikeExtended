@@ -8321,7 +8321,7 @@ void TestHostageRoles() {
         fight.Update();
         attack.Update();
         CHECK((fight.Fetches(First) != 0) == told && (attack.Fetches(First) != 0) == told);
-        CHECK(fight.coordinator.Support(First, feet) != told);
+        CHECK((fight.coordinator.Support(First, feet) != 0) != told);
         CHECK(attack.coordinator.Rotate(First, feet) != told);
     }
 }
