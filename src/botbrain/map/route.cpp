@@ -1147,12 +1147,6 @@ std::vector<NavKey> WaysBack(const NavGraph &graph, const NavKey &key) {
 } // namespace
 
 void Route::SetGoal(const Vec3 &goal) {
-    // What is left of the way to another place says nothing of the headway so far.
-    if (!m_hasGoal || Length(goal - m_goal) > HeadwayDistance) {
-        m_leastLeft = std::numeric_limits<float>::infinity();
-        m_vainSeconds = 0.0f;
-    }
-
     m_hasGoal = true;
     m_goal = goal;
 }
@@ -1306,7 +1300,9 @@ void Route::CountLanding(float time) {
 void Route::ShutVainMoves(const NavGraph &graph, float time) {
     for (Landing &landing : m_landings) {
         if (landing.count >= VainLandings) {
-            Shut(graph, landing.key, time, FailureSeconds, TwinDistance);
+            // It works, so the bot takes it again where it is the only way, or any other is
+            // longer than that.
+            Shut(graph, landing.key, time, FailureSeconds, TwinDistance, false);
             // The next one like it, if another area has that, does not get as many tries.
             landing.count = VainLandings - 1;
         }
@@ -1348,7 +1344,7 @@ void Route::FailMove(const NavGraph &graph, const RouteInput &input, NavLive *li
     const NavKey key = m_points[m_next].key;
     const NavLink *link = LinkOf(graph, key);
     if (cause == BB_ROUTE_CAUSE_TIME || link == nullptr) {
-        Shut(graph, key, input.time, FailureSeconds, SameMoveDistance);
+        Shut(graph, key, input.time, FailureSeconds, SameMoveDistance, true);
         if (!m_getsOff) {
             Report(input, live, key);
         }
@@ -1361,7 +1357,7 @@ void Route::FailMove(const NavGraph &graph, const RouteInput &input, NavLive *li
     Drop();
 }
 
-void Route::Shut(const NavGraph &graph, const NavKey &key, float time, float seconds, float aside) {
+void Route::Shut(const NavGraph &graph, const NavKey &key, float time, float seconds, float aside, bool shut) {
     if (key.area < 0 || static_cast<std::size_t>(key.area) >= graph.Areas().size()) {
         return;
     }
@@ -1379,7 +1375,7 @@ void Route::Shut(const NavGraph &graph, const NavKey &key, float time, float sec
             continue;
         }
 
-        Close({ key.area, static_cast<int>(index) }, time + seconds, true);
+        Close({ key.area, static_cast<int>(index) }, time + seconds, shut);
     }
 }
 
@@ -1885,7 +1881,7 @@ void Route::Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map
         // Nor over a gap that it would not cross from here, with any run-up there is room for.
         if (move == NavMove::Gap && map != nullptr
             && !ChooseGap(*map, PlayerOf(input), input.movement, takeoff, landing, m_gap, m_gapProgress)) {
-            Shut(graph, m_points[m_next].key, input.time, FailureSeconds, SameMoveDistance);
+            Shut(graph, m_points[m_next].key, input.time, FailureSeconds, SameMoveDistance, true);
             m_plannedAt = std::min(m_plannedAt, input.time - ReplanSeconds);
             return;
         }
@@ -3274,6 +3270,14 @@ bool Route::IsLedPlainly(float time) const {
 }
 
 void Route::FollowHeadway(const RouteInput &input, float remaining, float elapsed) {
+    // What is left of the way to another place says nothing of the headway so far. A goal that
+    // moves on step by step, as a teammate that is followed, is another place too.
+    if (Length(m_goal - m_headwayGoal) > HeadwayDistance) {
+        m_headwayGoal = m_goal;
+        m_leastLeft = std::numeric_limits<float>::infinity();
+        m_vainSeconds = 0.0f;
+    }
+
     // By a lift or a ladder it may have to wait, and in a fight it moves for other reasons.
     const bool walks = m_next < m_points.size() && !Special(m_points[m_next].move);
     if (!walks || remaining < m_leastLeft - HeadwayDistance || remaining > m_leastLeft + OtherWayDistance) {

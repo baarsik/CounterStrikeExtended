@@ -1681,6 +1681,105 @@ void TestFallsOffAgain() {
     CHECK(landings >= 2 && landings <= MostLandings);
 }
 
+// The only way up a ledge stays one for a player that goes to and fro over it: however often it
+// landed there, it is never left without a way.
+void TestOnlyWayAgain() {
+    constexpr float Ledge = 45.0f;
+    constexpr float HalfWidth = 32.0f;
+    constexpr float Side = 500.0f;
+    constexpr float Entry = 80.0f;
+    constexpr float FarEast = 480.0f;
+    constexpr float WallTop = 200.0f;
+    constexpr float MostSeconds = 30.0f;
+    constexpr int EnoughLegs = 12;
+    const Vec3 below(140.0f, 0.0f, 0.0f);
+    const Vec3 above(340.0f, 0.0f, Ledge);
+    // A ledge at the end of a narrow passage.
+    const std::vector<std::uint8_t> file = BoxesMap({
+        { 240.0f, -HalfWidth, FarEast, HalfWidth, Ledge },
+        { Entry, -Side, FarEast, -HalfWidth, WallTop },
+        { Entry, HalfWidth, FarEast, Side, WallTop },
+        { FarEast, -Side, FarEast + 16.0f, Side, WallTop },
+    });
+    Walker walker(file, below);
+    walker.route.SetGoal(above);
+    const float end = walker.time + MostSeconds;
+    int legs = 0;
+    int astray = 0;
+    while (walker.time < end) {
+        const bool up = legs % 2 == 0;
+        if (walker.At(up ? above : below)) {
+            legs++;
+            walker.route.SetGoal(up ? below : above);
+        }
+
+        walker.Frame();
+        astray += walker.output.hasPath || walker.output.steering || !walker.state.onGround ? 0 : 1;
+    }
+
+    CHECK(legs >= EnoughLegs);
+    CHECK(astray == 0);
+}
+
+// Behind a teammate that runs as fast as itself a player gets no nearer, but that is no
+// running to and fro: it is still led round corners as one that has just begun its way.
+void TestFollowsRunner() {
+    constexpr float RunSpeed = 250.0f;
+    constexpr float Ahead = 150.0f;
+    constexpr float UpdateSeconds = 0.03f;
+    constexpr int Updates = 90;
+    constexpr float Spacing = 90.0f;
+    constexpr float Edge = 480.0f;
+    constexpr float Beside = 1.0f;
+    const std::vector<std::uint8_t> file = CornersMap();
+    Bsp map;
+    std::string error;
+    CHECK(map.Load(file.data(), file.size(), error));
+    NavGraph graph;
+    graph.Build(map, NavBuildParams());
+    RouteInput input;
+    input.feet = Vec3(-300.0f, -400.0f, 0.0f);
+    input.velocity = Vec3(0.0f, RunSpeed, 0.0f);
+    input.onGround = true;
+    input.time = 1.0f;
+    Route follower;
+    RouteOutput output;
+    for (int update = 0; update < Updates; update++) {
+        follower.SetGoal(input.feet + Vec3(0.0f, Ahead, 0.0f));
+        follower.Update(graph, input, output, &map);
+        CHECK(output.hasPath);
+        input.feet.y += RunSpeed * UpdateSeconds;
+        input.time += UpdateSeconds;
+    }
+
+    int ways = 0;
+    int others = 0;
+    for (float x = 30.0f; x <= Edge; x += Spacing) {
+        for (float y = -Edge; y <= Edge; y += Spacing) {
+            const Vec3 middle(x, y, StandingHalfHeight + 1.0f);
+            if (map.Trace(middle, middle, Hull::Standing, TraceMask::Navigation).startSolid) {
+                continue;
+            }
+
+            Route late = follower;
+            Route anew;
+            RouteOutput expected;
+            late.SetGoal(Vec3(x, y, 0.0f));
+            anew.SetGoal(Vec3(x, y, 0.0f));
+            late.Update(graph, input, output, &map);
+            anew.Update(graph, input, expected, &map);
+            ways += expected.hasPath ? 1 : 0;
+            others += output.hasPath == expected.hasPath && Length(output.next - expected.next) < Beside
+                    && std::fabs(output.remaining - expected.remaining) < Beside
+                ? 0
+                : 1;
+        }
+    }
+
+    CHECK(ways > 0);
+    CHECK(others == 0);
+}
+
 // A gap that takes a run-up, for players that stand anywhere near its takeoff: they run
 // up from where there is room for that. Nobody is sent over one that no run-up is enough for.
 void TestGapRunUp() {
@@ -8781,6 +8880,8 @@ int main() {
     TestWalksNowhere();
     TestLateThroughDoorway();
     TestFallsOffAgain();
+    TestOnlyWayAgain();
+    TestFollowsRunner();
     TestGapUp();
     TestGapRunUp();
     TestDuckedDrop();

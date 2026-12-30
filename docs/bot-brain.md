@@ -222,7 +222,8 @@ after half a second. Along a wall to a doorway it presses into the wall too for 
 units, and so slides in: one that turned only once it was there ran past by all it runs
 until it reacts, turned back and ran past again, for good. At rest against the edge of an opening
 it steps aside by as much as it takes. A bot that runs for 1.25 s and does not come 32 units
-nearer to its goal is led straight from point to point for 2 s. Walking stays the policy's;
+nearer to its goal is led straight from point to point for 2 s, unless the goal itself moved
+on, as a teammate does that it follows. Walking stays the policy's;
 through a jump, crouch jump, gap, drop, ladder, lift or teleport the route moves the bot
 itself, from the takeoff to the landing, jumping at the edge and ducking in
 the air where the move needs it, and aims the view on ladders. A drop off
@@ -258,8 +259,9 @@ in the air where only that gets it up there, and brakes to come down where it sh
 The route tries by the game's rules which of these lands from where the bot is; if none
 does, it takes another way for 20 s without a jump.
 
-A move that landed twice within 15 s leads to where the bot falls off again. The next plan
-leaves it out for 20 s, with those up to 48 units beside it.
+A move that landed twice within 15 s leads to where the bot falls off again. For the next 20 s
+plans count it as open only after those, with moves up to 48 units beside it: the bot takes
+another way that is quicker than waiting would be, and the same one where there is no other.
 
 - **Breaking.** With `BB_MOVEMENT_BREAKS` a route leads through breakables where
   that is quicker, and has the bot break them (`BB_ROUTE_BREAK`): turn the view
