@@ -806,7 +806,9 @@ void ManySurfaces(Checks& checks) {
     map.models = {{0, Pieces}};
     Start(true, true, On, map);
     const int last = Pieces - 1;
-    checks.True("the last piece takes no light from others", LightOf(last) == AlonePage(pieces[last % 2], AnyLight));
+    // Before AlonePage loads another map.
+    const std::vector<std::uint32_t> light = LightOf(last);
+    checks.True("the last piece takes no light from others", light == AlonePage(pieces[last % 2], AnyLight));
 }
 
 // A surface of a damaged map can go around its corners again and again.
