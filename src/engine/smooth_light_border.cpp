@@ -39,7 +39,7 @@ constexpr std::size_t MostNeighbors = 64; // Of one surface.
 constexpr std::size_t MostRuns = 90000;
 constexpr std::size_t MostRequests = 300000;
 constexpr std::size_t MostStyles = 30000;
-constexpr int MostSteps = 4000000; // Of the search.
+constexpr int MostSteps = 10000000; // Of the search.
 
 // A surface as the search needs it. One without corners takes no part.
 struct Face {
@@ -419,9 +419,6 @@ private:
                 return;
             }
             if (best.luxel.surface != NoSurface) {
-                if (LightDifference(candidate.luxel, best.luxel) == 0) {
-                    return; // Saves the search for the better one.
-                }
                 steps += faces[neighbor].corners + faces[best.luxel.surface].corners;
                 if (!IsBetter(candidate, best)) {
                     return;

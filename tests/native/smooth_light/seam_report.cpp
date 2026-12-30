@@ -73,7 +73,7 @@ constexpr MapLimits Limits[] = {
     {"de_prodigy", {0, 340, 730, 0}},
     {"de_storm", {0, 540, 650, 0}},
     {"de_survivor", {0, 310, 2260, 0}},
-    {"de_torn", {0, 2060, 2030, 40}},
+    {"de_torn", {0, 2060, 2020, 40}},
     {"de_train", {0, 5140, 850, 30}},
     {"de_vertigo", {0, 190, 1110, 80}},
 };

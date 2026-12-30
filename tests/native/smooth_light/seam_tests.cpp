@@ -468,12 +468,15 @@ void OtherLight(Checks& checks) {
     }
 
     // Two pieces have the luxels where they meet, and both reach that place on the edge. The one with the better light
-    // is taken, wherever it stands in the map.
+    // is taken, wherever it stands in the map and on whichever side it lies.
     constexpr int Width = 5;
     constexpr int MeetingRow = 3;
-    for (const bool betterFirst : {false, true}) {
-        Piece better = {64, 0, 128, 48};
-        Piece worse = {64, 48, 128, 96};
+    constexpr std::pair<bool, bool> Orders[] = {{false, true}, {true, true}, {false, false}, {true, false}};
+    for (const auto& [betterFirst, betterAbove] : Orders) {
+        const Piece above = {64, 0, 128, 48};
+        const Piece below = {64, 48, 128, 96};
+        const Piece better = betterAbove ? above : below;
+        Piece worse = betterAbove ? below : above;
         worse.extraLight = LargestDifference / 2;
         const auto borderOf = [&](std::vector<Piece> pieces) {
             pieces.insert(pieces.begin(), piece);
@@ -504,6 +507,24 @@ void OtherLight(Checks& checks) {
         const int light = LightAt(LightAround(0), Width, Width, MeetingRow);
         checks.AtMost("the piece across the edge, its light", light, Unknown - 1);
         checks.InRange("light of the piece across the edge", taken, light, light);
+    }
+
+    // That also holds if a piece with the same light, which lies farther along the edge, is found before it, and one
+    // with other light after it.
+    {
+        const Piece upper = {64, 0, 128, 40};
+        const Piece across = {64, 40, 128, 54};
+        const Piece lower = {64, 54, 128, 96};
+        const std::vector<Piece> pieces = {piece, upper, across, lower};
+        StoredMap map = MakeWall(pieces, mildLight);
+        const auto grid = GridOf(map, map.surfaces[3]);
+        Brighten(map, 3, (MeetingRow - grid.first[1]) * grid.size[0] + 1, MuchBrighter);
+        Start(true, true, On, map);
+        const int taken = LightAt(LightAround(0), Width, Width, MeetingRow);
+        Start(true, true, On, MakeWall({piece, across}, mildLight));
+        const int light = LightAt(LightAround(0), Width, Width, MeetingRow);
+        checks.AtMost("the piece across the edge between others, its light", light, Unknown - 1);
+        checks.InRange("light of the piece across the edge between others", taken, light, light);
     }
 
     // A piece can have a luxel outside itself, for which the map compiler took the light of another place. The piece
