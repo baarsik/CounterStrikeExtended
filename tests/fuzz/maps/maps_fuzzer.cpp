@@ -5,6 +5,7 @@
 #else
 #include "gl_model.h"
 #include "glquake.h"
+#include "smooth_light.h"
 #endif
 #include "common.h"
 #include "client.h"

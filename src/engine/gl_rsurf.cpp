@@ -10,6 +10,7 @@
 #include "glquake.h"
 #include "render.h"
 #include "server.h"
+#include "smooth_light.h"
 #include "sys.h"
 #include "world_shader.h"
 #include "zone.h"
@@ -1138,8 +1139,10 @@ void R_DrawSequentialPoly( msurface_t* s, int face, qboolean cleanUpShaderState 
 		{
 			lightmap_modified[i] = FALSE;
 			theRect = &lightmap_rectchange[i];
-			qglTexSubImage2D( GL_TEXTURE_2D, 0, 0, theRect->t, BLOCK_WIDTH, theRect->h, gl_lightmap_format,
-				GL_UNSIGNED_BYTE, lightmaps + ( i * BLOCK_HEIGHT + theRect->t ) * BLOCK_WIDTH * lightmap_bytes );
+            if (!SmoothLight_UpdateTexture(i, theRect->t, theRect->h)) {
+                qglTexSubImage2D(GL_TEXTURE_2D, 0, 0, theRect->t, BLOCK_WIDTH, theRect->h, gl_lightmap_format,
+                    GL_UNSIGNED_BYTE, lightmaps + (i * BLOCK_HEIGHT + theRect->t) * BLOCK_WIDTH * lightmap_bytes);
+            }
 			theRect->l = BLOCK_WIDTH;
 			theRect->t = BLOCK_HEIGHT;
 			theRect->h = 0;
@@ -1637,14 +1640,19 @@ extern float filterColorRed, filterColorGreen, filterColorBlue, filterBrightness
 void R_AddDynamicLights( msurface_t* surface );
 void BuildSurfaceDisplayList( msurface_t* surface );
 
-static byte LightmapColor( unsigned int color, unsigned int scale )
+static int LightTableValue( unsigned int color, unsigned int scale )
 {
 	unsigned int index;
 
 	index = ( scale * color ) >> 14;
 	if ( index > 1023 )
 		index = 1023;
-	return (byte)( lightgammatable[index] >> 2 );
+	return lightgammatable[index];
+}
+
+static byte LightmapColor( unsigned int color, unsigned int scale )
+{
+	return (byte)( LightTableValue( color, scale ) >> 2 );
 }
 
 void R_BuildLightMap( msurface_t* psurf, byte* dest, int stride )
@@ -1719,6 +1727,17 @@ void R_BuildLightMap( msurface_t* psurf, byte* dest, int stride )
 		for ( i = 0; i < size; i++ )
 			blocklights[i].r = blocklights[i].g = blocklights[i].b = 255 * 256;
 	}
+
+    if (SmoothLight_HasPages()) {
+        cse::smoothlight::Luxel luxels[MAX_BLOCK_LIGHTS];
+        for (i = 0; i < size; i++) {
+            luxels[i].color[0] = static_cast<std::uint16_t>(LightTableValue(blocklights[i].r, scale));
+            luxels[i].color[1] = static_cast<std::uint16_t>(LightTableValue(blocklights[i].g, scale));
+            luxels[i].color[2] = static_cast<std::uint16_t>(LightTableValue(blocklights[i].b, scale));
+        }
+        SmoothLight_Store(*psurf, luxels);
+        return;
+    }
 
 	// bound, invert, and shift
 	bl = blocklights;
@@ -1845,6 +1864,7 @@ with all the surfaces from all brush models
 void GL_BuildLightmaps()
 {
     cse::render::ClearBackendSurfaceMeshes();
+    SmoothLight_BeginPages();
 	int i, j;
 	model_t* m;
 	msurface_t* surface;
@@ -1919,8 +1939,10 @@ void GL_BuildLightmaps()
 		qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
 		qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
 		qglPixelStorei( GL_UNPACK_ALIGNMENT, 4 );
-		qglTexImage2D( GL_TEXTURE_2D, 0, lightmap_used, BLOCK_WIDTH, BLOCK_HEIGHT, 0, gl_lightmap_format,
-			GL_UNSIGNED_BYTE, lightmaps + i * BLOCK_WIDTH * BLOCK_HEIGHT * lightmap_bytes );
+        if (!SmoothLight_CreateTexture(i)) {
+            qglTexImage2D(GL_TEXTURE_2D, 0, lightmap_used, BLOCK_WIDTH, BLOCK_HEIGHT, 0, gl_lightmap_format,
+                GL_UNSIGNED_BYTE, lightmaps + i * BLOCK_WIDTH * BLOCK_HEIGHT * lightmap_bytes);
+        }
 	}
 
 	if ( !gl_texsort )

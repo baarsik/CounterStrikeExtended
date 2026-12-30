@@ -17,6 +17,7 @@
 #include "../common/r_studioint.h"
 #include "../pm_shared/pm_movevars.h"
 #include "night_vision.h"
+#include "smooth_light.h"
 #include "volumetric_fog.h"
 
 #if defined(_WIN32)
@@ -765,6 +766,7 @@ void R_RenderView()
 
 	R_ForceCVars( cl.maxclients > 1 );
 
+    SmoothLight_BeginView();
     VolumetricFog_BeginView();
 
 	R_Clear();
@@ -787,8 +789,12 @@ void R_RenderView()
     VolumetricFog_EndView();
 
 	if ( !r_refdef.onlyClientDraws )
-	{
 		R_DrawViewModel();
+
+    SmoothLight_EndView();
+
+	if ( !r_refdef.onlyClientDraws )
+	{
 		cse::nightvision::ApplyToView( glx, gly, glwidth, glheight );
 		R_PolyBlend();
 	}

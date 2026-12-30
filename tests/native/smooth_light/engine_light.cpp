@@ -2,6 +2,7 @@
 #include "glquake.h"
 #include "client.h"
 #include "mathlib.h"
+#include "smooth_light.h"
 
 #include "engine_light.h"
 

@@ -10,27 +10,46 @@ enable_testing()
 # The production functions, unchanged.
 set(extract "${CSE_ROOT}/tests/fuzz/maps/extract_functions.py")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${extract}" "${CSE_SRC}/engine/view.cpp"
-    "${CSE_SRC}/engine/gl_rsurf.cpp")
+    "${CSE_SRC}/engine/gl_rsurf.cpp" "${CSE_SRC}/engine/gl_rlight.cpp" "${CSE_SRC}/engine/gl_rmain.cpp")
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${CMAKE_CURRENT_BINARY_DIR}/gamma.inc"
     "${CSE_SRC}/engine/view.cpp" BuildGammaTable COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${CMAKE_CURRENT_BINARY_DIR}/lightmap.inc"
-    "${CSE_SRC}/engine/gl_rsurf.cpp" "line:^#define MAX_BLOCK_LIGHTS" "line:^colorVec blocklights" LightmapColor
-    R_AddDynamicLights R_BuildLightMap COMMAND_ERROR_IS_FATAL ANY)
+    "${CSE_SRC}/engine/gl_rsurf.cpp" "line:^#define MAX_BLOCK_LIGHTS" "line:^colorVec blocklights" LightTableValue
+    LightmapColor R_AddDynamicLights R_BuildLightMap COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${CMAKE_CURRENT_BINARY_DIR}/view_gamma.inc"
+    "${CSE_SRC}/engine/view.cpp" BuildGammaTable V_CheckGamma COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${CMAKE_CURRENT_BINARY_DIR}/view_lights.inc"
+    "${CSE_SRC}/engine/gl_rlight.cpp" R_MarkLights R_PushDlights COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${CMAKE_CURRENT_BINARY_DIR}/view_surfaces.inc"
+    "${CSE_SRC}/engine/gl_rsurf.cpp" "line:^#define (MAX_BLOCK_LIGHTS|BACKFACE_EPSILON|TEXTURE_MASK_)"
+    "line:^colorVec blocklights" LightTableValue LightmapColor R_AddDynamicLights R_BuildLightMap AllocBlock
+    GL_CreateSurfaceLightmap BuildSurfaceDisplayList GL_BuildLightmaps R_ReUploadLightmap R_RenderDynamicLightmaps
+    R_DrawSequentialPoly R_RecursiveWorldNode R_SetRenderMode R_DrawWorld R_DrawBrushModel
+    COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${CMAKE_CURRENT_BINARY_DIR}/view_picture.inc"
+    "${CSE_SRC}/engine/gl_rmain.cpp" R_ForceCVars R_RenderView COMMAND_ERROR_IS_FATAL ANY)
 
 add_library(engine_light STATIC engine_light.cpp map_light.cpp)
 target_include_directories(engine_light PUBLIC "${CMAKE_CURRENT_LIST_DIR}")
 target_include_directories(engine_light PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_include_directories(engine_light SYSTEM PRIVATE "${CSE_SRC}/engine" "${CSE_SRC}/common" "${CSE_SRC}/cl_dll"
-    "${CSE_SRC}/public" "${CSE_SRC}/pm_shared" "${CSE_SRC}/external/SDL3/include" "${CSE_SRC}/external"
-    "${CSE_SRC}/utils/vgui/include")
+set(engine_headers "${CSE_SRC}/engine" "${CSE_SRC}/common" "${CSE_SRC}/cl_dll" "${CSE_SRC}/public"
+    "${CSE_SRC}/pm_shared" "${CSE_SRC}/external/SDL3/include" "${CSE_SRC}/external" "${CSE_SRC}/utils/vgui/include")
+target_include_directories(engine_light SYSTEM PRIVATE ${engine_headers})
 target_compile_definitions(engine_light PRIVATE HL25_HW_ENGINE)
 add_library(smooth_light_page STATIC "${CSE_SRC}/engine/smooth_light_page.cpp" reference.cpp)
 target_include_directories(smooth_light_page PUBLIC "${CMAKE_CURRENT_LIST_DIR}" "${CSE_SRC}/engine")
 add_executable(engine_light_tests engine_light_tests.cpp)
 add_executable(smooth_light_page_tests page_tests.cpp)
 add_executable(smooth_light_map_report map_report.cpp)
+# The setting and its pages, with the engine functions that light and draw a map.
+add_library(engine_view STATIC engine_view.cpp "${CSE_SRC}/engine/mathlib.cpp" "${CSE_SRC}/engine/smooth_light.cpp")
+target_include_directories(engine_view PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(engine_view SYSTEM PRIVATE ${engine_headers})
+target_compile_definitions(engine_view PRIVATE HL25_HW_ENGINE CSE_ENABLE_GPU_RENDERER=1)
+add_executable(smooth_light_view_tests view_tests.cpp)
 
-foreach(target engine_light smooth_light_page engine_light_tests smooth_light_page_tests smooth_light_map_report)
+foreach(target engine_light engine_view smooth_light_page engine_light_tests smooth_light_page_tests
+        smooth_light_map_report smooth_light_view_tests)
     target_compile_features(${target} PRIVATE cxx_std_17)
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../soft_smoke")
     if(MSVC)
@@ -45,18 +64,24 @@ endforeach()
 if(MSVC)
     # Engine functions as they are, and Windows names in their headers.
     target_compile_options(engine_light PRIVATE /w)
+    target_compile_options(engine_view PRIVATE /w)
 else()
     target_compile_options(engine_light PRIVATE -w -include "${CSE_SRC}/public/cse_posix_crt.h")
+    target_compile_options(engine_view PRIVATE -w -include "${CSE_SRC}/public/cse_posix_crt.h")
 endif()
 foreach(target engine_light_tests smooth_light_page_tests smooth_light_map_report)
     target_link_libraries(${target} PRIVATE engine_light smooth_light_page Threads::Threads)
 endforeach()
+target_link_libraries(smooth_light_view_tests PRIVATE engine_view smooth_light_page Threads::Threads)
 
 foreach(case gamma-tables light-bytes light-sources whole-light)
     add_test(NAME smooth-light-today-${case} COMMAND engine_light_tests ${case})
 endforeach()
 foreach(case writer even-light edges other-surfaces smooth-curve)
     add_test(NAME smooth-light-page-${case} COMMAND smooth_light_page_tests ${case})
+endforeach()
+foreach(case setting-off marks new-pages switching failure gamma map-change moving-light flicker several-views)
+    add_test(NAME smooth-light-view-${case} COMMAND smooth_light_view_tests ${case})
 endforeach()
 # Needs the maps of an installed Counter-Strike.
 add_test(NAME smooth-light-maps COMMAND smooth_light_map_report)

@@ -1,0 +1,58 @@
+#pragma once
+
+// The player's setting for smooth colors and light. While it is on, the light of the map lies in pages with twice the
+// size of the lightmaps, and the draws of a view are marked for noise and smooth light. gl_rsurf.cpp calculates the
+// light and decides when a page changes.
+
+#include "smooth_light_page.h"
+
+struct msurface_s;
+
+#if defined(CSE_ENABLE_GPU_RENDERER)
+// Registers gl_smooth_light, and gl_smooth_light_supported for the options.
+void SmoothLight_Init();
+
+// Around the drawing of a view, before anything of it is drawn and after the player's weapon. The first builds the
+// light of the map again if the setting has changed.
+void SmoothLight_BeginView();
+void SmoothLight_EndView();
+
+// Before all light is built. Decides whether it goes into pages, and forgets the old ones.
+void SmoothLight_BeginPages();
+// Whether the light goes into pages. The lightmaps are not kept up to date then.
+bool SmoothLight_HasPages();
+// Writes the light of a surface into its page, from one value for each luxel.
+void SmoothLight_Store(const msurface_s& surface, const cse::smoothlight::Luxel* luxels);
+// Gives the bound texture a whole page, or the rows of a page that have changed, counted in luxels. Returns false, and
+// does nothing, without pages.
+bool SmoothLight_CreateTexture(int page);
+bool SmoothLight_UpdateTexture(int page, int firstRow, int rowCount);
+#else
+// OpenGL has no place for the noise and draws the lightmaps.
+inline void SmoothLight_Init() {
+}
+
+inline void SmoothLight_BeginView() {
+}
+
+inline void SmoothLight_EndView() {
+}
+
+inline void SmoothLight_BeginPages() {
+}
+
+inline bool SmoothLight_HasPages() {
+    return false;
+}
+
+inline void SmoothLight_Store(const msurface_s&, const cse::smoothlight::Luxel*) {
+}
+
+inline bool SmoothLight_CreateTexture(int) {
+    return false;
+}
+
+inline bool SmoothLight_UpdateTexture(int, int, int) {
+    return false;
+}
+#endif

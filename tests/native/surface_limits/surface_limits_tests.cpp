@@ -523,6 +523,10 @@ namespace render {
 void ClearBackendSurfaceMeshes() {}
 }
 }
+void SmoothLight_BeginPages() {}
+bool SmoothLight_CreateTexture(int) {
+    return false;
+}
 void R_LoadShaders() {}
 qboolean R_UsingShaders() {
     return 0;
