@@ -59,6 +59,9 @@ int preparations = 0;
 bool highQuality = true;
 bool wallsHidden = false;
 bool wallsMissed = false;
+bool lookingAway = false;
+int searches = 0;
+int worldDraws = 0;
 bool overview = false;
 std::vector<cl_entity_t> boxes;
 cse::render::GpuSession* session = nullptr;
@@ -279,6 +282,7 @@ float ScrollOffset(msurface_t*, cl_entity_t*) {
     return 0.0f;
 }
 
+qboolean R_CullBox(vec_t* mins, vec_t* maxs);
 void R_RenderScene();
 void D_FlushCaches();
 
@@ -291,10 +295,6 @@ void Sys_Error(const char* format, ...) {
 }
 
 qboolean R_UsingShaders() {
-    return FALSE;
-}
-
-qboolean R_CullBox(vec_t*, vec_t*) {
     return FALSE;
 }
 
@@ -440,6 +440,7 @@ void D_FlushCaches() {
 void R_RenderScene() {
     ++r_framecount;
     if (!r_refdef.onlyClientDraws) {
+        ++worldDraws;
         R_DrawWorld();
         for (cl_entity_t& box : boxes) {
             R_DrawBrushModel(&box);
@@ -592,6 +593,11 @@ void LoadMap(int seed) {
 
 } // namespace
 
+qboolean R_CullBox(vec_t* mins, vec_t*) {
+    searches += mins == map->nodes[0].minmaxs;
+    return lookingAway ? TRUE : FALSE;
+}
+
 namespace cse {
 namespace render {
 
@@ -639,6 +645,7 @@ void Start(bool withRenderer, bool tenBits, const Settings& settings, int seed) 
     SetMovingLight(false);
     HideWalls(false);
     MissWalls(false);
+    LookAway(false);
     LoadMap(seed);
     Change(settings);
     GL_BuildLightmaps();
@@ -651,6 +658,7 @@ void Start(bool withRenderer, bool tenBits, const Settings& settings, int seed) 
 
 void ChangeMap(int seed) {
     boxes.clear();
+    SetLightStyle(NormalStyle);
     LoadMap(seed);
     GL_BuildLightmaps();
 }
@@ -708,6 +716,10 @@ void SetLightStyle(int brightness) {
 
 void HideWalls(bool hidden) {
     wallsHidden = hidden;
+}
+
+void LookAway(bool away) {
+    lookingAway = away;
 }
 
 void MissWalls(bool missed) {
@@ -778,6 +790,11 @@ std::vector<Texture> Pages() {
 Uploads TakeUploads() {
     partsOfPages.clear();
     return std::exchange(uploads, {});
+}
+
+int TakeSearches() {
+    // Drawing goes through the map as well.
+    return std::exchange(searches, 0) - std::exchange(worldDraws, 0);
 }
 
 int TakeMarkCalls() {

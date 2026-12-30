@@ -30,13 +30,15 @@ void SmoothLight_Store(const msurface_s& surface, const cse::smoothlight::Luxel*
 bool SmoothLight_CreateTexture(int page);
 bool SmoothLight_UpdateTexture(int page, int firstRow, int rowCount);
 
-// Before the world or a brush model is drawn, with its lights marked. Changes the light of all surfaces that the player
-// can see first, so that each page is uploaded once and not again for each surface. What this leaves out is changed
-// when it is drawn.
+// Before the world or a brush model is drawn, with its lights marked. If the light of the map has changed since the last
+// view, or a light moves, this changes the light of all surfaces that the player can see, so that each page is uploaded
+// once and not again for each surface.
 void SmoothLight_UpdateWorld();
 void SmoothLight_UpdateModel(const model_s& model);
-// Whether the last of these updates has changed the light of the surface.
-bool SmoothLight_IsUpToDate(const msurface_s& surface);
+// When a surface is drawn whose light has changed. Light that changed while its surface was hidden is found only here:
+// the first such surface of the world brings all that the player can see up to date, so that each page is still uploaded
+// once. Returns false if this surface is not among them, which leaves its light to the caller.
+bool SmoothLight_BringUpToDate(const msurface_s& surface);
 #else
 // OpenGL has no place for the noise and draws the lightmaps.
 inline void SmoothLight_Init() {
@@ -72,7 +74,7 @@ inline void SmoothLight_UpdateWorld() {
 inline void SmoothLight_UpdateModel(const model_s&) {
 }
 
-inline bool SmoothLight_IsUpToDate(const msurface_s&) {
+inline bool SmoothLight_BringUpToDate(const msurface_s&) {
     return false;
 }
 #endif

@@ -67,6 +67,8 @@ bool hasPages = false;
 bool viewMarked = false;
 
 std::unordered_set<const msurface_t*> updatedSurfaces;
+// While the world is drawn, until its visible surfaces have been updated for the view.
+bool worldCanBeOutdated = false;
 std::array<int, MAX_LIGHTSTYLES> lastStyles = {};
 bool hadMovingLight = false;
 
@@ -132,6 +134,12 @@ void UploadChangedPages() {
     }
 }
 
+void UpdateVisibleWorld() {
+    worldCanBeOutdated = false;
+    UpdateNode(cl.worldmodel->nodes);
+    UploadChangedPages();
+}
+
 } // namespace
 
 void SmoothLight_Init() {
@@ -170,6 +178,8 @@ void SmoothLight_EndView() {
 void SmoothLight_BeginPages() {
     pages = {};
     updatedSurfaces.clear();
+    // The light is built with these.
+    std::copy_n(d_lightstylevalue, lastStyles.size(), lastStyles.begin());
     const bool switchedOn = IsSwitchedOn();
     // Before the pages, which are of no use without the shaders. Without a world there is no light to build.
     if (switchedOn && cl.worldmodel) {
@@ -227,15 +237,15 @@ bool SmoothLight_UpdateTexture(int page, int firstRow, int rowCount) {
 
 void SmoothLight_UpdateWorld() {
     updatedSurfaces.clear();
-    if (!CanUpdate()) {
+    worldCanBeOutdated = CanUpdate();
+    if (!worldCanBeOutdated) {
         return;
     }
     const bool hasMovingLight = r_dlightactive != 0;
     const bool sameStyles = std::equal(lastStyles.begin(), lastStyles.end(), d_lightstylevalue);
     // The light of the last view has to go again.
     if (hasMovingLight || hadMovingLight || !sameStyles) {
-        UpdateNode(cl.worldmodel->nodes);
-        UploadChangedPages();
+        UpdateVisibleWorld();
     }
     hadMovingLight = hasMovingLight;
     std::copy_n(d_lightstylevalue, lastStyles.size(), lastStyles.begin());
@@ -243,6 +253,7 @@ void SmoothLight_UpdateWorld() {
 
 void SmoothLight_UpdateModel(const model_t& model) {
     updatedSurfaces.clear();
+    worldCanBeOutdated = false;
     const int renderMode = currententity->curstate.rendermode;
     // Other modes are drawn without the light of the map.
     if (!CanUpdate() || (renderMode != kRenderNormal && renderMode != kRenderTransAlpha)) {
@@ -256,6 +267,9 @@ void SmoothLight_UpdateModel(const model_t& model) {
     }
 }
 
-bool SmoothLight_IsUpToDate(const msurface_t& surface) {
+bool SmoothLight_BringUpToDate(const msurface_t& surface) {
+    if (worldCanBeOutdated) {
+        UpdateVisibleWorld();
+    }
     return updatedSurfaces.count(&surface) != 0;
 }

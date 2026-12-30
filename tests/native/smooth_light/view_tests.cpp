@@ -537,6 +537,204 @@ void FewestUploads(Checks& checks) {
     checks.AtMost("uploads behind a color filter, which hides the light", TakeUploads().parts, 0);
 }
 
+// How a change of the light can happen while the walls are not in the picture.
+struct UnseenChange {
+    std::string what;
+    std::function<void()> change;
+};
+
+std::vector<UnseenChange> UnseenChanges() {
+    const auto drawUnseen = [](void (*hide)(bool)) {
+        hide(true);
+        DrawView();
+        SetLightStyle(100);
+        DrawView();
+        hide(false);
+    };
+    return {
+        {"a light switched behind a wall", [=] { drawUnseen(HideWalls); }},
+        {"a light switched outside the picture", [=] { drawUnseen(LookAway); }},
+        {"a light that flickers behind a wall", [] {
+            HideWalls(true);
+            for (const int brightness : {100, 264, 0}) {
+                SetLightStyle(brightness);
+                DrawView();
+            }
+            HideWalls(false);
+        }},
+        {"a light that a new map starts without", [] {
+            // The last view of the old map had the same light.
+            SetLightStyle(0);
+            DrawView();
+            ChangeMap(0);
+            SetLightStyle(0);
+        }},
+        {"walls that are seen first long after a new map has started without a light", [] {
+            ChangeMap(0);
+            HideWalls(true);
+            SetLightStyle(0);
+            DrawView();
+            DrawView();
+            HideWalls(false);
+        }},
+        {"a moving light that goes out behind a wall", [] {
+            SetMovingLight(true, WallCenter(0));
+            DrawView();
+            HideWalls(true);
+            SetMovingLight(false);
+            DrawView();
+            DrawView();
+            HideWalls(false);
+        }},
+        {"a light switched while a color filter hides it", [] {
+            SetColorFilter(true);
+            SetLightStyle(100);
+            DrawView();
+            SetColorFilter(false);
+        }},
+        {"a light switched while r_dynamic is off", [] {
+            Settings still = On;
+            still.dynamicLight = 0.0f;
+            Change(still);
+            SetLightStyle(100);
+            DrawView();
+            Change(On);
+        }},
+        {"a light switched behind a wall, and other effects", [] {
+            Settings low = On;
+            low.effectQuality = 0.0f;
+            HideWalls(true);
+            SetLightStyle(100);
+            DrawView();
+            Change(low);
+            HideWalls(false);
+        }},
+        {"a light switched behind a wall and seen in the second view of a picture", [] {
+            HideWalls(true);
+            SetLightStyle(100);
+            DrawView();
+            LookAway(true);
+            HideWalls(false);
+            DrawView();
+            LookAway(false);
+        }},
+    };
+}
+
+// Light that has changed unseen is right in the first view that shows it, and each page is uploaded once for that.
+void ChangesUnseen(Checks& checks) {
+    for (const UnseenChange& unseen : UnseenChanges()) {
+        Start(true, true, On);
+        DrawView();
+        unseen.change();
+        TakeDraws();
+        const std::vector<Texture> before = Pages();
+        TakeUploads();
+        DrawView();
+        const std::vector<Draw> first = Surfaces(TakeDraws());
+        const Uploads uploads = TakeUploads();
+        const int changed = ChangedPages(before, Pages());
+        checks.AtLeast(unseen.what + ": pages that change when the walls are seen", changed, 1);
+        checks.InRange(unseen.what + ": most uploads of one page", uploads.mostPartsOfAPage, 1, 1);
+        checks.InRange(unseen.what + ": uploads", uploads.parts, changed, changed);
+        DrawView();
+        checks.AtMost(unseen.what + ": uploads after that", TakeUploads().parts, 0);
+        checks.AtMost(unseen.what + ": walls that change after that", ChangedDraws(first, Surfaces(TakeDraws())), 0);
+    }
+
+    // Building the light again brings all of it up to date.
+    Settings bright = On;
+    bright.gamma = 3.0f;
+    Start(true, true, On);
+    HideWalls(true);
+    SetLightStyle(100);
+    DrawView();
+    Change(bright);
+    HideWalls(false);
+    TakeUploads();
+    DrawView();
+    checks.AtMost("uploads after a new gamma", TakeUploads().parts, 0);
+
+    Start(true, true, On);
+    HideWalls(true);
+    SetBoxes({{0.0f, 0.0f, 0.0f}});
+    TakeUploads();
+    SetLightStyle(100);
+    DrawView();
+    checks.InRange("uploads for a brush model whose light has changed unseen", TakeUploads().parts, 1, 1);
+    HideWalls(false);
+    DrawView();
+    TakeUploads();
+    DrawView();
+    checks.AtMost("uploads when all light is right", TakeUploads().parts, 0);
+
+    CompareLight(checks, "light that changes unseen", [] {
+        const auto away = [](int brightness, bool moving) {
+            HideWalls(true);
+            SetLightStyle(brightness);
+            SetMovingLight(moving, WallCenter(7));
+            DrawView();
+            HideWalls(false);
+            DrawView();
+        };
+        away(100, false);
+        away(100, true);
+        away(0, false);
+        away(264, true);
+        away(264, false);
+    });
+}
+
+// The surfaces with old light are searched for when the light changes, and once more when the player sees such light.
+void FewestSearches(Checks& checks) {
+    const auto drawViews = [](int count) {
+        TakeSearches();
+        for (int view = 0; view < count; ++view) {
+            DrawView();
+        }
+        return TakeSearches();
+    };
+    Start(true, true, On);
+    checks.AtMost("light that never changes", drawViews(3), 0);
+    LookAway(true);
+    LookAway(false);
+    checks.AtMost("after turning, without any change", drawViews(3), 0);
+
+    SetLightStyle(100);
+    checks.InRange("a light that has been switched", drawViews(5), 1, 1);
+    LookAway(true);
+    checks.AtMost("after turning, with all light up to date", drawViews(3), 0);
+    SetLightStyle(0);
+    checks.InRange("a light switched outside the picture", drawViews(5), 1, 1);
+    HideWalls(true);
+    checks.AtMost("at another place, while old light is left", drawViews(5), 0);
+    HideWalls(false);
+    LookAway(false);
+    checks.InRange("when the walls are seen", drawViews(5), 1, 1);
+    checks.AtMost("after that", drawViews(5), 0);
+
+    SetMovingLight(true, WallCenter(0));
+    checks.InRange("a moving light", drawViews(3), 3, 3);
+    SetMovingLight(false);
+    checks.InRange("a moving light that has gone out", drawViews(5), 1, 1);
+
+    // Two still views in each picture, of which only one shows light that has changed unseen.
+    HideWalls(true);
+    SetLightStyle(100);
+    DrawView();
+    HideWalls(false);
+    TakeSearches();
+    for (int picture = 0; picture < 3; ++picture) {
+        LookAway(true);
+        DrawView();
+        checks.AtMost("the view without it, picture " + std::to_string(picture), TakeSearches(), 0);
+        LookAway(false);
+        DrawView();
+        const int expected = picture == 0 ? 1 : 0;
+        checks.InRange("the view with it, picture " + std::to_string(picture), TakeSearches(), expected, expected);
+    }
+}
+
 void EarlyUpdate(Checks& checks) {
     // The same pictures without the update, which the lightmaps do not have, and with it.
     std::vector<std::vector<Draw>> pictures;
@@ -588,6 +786,8 @@ int main(int argumentCount, char** arguments) {
         {"flicker", Flicker},
         {"several-views", SeveralViews},
         {"fewest-uploads", FewestUploads},
+        {"changes-unseen", ChangesUnseen},
+        {"fewest-searches", FewestSearches},
         {"early-update", EarlyUpdate},
     });
 }

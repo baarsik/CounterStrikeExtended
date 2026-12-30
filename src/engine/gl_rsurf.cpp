@@ -1337,7 +1337,7 @@ void R_RenderDynamicLightmaps( msurface_t* fa )
 	fa->polys->chain = lightmap_polys[fa->lightmaptexturenum];
 	lightmap_polys[fa->lightmaptexturenum] = fa->polys;
 
-    if (r_dynamic.value && R_LightHasChanged(*fa) && !SmoothLight_IsUpToDate(*fa)) {
+    if (r_dynamic.value && R_LightHasChanged(*fa) && !SmoothLight_BringUpToDate(*fa)) {
         R_ReUploadLightmap(fa);
     }
 }

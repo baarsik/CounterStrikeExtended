@@ -86,7 +86,7 @@ foreach(case writer even-light edges other-surfaces smooth-curve)
     add_test(NAME smooth-light-page-${case} COMMAND smooth_light_page_tests ${case})
 endforeach()
 foreach(case setting-off marks new-pages switching switching-while-lit preparation failure gamma map-change
-        moving-light flicker several-views fewest-uploads early-update)
+        moving-light flicker several-views fewest-uploads changes-unseen fewest-searches early-update)
     add_test(NAME smooth-light-view-${case} COMMAND smooth_light_view_tests ${case})
 endforeach()
 # Needs the maps of an installed Counter-Strike.

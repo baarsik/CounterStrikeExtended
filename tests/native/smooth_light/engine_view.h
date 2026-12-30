@@ -56,6 +56,7 @@ struct Settings {
 
 // Starts a renderer with a map whose stored light depends on the seed. Without a renderer the engine uses OpenGL.
 void Start(bool withRenderer, bool tenBits, const Settings& settings, int seed = 0);
+// A new map is lit with the normal light style, like in the engine.
 void ChangeMap(int seed);
 void Change(const Settings& settings);
 // The renderer finds out while it draws that it cannot use the shaders of smooth colors and light.
@@ -73,6 +74,8 @@ void SetMovingLight(bool on, Place place = {});
 void SetLightStyle(int brightness);
 // A hidden wall is behind something and not drawn.
 void HideWalls(bool hidden);
+// Turns the player, so that the walls are outside the picture.
+void LookAway(bool away);
 // Draws the walls although no visible part of the map holds them, so that the early update does not find them.
 void MissWalls(bool missed);
 enum class BoxKind {
@@ -105,6 +108,8 @@ struct Uploads {
     int mostPartsOfAPage = 0;
 };
 Uploads TakeUploads();
+// How often the early update went through the map to find surfaces with old light.
+int TakeSearches();
 // How often the draws of the view were marked, also with Off.
 int TakeMarkCalls();
 // The light coordinates of all corners, which decals and the radar rely on.
