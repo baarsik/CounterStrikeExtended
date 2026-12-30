@@ -35,12 +35,13 @@ enum Cause {
     // The map file holds different light for one place, because the place lies outside one of the surfaces and the map
     // compiler moved it.
     OtherLight,
-    // No surface has a luxel that one of the two needs, so its light continues in a straight line.
-    MissingLuxel,
+    // One of the two continues its light in a straight line, because no surface has the next luxel, or only one whose
+    // light is another at the edge, such as a lamp.
+    UnknownLuxel,
     Causes
 };
 constexpr const char* CauseNames[] = {"for no reason", "between different grids", "with different stored light",
-    "where no surface has the luxel"};
+    "where a luxel is unknown"};
 
 // Units of edge at which a step grows too much, in the worse of the two qualities, for each cause in the order above.
 // The measured values are rounded up to tens and have ten more for the rounding of other processors. Do not raise them
@@ -50,31 +51,31 @@ struct MapLimits {
     int units[Causes];
 };
 constexpr MapLimits Limits[] = {
-    {"as_oilrig", {0, 610, 890, 0}},
-    {"cs_747", {0, 1770, 1910, 30}},
-    {"cs_assault", {0, 130, 220, 30}},
-    {"cs_backalley", {0, 200, 740, 100}},
-    {"cs_estate", {0, 280, 250, 20}},
-    {"cs_havana", {0, 2320, 3100, 440}},
-    {"cs_italy", {0, 580, 1540, 20}},
-    {"cs_militia", {0, 1040, 3780, 20}},
-    {"cs_office", {0, 110, 920, 0}},
-    {"cs_siege", {0, 90, 1030, 40}},
-    {"de_airstrip", {0, 2380, 5040, 20}},
-    {"de_aztec", {0, 3780, 790, 30}},
-    {"de_cbble", {0, 1220, 1510, 40}},
-    {"de_chateau", {0, 3030, 3720, 0}},
-    {"de_dust", {0, 140, 500, 200}},
-    {"de_dust2", {0, 40, 840, 120}},
-    {"de_inferno", {0, 3690, 2610, 0}},
-    {"de_nuke", {0, 400, 2450, 30}},
-    {"de_piranesi", {0, 390, 1440, 30}},
-    {"de_prodigy", {0, 340, 620, 30}},
-    {"de_storm", {0, 530, 1300, 0}},
-    {"de_survivor", {0, 310, 2440, 0}},
-    {"de_torn", {0, 2070, 1940, 50}},
-    {"de_train", {0, 5130, 720, 30}},
-    {"de_vertigo", {0, 190, 1470, 130}},
+    {"as_oilrig", {0, 610, 690, 0}},
+    {"cs_747", {0, 1700, 1650, 0}},
+    {"cs_assault", {0, 120, 220, 30}},
+    {"cs_backalley", {0, 200, 470, 20}},
+    {"cs_estate", {0, 280, 400, 50}},
+    {"cs_havana", {0, 2340, 2840, 80}},
+    {"cs_italy", {0, 550, 1770, 0}},
+    {"cs_militia", {0, 1020, 4190, 30}},
+    {"cs_office", {0, 110, 590, 0}},
+    {"cs_siege", {0, 80, 1110, 0}},
+    {"de_airstrip", {0, 2370, 4820, 20}},
+    {"de_aztec", {0, 3780, 940, 30}},
+    {"de_cbble", {0, 1170, 1960, 30}},
+    {"de_chateau", {0, 3030, 3500, 0}},
+    {"de_dust", {0, 140, 640, 170}},
+    {"de_dust2", {0, 40, 800, 120}},
+    {"de_inferno", {0, 3690, 2490, 0}},
+    {"de_nuke", {0, 400, 2320, 30}},
+    {"de_piranesi", {0, 360, 1720, 20}},
+    {"de_prodigy", {0, 340, 740, 0}},
+    {"de_storm", {0, 540, 650, 0}},
+    {"de_survivor", {0, 310, 2300, 0}},
+    {"de_torn", {0, 2060, 2020, 40}},
+    {"de_train", {0, 5140, 850, 30}},
+    {"de_vertigo", {0, 190, 1130, 80}},
 };
 
 // For finding the surfaces beside each other, on one processor. Many times what it takes on a busy one, so that only a
@@ -275,7 +276,7 @@ Cause FindCause(const SurfaceLight& surface, const SurfaceLight& other, const Gr
         return OtherGrid;
     }
     constexpr double Reach = 1.5 - 1e-3; // Luxels. Farther ones have no part in the light.
-    bool isMissing = false;
+    bool isUnknown = false;
     for (int y = static_cast<int>(std::ceil(place.t - Reach)); y <= place.t + Reach; ++y) {
         for (int x = static_cast<int>(std::ceil(place.s - Reach)); x <= place.s + Reach; ++x) {
             const Place there = change.Map(x, y);
@@ -286,7 +287,7 @@ Cause FindCause(const SurfaceLight& surface, const SurfaceLight& other, const Gr
                     && LightAt(owner, column, row).color[0] != cse::smoothlight::UnknownLight;
             };
             if (!has(surface, x, y) || !has(other, otherX, otherY)) {
-                isMissing = true;
+                isUnknown = true;
                 continue;
             }
             const Luxel& first = LightAt(surface, x, y);
@@ -296,7 +297,7 @@ Cause FindCause(const SurfaceLight& surface, const SurfaceLight& other, const Gr
             }
         }
     }
-    return isMissing ? MissingLuxel : None;
+    return isUnknown ? UnknownLuxel : None;
 }
 
 struct SeamResult {

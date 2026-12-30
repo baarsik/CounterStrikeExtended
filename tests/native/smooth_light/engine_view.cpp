@@ -571,8 +571,12 @@ void LoadMap(const light_test::StoredMap& stored) {
     world.nodes = map->nodes;
     world.numvertexes = static_cast<int>(map->corners.size());
     world.vertexes = map->corners.data();
+    world.numedges = static_cast<int>(map->edges.size());
     world.edges = map->edges.data();
+    world.numsurfedges = static_cast<int>(map->surfedges.size());
     world.surfedges = map->surfedges.data();
+    world.numplanes = static_cast<int>(map->planes.size());
+    world.planes = map->planes.data();
     world.numsubmodels = static_cast<int>(map->models.size());
     world.submodels = map->models.data();
     world.lightdata = reinterpret_cast<color24*>(map->light.data());
@@ -873,7 +877,7 @@ std::vector<std::uint32_t> LightOf(int surface) {
 std::vector<cse::smoothlight::Luxel> LightAround(int surface) {
     using cse::smoothlight::Luxel;
     static constexpr int Scale = 338; // As in R_BuildLightMap without the shaders of OpenGL.
-    if (map->borders.firstSource.empty()) {
+    if (map->borders.firstRun.empty()) {
         map->borders = cse::smoothlight::FindBorders(map->world);
     }
     const cse::smoothlight::Borders& borders = map->borders;
@@ -899,19 +903,15 @@ std::vector<cse::smoothlight::Luxel> LightAround(int surface) {
     std::vector<Luxel> light;
     for (int y = -1; y <= height; ++y) {
         for (int x = -1; x <= width; ++x) {
-            if (x >= 0 && x < width && y >= 0 && y < height) {
-                light.push_back(tableValues(own, y * width + x));
-                continue;
-            }
-            light.push_back(cse::smoothlight::UnknownLuxel);
-            for (int index = borders.firstSource[surface]; index < borders.firstSource[surface + 1]; ++index) {
-                const cse::smoothlight::BorderSource& source = borders.sources[index];
-                if (x >= source.left && x <= source.right && y >= source.top && y <= source.bottom) {
-                    const int luxel = source.firstLuxel + x * source.columnStep + y * source.rowStep;
-                    light.back() = tableValues(map->surfaces[source.surface], luxel);
-                    break;
-                }
-            }
+            const bool isInside = x >= 0 && x < width && y >= 0 && y < height;
+            light.push_back(isInside ? tableValues(own, y * width + x) : cse::smoothlight::UnknownLuxel);
+        }
+    }
+    for (int index = borders.firstRun[surface]; index < borders.firstRun[surface + 1]; ++index) {
+        const cse::smoothlight::BorderRun& run = borders.runs[index];
+        for (int luxel = 0; luxel < run.count; ++luxel) {
+            light[run.firstPlace + luxel * run.placeStep] =
+                tableValues(map->surfaces[run.surface], run.firstLuxel + luxel * run.luxelStep);
         }
     }
     return light;
@@ -925,10 +925,10 @@ BorderCost MeasureBorders() {
         const cse::smoothlight::Borders borders = cse::smoothlight::FindBorders(map->world);
         const std::chrono::duration<double, std::milli> passed = std::chrono::steady_clock::now() - start;
         cost.milliseconds = std::min(cost.milliseconds, passed.count());
-        cost.bytes = borders.firstSource.capacity() * sizeof(borders.firstSource[0])
-            + borders.sources.capacity() * sizeof(borders.sources[0])
+        cost.bytes = borders.firstRun.capacity() * sizeof(borders.firstRun[0])
+            + borders.runs.capacity() * sizeof(borders.runs[0])
             + borders.styles.capacity() * sizeof(borders.styles[0]);
-        cost.sources = static_cast<int>(borders.sources.size());
+        cost.runs = static_cast<int>(borders.runs.size());
     }
     return cost;
 }

@@ -529,16 +529,25 @@ void See(model_t* map, const std::vector<Point>& places) {
 }
 
 #if !defined(CSE_DEDICATED_ENGINE)
-// Reads all light that smooth light takes from other faces.
+// Reads all light that smooth light takes from other faces, and checks where it goes.
 void ReadBorders(const model_t& map) {
+    const auto luxelsAlong = [](const msurface_t& face, int axis) { return face.extents[axis] / LightmapUnits + 1; };
     const cse::smoothlight::Borders borders = cse::smoothlight::FindBorders(map);
-    for (const cse::smoothlight::BorderSource& source : borders.sources) {
-        const msurface_t& face = map.surfaces[source.surface];
-        const int size = (face.extents[0] / LightmapUnits + 1) * (face.extents[1] / LightmapUnits + 1);
-        for (int y = source.top; y <= source.bottom; ++y) {
-            for (int x = source.left; x <= source.right; ++x) {
-                const int luxel = source.firstLuxel + x * source.columnStep + y * source.rowStep;
-                if (luxel < 0 || luxel >= size) {
+    for (std::size_t lit = 0; lit + 1 < borders.firstRun.size(); ++lit) {
+        const int width = luxelsAlong(map.surfaces[lit], 0) + 2;
+        const int height = luxelsAlong(map.surfaces[lit], 1) + 2;
+        for (int index = borders.firstRun[lit]; index < borders.firstRun[lit + 1]; ++index) {
+            const cse::smoothlight::BorderRun& run = borders.runs[index];
+            const msurface_t& face = map.surfaces[run.surface];
+            const int size = luxelsAlong(face, 0) * luxelsAlong(face, 1);
+            for (int number = 0; number < run.count; ++number) {
+                const int luxel = run.firstLuxel + number * run.luxelStep;
+                const int place = run.firstPlace + number * run.placeStep;
+                const int x = place % width;
+                const int y = place / width;
+                const bool isInBorder = place >= 0 && y < height
+                    && (x == 0 || x == width - 1 || y == 0 || y == height - 1);
+                if (luxel < 0 || luxel >= size || !isInBorder) {
                     std::abort();
                 }
                 for (int style = 0; style < MAXLIGHTMAPS && face.styles[style] != UINT8_MAX; ++style) {

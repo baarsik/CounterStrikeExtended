@@ -69,18 +69,36 @@ each brush model in a view, also when the light has changed while its walls were
 not search the map for it, and that the shaders are created on the render thread together with the light of the map.
 
 The cases `smooth-light-seam-*` light walls that are cut into pieces, as the map compiler cuts them. The two pieces must
-have the same light on their shared edge beside a hard shadow, with mirrored and turned textures, under a moving light,
-and after a lamp that only one of them has is switched, also while the wall is hidden. They check which surfaces a piece
-takes no light from, that nothing is searched with the setting off, and that a damaged map with all its surfaces at one
-place stays within its limits of memory and time.
+have the same light on their shared edge beside a hard shadow, with mirrored and turned textures, with a piece between
+them that is narrower than a luxel, under a moving light, and after a lamp that only one of them has is switched, also
+while the wall is hidden. They check which surfaces a piece takes no light from, among them one whose light differs at the
+edge by more than 24 of 255 steps, such as a lamp in a ceiling, and that nothing is searched with the setting off.
+Damaged maps with all surfaces at one place, in many models at once, with more than 65535 surfaces, with 32767 edges for
+a surface or with a texture whose two axes are the same must stay within the limits of memory and time and read no light
+outside a surface.
 
 Two cases use the 25 stock maps, with the light that the engine's functions give them. They look for the maps in the
 usual Steam folder, or in the folder that `CSE_LIGHT_MAPS` names, and are skipped without them. `smooth-light-maps`
 measures how much brighter or darker the walls get, also behind a player, and compares that with fixed limits.
 `smooth-light-map-seams` follows every edge that two surfaces share in one plane and compares the step of the light
 across it with the setting off and on. No step may grow by more than 2 levels, except on the counted units of edge where
-the light grids differ, where the map file holds two values for one place, or where no surface has the light. It also
-limits the memory and the time for finding the surfaces beside each other.
+the light grids differ, where the map file holds two values for one place, or where a surface does not know the light
+beyond its edge. It also limits the memory for finding the surfaces beside each other, and the time so generously that
+only a far slower search fails on a busy computer.
+
+The limit of 24 steps comes from these maps, at High. Without light from the next surface, a step grows by more than 2
+levels on 159,327 units of edge. A new line stands on an edge that is smooth with the setting off, where the light from
+the next surface makes the step larger than it is without that light.
+
+| Largest difference | Units with a larger step | Units with a new line |
+|---:|---:|---:|
+| 16 | 76,457 | 1,914 |
+| 20 | 73,119 | 2,011 |
+| 24 | 71,179 | 2,106 |
+| 28 | 69,892 | 2,240 |
+| 32 | 69,132 | 2,358 |
+| 48 | 68,386 | 2,593 |
+| no limit | 68,357 | 2,835 |
 
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the

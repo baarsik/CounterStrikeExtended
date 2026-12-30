@@ -7,13 +7,51 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <iterator>
+#include <new>
 #include <string>
 #include <utility>
 #include <vector>
+
+namespace {
+
+// Of all memory that comes from operator new. The render thread uses it too.
+std::atomic<std::size_t> usedBytes{0};
+std::atomic<std::size_t> mostUsedBytes{0};
+constexpr std::size_t SizeBytes = __STDCPP_DEFAULT_NEW_ALIGNMENT__; // Before each block, for its size.
+
+} // namespace
+
+void* operator new(std::size_t bytes) {
+    void* const block = std::malloc(bytes + SizeBytes);
+    if (!block) {
+        throw std::bad_alloc();
+    }
+    *static_cast<std::size_t*>(block) = bytes;
+    const std::size_t used = usedBytes += bytes;
+    std::size_t most = mostUsedBytes;
+    while (most < used && !mostUsedBytes.compare_exchange_weak(most, used)) {
+    }
+    return static_cast<char*>(block) + SizeBytes;
+}
+
+void operator delete(void* memory) noexcept {
+    if (memory) {
+        void* const block = static_cast<char*>(memory) - SizeBytes;
+        usedBytes -= *static_cast<std::size_t*>(block);
+        std::free(block);
+    }
+}
+
+void operator delete(void* memory, std::size_t) noexcept {
+    operator delete(memory);
+}
 
 namespace {
 
@@ -55,6 +93,7 @@ struct Piece {
     bool hasLight = true;
     bool otherSide = false; // Of the wall.
     int model = 0;          // In the order of the pieces.
+    int extraLight = 0;     // In the last style, as beside a lamp.
 };
 
 // The stored light of a style at a place on the wall.
@@ -160,8 +199,11 @@ StoredMap MakeWall(const std::vector<Piece>& pieces, const WallLight& light) {
                             place[0] += (units[axis] - row[2]) * row[0] * scale;
                             place[1] += (units[axis] - row[2]) * row[1] * scale;
                         }
-                        const int value = light(style, place[0], place[1]);
-                        for (const int color : {value, value / 2, 255 - value}) {
+                        const int extra = style == piece.styles.back() ? piece.extraLight : 0;
+                        const int value = light(style, place[0], place[1]) + extra;
+                        // A lamp that does not reach a luxel leaves all its colors dark.
+                        const int last = style == LampStyle ? value : 255 - value;
+                        for (const int color : {value, value / 2, last}) {
                             map.light.push_back(static_cast<std::uint8_t>(color));
                         }
                     }
@@ -288,6 +330,9 @@ std::vector<Wall> Walls() {
                                                                {64, 48, 128, 128, grid}}});
         // The edge lies between two luxels, so both pieces have the luxels on its sides.
         walls.push_back({"edge between luxels" + second, {{0, 0, 72, 96}, {72, 0, 128, 96, grid}}});
+        // The narrow piece has no luxel beyond those that the pieces beside it have too.
+        walls.push_back({"narrow piece between two" + second, {{0, 0, 74, 96}, {74, 0, 78, 96, grid},
+                                                                 {78, 0, 128, 96}}});
     }
     return walls;
 }
@@ -355,6 +400,118 @@ void OtherSurfaces(Checks& checks) {
     checks.True("behind a color filter",
         std::count(filtered.begin(), filtered.end(), filtered.front()) == static_cast<int>(filtered.size()));
     SetColorFilter(false);
+}
+
+int LightAt(const std::vector<Luxel>& light, int width, int x, int y) {
+    return light[static_cast<std::size_t>(y + 1) * (width + 2) + x + 1].color[0];
+}
+
+// Adds to the first color of a stored luxel.
+void Brighten(StoredMap& map, int surface, int luxel, int steps) {
+    std::uint8_t& color = map.light[map.surfaces[surface].firstLight + luxel * ColorChannels];
+    color = static_cast<std::uint8_t>(color + steps);
+}
+
+// A piece takes light only from a piece that has nearly the same light at their edge.
+void OtherLight(Checks& checks) {
+    constexpr int LargestDifference = 24; // In steps of the stored light.
+    constexpr int Unknown = cse::smoothlight::UnknownLight;
+    constexpr int MuchBrighter = 60;
+    const auto mildLight = [](int, double across, double down) {
+        constexpr int Least = 100;
+        return Least + static_cast<int>(across + down) % 64;
+    };
+    const Piece piece = {0, 0, 64, 96};
+    const Piece beside = {64, 0, 128, 96};
+    const std::vector<std::uint32_t> alone = AlonePage(piece, mildLight);
+    const auto takesLight = [&](Piece other, const WallLight& light) {
+        Start(true, true, On, MakeWall({piece, std::move(other)}, light));
+        checks.AtMost("pages that hold something else", LightOf(0) != ExpectedPage(0), 0);
+        return LightOf(0) != alone;
+    };
+    Piece other = beside;
+    checks.True("the same light", takesLight(other, mildLight));
+    for (const int sign : {1, -1}) {
+        other.extraLight = sign * LargestDifference;
+        checks.True("light that differs a little", takesLight(other, mildLight));
+        other.extraLight += sign;
+        checks.True("light that differs more", !takesLight(other, mildLight));
+    }
+
+    // All styles count together, and one that a piece does not have is dark.
+    const auto withLamp = [&](int lamp) {
+        return [mildLight, lamp](int style, double across, double down) {
+            return style == LampStyle ? lamp : mildLight(style, across, down);
+        };
+    };
+    other = beside;
+    other.styles = {0, LampStyle};
+    checks.True("a weak lamp in the other piece only", takesLight(other, withLamp(LargestDifference)));
+    checks.True("a lamp in the other piece only", !takesLight(other, withLamp(LargestDifference + 1)));
+
+    // The edge lies between two luxels, and both count. Each luxel of the border is decided on its own.
+    for (const int column : {0, 1}) {
+        const std::vector<Piece> pieces = {{0, 0, 72, 96}, {72, 0, 128, 96}};
+        constexpr int Width = 6; // Of the first piece, in luxels.
+        constexpr int Row = 3;
+        StoredMap map = MakeWall(pieces, mildLight);
+        const int otherWidth = GridOf(map, map.surfaces[1]).size[0];
+        Brighten(map, 1, Row * otherWidth + column, MuchBrighter);
+        Start(true, true, On, map);
+        const std::vector<Luxel> light = LightAround(0);
+        const std::string what = "one brighter luxel in column " + std::to_string(column);
+        checks.InRange(what + ", light beside it", LightAt(light, Width, Width, Row), Unknown, Unknown);
+        for (const int row : {Row - 1, Row + 1}) {
+            checks.AtMost(what + ", light in the next row", LightAt(light, Width, Width, row), Unknown - 1);
+        }
+        checks.AtMost(what + ", pages that hold something else", WrongPages(map), 0);
+    }
+
+    // Two pieces have the luxels between them. The one with the better light is taken, wherever it stands in the map.
+    constexpr int Width = 5;
+    for (const bool betterFirst : {false, true}) {
+        Piece better = {64, 0, 128, 40};
+        Piece worse = {64, 40, 128, 96};
+        worse.extraLight = LargestDifference / 2;
+        const auto borderOf = [&](std::vector<Piece> pieces) {
+            pieces.insert(pieces.begin(), piece);
+            const StoredMap map = MakeWall(pieces, mildLight);
+            Start(true, true, On, map);
+            checks.AtMost("two pieces beside it, pages that hold something else", WrongPages(map), 0);
+            return LightAround(0);
+        };
+        const std::vector<Piece> others = betterFirst ? std::vector{better, worse} : std::vector{worse, better};
+        const std::vector<Luxel> both = borderOf(others);
+        const std::vector<Luxel> one = borderOf({better});
+        for (const int row : {2, 3}) {
+            const int light = LightAt(one, Width, Width, row);
+            checks.InRange("two pieces beside it, light of row " + std::to_string(row),
+                LightAt(both, Width, Width, row), light, light);
+        }
+    }
+
+    // A piece can have a luxel outside itself, for which the map compiler took the light of another place. The piece
+    // that the luxel lies on knows better, also if it comes later.
+    {
+        constexpr int OtherWidth = 6; // Of the piece above, in luxels.
+        constexpr int LastRow = 3;
+        StoredMap map = MakeWall({piece, {0, -48, 72, 0}, beside}, mildLight);
+        Brighten(map, 1, LastRow * OtherWidth + OtherWidth - 1, MuchBrighter);
+        Start(true, true, On, map);
+        const int right = LightAt(LightAround(0), Width, Width, 0);
+        Start(true, true, On, MakeWall({piece, beside}, mildLight));
+        const int light = LightAt(LightAround(0), Width, Width, 0);
+        checks.InRange("light that the map compiler took elsewhere", right, light, light);
+    }
+
+    // A lamp in front of the edge between two pieces of a ceiling. The step between the pieces stays as it was.
+    std::vector<Piece> ceiling = {{0, 0, 64, 64}, {64, 0, 128, 64}, {16, 64, 80, 112}};
+    ceiling[2].extraLight = 150;
+    const StoredMap map = MakeWall(ceiling, [](int, double, double) { return 60; });
+    Start(true, true, On, map);
+    const std::vector<Piece> pieces(ceiling.begin(), ceiling.begin() + 2);
+    const Steps steps = StepsBetween(pieces, map, true);
+    checks.AtMost("beside a lamp, step in the ceiling", std::max(steps.low, steps.high), Exact);
 }
 
 void MovingLightAtTheEdge(Checks& checks) {
@@ -513,33 +670,135 @@ void SettingOff(Checks& checks) {
     checks.AtMost("OpenGL: searches", TakeBorderSearches(), 0);
 }
 
+// Finds the surfaces beside each other in a damaged map with the setting off, which needs no page for each surface.
+void CheckCost(Checks& checks, const std::string& what, const StoredMap& map, int leastRuns) {
+    constexpr double MostBytes = 2.0 * 1024 * 1024;
+    constexpr double MostSearchBytes = 16.0 * 1024 * 1024;
+    constexpr double MostMilliseconds = 2000.0;
+    constexpr int MostRuns = 90000;
+    Start(true, true, Off, map);
+    const std::size_t before = usedBytes;
+    mostUsedBytes = before;
+    const BorderCost cost = MeasureBorders();
+    checks.InRange(what + ", parts of borders", cost.runs, leastRuns, MostRuns);
+    checks.AtMost(what + ", bytes", static_cast<double>(cost.bytes), MostBytes);
+    checks.AtMost(what + ", bytes while searching", static_cast<double>(mostUsedBytes - before), MostSearchBytes);
+    checks.AtMost(what + ", milliseconds", cost.milliseconds, MostMilliseconds);
+}
+
 // A damaged map can have all its surfaces at one place. That must not take much memory or time.
 void CrowdedMap(Checks& checks) {
     constexpr int Pieces = 65535;
-    constexpr double MostBytes = 2.0 * 1024 * 1024;
-    constexpr double MostMilliseconds = 2000.0;
     // Four around one corner, again and again.
-    StoredMap map = MakeWall({{0, 0, 16, 16}, {16, 0, 32, 16}, {0, 16, 16, 32}, {16, 16, 32, 32}}, AnyLight);
-    map.light.resize(map.light.size() * light_test::MostStyles);
-    const std::vector<StoredSurface> corner = map.surfaces;
-    for (int number = 0; number < Pieces; ++number) {
-        StoredSurface surface = corner[number % corner.size()];
-        surface.firstLight = 0;
-        const auto style = static_cast<std::uint8_t>(number % 60 * light_test::MostStyles);
-        surface.styles = {style, static_cast<std::uint8_t>(style + 1), static_cast<std::uint8_t>(style + 2),
-            static_cast<std::uint8_t>(style + 3)};
-        if (number < static_cast<int>(corner.size())) {
-            map.surfaces[number] = surface;
-        } else {
+    StoredMap corner = MakeWall({{0, 0, 16, 16}, {16, 0, 32, 16}, {0, 16, 16, 32}, {16, 16, 32, 32}}, AnyLight);
+    corner.light.assign(corner.light.size() * light_test::MostStyles, 100);
+    const auto crowd = [&](int count, int styleSets, int models) {
+        StoredMap map = corner;
+        map.surfaces.clear();
+        for (int number = 0; number < count; ++number) {
+            StoredSurface surface = corner.surfaces[number % corner.surfaces.size()];
+            surface.firstLight = 0;
+            for (int style = 0; style < light_test::MostStyles; ++style) {
+                surface.styles[style] = static_cast<std::uint8_t>(number % styleSets * light_test::MostStyles + style);
+            }
             map.surfaces.push_back(surface);
         }
+        map.models.assign(models, {0, count});
+        return map;
+    };
+    CheckCost(checks, "all with the same light", crowd(Pieces, 1, 1), 1);
+    CheckCost(checks, "with other styles", crowd(Pieces, 60, 1), 0);
+    CheckCost(checks, "in many models", crowd(Pieces, 1, 400), 0);
+
+    // Each four with corners of their own, so that every surface has a few neighbors.
+    StoredMap spread = corner;
+    spread.surfaces.clear();
+    spread.corners.clear();
+    for (int number = 0; number < Pieces; ++number) {
+        StoredSurface surface = corner.surfaces[number % corner.surfaces.size()];
+        surface.firstLight = 0;
+        surface.styles = {0, 1, 2, 3};
+        const int first = static_cast<int>(number / corner.surfaces.size() * corner.corners.size());
+        for (int& index : surface.corners) {
+            index = (first + index) % Pieces;
+        }
+        spread.surfaces.push_back(surface);
+    }
+    while (spread.corners.size() < Pieces) {
+        spread.corners.push_back(corner.corners[spread.corners.size() % corner.corners.size()]);
+    }
+    spread.models = {{0, Pieces}};
+    CheckCost(checks, "with neighbors for each", spread, 70000);
+}
+
+// The other lists of a map cannot count so many surfaces, but its file can have them. The last ones have a page all the
+// same.
+void ManySurfaces(Checks& checks) {
+    constexpr int Pieces = 65535 + 10;
+    const std::vector<Piece> pieces = {{0, 0, 16, 16}, {16, 0, 32, 16}};
+    StoredMap map = MakeWall(pieces, AnyLight);
+    const std::vector<StoredSurface> pair = map.surfaces;
+    while (static_cast<int>(map.surfaces.size()) < Pieces) {
+        map.surfaces.push_back(pair[map.surfaces.size() % pair.size()]);
     }
     map.models = {{0, Pieces}};
-    Start(true, true, Off, map);
-    const BorderCost cost = MeasureBorders();
-    checks.InRange("parts of borders", cost.sources, 1000, 60000);
-    checks.AtMost("bytes", static_cast<double>(cost.bytes), MostBytes);
-    checks.AtMost("milliseconds", cost.milliseconds, MostMilliseconds);
+    Start(true, true, On, map);
+    const int last = Pieces - 1;
+    checks.True("the last piece takes no light from others", LightOf(last) == AlonePage(pieces[last % 2], AnyLight));
+}
+
+// A surface of a damaged map can go around its corners again and again.
+void ManyEdges(Checks& checks) {
+    constexpr int Usual = 300;
+    constexpr int Damaged = 40;
+    constexpr int MostEdges = 32767;
+    StoredMap map = MakeWall({{0, 0, 16, 16}, {16, 0, 32, 16}}, AnyLight);
+    StoredSurface damaged = map.surfaces[0];
+    const std::vector<int> corners = damaged.corners;
+    damaged.corners.clear();
+    for (int edge = 0; edge < MostEdges; ++edge) {
+        damaged.corners.push_back(corners[edge % corners.size()]);
+    }
+    map.surfaces.insert(map.surfaces.end(), Usual, map.surfaces[1]);
+    map.surfaces.insert(map.surfaces.end(), Damaged, damaged);
+    map.models = {{0, static_cast<int>(map.surfaces.size())}};
+    CheckCost(checks, "surfaces with many edges", map, 300);
+}
+
+// The two axes of a texture can be the same in a damaged map. Then its luxels fit no other surface, although one axis
+// has its like there.
+void SkewedTexture(Checks& checks) {
+    const auto withRows = [](const std::array<light_test::Point, 2>& rows, std::vector<int> corners, int firstLight) {
+        StoredSurface surface;
+        for (int axis = 0; axis < light_test::Axes; ++axis) {
+            std::copy(rows[axis].begin(), rows[axis].end(), surface.projection[axis]);
+        }
+        surface.corners = std::move(corners);
+        surface.styles[0] = 0;
+        surface.firstLight = firstLight;
+        return surface;
+    };
+    constexpr light_test::Point Across = {1.0f, 0.0f, 0.0f};
+    constexpr light_test::Point Down = {0.0f, 1.0f, 0.0f};
+    constexpr int FirstLight = 4 * 4 * ColorChannels;
+    constexpr int SecondLight = 5 * 5 * ColorChannels;
+    StoredMap map;
+    map.planes = {{{0.0f, 0.0f, 1.0f}, 0.0f}};
+    map.corners = {{0, 0, 0}, {48, 0, 0}, {48, 16, 0}, {0, 16, 0}, {64, 32, 0}, {0, 32, 0}};
+    map.models = {{0, 2}};
+    map.light.assign(FirstLight + SecondLight, 100);
+    for (const auto& rows : {std::array{Down, Across}, std::array{Across, Down}, std::array{Across, Across}}) {
+        for (const auto& skewed : {std::array{Across, Across}, std::array{Down, Down}}) {
+            for (const bool skewedFirst : {true, false}) {
+                map.surfaces = {withRows(skewedFirst ? skewed : rows, {0, 1, 2, 3}, 0),
+                    withRows(skewedFirst ? rows : skewed, {3, 2, 4, 5}, FirstLight)};
+                Start(true, true, On, map);
+                if (rows[0] != rows[1]) {
+                    checks.AtMost("parts of borders", MeasureBorders().runs, 0);
+                }
+            }
+        }
+    }
 }
 
 } // namespace
@@ -548,9 +807,13 @@ int main(int argumentCount, char** arguments) {
     return smoke_test::RunCase(argumentCount, arguments, {
         {"shadow", ShadowAtTheEdge},
         {"other-surfaces", OtherSurfaces},
+        {"other-light", OtherLight},
         {"moving-light", MovingLightAtTheEdge},
         {"light-styles", LightStyles},
         {"setting-off", SettingOff},
         {"crowded-map", CrowdedMap},
+        {"many-surfaces", ManySurfaces},
+        {"many-edges", ManyEdges},
+        {"skewed-texture", SkewedTexture},
     });
 }

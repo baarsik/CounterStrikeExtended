@@ -26,7 +26,7 @@ void SmoothLight_BeginPages();
 bool SmoothLight_HasPages();
 // Writes the light of a surface into its page, from one value for each luxel before the light table with its scale. If
 // the light comes from the map, this adds the moving lights, and takes the luxels just outside the surface from the
-// surfaces beside it. Other light is the same everywhere.
+// surfaces beside it that have nearly the same light at the edge. Other light is the same everywhere.
 void SmoothLight_Store(msurface_s& surface, const colorVec* light, int scale, bool fromMap);
 // Gives the bound texture a whole page, or the rows of a page that have changed, counted in luxels. Returns false, and
 // does nothing, without pages.

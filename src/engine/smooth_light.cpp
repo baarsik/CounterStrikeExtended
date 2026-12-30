@@ -50,7 +50,7 @@ void R_UploadLightmap(int page);
 namespace {
 
 using cse::render::SmoothColor;
-using cse::smoothlight::BorderSource;
+using cse::smoothlight::BorderRun;
 using cse::smoothlight::BorderStyle;
 using cse::smoothlight::Luxel;
 using cse::smoothlight::MostBorderedLuxels;
@@ -118,29 +118,27 @@ int LuxelsAlong(const msurface_t& surface, int axis) {
 // their alpha to 1. The light starts at luxel (-1, -1).
 void AddBorder(const msurface_t& surface, colorVec* light) {
     const msurface_t* const surfaces = cl.worldmodel->surfaces;
-    if (borders.firstSource.empty() || &surface < surfaces || &surface >= surfaces + cl.worldmodel->numsurfaces) {
+    if (&surface < surfaces || &surface >= surfaces + cl.worldmodel->numsurfaces) {
         return; // A model from a file of its own.
     }
-    const int width = LuxelsAlong(surface, 0);
-    const std::ptrdiff_t number = &surface - surfaces;
-    for (int index = borders.firstSource[number]; index < borders.firstSource[number + 1]; ++index) {
-        const BorderSource& source = borders.sources[index];
-        const msurface_t& other = surfaces[source.surface];
+    const std::size_t number = static_cast<std::size_t>(&surface - surfaces);
+    if (number + 1 >= borders.firstRun.size()) {
+        return; // Nothing was searched, or not this far in a damaged map.
+    }
+    for (int index = borders.firstRun[number]; index < borders.firstRun[number + 1]; ++index) {
+        const BorderRun& run = borders.runs[index];
+        const msurface_t& other = surfaces[run.surface];
         const int otherSize = LuxelsAlong(other, 0) * LuxelsAlong(other, 1);
-        for (int y = source.top; y <= source.bottom; ++y) {
-            for (int x = source.left; x <= source.right; ++x) {
-                colorVec& sum = light[(y + 1) * (width + 2) + x + 1];
-                if (sum.a != 0) {
-                    continue; // A luxel of the surface itself or of an earlier source.
-                }
+        const color24* stored = other.samples + run.firstLuxel;
+        for (int style = 0; style < MAXLIGHTMAPS && other.styles[style] != kNoStyle; ++style, stored += otherSize) {
+            const int brightness = d_lightstylevalue[other.styles[style]];
+            for (int luxel = 0; luxel < run.count; ++luxel) {
+                colorVec& sum = light[run.firstPlace + luxel * run.placeStep];
+                const color24& color = stored[luxel * run.luxelStep];
+                sum.r += brightness * color.r;
+                sum.g += brightness * color.g;
+                sum.b += brightness * color.b;
                 sum.a = 1;
-                const color24* stored = other.samples + source.firstLuxel + x * source.columnStep + y * source.rowStep;
-                for (int map = 0; map < MAXLIGHTMAPS && other.styles[map] != kNoStyle; ++map, stored += otherSize) {
-                    const int brightness = d_lightstylevalue[other.styles[map]];
-                    sum.r += brightness * stored->r;
-                    sum.g += brightness * stored->g;
-                    sum.b += brightness * stored->b;
-                }
             }
         }
     }

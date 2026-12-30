@@ -118,7 +118,7 @@ std::vector<cse::smoothlight::Luxel> LightAround(int surface);
 struct BorderCost {
     double milliseconds; // The best of several times.
     std::size_t bytes;
-    int sources; // Parts of borders that other surfaces have.
+    int runs; // Parts of borders that other surfaces have.
 };
 BorderCost MeasureBorders();
 // How often the engine has looked for them.

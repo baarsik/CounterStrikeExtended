@@ -103,7 +103,8 @@ foreach(case setting-off marks new-pages switching switching-while-lit preparati
         moving-light flicker several-views fewest-uploads changes-unseen fewest-searches early-update)
     add_test(NAME smooth-light-view-${case} COMMAND smooth_light_view_tests ${case})
 endforeach()
-foreach(case shadow other-surfaces moving-light light-styles setting-off crowded-map)
+foreach(case shadow other-surfaces other-light moving-light light-styles setting-off crowded-map
+        many-surfaces many-edges skewed-texture)
     add_test(NAME smooth-light-seam-${case} COMMAND smooth_light_seam_tests ${case})
 endforeach()
 # These need the maps of an installed Counter-Strike.
