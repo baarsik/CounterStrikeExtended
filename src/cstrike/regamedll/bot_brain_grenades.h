@@ -12,6 +12,26 @@
 class CBaseEntity;
 class CCSBot;
 
+// What the rules for throws cannot see for themselves of a bot at a command; only
+// bot_brain_grenade_run goes by it.
+struct BotBrainGrenadeFacts {
+    // The bot has noticed an enemy that it sees, by its brain.
+    bool seesEnemy = false;
+    // Its policy has its movement and would have it move.
+    bool wantsToMove = false;
+    // Its route leads on, that way (degrees), and runs so far yet.
+    bool hasWay = false;
+    float wayYaw = 0.0f;
+    float wayLeft = 0.0f;
+};
+
+// Who moves a bot that throws.
+enum class BotBrainGrenadeFeet {
+    Own,        // whoever does otherwise
+    Stand,
+    Run,
+};
+
 void BotBrainGrenades_RegisterCVars();
 
 // Forgets every plan and the throws teams made, for a new map.
@@ -23,7 +43,8 @@ void BotBrainGrenades_Reset();
 // often they are where, and where people threw; shared, which may be null, what
 // the bot's team saw. While it climbs a ladder it plans none, and gives up one
 // whose pin is in.
-void BotBrainGrenades_Update(CCSBot *bot, const bb_world *world, const bb_coordinator *shared, bool climbs);
+void BotBrainGrenades_Update(CCSBot *bot, const bb_world *world, const bb_coordinator *shared, bool climbs,
+    const BotBrainGrenadeFacts &facts = {});
 
 // For the log of bot_brain_grenade_log: the game's events, as ZBot's manager gets
 // them, and each server frame.
@@ -36,7 +57,16 @@ int BotBrainGrenades_TakeThrows();
 // Whether the bot carries out a throw planned here.
 bool BotBrainGrenades_Throwing(CCSBot *bot);
 
-// While the bot carries out a throw planned here, makes cmd stand still,
+// Whether ZBot must leave alone the grenade in the bot's hand, which is out for a throw
+// planned here: with bot_brain_grenade_run. Otherwise ZBot lines up a throw of its own once
+// it recognizes an enemy or its safe time ends, and moves the bot meanwhile.
+bool BotBrainGrenades_KeepsFromZBot(CCSBot *bot);
+
+// How the bot moves while it carries out a throw planned here, and with Run which way
+// (degrees). Always Own with bot_brain_grenade_run 0.
+BotBrainGrenadeFeet BotBrainGrenades_Feet(CCSBot *bot, float &yaw);
+
+// While the bot carries out a throw planned here, makes cmd neither jump nor duck,
 // turn from view toward the planned view over seconds, take the pin out and
 // let go of fire on that view, and returns true; otherwise leaves cmd alone.
 // While it climbs a ladder, only holds on to a grenade whose pin is out: the

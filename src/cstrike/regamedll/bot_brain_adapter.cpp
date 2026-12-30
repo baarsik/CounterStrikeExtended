@@ -2768,6 +2768,7 @@ cse::botbrain_watch::LogPairs BrainSettings() {
         { "nade-presence", "bot_brain_grenade_presence" },
         { "nade-places", "bot_brain_grenade_places" },
         { "nade-lead", "bot_brain_grenade_lead" },
+        { "nade-run", "bot_brain_grenade_run" },
     };
     constexpr std::size_t MaxValueLength = 32;
     cse::botbrain_watch::LogPairs settings;
@@ -4343,6 +4344,44 @@ void StandStill(BrainSlot &slot, CBot *bot, usercmd_t &cmd) {
     bot->pev->v_angle = cmd.viewangles;
 }
 
+// What the rules for throws have to know of the bot at this command.
+BotBrainGrenadeFacts DescribeForThrow(CCSBot *bot, const BrainSlot &slot, bool wantsToMove) {
+    BotBrainGrenadeFacts facts;
+    facts.wantsToMove = wantsToMove;
+    facts.seesEnemy = NoticedEnemies(bot, slot) != 0;
+    facts.hasWay = (slot.routeResult.flags & (BB_ROUTE_PATH | BB_ROUTE_WAIT)) == BB_ROUTE_PATH
+        && slot.pathEndDistance >= 0.0f;
+    facts.wayYaw = slot.routeResult.path_yaw;
+    facts.wayLeft = slot.pathEndDistance;
+    return facts;
+}
+
+// Has a bot that throws a grenade run on or stay, as the rules for throws say, around
+// teammates and off pits; one that another rule moves is left to it. Sets mover, for the log.
+// Returns the parts of the command replaced.
+uint32_t MoveForThrow(
+    const BrainSlot &slot, CCSBot *bot, const usercmd_t &zbotCommand, usercmd_t &cmd, BotMover &mover) {
+    float yaw = 0.0f;
+    const BotBrainGrenadeFeet feet = BotBrainGrenades_Feet(bot, yaw);
+    if (feet == BotBrainGrenadeFeet::Own || mover == BotMover::Unstick || mover == BotMover::Edge) {
+        return 0;
+    }
+
+    mover = BotMover::Throw;
+    if (feet == BotBrainGrenadeFeet::Stand) {
+        cmd.forwardmove = 0.0f;
+        cmd.sidemove = 0.0f;
+        return BB_PART_MOVE;
+    }
+
+    MoveToward(yaw, bot->pev->maxspeed, cmd);
+    StepAroundTeammates(bot, cmd);
+    const uint32_t keptOff = KeepOffEdge(slot, bot, zbotCommand, cmd);
+    // At a pit no key may wait for another to be let go.
+    mover = (keptOff & BB_PART_MOVE) != 0 ? BotMover::Edge : mover;
+    return BB_PART_MOVE | keptOff;
+}
+
 } // namespace
 
 void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
@@ -4657,7 +4696,9 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         const bool climbs =
             !zbotRuns && (csBot->IsOnLadder() || (slot.routeResult.flags & BB_ROUTE_AIM) != 0);
         if ((!held && !talks) || BotBrainGrenades_Throwing(csBot)) {
-            BotBrainGrenades_Update(csBot, g_world, SharedKnowledgeOf(csBot->m_iTeam), climbs);
+            const bool wantsToMove = policyLeads && (policyForward != 0.0f || policySide != 0.0f);
+            BotBrainGrenades_Update(csBot, g_world, SharedKnowledgeOf(csBot->m_iTeam), climbs,
+                DescribeForThrow(csBot, slot, wantsToMove));
         }
 
         // A grenade that has just left the hand ends its throw first.
@@ -4717,6 +4758,10 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             overruled |= BB_PART_VIEW | BB_PART_FIRE | BB_PART_BUTTONS;
             if (((throwButtons ^ cmd.buttons) & (IN_JUMP | IN_DUCK)) != 0) {
                 overruled |= BB_PART_MOVE;
+            }
+
+            if (policyLeads && !steered && !climbs) {
+                overruled |= MoveForThrow(slot, csBot, zbotCommand, cmd, mover);
             }
         }
 

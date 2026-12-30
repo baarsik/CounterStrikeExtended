@@ -437,7 +437,7 @@ nothing of the engine, decides what to tell of and writes the text:
 
 ```
 bot_brain: map de_dust2 crc 451b6da9 ways 77 graph 673d9294
-bot_brain: settings de_dust2 log 2 brain 2 type bbot model bc81af88 model-t 0 temperature 1 onset 1 odds-off 15 pace 1 team 1 nav 1 lookout 0 hurry 0 sidestep 0 senses 1 any-weapon 0 break 1 blocks 0 ladders 1 ways 1 ride 0 nade-presence 1 nade-places 0 nade-lead 1 looks 2 looks-rein 0.3 looks-model 9db74dd8
+bot_brain: settings de_dust2 log 2 brain 2 type bbot model bc81af88 model-t 0 temperature 1 onset 1 odds-off 15 pace 1 team 1 nav 1 lookout 0 hurry 0 sidestep 0 senses 1 any-weapon 0 break 1 blocks 0 ladders 1 ways 1 ride 0 nade-presence 1 nade-places 0 nade-lead 1 nade-run 1 looks 2 looks-rein 0.3 looks-model 9db74dd8
 bot_brain: skill de_dust2 3 team ct reaction 0.268 settle 0.331 preaim-cut 0.73
 bot_brain: failed de_dust2 (1158 2587 96) -> (1294 2595 129) way time after 2.5 s enemy no tries 1 took-off (1181 2589 96) speed 157 rest 9.9 rose 45/33 touched (1216 2597 96) at (1248 2598 96)
 bot_brain: landed de_dust2 (-1368 2568 10) -> (-1368 2584 64) crouchjump after 1.4 s enemy no tries 1 took-off (-1371 2567 10) speed 154 rest 1.5 rose 54/54 touched (-1367 2576 64) at (-1368 2583 64)
@@ -569,7 +569,8 @@ should pass over keys it does not know.
   - `route`, which steers over a jump, a ladder and the like;
   - `fetch` (to a dropped bomb), `regroup` (waits for its team or for hostages), `errand`
     (the last stretch to a hostage or into the zone) and `talk` (to a hostage);
-  - `task`, ZBot to finish what it is about, and `zbot`, which runs the bot outright.
+  - `task`, ZBot to finish what it is about, and `zbot`, which runs the bot outright;
+  - `throw`, `bot_brain_grenade_run` while the bot throws a grenade.
 - `senses`, after `round` at the start of a round and at the end of a map, counts what
   smoke and flashes did to learned bots in the last round: the flashes that hit them and
   the time they were blind, and the most clouds at once. They were `hidden` from an
@@ -917,6 +918,7 @@ The game comes with one bbot, tested as a whole in 12 games at Expert, all but i
 | Where a team goes | `botbrain/coordinator.bbteam`, `bot_brain_team 1` |
 | Where enemies [show up](#threats), and [likely are](#presence) at a time of the round, for de_dust2, de_inferno, de_nuke and de_train | `maps/<map>.bbthreat`, `maps/<map>.bbpresence` |
 | Grenades only at places where enemies are likely, planned from where the bot will be | `bot_brain_grenade_presence 1`, `bot_brain_grenade_lead 1` |
+| Runs on while it throws, and puts the grenade away once it sees an enemy | `bot_brain_grenade_run 1` |
 | How often a still bot starts to act: as the policy learned, in self-play that held it to people's chances | `bot_brain_onset 1` |
 | Rules that this policy learned to do without | `bot_brain_odds_off 15`, `bot_brain_sidestep 0` |
 
@@ -950,6 +952,7 @@ bot_brain_looks 0
 bot_brain_stops 0
 bot_brain_grenade_presence 0
 bot_brain_grenade_lead 0
+bot_brain_grenade_run 0
 ```
 
 A configuration that already names one of these settings keeps its value. The server cannot tell whether a policy
@@ -1118,8 +1121,8 @@ The adapter keeps some of ZBot's judgement over the policy:
   gravity, bounces and hops along the floor, bursts nearest the spot: a sweep
   of pitches toward it, then nearby views. Traces pass through sky, in which
   a real grenade stalls, so a flight entering sky is no throw. The flight
-  carries the thrower's velocity, as the game's does, and the policy keeps
-  moving the bot: players stood a quarter of the time they held a grenade
+  carries the thrower's velocity, as the game's does, and the bot keeps
+  moving: players stood a quarter of the time they held a grenade
   and ran two fifths of it, while bots that stood to throw stood four
   fifths. The bot takes the grenade out, turns to the view, closing the gap
   by a factor of e every 0.15 s, and pulls the pin; with the pin out it aims
@@ -1134,7 +1137,7 @@ The adapter keeps some of ZBot's judgement over the policy:
   hunted (`cse.patch` lets it keep one the adapter planned). ZBot takes a
   grenade out in the early part of the round; a learned bot puts it away.
 
-  Four settings change or watch this. The first and the third are 1 by default, the others 0:
+  Five settings change or watch this. Presence, lead and run are 1 by default, the others 0:
   - `bot_brain_grenade_presence 1` with `maps/<map>.bbpresence`
     ([presence](#presence)): the throws ahead and the smokes also need an enemy likely
     near. In half or more of people's games a living enemy was within 1000 units of the
@@ -1156,6 +1159,8 @@ The adapter keeps some of ZBot's judgement over the policy:
     `bot_brain_grenade_presence 1`: alone it lets through many throws that used to be given
     up, and wasted ones rise from 0.22 to 0.39 a minute in the replay below (0.41 before
     bots kept off their own explosives).
+  - `bot_brain_grenade_run 1`: a bot on its way runs on while it throws, and one whose pin is
+    still in puts the grenade away once it sees an enemy (below).
   - `bot_brain_grenade_log 1` writes the [log](#grenade-log).
 
   With any of the first three on, three faults go too. A throw given up is none: the
@@ -1254,6 +1259,41 @@ The adapter keeps some of ZBot's judgement over the policy:
   but of the bots' flashes, 250 and 183, the thrower saw no smaller share. The games with it
   also had other looks (`bot_brain_looks 2`), so not every difference is its own, and they were
   played before bots kept off their own explosives and dropped old plans.
+
+  `bot_brain_grenade_run 1` minds a bot's feet and eyes while it throws:
+  - *Feet.* The policy's self-play had no grenades, and it lets go of its movement keys while it holds
+    one. In 997 throws of 18 games 21 % of the bots stood as the grenade came to hand and 44 % as it
+    left, four in five of them without a key; of 5331 throws by professionals 18 % were made standing,
+    17 to 18 % of every kind. So from the plan until the throw is over (0.8 s after the grenade left)
+    a bot on its way is led at full speed: along its route, or on the way it runs where the route ends
+    within 325 units, is missing or leads back and the map leaves that way free, until a wall ends it. One
+    that stands stays until its policy sets it out, also in the middle of the throw. (Held on its place
+    against its policy's keys, it passed for a stuck bot: in the four games below ZBot walked 42 of 69 such
+    bots away for a second.) A rule that frees a stuck bot,
+    keeps it off a pit or steers it over a jump still comes first, and a bot that gets nowhere for
+    0.3 s is left to its other rules. The forecast above then takes its full speed along that way.
+  - *Eyes.* A throw is given up for an enemy by ZBot's word, and ZBot takes no enemy while it holds
+    a grenade: of 111 throws in two games an enemy had a clear line to the bot in the last second of
+    24, and ZBot knew of none. The bot's own sight knew of 22. With the setting it
+    decides until the pin is out, after which a grenade can only be thrown, and no throw is planned while
+    it sees an enemy.
+  - *ZBot's throws.* ZBot lined up a throw of its own, and moved the bot, with a grenade that was out
+    for a planned one, when it recognized an enemy or its safe time ended. Now it leaves that one alone
+    (`cse.patch`).
+
+  Four games of 20 minutes with it and four without, on de_dust2 (twice), de_inferno and de_nuke, ± two
+  standard errors over games. They are few: only the first row differs by more than that. They were played
+  before a standing bot set out in the middle of a throw.
+
+  | | Without | With |
+  | --- | --- | --- |
+  | Stands (under 50 units/s) as the grenade leaves | 36.9 ± 13.0 % | 21.0 ± 3.0 % |
+  | An enemy has a clear line to the thrower in the last second | 19.4 ± 11.2 % | 9.5 ± 4.0 % |
+  | Throws a minute | 0.46 ± 0.06 | 0.44 ± 0.04 |
+  | Given up an hour, for an enemy | 5.9 ± 2.2 | 10.4 ± 3.4 |
+  | Given up an hour, for all else | 12.2 ± 3.5 | 11.4 ± 4.5 |
+  | Went off over 150 units from where it was aimed | 10.2 ± 4.2 % | 11.0 ± 4.3 % |
+  | Median distance from the place it was for | 88 units | 101 units |
 - **Knife.** Players hold their knife about half the time where enemies
   seldom show up (under one first sighting in two minutes there), one time in
   ten where they show up four or more times a minute and almost never once
@@ -3292,6 +3332,9 @@ stands for no living enemy:
   <units> later <units> mates <n> self <0|1>`: the nearest living enemy's distance as it went
   off, the least within the next 6 s and the one after 6 s; for a flash, the teammates it went
   off in sight of, within 1500 units and 60° of their view, and whether the thrower was one;
+- `landed <map> <plan> <kind> <T|CT> at <time> speed <units/s> off-plan <units> off-place
+  <units>`: with each burst, how fast the thrower was as it let go, and how far the grenade
+  went off from where it was aimed and from the place the throw was for;
 - `given-up <map> <plan> <kind> <T|CT> at <time> after <seconds> pin <0|1> reason <reason>`:
   a throw begun and not made: `blocked` (no flight from where it was by then), `enemy`,
   `too-long`, `ladder`, `bomb`, `died` or `round-over`;

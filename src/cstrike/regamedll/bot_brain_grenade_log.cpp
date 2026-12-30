@@ -52,6 +52,9 @@ struct Release {
     int weaponId = 0;
     float time = 0.0f;
     Vector from;
+    float speed = 0.0f;
+    Vector burst;
+    Vector target;
 };
 
 // One life of a bot in one round.
@@ -338,7 +341,7 @@ void GrenadeLog_AfterBuying(CCSBot *bot) {
     }
 }
 
-void GrenadeLog_Released(CCSBot *bot, GrenadePlan plan, int weaponId) {
+void GrenadeLog_Released(CCSBot *bot, GrenadePlan plan, int weaponId, const Vector &burst, const Vector &target) {
     BotLog *log = LogOf(bot);
     if (log == nullptr) {
         return;
@@ -353,6 +356,9 @@ void GrenadeLog_Released(CCSBot *bot, GrenadePlan plan, int weaponId) {
     release.weaponId = weaponId;
     release.time = gpGlobals->time;
     release.from = bot->pev->origin;
+    release.speed = static_cast<float>(bot->pev->velocity.Length2D());
+    release.burst = burst;
+    release.target = target;
     log->releases.push_back(release);
 }
 
@@ -412,6 +418,10 @@ void GrenadeLog_OnEvent(int event, CBaseEntity *entity, CBaseEntity *other) {
         + Text(" %s %s %s at %.1f from %.0f %.0f %.0f to %.0f %.0f %.0f enemy %.0f", NameOf(thrown.plan),
             KindName(weaponId), SideName(burst.team == TERRORIST), RoundSeconds(), thrown.from.x, thrown.from.y,
             thrown.from.z, place.x, place.y, place.z, burst.least);
+    PrintLine("landed " + g_mapName
+        + Text(" %s %s %s at %.1f speed %.0f off-plan %.0f off-place %.0f", NameOf(thrown.plan), KindName(weaponId),
+            SideName(burst.team == TERRORIST), RoundSeconds(), thrown.speed, (place - thrown.burst).Length(),
+            (place - thrown.target).Length()));
     int mates = 0;
     bool self = false;
     for (int index = 1; flash && index <= gpGlobals->maxClients; index++) {

@@ -66,8 +66,9 @@ void GrenadeLog_Refused(CCSBot *bot, GrenadePlan plan, GrenadeReason reason);
 void GrenadeLog_BeforeBuying(CCSBot *bot);
 void GrenadeLog_AfterBuying(CCSBot *bot);
 
-// The grenade leaves the hand, or a throw begun seconds ago is given up.
-void GrenadeLog_Released(CCSBot *bot, GrenadePlan plan, int weaponId);
+// The grenade leaves the hand to go off at burst, for a place at target, or a throw begun
+// seconds ago is given up.
+void GrenadeLog_Released(CCSBot *bot, GrenadePlan plan, int weaponId, const Vector &burst, const Vector &target);
 void GrenadeLog_GivenUp(CCSBot *bot, GrenadePlan plan, int weaponId, GrenadeReason reason, float seconds, bool pinOut);
 
 // The game's events, as ZBot's manager gets them: a flash passes its origin as other.

@@ -14,6 +14,7 @@ TESTED = {
     'bot_brain_looks': '2', 'bot_brain_stops': '1', 'bot_brain_hurry': '0', 'bot_brain_lookout': '0',
     'bot_brain_place_costs': '0', 'bot_brain_beside_cost': '0.15', 'bot_brain_temperature': '1',
     'bot_brain_grenade_presence': '1', 'bot_brain_grenade_lead': '1', 'bot_brain_grenade_places': '0',
+    'bot_brain_grenade_run': '1',
 }
 MAPS = ('de_dust2', 'de_inferno', 'de_nuke', 'de_train')
 
