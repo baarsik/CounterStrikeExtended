@@ -54,11 +54,7 @@ constexpr float kFreeHidden = 3001.0f;
 struct Service {
     bool hasLine = false;
     FogState line{};
-    // Whether the client knows the feature at all, and the version in use.
-    bool known = false;
-    std::uint32_t version = 0;
     int fogReads = 0;
-    int stateReads = 0;
 };
 
 Service service;
@@ -79,12 +75,9 @@ const char* CSE_ABI_CALL FeatureName(std::uint32_t) {
     return nullptr;
 }
 
-bool CSE_ABI_CALL ReadState(const char* name, FeatureState* state) {
-    ++service.stateReads;
-    if (!service.known || std::strcmp(name, "volumetric_fog") != 0 || state->size < sizeof(FeatureState)) {
-        return false;
-    }
-    state->version = service.version;
+// The radar goes by what is drawn. A feature can be in use while its fog is still drawn flat.
+bool CSE_ABI_CALL ReadState(const char*, FeatureState* state) {
+    state->version = 1;
     return true;
 }
 
@@ -189,9 +182,8 @@ class RadarFogTest {
         service.line.density = density;
     }
 
-    static void DrawFree() {
-        service.known = true;
-        service.version = 1;
+    static void DrawVolumetric() {
+        service.line.drawnAsVolumetric = 1;
     }
 
     void Look() {
@@ -228,28 +220,22 @@ class RadarFogTest {
 
 RADAR_TEST_F(RadarFogTest, MatchedFogHidesTheSameHoweverItIsDrawn) {
     SetFog(kMatched, kMatchedDensity);
-    // Drawn flat, because this client does not know the feature.
     RequireLimit(kMatchedClear, kMatchedHidden);
-    // Known, but turned off by the player or impossible for the renderer.
-    service.known = true;
-    RequireLimit(kMatchedClear, kMatchedHidden);
-    service.version = 1;
+    DrawVolumetric();
     RequireLimit(kMatchedClear, kMatchedHidden);
 }
 
 RADAR_TEST_F(RadarFogTest, FreeFogHidesWhatThisClientDraws) {
     SetFog(kFree, kFreeDensity);
-    DrawFree();
+    DrawVolumetric();
     RequireLimit(kFreeClear, kFreeHidden);
 }
 
 RADAR_TEST_F(RadarFogTest, FreeFogCountsAsItsFlatReplacementWhenDrawnFlat) {
     SetFog(kFree, kReplacedDensity);
     RequireLimit(kReplacedClear, kReplacedHidden);
-    service.known = true;
-    RequireLimit(kReplacedClear, kReplacedHidden);
-    // Drawn as free fog, exp(-0.0004 * distance) is 0.31 there.
-    service.version = 1;
+    // Drawn as free fog, exp(-0.0004 * distance) is 0.31 there. The light of a map can be ready long after its start.
+    DrawVolumetric();
     CHECK_TRUE(SeesEnemy({kReplacedHidden, 0.0f, 0.0f}));
     CHECK_TRUE(SeesBomb({kReplacedHidden, 0.0f, 0.0f}));
 }
@@ -261,7 +247,7 @@ RADAR_TEST_F(RadarFogTest, FreeFogThinsOutWithHeight) {
     constexpr int kFalloff = 500;
     SetFog(kFree, kFreeDensity);
     service.line.falloff = kFalloff;
-    DrawFree();
+    DrawVolumetric();
     RequireLimit(3105.0f, 3125.0f);
     // Fog that thins out only from 4096 units on has its full density here.
     constexpr int kHighBase = 4096;
@@ -279,7 +265,7 @@ RADAR_TEST_F(RadarFogTest, DepthCountsForMatchedFogAndDistanceForFreeFog) {
 
     // 2110 and 2125 units to both sides are 2984 and 3005 units away.
     SetFog(kFree, kFreeDensity);
-    DrawFree();
+    DrawVolumetric();
     CHECK_TRUE(SeesEnemy({2110.0f, 2110.0f, 0.0f}));
     CHECK_FALSE(SeesEnemy({2125.0f, 2125.0f, 0.0f}));
 }
@@ -317,7 +303,7 @@ RADAR_TEST_F(RadarFogTest, FogThatCanBeTurnedOffHidesNothing) {
     RequireNoLimit();
     SetFog(kFree, kFreeDensity, false);
     RequireNoLimit();
-    DrawFree();
+    DrawVolumetric();
     RequireNoLimit();
 }
 
@@ -374,7 +360,7 @@ RADAR_TEST_F(RadarFogTest, FogHidesNothingFromEyesUnderWater) {
     RequireLimit(kMatchedClear, kMatchedHidden);
 
     SetFog(kFree, kFreeDensity);
-    DrawFree();
+    DrawVolumetric();
     RequireLimit(kFreeClear, kFreeHidden);
     waterContents = CONTENTS_WATER;
     RequireNoLimit();
@@ -422,7 +408,6 @@ RADAR_TEST_F(RadarFogTest, OneLookAsksTheEngineOnce) {
     CHECK_FALSE(SeesEnemy({kFreeHidden, 0.0f, 0.0f}));
     CHECK_FALSE(visibility.CheckPointVisible({kFreeHidden, 0.0f, 0.0f}, time));
     CHECK_EQ(service.fogReads, 1);
-    CHECK_EQ(service.stateReads, 1);
 
     // Too early for another look.
     visibility.Update(kSelf, RadarTeam::CounterTerrorist, false, time, policy);

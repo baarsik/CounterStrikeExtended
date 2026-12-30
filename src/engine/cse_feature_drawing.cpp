@@ -57,6 +57,7 @@ void CL_InitCseFeatureDrawing() {
     Cvar_RegisterVariable(&cl_effect_quality);
     CL_SetCseDrawingCheck(kSoftSmoke, DrawingOfSoftSmoke, SoftSmoke_MayDraw);
     CL_SetCseDrawingCheck(kVolumetricFog, DrawingOfVolumetricFog, VolumetricFog_MayDraw);
+    CL_SetCseFogCheck(VolumetricFog_IsDrawn);
 }
 
 void CL_StartCseFeatureDrawing() {

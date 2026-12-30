@@ -58,3 +58,6 @@ using EffectQualityCheck = bool (*)();
 // before CL_InitCseFeatures. The check is first asked while the map loads, if this player gets to see the feature, so
 // it can create what the renderer needs.
 void CL_SetCseDrawingCheck(std::string_view feature, DrawingCheck check, EffectQualityCheck usesQuality = nullptr);
+
+// Sets what tells whether the views have volumetric fog now. Without it they have flat fog.
+void CL_SetCseFogCheck(bool (*isVolumetric)());

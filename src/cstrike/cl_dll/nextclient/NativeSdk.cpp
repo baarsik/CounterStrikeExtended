@@ -13,15 +13,6 @@ namespace {
 const cse::radar::EngineApi* engineApi = nullptr;
 const CseRadarRendererApi* rendererApi = nullptr;
 const cse::clientfeatures::ClientFeaturesApi* clientFeatures = nullptr;
-
-constexpr char kFogFeature[] = "volumetric_fog";
-
-// The feature is in use. False too when the client does not know it.
-bool IsFogFeatureInUse() {
-    cse::clientfeatures::FeatureState state{};
-    state.size = sizeof(state);
-    return clientFeatures->State(kFogFeature, &state) && state.version != 0;
-}
 }
 
 void NativeRadar_SetEngineFactory(CreateInterfaceFn factory) {
@@ -97,6 +88,6 @@ std::optional<NativeRadarFog> NativeRadar_LockedFog() {
     fog.line.density = static_cast<int>(std::lround(static_cast<double>(state.density) * cse::fog::kDensityScale));
     fog.line.base = state.base;
     fog.line.falloff = state.falloff;
-    fog.drawn_as_free = fog.line.kind == cse::fog::Kind::Free && IsFogFeatureInUse();
+    fog.drawn_as_free = fog.line.kind == cse::fog::Kind::Free && state.drawnAsVolumetric != 0;
     return fog;
 }

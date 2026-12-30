@@ -24,6 +24,7 @@ using cse::clientfeatures::FeatureCvarPrefix;
 using cse::clientfeatures::FeatureState;
 using cse::clientfeatures::FeatureStateMinimumSize;
 using cse::clientfeatures::FogState;
+using cse::clientfeatures::FogStateMinimumSize;
 using cse::clientfeatures::Status;
 using cse::features::Choice;
 using cse::features::Feature;
@@ -74,6 +75,7 @@ ClientFeature* clientFeatures = nullptr;
 // Stays 0 on a dedicated server, which has no client to initialize.
 std::size_t clientFeatureCount = 0;
 std::vector<NamedCheck> drawingChecks;
+bool (*isFogVolumetric)() = nullptr;
 Decision decision;
 
 ClientFeature* FindFeature(std::string_view name) {
@@ -398,7 +400,7 @@ bool CSE_ABI_CALL State(const char* name, FeatureState* state) {
 }
 
 bool CSE_ABI_CALL ServerFog(FogState* state) {
-    if (!decision.fog || state == nullptr || state->size < sizeof(FogState)) {
+    if (!decision.fog || state == nullptr || state->size < FogStateMinimumSize) {
         return false;
     }
     const Fog& fog = *decision.fog;
@@ -416,6 +418,9 @@ bool CSE_ABI_CALL ServerFog(FogState* state) {
     state->hasSunAngle = fog.hasSunAngle ? 1 : 0;
     state->sunYaw = fog.sunYaw;
     state->sunPitch = fog.sunPitch;
+    if (state->size >= sizeof(FogState)) {
+        state->drawnAsVolumetric = isFogVolumetric != nullptr && isFogVolumetric() ? 1 : 0;
+    }
     return true;
 }
 
@@ -509,4 +514,8 @@ void CL_SetCseDrawingCheck(std::string_view feature, DrawingCheck check, EffectQ
         }
     }
     drawingChecks.push_back({std::string(feature), check, usesQuality});
+}
+
+void CL_SetCseFogCheck(bool (*isVolumetric)()) {
+    isFogVolumetric = isVolumetric;
 }

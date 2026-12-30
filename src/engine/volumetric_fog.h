@@ -39,6 +39,8 @@ void VolumetricFog_BeginView();
 void VolumetricFog_EndView();
 // Between the two, whether this view takes its fog from the grid.
 bool VolumetricFog_InView();
+// At any time, whether the views of this map have volumetric fog. Not while its light is still being worked out.
+bool VolumetricFog_IsDrawn();
 #else
 // OpenGL draws flat fog.
 inline bool VolumetricFog_CanDraw() {
@@ -62,6 +64,10 @@ inline void VolumetricFog_EndView() {
 }
 
 inline bool VolumetricFog_InView() {
+    return false;
+}
+
+inline bool VolumetricFog_IsDrawn() {
     return false;
 }
 #endif

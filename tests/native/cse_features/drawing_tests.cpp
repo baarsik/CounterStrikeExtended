@@ -43,6 +43,7 @@ bool mayDraw = true;
 int supportQuestions = 0;
 // Whether there is a GPU renderer without a known failure, and whether volumetric fog can be prepared on it.
 bool fogMayDraw = true;
+bool fogIsDrawn = false;
 bool fogPrepares = true;
 int fogPreparations = 0;
 xcommand_t printStatus = nullptr;
@@ -261,6 +262,20 @@ void TestMapWithFog() {
     fogPrepares = true;
 }
 
+// What the radar goes by. The feature is in use all the time.
+void TestFogWithLateLight() {
+    const auto* api = cse::clientfeatures::QueryClientFeatures(CreateInterface);
+    JoinWithFog(kFogAllowed, kFreeFog);
+    for (const bool drawn : {false, true}) {
+        fogIsDrawn = drawn;
+        cse::clientfeatures::FogState fog{};
+        fog.size = sizeof(fog);
+        assert(api->Fog(&fog) && fog.drawnAsVolumetric == (drawn ? 1u : 0u));
+        RequireFogStatus(Status::On, true);
+    }
+    fogIsDrawn = false;
+}
+
 void TestTurnedOffFogPreparesNothing() {
     for (const char* const line : {kMatchedFog, kFreeFog}) {
         JoinWithFog(kFogAllowed, line, 0.0f);
@@ -322,6 +337,10 @@ bool VolumetricFog_MayDraw() {
     return fogMayDraw;
 }
 
+bool VolumetricFog_IsDrawn() {
+    return fogIsDrawn;
+}
+
 void VolumetricFog_StartRenderer(cse::render::GpuSession& session, cse::render::RenderThread& thread) {
     assert(&session == kSession && &thread == kThread);
     calls.push_back("start fog");
@@ -375,6 +394,7 @@ int main() {
     TestEffectQuality();
     TestMapWithoutFog();
     TestMapWithFog();
+    TestFogWithLateLight();
     TestTurnedOffFogPreparesNothing();
     TestFogWithoutServer();
     TestRendererLifetime();

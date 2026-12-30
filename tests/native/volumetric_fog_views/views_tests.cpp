@@ -133,6 +133,15 @@ Status FogStatus() {
     return static_cast<Status>(state.status);
 }
 
+// What the radar asks between the views.
+void RequireReported(const std::string& what, bool isVolumetric) {
+    const auto* api = cse::clientfeatures::QueryClientFeatures(CreateInterface);
+    cse::clientfeatures::FogState state{};
+    state.size = sizeof(state);
+    Require(api && api->Fog(&state) && state.drawnAsVolumetric == (isVolumetric ? 1u : 0u),
+        what + ": the radar knows how the fog is drawn");
+}
+
 // Without volumetric fog, the library sets the fog at the end of one view and the engine turns it on after the world of
 // the next one, so the third view of a map is the first one that has it everywhere.
 void DrawUntilFlatFogCounts() {
@@ -408,14 +417,19 @@ void TestWaiting() {
     start = Now();
     DrawView();
     RequireFlat("free fog after the longest wait", FlatFogOf(kFree));
+    RequireReported("free fog after the longest wait", false);
+    Require(CL_CseFeatureVersion("volumetric_fog") != 0, "the feature stays in use while the light is late");
     Require(Now() - start >= kLongestWait && Now() - start < kLongestWait + 0.5, "the wait has an end");
     const int pauses = Pauses();
     DrawView();
     RequireFlat("free fog still without light", FlatFogOf(kFree));
     Require(Pauses() == pauses, "only one view waits");
     light = FinishBake();
+    // The last view still had flat fog.
+    RequireReported("free fog before its first view", false);
     DrawView();
     RequireGrid("free fog with late light", FlatFogOf(kFree), light);
+    RequireReported("free fog with late light", true);
     StopEngine();
 }
 
@@ -665,7 +679,8 @@ void RequireFailed(const std::string& what, const char* line, const std::string&
         RequireFlat(what, FlatFogOf(line));
     }
     Require(FogStatus() == Status::RendererFlatFog && CL_CseFeatureVersion("volumetric_fog") == 0,
-        what + ": the options page and the radar know that the fog is flat");
+        what + ": the options page knows that the fog is flat");
+    RequireReported(what, false);
     const std::string text = TakeConsoleText();
     Require(Lines(text) == 1 && text.find(kConsoleStart + reason) == 0, what + ": one line in the console: " + text);
     Require(CL_CseLeaveReason() == nullptr, what + ": the player stays");

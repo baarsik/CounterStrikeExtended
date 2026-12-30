@@ -436,3 +436,7 @@ void VolumetricFog_EndView() {
 bool VolumetricFog_InView() {
     return viewOpen;
 }
+
+bool VolumetricFog_IsDrawn() {
+    return VolumetricFog_MayDraw() && map.light != nullptr;
+}
