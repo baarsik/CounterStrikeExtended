@@ -17,7 +17,7 @@ class CCSBot;
 struct BotBrainGrenadeFacts {
     // The bot has noticed an enemy that it sees, by its brain.
     bool seesEnemy = false;
-    // Its policy would have it move.
+    // Its policy has its movement and would have it move.
     bool wantsToMove = false;
     // Its route leads on, that way (degrees), and runs so far yet.
     bool hasWay = false;

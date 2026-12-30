@@ -967,6 +967,32 @@ void TestRunFollowsTheRoute() {
     CHECK(match.Thrown().size() == 1);
 }
 
+// One told to stand sets out as soon as its policy does, along its route or, without one, by the
+// policy's own keys, and is not told to stand again when the policy lets go.
+void TestRunSetsOutMeanwhile() {
+    constexpr float Aside = 40.0f;
+    constexpr float ShortWay = 200.0f;
+    for (const float wayLeft : { FarAway, ShortWay }) {
+        Match match;
+        FakeSetCVar(RunSetting, 1.0f);
+        match.Bot().Give(WEAPON_HEGRENADE, 1);
+        match.Facts() = { false, false, true, Aside, wayLeft };
+        match.Run(0.5f);
+        float yaw = 0.0f;
+        CHECK(BotBrainGrenades_Feet(&match.Bot(), yaw) == BotBrainGrenadeFeet::Stand);
+        match.Facts().wantsToMove = true;
+        match.Run(CommandSeconds);
+        const BotBrainGrenadeFeet feet = wayLeft == FarAway ? BotBrainGrenadeFeet::Run : BotBrainGrenadeFeet::Own;
+        CHECK(BotBrainGrenades_Feet(&match.Bot(), yaw) == feet);
+        CHECK(feet == BotBrainGrenadeFeet::Own || IsYaw(yaw, Aside));
+        match.Facts().wantsToMove = false;
+        match.Run(0.1f);
+        CHECK(BotBrainGrenades_Feet(&match.Bot(), yaw) == feet);
+        match.Run(3.0f);
+        CHECK(match.Thrown().size() == 1);
+    }
+}
+
 // One that ran its own way takes the route once a wall ends that.
 void TestRunTurnsAtAWall() {
     constexpr float Back = 170.0f;
@@ -1183,6 +1209,7 @@ int main() {
     TestLeadDropsPlansNotBegun();
     TestRunChoosesTheWay();
     TestRunFollowsTheRoute();
+    TestRunSetsOutMeanwhile();
     TestRunTurnsAtAWall();
     TestRunPlansAlongTheRoute();
     TestRunMindsEnemies();

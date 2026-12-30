@@ -4351,7 +4351,10 @@ uint32_t MoveForThrow(
 
     MoveToward(yaw, bot->pev->maxspeed, cmd);
     StepAroundTeammates(bot, cmd);
-    return BB_PART_MOVE | KeepOffEdge(slot, bot, zbotCommand, cmd);
+    const uint32_t keptOff = KeepOffEdge(slot, bot, zbotCommand, cmd);
+    // At a pit no key may wait for another to be let go.
+    mover = (keptOff & BB_PART_MOVE) != 0 ? BotMover::Edge : mover;
+    return BB_PART_MOVE | keptOff;
 }
 
 } // namespace
@@ -4668,7 +4671,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
         const bool climbs =
             !zbotRuns && (csBot->IsOnLadder() || (slot.routeResult.flags & BB_ROUTE_AIM) != 0);
         if ((!held && !talks) || BotBrainGrenades_Throwing(csBot)) {
-            const bool wantsToMove = policyForward != 0.0f || policySide != 0.0f;
+            const bool wantsToMove = policyLeads && (policyForward != 0.0f || policySide != 0.0f);
             BotBrainGrenades_Update(csBot, g_world, SharedKnowledgeOf(csBot->m_iTeam), climbs,
                 DescribeForThrow(csBot, slot, wantsToMove));
         }

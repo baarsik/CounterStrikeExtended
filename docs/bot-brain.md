@@ -1263,7 +1263,9 @@ The adapter keeps some of ZBot's judgement over the policy:
     17 to 18 % of every kind. So from the plan until the throw is over (0.8 s after the grenade left)
     a bot on its way is led at full speed: along its route, or on the way it runs where the route ends
     within 325 units, is missing or leads back and the map leaves that way free, until a wall ends it. One
-    that stands stays, unless its policy is just setting it out. A rule that frees a stuck bot,
+    that stands stays until its policy sets it out, also in the middle of the throw. (Held on its place
+    against its policy's keys, it passed for a stuck bot: in the four games below ZBot walked 42 of 69 such
+    bots away for a second.) A rule that frees a stuck bot,
     keeps it off a pit or steers it over a jump still comes first, and a bot that gets nowhere for
     0.3 s is left to its other rules. The forecast above then takes its full speed along that way.
   - *Eyes.* A throw is given up for an enemy by ZBot's word, and ZBot takes no enemy while it holds
@@ -1276,7 +1278,8 @@ The adapter keeps some of ZBot's judgement over the policy:
     (`cse.patch`).
 
   Four games of 20 minutes with it and four without, on de_dust2 (twice), de_inferno and de_nuke, ± two
-  standard errors over games. They are few: only the first row differs by more than that.
+  standard errors over games. They are few: only the first row differs by more than that. They were played
+  before a standing bot set out in the middle of a throw.
 
   | | Without | With |
   | --- | --- | --- |

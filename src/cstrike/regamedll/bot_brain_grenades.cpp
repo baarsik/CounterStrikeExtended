@@ -465,9 +465,16 @@ Feet FeetFor(CCSBot *bot, const BotBrainGrenadeFacts &facts) {
     return feet;
 }
 
-// Turns a running bot with its route, has one whose own way ends at a wall take the route, and
-// leaves one that runs into something to its other rules.
-void KeepRunning(CCSBot *bot, const BotBrainGrenadeFacts &facts, Feet &feet) {
+// Has a standing bot set out once its policy does, turns a running one with its route, has one
+// whose own way ends at a wall take the route, and leaves one that runs into something to its
+// other rules.
+void KeepMoving(CCSBot *bot, const BotBrainGrenadeFacts &facts, Feet &feet) {
+    // Held on its place, a bot whose policy pressed a key passed for a stuck one after 0.3 s:
+    // ZBot walked 42 of 69 such bots away for a second, and most then had to stand again.
+    if (feet.move == BotBrainGrenadeFeet::Stand && facts.wantsToMove) {
+        feet = FeetFor(bot, facts);
+    }
+
     if (feet.move != BotBrainGrenadeFeet::Run) {
         return;
     }
@@ -1551,7 +1558,7 @@ void BotBrainGrenades_Update(CCSBot *bot, const bb_world *world, const bb_coordi
     }
 
     if (BotBrainGrenades_Throwing(bot)) {
-        KeepRunning(bot, facts, slot.feet);
+        KeepMoving(bot, facts, slot.feet);
         CarryOut(bot, slot, climbs);
         return;
     }
@@ -1587,7 +1594,7 @@ void BotBrainGrenades_Update(CCSBot *bot, const bb_world *world, const bb_coordi
     }
 
     if (doubts) {
-        KeepRunning(bot, facts, slot.feet);
+        KeepMoving(bot, facts, slot.feet);
         Doubt(bot, slot);
         return;
     }
