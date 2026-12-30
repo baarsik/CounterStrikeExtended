@@ -1,0 +1,31 @@
+cmake_minimum_required(VERSION 3.25)
+project(CseBloomTests LANGUAGES CXX)
+find_package(Threads REQUIRED)
+enable_testing()
+
+add_library(bloom_reference STATIC bloom_reference.cpp)
+target_include_directories(bloom_reference PUBLIC "${CMAKE_CURRENT_LIST_DIR}"
+    "${CMAKE_CURRENT_LIST_DIR}/../soft_smoke")
+add_executable(bloom_formula_tests formula_tests.cpp)
+add_executable(bloom_fairness_tests fairness_tests.cpp)
+
+foreach(target bloom_reference bloom_formula_tests bloom_fairness_tests)
+    target_compile_features(${target} PRIVATE cxx_std_17)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /WX /EHsc /fp:precise)
+        target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
+    else()
+        # Without fused operations, as in the engine.
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Werror -ffp-contract=off)
+    endif()
+endforeach()
+foreach(target bloom_formula_tests bloom_fairness_tests)
+    target_link_libraries(${target} PRIVATE bloom_reference Threads::Threads)
+endforeach()
+
+foreach(case unchanged energy size moving-lamps sizes limits crowd)
+    add_test(NAME bloom-${case} COMMAND bloom_formula_tests ${case})
+endforeach()
+foreach(case near-lamps dark doors bright-figures hidden-figures mistakes)
+    add_test(NAME bloom-fairness-${case} COMMAND bloom_fairness_tests ${case})
+endforeach()

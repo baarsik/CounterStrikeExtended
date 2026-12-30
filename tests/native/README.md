@@ -140,6 +140,21 @@ it, the quality, and that queued work keeps the values of its own view. `engine_
 whose cases `occlusion-view-*` compare the pictures. `ambient_occlusion_views_tests print-calls` writes every graphics
 call of a view without shade, to compare two versions of the engine by hand.
 
+`bloom` holds the formulas of bloom in double precision (`bloom_reference.*`) for the tests of the GPU. The cases
+`bloom-*` check that dark, grey, white and brightly lit pictures stay as they are, that every smaller picture holds the
+same light, how strong the glow is beside a lamp and how far it reaches, the sizes of the small pictures, that no pixel
+gets darker or takes more than the allowed share of the way to white, and that large bright areas do not glow.
+`moving-lamps` moves lamps in small steps at 720 to 2160 rows, among them 768, 900 and 960: the glow stays within 2.5
+levels of its mean.
+
+The cases `bloom-fairness-*` draw box figures near lamps, dark figures before dark walls and figures before bright
+doors, and count only those with at least 2 levels of glow on or beside them, at least 200 in each case. Of 100 figures
+99 keep 0.75 and 95 keep 0.90 of their contrast, none loses more than 15 levels, and at most 1.5 percent become weak,
+for both numbers of `../ambient_occlusion/figure_test.h`. When a limit fails, lower the largest glow, not the limit:
+0.06 is the highest in steps of 0.01 that keeps all of them. The dark figures decide it. `bright-figures` makes sure
+that bright players away from lamps get no halo, `hidden-figures` that a figure that hardly differs from the lamp behind
+it stays hidden, and `mistakes` that the checks notice a glow that is far too strong.
+
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the
 same through the actual dialog and its controls on macOS.
