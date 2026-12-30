@@ -2,6 +2,7 @@
 #include "cse_client_features.h"
 #include "engine_state.h"
 #include "logo.h"
+#include "volumetric_fog.h"
 
 #include <algorithm>
 #include <cstdarg>

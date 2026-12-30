@@ -67,6 +67,9 @@ private:
 // False if the puff cannot be seen at all: transparent, without a size, or with a value that is not a finite number.
 bool MakePuffConstants(const Puff& puff, const float (&eye)[3], const SpriteDensity& density, PuffConstants& constants);
 
+// Puts the farthest puff first, as smoke in fog needs it. Puffs at the same distance keep their order.
+void SortFromFar(std::vector<PuffConstants>& puffs);
+
 struct View {
     float forward[3];
     float right[3];

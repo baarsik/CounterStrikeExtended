@@ -17,6 +17,7 @@
 #include "../common/r_studioint.h"
 #include "../pm_shared/pm_movevars.h"
 #include "night_vision.h"
+#include "volumetric_fog.h"
 
 #if defined(_WIN32)
 #include <Windows.h>
@@ -764,6 +765,8 @@ void R_RenderView()
 
 	R_ForceCVars( cl.maxclients > 1 );
 
+    VolumetricFog_BeginView();
+
 	R_Clear();
 
 	if ( !r_refdef.onlyClientDraws )
@@ -780,6 +783,8 @@ void R_RenderView()
 ********************************************/
 
 	R_RenderScene();
+
+    VolumetricFog_EndView();
 
 	if ( !r_refdef.onlyClientDraws )
 	{
@@ -946,6 +951,43 @@ double R_ServerFarPlane() {
     return farPlane;
 }
 
+ViewRectangle R_ViewRectangle() {
+    if (envmap) {
+        const int size = static_cast<int>(gl_envmapsize.value);
+        return {glx, gly, size, size};
+    }
+
+    int left = r_refdef.vrect.x;
+    int right = left + r_refdef.vrect.width;
+    int bottom = glheight - r_refdef.vrect.height - r_refdef.vrect.y;
+    int top = glheight - r_refdef.vrect.y;
+
+    // One more pixel to each side, because the scale of the screen can leave fractions.
+    if (left > 0) {
+        left--;
+    }
+    if (right < glwidth) {
+        right++;
+    }
+    if (bottom < 0) {
+        bottom--;
+    }
+    if (top < glheight) {
+        top++;
+    }
+    return {glx + left, gly + bottom, right - left, top - bottom};
+}
+
+ViewSpread R_ViewSpread() {
+    const float width = static_cast<float>(r_refdef.vrect.width);
+    const float height = static_cast<float>(r_refdef.vrect.height);
+    const float aspect = width / height;
+    const float horizontalFov = R_AdjustHorizontalFov(scr_fov_value, width, height);
+    const float verticalFov = R_VerticalFov(horizontalFov, width, height);
+    const double halfHeight = tan(verticalFov * M_PI / 360.0);
+    return {halfHeight * aspect, halfHeight};
+}
+
 /*
 =============
 R_SetupGL
@@ -953,11 +995,10 @@ R_SetupGL
 */
 void R_SetupGL()
 {
-	int x, x2, y, y2, w, h;
 	int i, j, k;
 	int ortho_w, ortho_h;
-	float screenaspect, fovx, fovy, vw, vh, value;
-	double ymax, zfar;
+	float screenaspect, value;
+	double zfar;
 
 	if ( gl_mtexable )
 	{
@@ -977,40 +1018,14 @@ void R_SetupGL()
 	qglMatrixMode( GL_PROJECTION );
 	qglLoadIdentity();
 
-	x = r_refdef.vrect.x;
-	x2 = x + r_refdef.vrect.width;
-	y = glheight - r_refdef.vrect.height - r_refdef.vrect.y;
-	y2 = glheight - r_refdef.vrect.y;
+    const ViewRectangle rectangle = R_ViewRectangle();
+    if (envmap) {
+        glwidth = rectangle.width;
+        glheight = rectangle.height;
+    }
+    qglViewport(rectangle.x, rectangle.y, rectangle.width, rectangle.height);
 
-	// fudge around because of frac screen scale
-	if ( x > 0 )
-		x--;
-	if ( x2 < glwidth )
-		x2++;
-	if ( y < 0 )
-		y--;
-	if ( y2 < glheight )
-		y2++;
-
-	w = x2 - x;
-	h = y2 - y;
-
-	if ( envmap )
-	{
-		x = y = 0;
-		w = h = (int)gl_envmapsize.value;
-		glwidth = w;
-		glheight = h;
-	}
-
-	qglViewport( glx + x, gly + y, w, h );
-
-	vw = (float)r_refdef.vrect.width;
-	vh = (float)r_refdef.vrect.height;
-	screenaspect = vw / vh;
-
-	fovx = R_AdjustHorizontalFov( scr_fov_value, vw, vh );
-	fovy = R_VerticalFov( fovx, vw, vh );
+    screenaspect = static_cast<float>(r_refdef.vrect.width) / static_cast<float>(r_refdef.vrect.height);
 
 	if ( !r_refdef.onlyClientDraws && CL_IsDevOverviewMode() )
 	{
@@ -1021,9 +1036,11 @@ void R_SetupGL()
 	}
 	else
 	{
-		ymax = kNearPlane * tan( fovy * M_PI / 360.0 );
+        const ViewSpread spread = R_ViewSpread();
+        const double xmax = kNearPlane * spread.halfWidth;
+        const double ymax = kNearPlane * spread.halfHeight;
 		zfar = r_refdef.onlyClientDraws ? 16000.0 : R_ServerFarPlane();
-		qglFrustum( -ymax * screenaspect, ymax * screenaspect, -ymax, ymax, kNearPlane, zfar );
+        qglFrustum(-xmax, xmax, -ymax, ymax, kNearPlane, zfar);
 	}
 
 	if ( mirror )

@@ -674,6 +674,8 @@ int main(int argc, char** argv) {
         NativeIndexedBounds(name.substr(std::strlen("native-indexed-")));
     } else if (name == "native-indexed") {
         NativeIndexed();
+    } else if (name == "native-fog-grid") {
+        NativeFogGrid();
     } else if (name == "native-readback") {
         NativeReadback();
     } else if (name == "native-failure") {

@@ -336,7 +336,7 @@ void TestOtherTables() {
     const Decision decision = Decide(file.get(), table, kModule, {}, {});
     assert(PolicyOf(decision) == "1,0000!3" && decision.origins.size() == 5);
 
-    // The list of this build is still empty. Fog for everybody works without a feature.
+    // A build without any features. Fog for everybody works without one.
     const FeatureTable empty{nullptr, 0};
     const auto foggy = ReadFeatureFile(FogText("\"show\": \"on\""), empty, messages);
     assert(foggy != nullptr && messages.empty());

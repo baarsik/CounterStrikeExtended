@@ -3,6 +3,7 @@
 #include "hud/radar/integration/Performance.h"
 
 #include <array>
+#include <optional>
 
 #include <ncl_math/vec3.h>
 #include "NativeSdk.h"
@@ -27,6 +28,7 @@ class RadarVisibility {
         ncl_math::Vector3 eye;
         ncl_math::Vector3 fwd;
         float cos_half;
+        bool under_water;
     };
 
     // The viewer build and the enemy sweep are separate passes: the trace context must be
@@ -46,6 +48,8 @@ class RadarVisibility {
     float last_update_{};
     bool objective_tests_open_{};
     bool traces_begun_{};
+    // Read together with the viewers, and used with them until the next look.
+    std::optional<NativeRadarFog> locked_fog_;
 
     // Owned by HudRadarAdvanced; outlives this object.
     const SmokeRegistry& smoke_;
@@ -78,6 +82,8 @@ class RadarVisibility {
 
     void AddLocalViewer();
     void AddTeamViewers(const SweepContext& ctx, const RadarPolicy& policy);
+    void FindViewersUnderWater();
     void SpotEnemies(const SweepContext& ctx, const RadarPolicy& policy, float time);
+    bool IsHiddenByFog(const Viewer& viewer, const ncl_math::Vector3& point) const;
     bool AnyViewerSees(const ncl_math::Vector3 (&target_points)[2], float time, float tolerance) const;
 };

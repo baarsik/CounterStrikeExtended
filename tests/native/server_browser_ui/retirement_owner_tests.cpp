@@ -102,6 +102,7 @@ OBSERVE_VOID(Host_ResetNativeVideoRestart)
 OBSERVE_VOID(Host_WriteConfiguration)
 OBSERVE_VOID(Steam_Shutdown)
 OBSERVE_VOID(SV_ServerShutdown)
+OBSERVE_VOID(VolumetricFog_ClearMap)
 OBSERVE_VOID(Voice_Deinit)
 OBSERVE_VOID(CDAudio_Shutdown)
 OBSERVE_VOID(ClientDLL_Shutdown)
@@ -293,6 +294,7 @@ int main(int argc, char **argv) {
             Require(Count("Host_ShutdownServer") == 0, "retry invoked Apple-only server teardown");
 #endif
             Require(Count("SV_ServerShutdown") == 1, "retry did not retire shared server exactly once");
+            Require(Count("VolumetricFog_ClearMap") == 1, "shutdown did not end the work on a map's fog exactly once");
             Require(Count("Voice_Deinit") == 1, "retry repeated voice teardown");
             Require(Count("CDAudio_Shutdown") == 1, "retry repeated CD teardown");
             Require(Count("wrapper1.deleted") == 1, "retry did not retire wrapper1 exactly once");

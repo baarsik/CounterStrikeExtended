@@ -75,7 +75,13 @@ struct FogState {
     std::uint32_t hasSunAngle;
     std::int32_t sunYaw;
     std::int32_t sunPitch;
+    // 1 when the views have volumetric fog. 0 when they have flat fog, for any reason: volumetric fog is not in use, or
+    // the light of the map is not ready yet.
+    std::uint32_t drawnAsVolumetric;
 };
+
+// The size before drawnAsVolumetric was added. The engine still accepts it and then leaves the later fields alone.
+constexpr std::uint32_t FogStateMinimumSize = offsetof(FogState, drawnAsVolumetric);
 
 // Optional engine service. Without it the client library and the options page work as if there were no features.
 struct ClientFeaturesApi {
@@ -87,7 +93,7 @@ struct ClientFeaturesApi {
     const char* (CSE_ABI_CALL *Name)(std::uint32_t index);
     // False when the name is unknown or size is below FeatureStateMinimumSize.
     bool (CSE_ABI_CALL *State)(const char* name, FeatureState* state);
-    // False without a fog line, or when size is too small. The game's own fog then counts.
+    // False without a fog line, or when size is below FogStateMinimumSize. The game's own fog then counts.
     bool (CSE_ABI_CALL *Fog)(FogState* fog);
 };
 

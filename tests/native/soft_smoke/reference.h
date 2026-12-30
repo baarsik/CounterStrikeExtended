@@ -7,6 +7,8 @@
 #include "todays_smoke.h"
 #include "vectors.h"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -39,10 +41,22 @@ private:
 struct Shade {
     double grey = 165.0;
     double folds = 0.0; // g, 0 to 1.
-    double front = 0.0; // Distance to the visible front.
+    double front = 0.0; // Distance at which the folds lie.
 };
 
 constexpr double FoldStrength = 0.12;
+
+// The fog between the eye and the smoke that is visible.
+struct FrontFog {
+    double share = 1.0;            // T_f, how much of the smoke's own light gets through.
+    std::array<double, 3> color{}; // K, 0 to 255.
+};
+
+// Y.
+double BrightnessOf(const std::array<double, 3>& color);
+// G', the light of the smoke in fog (section 14 of the design). Without fading the folds stay as they are without fog,
+// which only the tests want.
+std::array<double, 3> LightInFog(const Shade& shade, const FrontFog& fog, bool foldsFade = true);
 
 // All puffs seen from one eye.
 class ReferenceSmoke {
@@ -52,6 +66,9 @@ public:
     // tau between the eye and a surface. The direction has length 1.
     double OpticalDepth(Vec direction, double distance) const;
     Shade ShadeOf(Vec direction, double time, const ReferenceNoise& noise) const;
+    // How far away the smoke lies that the eye sees before a surface: the mean over the fronts of the puffs, each
+    // weighted with what it covers times what nearer puffs let through. 0 without smoke.
+    double VisibleFront(Vec direction, double distance) const;
 
     // f, how much the folds darken the grey.
     static double Darkening(const Shade& shade);
@@ -73,9 +90,12 @@ private:
         int frame;
     };
 
+    double OpticalDepth(const Lens& lens, Vec direction, double distance) const;
+
     const Sprite& sprite;
     Vec eye;
     std::vector<Lens> lenses;
+    std::vector<std::size_t> fromNearest; // Indices of the lenses
 };
 
 } // namespace smoke_test

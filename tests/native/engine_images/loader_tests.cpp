@@ -144,6 +144,9 @@ static bool nativeSky = false;
 bool UsingGpu() {
     return nativeSky;
 }
+// These views have no volumetric fog. native/volumetric_fog_views checks how the sky gets it.
+enum class FogGrid { Surface, Sky };
+void SetBackendFogGrid(FogGrid) {}
 }
 }
 static int g_currentpalette = -1;
@@ -223,6 +226,9 @@ int qglIsEnabled(int) {
     return 0;
 }
 void R_SetFogEnabled(int) {}
+bool VolumetricFog_InView() {
+    return false;
+}
 float DotProduct(const float* a, const float* b) {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }

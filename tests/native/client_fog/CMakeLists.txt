@@ -7,7 +7,8 @@ set(CSE_SRC "${CSE_ROOT}/src")
 set(features "${CSE_ROOT}/tests/native/cse_features")
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS extract.py ../client_messages/extract.py
-    "${CSE_SRC}/engine/r_triangle.cpp" "${CSE_SRC}/cstrike/cl_dll/tri.cpp" "${CSE_SRC}/cstrike/cl_dll/hud_msg.cpp")
+    "${CSE_SRC}/engine/r_triangle.cpp" "${CSE_SRC}/cstrike/cl_dll/tri.cpp" "${CSE_SRC}/cstrike/cl_dll/view.cpp"
+    "${CSE_SRC}/cstrike/cl_dll/hud_msg.cpp")
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/extract.py"
     "${CSE_SRC}/engine" "${CMAKE_CURRENT_BINARY_DIR}" COMMAND_ERROR_IS_FATAL ANY)
 

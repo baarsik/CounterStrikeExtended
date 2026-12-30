@@ -30,6 +30,9 @@ const char* CL_CseLeaveReason();
 // The version in use, or 0 when the feature is off for any reason or nothing is decided yet.
 int CL_CseFeatureVersion(std::string_view name);
 
+// The fog line of this map, or null. Valid until the next reset.
+const cse::fog::Fog* CL_CseFog();
+
 // Whether the server has set fog that the player cannot turn off.
 bool CL_IsCseFogLocked();
 
@@ -55,3 +58,6 @@ using EffectQualityCheck = bool (*)();
 // before CL_InitCseFeatures. The check is first asked while the map loads, if this player gets to see the feature, so
 // it can create what the renderer needs.
 void CL_SetCseDrawingCheck(std::string_view feature, DrawingCheck check, EffectQualityCheck usesQuality = nullptr);
+
+// Sets what tells whether the views have volumetric fog now. Without it they have flat fog.
+void CL_SetCseFogCheck(bool (*isVolumetric)());

@@ -261,7 +261,8 @@ public:
 
     void Create(const VertexLayout& layout, GpuShaderId fragment,
         SDL_GPUTextureFormat color = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, bool depth = false,
-        SDL_GPUSampleCount samples = SDL_GPU_SAMPLECOUNT_1) {
+        SDL_GPUSampleCount samples = SDL_GPU_SAMPLECOUNT_1,
+        SDL_GPUTextureFormat second = SDL_GPU_TEXTUREFORMAT_INVALID) {
         std::vector<SDL_GPUVertexAttribute> attributes;
         SDL_GPUVertexBufferDescription buffer{};
         buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
@@ -273,8 +274,9 @@ public:
             buffer.pitch += ElementBytes(format);
             attributes.push_back(attribute);
         }
-        SDL_GPUColorTargetDescription target{};
-        target.format = color;
+        std::array<SDL_GPUColorTargetDescription, 2> targets{};
+        targets[0].format = color;
+        targets[1].format = second;
         SDL_GPUGraphicsPipelineCreateInfo info{};
         info.vertex_shader = shaders_[static_cast<std::size_t>(layout.shader)];
         info.fragment_shader = shaders_[static_cast<std::size_t>(fragment)];
@@ -287,8 +289,8 @@ public:
         info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
         info.rasterizer_state.enable_depth_clip = true;
         info.multisample_state.sample_count = samples;
-        info.target_info.color_target_descriptions = &target;
-        info.target_info.num_color_targets = 1;
+        info.target_info.color_target_descriptions = targets.data();
+        info.target_info.num_color_targets = second == SDL_GPU_TEXTUREFORMAT_INVALID ? 1 : 2;
         if (depth) {
             info.target_info.has_depth_stencil_target = true;
             info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
@@ -303,6 +305,11 @@ public:
         }
         SDL_ReleaseGPUGraphicsPipeline(device_, pipeline);
         ++pipelineCount_;
+    }
+
+    bool Supports(SDL_GPUSampleCount samples) const {
+        return SDL_GPUTextureSupportsSampleCount(device_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, samples) &&
+            SDL_GPUTextureSupportsSampleCount(device_, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, samples);
     }
 
     bool Has(GpuShaderId id) const {
@@ -341,6 +348,19 @@ void TestPipelines() {
             GpuShaderId::LegacySingleTextureFragmentCoverage, GpuShaderId::LegacyWaterFragment}) {
             pipelines.Create(layout, fragment, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, true);
         }
+        for (const auto fragment : {GpuShaderId::LegacyFragmentHardwareSamplingFog,
+            GpuShaderId::LegacyFragmentAlphaTestHardwareSamplingFog, GpuShaderId::LegacyFragmentFog,
+            GpuShaderId::LegacyFragmentAlphaTestFog, GpuShaderId::LegacyFragmentCoverageFog,
+            GpuShaderId::LegacySingleTextureFragmentFog, GpuShaderId::LegacySingleTextureFragmentAlphaTestFog,
+            GpuShaderId::LegacySingleTextureFragmentCoverageFog, GpuShaderId::LegacyWaterFragmentFog,
+            GpuShaderId::LegacySkyFragmentFog}) {
+            for (const auto samples : {SDL_GPU_SAMPLECOUNT_1, SDL_GPU_SAMPLECOUNT_2, SDL_GPU_SAMPLECOUNT_4,
+                SDL_GPU_SAMPLECOUNT_8}) {
+                if (pipelines.Supports(samples)) {
+                    pipelines.Create(layout, fragment, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, true, samples);
+                }
+            }
+        }
     }
 
     const std::vector<SDL_GPUVertexElementFormat> effectAttributes{
@@ -360,9 +380,18 @@ void TestPipelines() {
         pipelines.Create(smoke, fragment, SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT);
     }
     pipelines.Create(smoke, GpuShaderId::SmokeVolume, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
+    pipelines.Create(smoke, GpuShaderId::SmokeVolumeFog, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, false,
+        SDL_GPU_SAMPLECOUNT_1, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT);
     pipelines.Create(smoke, GpuShaderId::SmokeCompositeSingle);
-    for (const auto fragment : {GpuShaderId::SmokeCompositeSamples, GpuShaderId::SmokeCompositeUsualSamples}) {
+    pipelines.Create(smoke, GpuShaderId::SmokeCompositeSingleFog);
+    for (const auto fragment : {GpuShaderId::SmokeCompositeSamples, GpuShaderId::SmokeCompositeUsualSamples,
+        GpuShaderId::SmokeCompositeSamplesFog, GpuShaderId::SmokeCompositeUsualSamplesFog}) {
         pipelines.Create(smoke, fragment, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, SDL_GPU_SAMPLECOUNT_4);
+    }
+    pipelines.Create({GpuShaderId::FogSkyVertex, {kFloat3}}, GpuShaderId::FogSkyDepth,
+        SDL_GPU_TEXTUREFORMAT_R16_FLOAT);
+    for (const auto fragment : {GpuShaderId::FogLight, GpuShaderId::FogSum}) {
+        pipelines.Create({GpuShaderId::FogVertex, {}}, fragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
     }
     if (pipelines.Has(GpuShaderId::BlitVertex)) {
         pipelines.Create({GpuShaderId::BlitVertex, {}}, GpuShaderId::BlitFragment);

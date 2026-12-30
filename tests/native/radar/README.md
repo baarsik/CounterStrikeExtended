@@ -16,6 +16,11 @@ The target compiles the actual radar production bodies rather than algorithm cop
 Layer-context cases also verify that standing/crouching feet use the collision state
 when rendering traces have overwritten the temporary trace hull.
 
+`radar_visibility_tests` checks what the radar still marks through the server's fog: enemies and objectives just
+inside and just outside the limit of 5 percent visible light, for each kind of fog and each way a client draws it. It
+compiles the production line-of-sight code and engine queries with invented players, walls and fog. A small `hud.h` in
+`visibility/` stands in for the client library's own, which would need every HUD element.
+
 Run from the repository root:
 
 ```sh

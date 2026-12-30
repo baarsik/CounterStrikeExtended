@@ -47,6 +47,24 @@ typedef struct
 } refdef_t;
 
 extern refdef_t r_refdef;
+
+// Where the current view is drawn, as glViewport takes it.
+struct ViewRectangle {
+    int x;
+    int y;
+    int width;
+    int height;
+};
+
+// How far the current view reaches to each side at distance 1.
+struct ViewSpread {
+    double halfWidth;
+    double halfHeight;
+};
+
+ViewRectangle R_ViewRectangle();
+ViewSpread R_ViewSpread();
+
 extern int r_dointerp;
 extern int r_visframecount;
 

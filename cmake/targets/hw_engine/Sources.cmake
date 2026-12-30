@@ -546,10 +546,13 @@ if(CSE_ENABLE_GPU_RENDERER)
     "${CSE_SDK_DIR}/engine/render/native/radar_renderer_gpu_nightvision.cpp"
     "${CSE_SDK_DIR}/engine/render/native/render_thread.cpp"
     "${CSE_SDK_DIR}/engine/render/native/soft_smoke_renderer.cpp"
+    "${CSE_SDK_DIR}/engine/render/native/volumetric_fog_renderer.cpp"
     "${CSE_SDK_DIR}/engine/night_vision_gpu.cpp"
     "${CSE_SDK_DIR}/engine/soft_smoke.cpp"
     "${CSE_SDK_DIR}/engine/soft_smoke_shape.cpp"
-    "${CSE_SDK_DIR}/engine/vgui_background_blur_gpu.cpp")
+    "${CSE_SDK_DIR}/engine/vgui_background_blur_gpu.cpp"
+    "${CSE_SDK_DIR}/engine/volumetric_fog.cpp"
+    "${CSE_SDK_DIR}/engine/volumetric_fog_bake.cpp")
   if(APPLE)
     list(APPEND cse_gpu_renderer_sources "${CSE_SDK_DIR}/engine/render/native/memory_pressure_apple.cpp")
     target_sources(hw_engine PRIVATE "${CSE_SDK_DIR}/engine/render/native/metal_drawable.mm"

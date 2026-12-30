@@ -47,9 +47,20 @@ struct SmokeViewport {
 
 enum SmokeQuality : int { SmokeQualityLow = 0, SmokeQualityHigh = 1 };
 
+// Flat fog has one color, the others read the grid of the view. The shaders repeat the numbers.
+enum class SmokeFogKind : int { None = 0, Flat = 1, Matched = 2, Free = 3 };
+
+// The fog in which the view shows the world. The smoke takes its hue and hides as much as without it.
+struct SmokeFog {
+    SmokeFogKind kind = SmokeFogKind::None;
+    // Of the flat fog that takes the place of a grid that is missing, too. 0 to 255.
+    float color[3] = {};
+    float density = 0.0f;
+};
+
 // Everything one view needs, by value.
 struct SoftSmokeFrame {
-    std::vector<PuffConstants> puffs; // The first one is drawn first.
+    std::vector<PuffConstants> puffs; // In fog from far to near, see SortFromFar.
     SmokeTiles tiles;
     // The renderer uploads the pictures again when this names another object, so keep one object for each sprite.
     std::shared_ptr<const SmokeSprite> sprite;
@@ -66,6 +77,7 @@ struct SoftSmokeFrame {
     SmokeViewport viewport;
     float time = 0.0f; // Game time in seconds.
     int quality = SmokeQualityHigh;
+    SmokeFog fog;
 };
 
 class SoftSmokeRenderer {
@@ -83,8 +95,10 @@ public:
     // True after a successful Prepare until Release.
     bool Ready() const;
     // Lays the smoke over the scene, outside any pass of the caller. Color and depth of the scene stay usable, and the
-    // depth is unchanged. A view without puffs draws and creates nothing. After a false the error says why; the caller
-    // treats it like any other failed scene draw.
+    // depth is unchanged. A view without puffs draws and creates nothing. Matched and free fog read the grid that the
+    // session has at this moment, and count as flat fog if it has none. If its texture for the hue of the
+    // fog cannot be created, the smoke stays grey. After a false the error says why; the caller treats it like any
+    // other failed scene draw.
     bool Draw(render::GpuSession& session, const render::GpuEffectAccess& access, const SoftSmokeFrame& frame,
         std::string& error);
     // Call it while the device still exists, so before GpuSession::Shutdown.

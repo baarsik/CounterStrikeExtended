@@ -26,6 +26,7 @@
 #include "protocol.h"
 #include "sound.h"
 #include "voice.h"
+#include "volumetric_fog.h"
 #include "vgui_intwrap2.h"
 #include "../public/native_gameui_connection.h"
 #include "../public/cse_server_forms_client.h"
@@ -409,6 +410,8 @@ void CL_ClearClientState()
 	CL_ClearCaches();
     CL_ResetInterpolationSmoothing();
     CL_ResetClock();
+    // Before the fog line that it was started for goes.
+    VolumetricFog_ClearMap();
     CL_ResetCseFeatures();
 
 	Q_memset( &cl, 0, sizeof( cl ) );

@@ -70,3 +70,17 @@ CseRadarState NativeRadar_RendererState();
 void NativeRadar_ReportRenderResult(const char* operation, CseRadarResult result);
 
 CseRadarHudSpace NativeRadar_HudSpace();
+
+#include "../../../public/cse_fog.h"
+
+#include <optional>
+
+// The server's fog while the player cannot turn it off.
+struct NativeRadarFog {
+    cse::fog::Fog line;
+    // False when this client draws flat fog, which for free fog is a replacement of other density.
+    bool drawn_as_free;
+};
+
+// Empty without such fog, and with an engine that does not have the service.
+std::optional<NativeRadarFog> NativeRadar_LockedFog();

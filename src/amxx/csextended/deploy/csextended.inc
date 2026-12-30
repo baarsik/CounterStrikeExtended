@@ -595,9 +595,14 @@ native bool:cse_set_feature(const name[], CseFeatureMode:mode, version = 0);
 /**
  * Chooses the fog of this map. The choice comes before the server's
  * cse_features.json, and is forgotten when the map ends. Every player sees this
- * fog. How it looks to players with CounterStrikeExtended depends on the fog
- * feature.
+ * fog. Players with CounterStrikeExtended can see it as volumetric fog if the
+ * feature volumetric_fog is allowed or required. Everybody else sees the game's
+ * own flat fog, as do players who turned an allowed feature off or use OpenGL.
  *
+ * @note If the feature is required, players who use OpenGL cannot join a map
+ *       with free fog.
+ * @note Players without CounterStrikeExtended can turn the fog off, unless the
+ *       feature volumetric_fog is required, which keeps them out.
  * @note The notes of cse_set_feature about the time of the call and about a
  *       mistake in the file apply here too.
  * @note Values that are not among the parameters come from cse_features.json if
@@ -608,7 +613,8 @@ native bool:cse_set_feature(const name[], CseFeatureMode:mode, version = 0);
  *                  The other parameters count only with CseFogShow_On.
  * @param kind      CseFog_Matched: distant players are about as visible as in
  *                  the game's own fog. CseFog_Free: light and shade change how
- *                  visible they are.
+ *                  visible they are, and players without the feature see a
+ *                  denser and darker flat fog.
  * @param color     Red, green and blue, 0 to 255 each.
  * @param density   Up to 0.01 for matched and 0.001 for free fog. 0.0 is the
  *                  default of the kind: 0.0005 or 0.0004.

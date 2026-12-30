@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <iterator>
 #include <system_error>
@@ -85,6 +86,27 @@ std::vector<std::string_view> SplitWords(std::string_view line) {
         line.remove_prefix(space + 1);
     }
 }
+
+// Mean of exp(-x) for x from 0 to span.
+double MeanFalloff(double span) {
+    return span > 0.0 ? -std::expm1(-span) / span : 1.0;
+}
+
+// Density of free fog between two heights over the base, as a share of the density at the base.
+double MeanFreeDensity(double from, double to, double falloff) {
+    const double low = std::min(from, to);
+    const double high = std::max(from, to);
+    if (falloff <= 0.0 || high <= 0.0) {
+        return 1.0;
+    }
+    const double lowAboveBase = std::max(low, 0.0);
+    const double spanAboveBase = high - lowAboveBase;
+    const double above = std::exp(-lowAboveBase / falloff) * MeanFalloff(spanAboveBase / falloff);
+    if (low >= 0.0) {
+        return above;
+    }
+    return (spanAboveBase * above - low) / (high - low);
+}
 } // namespace
 
 std::string WriteFogLine(const Fog& fog) {
@@ -147,6 +169,30 @@ FlatFog ToFlatFog(const Fog& fog) {
     }
     flat.density = static_cast<float>(density);
     return flat;
+}
+
+float VisibleShare(const Fog& fog, bool drawnAsFree, const float (&eye)[3], const float (&forward)[3],
+    const float (&point)[3]) {
+    double depth = 0.0;
+    double distanceSquared = 0.0;
+    for (int axis = 0; axis < 3; ++axis) {
+        const double offset = static_cast<double>(point[axis]) - eye[axis];
+        depth += offset * forward[axis];
+        distanceSquared += offset * offset;
+    }
+    if (fog.kind == Kind::Free && drawnAsFree) {
+        constexpr int kUp = 2;
+        const double density = static_cast<double>(fog.density) / kDensityScale;
+        // The part of the way to the point that has fog in the picture.
+        const double part = depth > kFreeFogDepth ? kFreeFogDepth / depth : 1.0;
+        const double eyeHeight = static_cast<double>(eye[kUp]) - fog.base;
+        const double climb = static_cast<double>(point[kUp]) - eye[kUp];
+        const double share = MeanFreeDensity(eyeHeight, eyeHeight + climb * part, fog.falloff);
+        return static_cast<float>(std::exp(-density * share * std::sqrt(distanceSquared) * part));
+    }
+    // Nothing behind the eye is hidden.
+    const double thickness = ToFlatFog(fog).density * std::max(depth, 0.0);
+    return static_cast<float>(std::exp(-thickness * thickness));
 }
 
 } // namespace cse::fog

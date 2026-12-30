@@ -46,6 +46,9 @@ static constexpr std::uintptr_t MissingChaseTarget = UINT32_MAX;
 	extern "C" float	Distance(const float * v1, const float * v2);
 	float	AngleBetweenVectors(  const float * v1,  const float * v2 );
 
+// Of the player in the current view: 1 feet, 2 waist, 3 eyes under water. The fog goes by it.
+int g_iWaterLevel;
+
 	float	vJumpOrigin[3];
 	float	vJumpAngles[3];
 
@@ -1544,6 +1547,8 @@ void V_CalcSpectatorRefdef ( struct ref_params_s * pparams )
 void CL_DLLEXPORT V_CalcRefdef( struct ref_params_s *pparams )
 {
     const bool main_view = pparams->nextView == 0;
+    // Not from the weapon prediction, which stops without an active weapon.
+    g_iWaterLevel = pparams->waterlevel;
 //	RecClCalcRefdef(pparams);
 
 	// intermission / finale rendering

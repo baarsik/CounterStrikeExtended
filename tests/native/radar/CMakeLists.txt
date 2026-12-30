@@ -46,6 +46,26 @@ enable_testing()
 add_test(NAME radar-behavior COMMAND radar_tests)
 set_tests_properties(radar-behavior PROPERTIES TIMEOUT 30)
 
+# The line-of-sight code with invented players, walls and server fog. Its own hud.h comes first on the include path.
+add_executable(radar_visibility_tests
+    main.cpp visibility/fog_tests.cpp
+    "${RADAR_ROOT}/NativeSdk.cpp"
+    "${RADAR_ROOT}/hud/radar/integration/Performance.cpp"
+    "${RADAR_ROOT}/hud/radar/policy/RadarPolicy.cpp"
+    "${RADAR_ROOT}/hud/radar/policy/SmokeRegistry.cpp"
+    "${RADAR_ROOT}/hud/radar/policy/Visibility.cpp"
+    "${RADAR_ROOT}/hud/radar/render/RadarFade.cpp"
+    "${CSE_ROOT}/src/public/cse_fog.cpp")
+target_include_directories(radar_visibility_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/visibility"
+    "${CSE_ROOT}/src/public" $<TARGET_PROPERTY:radar_tests,INCLUDE_DIRECTORIES>)
+target_compile_definitions(radar_visibility_tests PRIVATE $<TARGET_PROPERTY:radar_tests,COMPILE_DEFINITIONS>)
+target_compile_options(radar_visibility_tests PRIVATE $<TARGET_PROPERTY:radar_tests,COMPILE_OPTIONS>)
+target_link_options(radar_visibility_tests PRIVATE $<TARGET_PROPERTY:radar_tests,LINK_OPTIONS>)
+target_compile_features(radar_visibility_tests PRIVATE cxx_std_20)
+set_target_properties(radar_visibility_tests PROPERTIES CXX_EXTENSIONS NO)
+add_test(NAME radar-visibility COMMAND radar_visibility_tests)
+set_tests_properties(radar-visibility PROPERTIES TIMEOUT 30)
+
 option(CSE_RADAR_GL_TESTS "Build real SDL3/OpenGL radar rendering tests" OFF)
 if(CSE_RADAR_GL_TESTS)
     add_subdirectory(render)

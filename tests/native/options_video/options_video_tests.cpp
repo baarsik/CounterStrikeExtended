@@ -60,11 +60,12 @@ constexpr int BitsPerPixel = 32;
 constexpr int ScrollDownNotches = -100;
 
 constexpr char SmokeCvar[] = "cl_cse_example_smoke";
-constexpr char FogCvar[] = "cl_cse_example_fog";
+constexpr char FogFeature[] = "volumetric_fog";
+constexpr char FogCvar[] = "cl_cse_volumetric_fog";
 constexpr char SmokeList[] = "Feature_example_smoke";
 constexpr char SmokeStatus[] = "Feature_example_smokeStatus";
-constexpr char FogList[] = "Feature_example_fog";
-constexpr char FogStatus[] = "Feature_example_fogStatus";
+constexpr char FogList[] = "Feature_volumetric_fog";
+constexpr char FogStatus[] = "Feature_volumetric_fogStatus";
 constexpr char QualityCvar[] = "cl_effect_quality";
 constexpr char QualityList[] = "EffectQuality";
 constexpr char QualityLabel[] = "EffectQualityLabel";
@@ -314,14 +315,14 @@ int Top(vgui2::Panel& panel) {
     return Bottom(panel) - panel.GetTall();
 }
 
-// Two features, both turned on by the player, outside a game.
+// An invented feature without a translation and the real volumetric fog, both turned on by the player, outside a game.
 void Prepare() {
     gameDirectory = "cstrike";
     clientFeatures = &FeatureService;
-    featureNames = {"example_smoke", "example_fog"};
+    featureNames = {"example_smoke", FogFeature};
     featureStates.clear();
     SetState("example_smoke", Status::NoServer);
-    SetState("example_fog", Status::NoServer);
+    SetState(FogFeature, Status::NoServer);
     cvars = {{SmokeCvar, 1.0f}, {FogCvar, 1.0f}, {QualityCvar, 1.0f}, {"brightness", 1.0f}, {"gamma", 2.5f},
         {"fps_max", 100.0f}};
     featureWrites.clear();
@@ -361,9 +362,10 @@ void TestRows(Fixture& fixture) {
     fixture.Open();
     Require(fixture.LabelText("ServerSection") == Fixture::Localized("#CSEVideo_SectionServer") &&
         fixture.LabelText("ServerNote") == Fixture::Localized("#CSEVideo_ServerNote"), "heading and explanation");
-    Require(fixture.LabelText("Feature_example_smokeLabel") == L"example_smoke" &&
-        fixture.LabelText("Feature_example_fogLabel") == L"example_fog",
-        "features without a translation show their name");
+    Require(fixture.LabelText("Feature_example_smokeLabel") == L"example_smoke",
+        "a feature without a translation shows its name");
+    Require(fixture.LabelText("Feature_volumetric_fogLabel") == Fixture::Localized("#CSEVideo_Feature_volumetric_fog"),
+        "a feature of this build shows its translation");
     Require(fixture.ShowsOn(SmokeList) && !fixture.ShowsOn(FogList), "each list starts with the saved choice");
     for (const char* list : {SmokeList, FogList}) {
         auto& combo = fixture.Get<vgui2::ComboBox>(list);
@@ -392,12 +394,18 @@ void RequireFits(vgui2::Label& label, const char* message) {
 // Every feature of this build has a name in every language.
 void TestRealNames(Fixture& fixture) {
     Prepare();
-    featureNames = {"soft_smoke"};
-    SetState("soft_smoke", Status::On);
+    featureNames = {"soft_smoke", FogFeature};
+    for (const std::string& name : featureNames) {
+        SetState(name.c_str(), Status::On);
+    }
     fixture.Open();
-    Require(fixture.LabelText("Feature_soft_smokeLabel") == Fixture::Localized("#CSEVideo_Feature_soft_smoke"),
-        "soft smoke is translated");
-    RequireFits(fixture.Get<vgui2::Label>("Feature_soft_smokeLabel"), "the name of soft smoke fits");
+    for (const std::string& name : featureNames) {
+        const std::string label = "Feature_" + name + "Label";
+        const std::string token = "#CSEVideo_Feature_" + name;
+        Require(vgui2::localize()->Find(token.c_str()) != nullptr, "a feature of this build is translated");
+        Require(fixture.LabelText(label.c_str()) == Fixture::Localized(token.c_str()), "the row shows the translation");
+        RequireFits(fixture.Get<vgui2::Label>(label.c_str()), "the name of the feature fits");
+    }
 }
 
 bool QualityShown(Fixture& fixture) {
@@ -412,7 +420,7 @@ void TestEffectQuality(Fixture& fixture) {
     Require(!QualityShown(fixture), "no row while the renderer draws nothing that uses it");
     // It does not matter which feature uses it, or what the server allows.
     for (const Status status : {Status::NoServer, Status::Prohibited, Status::TurnedOff, Status::Required}) {
-        for (const char* feature : {"example_smoke", "example_fog"}) {
+        for (const char* feature : {"example_smoke", FogFeature}) {
             SetState(feature, status);
             featureStates[feature].usesEffectQuality = 1;
             fixture.Settle();
@@ -422,6 +430,18 @@ void TestEffectQuality(Fixture& fixture) {
             Require(!QualityShown(fixture), "and no longer afterwards");
         }
     }
+    // With both, the row stays until neither uses it.
+    featureStates["example_smoke"].usesEffectQuality = 1;
+    featureStates[FogFeature].usesEffectQuality = 1;
+    fixture.Settle();
+    Require(QualityShown(fixture), "a row while both features use it");
+    featureStates["example_smoke"].usesEffectQuality = 0;
+    fixture.Settle();
+    Require(QualityShown(fixture), "a row while only the fog uses it");
+    featureStates[FogFeature].usesEffectQuality = 0;
+    fixture.Settle();
+    Require(!QualityShown(fixture), "no row while neither uses it");
+
     Prepare();
     featureStates["example_smoke"].usesEffectQuality = 1;
     gameDirectory = "valve";
@@ -476,7 +496,7 @@ void TestStatusLines(Fixture& fixture) {
     Prepare();
     fixture.Open();
     for (const Line& line : Lines) {
-        SetState("example_fog", line.status);
+        SetState(FogFeature, line.status);
         fixture.Settle();
         auto& note = fixture.Get<vgui2::Label>(FogStatus);
         Require(note.IsVisible() == (line.token != nullptr), "a line exactly where the table has a text");
@@ -491,9 +511,9 @@ void TestStatusLines(Fixture& fixture) {
     }
 
     // A service that does not know a name gives no state.
-    SetState("example_fog", Status::Prohibited, true);
+    SetState(FogFeature, Status::Prohibited, true);
     fixture.Settle();
-    featureStates.erase("example_fog");
+    featureStates.erase(FogFeature);
     fixture.Settle();
     Require(!fixture.Find(FogStatus)->IsVisible() && fixture.Get<vgui2::ComboBox>(FogList).IsEnabled(),
         "a feature without a state is as outside a game");
@@ -541,7 +561,7 @@ void TestFixedByServer(Fixture& fixture) {
         // An unapplied choice, then the player joins the server.
         fixture.Choose(FogList, !current.saved);
         fixture.Choose(SmokeList, false);
-        SetState("example_fog", current.status, true);
+        SetState(FogFeature, current.status, true);
         SetState("example_smoke", Status::On);
         fixture.Settle();
         Require(!fixture.Get<vgui2::ComboBox>(FogList).IsEnabled(), "the server's decision disables the list");
@@ -553,7 +573,7 @@ void TestFixedByServer(Fixture& fixture) {
         Require(featureWrites == std::vector<std::string>{"cl_cse_example_smoke=0"},
             "Apply keeps the saved choice of a disabled list");
 
-        SetState("example_fog", Status::NoServer);
+        SetState(FogFeature, Status::NoServer);
         fixture.Settle();
         Require(fixture.Get<vgui2::ComboBox>(FogList).IsEnabled() && fixture.ShowsOn(FogList) == current.saved,
             "the player's choice returns with the next server");
@@ -563,7 +583,7 @@ void TestFixedByServer(Fixture& fixture) {
     Prepare();
     fixture.Open();
     fixture.Choose(FogList, false);
-    SetState("example_fog", Status::Required, true);
+    SetState(FogFeature, Status::Required, true);
     fixture.Page().OnApplyChanges();
     Require(featureWrites.empty(), "Apply asks the service first");
 }
@@ -588,7 +608,7 @@ void TestKeysOnDisabledList(Fixture& fixture) {
     Require(enterOpensList(), "Enter opens a list");
 
     list.OnKeyCodeTyped(vgui2::KEY_ENTER);
-    SetState("example_fog", Status::Required, true);
+    SetState(FogFeature, Status::Required, true);
     fixture.Page().OnThink();
     Require(!list.IsDropdownVisible(), "the server's decision closes an open list");
     fixture.Settle();
@@ -599,7 +619,7 @@ void TestKeysOnDisabledList(Fixture& fixture) {
     Require(fixture.ShowsOn(FogList), "a letter does not change a disabled list");
     Require(fixture.Owner().applyEnabled == 0, "a key on a disabled list does not turn on Apply");
 
-    SetState("example_fog", Status::On);
+    SetState(FogFeature, Status::On);
     fixture.Settle();
     Require(enterOpensList(), "Enter opens the list again on the next server");
     typeFirstLetterOfOff();
@@ -654,7 +674,7 @@ constexpr cse::ui::StyleApi SmokedStyleService = {
 void TestLayout(Fixture& fixture, vgui2::Panel& root, const std::filesystem::path& picture) {
     Prepare();
     SetState("example_smoke", Status::On);
-    SetState("example_fog", Status::Required, true);
+    SetState(FogFeature, Status::Required, true);
     fixture.Open();
     fixture.Page().OnMouseWheeled(ScrollDownNotches);
     fixture.Settle();

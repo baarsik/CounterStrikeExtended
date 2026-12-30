@@ -263,6 +263,12 @@ bool MakePuffConstants(const Puff& puff, const float (&eye)[3], const SpriteDens
     return true;
 }
 
+void SortFromFar(std::vector<PuffConstants>& puffs) {
+    std::stable_sort(puffs.begin(), puffs.end(), [](const PuffConstants& first, const PuffConstants& second) {
+        return first.distanceSquared > second.distanceSquared;
+    });
+}
+
 void TileLists::PrepareTiles(const View& view) {
     columns = std::max(0, (view.width + TileSize - 1) / TileSize);
     rows = std::max(0, (view.height + TileSize - 1) / TileSize);

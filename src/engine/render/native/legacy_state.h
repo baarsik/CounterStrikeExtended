@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../fog_grid.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -69,6 +70,8 @@ struct RasterState {
     // Not an OpenGL state: ripple texture unit 0 per pixel, for water. The phase is in radians.
     bool waterWarp = false;
     float waterPhase = 0;
+    // Not an OpenGL state either: where the fog of the following draws comes from.
+    FogGrid fogGrid = FogGrid::None;
     HintQuality fogHint = HintQuality::DontCare;
     HintQuality perspectiveHint = HintQuality::DontCare;
 };

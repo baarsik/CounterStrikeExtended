@@ -11,6 +11,7 @@
 #include "cshift.h"
 #include "../pm_shared/pm_movevars.h"
 #include "sys.h"
+#include "volumetric_fog.h"
 #include "zone.h"
 #include "ivideomode.h"
 #include "engine_image.h"
@@ -859,6 +860,12 @@ void R_DrawSkyBox()
 	if ( restoreFog )
 		R_SetFogEnabled( FALSE );
 
+    // Volumetric fog has values of its own for the sky, which count without the legacy fog too.
+    const bool fogFromGrid = VolumetricFog_InView();
+    if (fogFromGrid) {
+        cse::render::SetBackendFogGrid(cse::render::FogGrid::Sky);
+    }
+
 	for ( i = 0; i < 6; i++ )
 	{
 		if ( !( skymins[0][i] < skymaxs[0][i] && skymins[1][i] < skymaxs[1][i] ) )
@@ -888,6 +895,10 @@ void R_DrawSkyBox()
 		MakeSkyVec( skymaxs[0][i], skymins[1][i], i );
 		qglEnd();
 	}
+
+    if (fogFromGrid) {
+        cse::render::SetBackendFogGrid(cse::render::FogGrid::Surface);
+    }
 
 	if ( restoreFog )
 		R_SetFogEnabled( TRUE );

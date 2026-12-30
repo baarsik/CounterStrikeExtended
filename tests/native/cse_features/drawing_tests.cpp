@@ -1,5 +1,5 @@
-// Checks how a server's choice and the renderer decide together about soft smoke, with the real feature table and the
-// real client code. The renderer is a stand-in.
+// Checks how a server's choice and the renderer decide together about soft smoke and volumetric fog, with the real
+// feature table and the real client code. The renderer is a stand-in.
 #include "cse_feature_drawing.h"
 
 #include "client.h"
@@ -12,6 +12,7 @@
 #include "host.h"
 #include "render/backend.h"
 #include "soft_smoke.h"
+#include "volumetric_fog.h"
 
 #include <cassert>
 #include <cstdint>
@@ -29,12 +30,22 @@ using cse::features::Mode;
 
 constexpr char kSoftSmoke[] = "soft_smoke";
 constexpr char kRequired[] = "1,!1";
+constexpr char kVolumetricFog[] = "volumetric_fog";
+constexpr char kFogAllowed[] = "1,01";
+constexpr char kFogRequired[] = "1,0!1";
+constexpr char kMatchedFog[] = "1 1 200 190 170 500 15 90 15 100";
+constexpr char kFreeFog[] = "1 2 200 100 50 400 0 500 300";
 
 std::map<std::string, cvar_t*> variables;
 SoftSmokeSupport support = SoftSmokeSupport::Yes;
 bool mayDraw = true;
 // The question creates what soft smoke needs, if that is still open.
 int supportQuestions = 0;
+// Whether there is a GPU renderer without a known failure, and whether volumetric fog can be prepared on it.
+bool fogMayDraw = true;
+bool fogIsDrawn = false;
+bool fogPrepares = true;
+int fogPreparations = 0;
 xcommand_t printStatus = nullptr;
 void (*shutdownCallback)() = nullptr;
 std::vector<std::string> calls;
@@ -53,17 +64,30 @@ void Join(const char* policy, SoftSmokeSupport rendererSupport, float setting = 
     CL_SetCseServerinfo("\\pmove\\1");
 }
 
-FeatureState State() {
+void JoinWithFog(const char* policy, const char* fogLine, float setting = 1.0f) {
+    CL_ResetCseFeatures();
+    fogPreparations = 0;
+    variables.at("cl_cse_volumetric_fog")->value = setting;
+    CL_SetCsePolicy(policy, fogLine);
+    CL_SetCseServerinfo("\\pmove\\1");
+}
+
+FeatureState State(const char* feature = kSoftSmoke) {
     const auto* api = cse::clientfeatures::QueryClientFeatures(CreateInterface);
     assert(api != nullptr);
     FeatureState state{};
     state.size = sizeof(state);
-    assert(api->State(kSoftSmoke, &state));
+    assert(api->State(feature, &state));
     return state;
 }
 
 void RequireStatus(Status status) {
     assert(State().status == static_cast<std::uint32_t>(status));
+}
+
+void RequireFogStatus(Status status, bool allowed) {
+    assert(State(kVolumetricFog).status == static_cast<std::uint32_t>(status));
+    assert(VolumetricFog_Allowed() == allowed);
 }
 
 std::string LeaveReason() {
@@ -84,7 +108,8 @@ cse::features::Choice ServerChoice(const std::string& text, bool ownServer) {
     const cse::features::FeatureTable table = cse::features::Features();
     std::vector<cse::features::Message> messages;
     const auto file = cse::features::ReadFeatureFile(text, table, messages);
-    assert(file != nullptr && messages.empty());
+    // There can be notes about features that the text does not name.
+    assert(file != nullptr);
     const auto decision = cse::features::Decide(file.get(), table, ownServer, {}, {});
     return ChoiceOf(decision.policy, 1);
 }
@@ -109,7 +134,7 @@ void TestVariables() {
     assert(!CL_HighEffectQuality());
     variables.at("cl_effect_quality")->value = 1.0f;
     assert(CL_HighEffectQuality());
-    assert(!SoftSmoke_Allowed());
+    assert(!SoftSmoke_Allowed() && !VolumetricFog_Allowed());
 }
 
 void TestAllowed() {
@@ -184,18 +209,101 @@ void TestRequired() {
 
 void TestEffectQuality() {
     CL_ResetCseFeatures();
+    fogPreparations = 0;
     for (const bool drawn : {true, false}) {
         mayDraw = drawn;
+        fogMayDraw = !drawn;
         assert(State().usesEffectQuality == (drawn ? 1u : 0u));
+        assert(State(kVolumetricFog).usesEffectQuality == (drawn ? 0u : 1u));
     }
+    mayDraw = true;
+    fogMayDraw = true;
+    assert(fogPreparations == 0);
+}
+
+// Every answer about a map without fog. Nothing is prepared for it, and nobody has to leave.
+void TestMapWithoutFog() {
+    for (const bool renderer : {true, false}) {
+        fogMayDraw = renderer;
+        for (const char* const policy : {kFogAllowed, kFogRequired}) {
+            JoinWithFog(policy, "");
+            RequireFogStatus(renderer ? Status::NoFog : Status::Renderer, false);
+            assert(LeaveReason().empty() && fogPreparations == 0);
+        }
+    }
+    fogMayDraw = true;
+}
+
+void TestMapWithFog() {
+    struct Renderer {
+        bool mayDraw;
+        bool prepares;
+    };
+    for (const char* const line : {kMatchedFog, kFreeFog}) {
+        for (const Renderer& renderer : {Renderer{true, true}, Renderer{true, false}, Renderer{false, false}}) {
+            fogMayDraw = renderer.mayDraw;
+            fogPrepares = renderer.prepares;
+            const bool drawn = renderer.mayDraw && renderer.prepares;
+            JoinWithFog(kFogAllowed, line);
+            // Prepared before the map starts, and not without a renderer.
+            assert((fogPreparations > 0) == renderer.mayDraw);
+            RequireFogStatus(drawn ? Status::On : Status::RendererFlatFog, drawn);
+            assert(LeaveReason().empty());
+            JoinWithFog(kFogRequired, line, 0.0f);
+            assert((fogPreparations > 0) == renderer.mayDraw);
+            RequireFogStatus(drawn ? Status::Required : Status::RendererFlatFog, drawn);
+            // Flat fog hides as much as matched fog, so only free fog is a reason to leave.
+            const bool leaves = !drawn && line == kFreeFog;
+            assert(LeaveReason() == (leaves ? "This server requires volumetric_fog, which your renderer cannot draw. "
+                                              "Please choose another renderer in Options > Video." : ""));
+        }
+    }
+    fogMayDraw = true;
+    fogPrepares = true;
+}
+
+// What the radar goes by. The feature is in use all the time.
+void TestFogWithLateLight() {
+    const auto* api = cse::clientfeatures::QueryClientFeatures(CreateInterface);
+    JoinWithFog(kFogAllowed, kFreeFog);
+    for (const bool drawn : {false, true}) {
+        fogIsDrawn = drawn;
+        cse::clientfeatures::FogState fog{};
+        fog.size = sizeof(fog);
+        assert(api->Fog(&fog) && fog.drawnAsVolumetric == (drawn ? 1u : 0u));
+        RequireFogStatus(Status::On, true);
+    }
+    fogIsDrawn = false;
+}
+
+void TestTurnedOffFogPreparesNothing() {
+    for (const char* const line : {kMatchedFog, kFreeFog}) {
+        JoinWithFog(kFogAllowed, line, 0.0f);
+        RequireFogStatus(Status::TurnedOffFlatFog, false);
+        printStatus();
+        variables.at("cl_cse_volumetric_fog")->value = 1.0f;
+        RequireFogStatus(Status::Changed, false);
+        JoinWithFog("1", line);
+        RequireFogStatus(Status::Prohibited, false);
+        assert(fogPreparations == 0);
+    }
+}
+
+void TestFogWithoutServer() {
+    CL_ResetCseFeatures();
+    RequireFogStatus(Status::NoServer, false);
+    fogPreparations = 0;
+    CL_AllowAllCseFeatures();
+    RequireFogStatus(Status::NoFog, false);
+    assert(fogPreparations == 0);
 }
 
 void TestRendererLifetime() {
     calls.clear();
     CL_StartCseFeatureDrawing();
-    assert(calls == std::vector<std::string>{"start"} && shutdownCallback != nullptr);
+    assert((calls == std::vector<std::string>{"start", "start fog"}) && shutdownCallback != nullptr);
     shutdownCallback();
-    assert((calls == std::vector<std::string>{"start", "stop"}));
+    assert((calls == std::vector<std::string>{"start", "start fog", "stop fog", "stop"}));
 }
 }
 
@@ -215,6 +323,31 @@ void SoftSmoke_StartRenderer(cse::render::GpuSession& session, cse::render::Rend
 
 void SoftSmoke_StopRenderer() {
     calls.push_back("stop");
+}
+
+bool VolumetricFog_CanDraw() {
+    if (!fogMayDraw) {
+        return false;
+    }
+    ++fogPreparations;
+    return fogPrepares;
+}
+
+bool VolumetricFog_MayDraw() {
+    return fogMayDraw;
+}
+
+bool VolumetricFog_IsDrawn() {
+    return fogIsDrawn;
+}
+
+void VolumetricFog_StartRenderer(cse::render::GpuSession& session, cse::render::RenderThread& thread) {
+    assert(&session == kSession && &thread == kThread);
+    calls.push_back("start fog");
+}
+
+void VolumetricFog_StopRenderer() {
+    calls.push_back("stop fog");
 }
 
 namespace cse::render {
@@ -259,6 +392,11 @@ int main() {
     TestTurnedOffCreatesNothing();
     TestRequired();
     TestEffectQuality();
+    TestMapWithoutFog();
+    TestMapWithFog();
+    TestFogWithLateLight();
+    TestTurnedOffFogPreparesNothing();
+    TestFogWithoutServer();
     TestRendererLifetime();
     return 0;
 }

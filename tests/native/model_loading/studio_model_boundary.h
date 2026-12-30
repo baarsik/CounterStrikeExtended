@@ -214,9 +214,12 @@ STUDIO_GL_FUNCTION(qglDrawElements);
 STUDIO_GL_FUNCTION(qglEnable);
 STUDIO_GL_FUNCTION(qglEnableClientState);
 STUDIO_GL_FUNCTION(qglEnd);
+STUDIO_GL_FUNCTION(qglFogfv);
+STUDIO_GL_FUNCTION(qglGetFloatv);
 STUDIO_GL_FUNCTION(qglGetIntegerv);
 STUDIO_GL_FUNCTION(qglGetString);
 STUDIO_GL_FUNCTION(qglHint);
+STUDIO_GL_FUNCTION(qglIsEnabled);
 STUDIO_GL_FUNCTION(qglPopClientAttrib);
 STUDIO_GL_FUNCTION(qglPopMatrix);
 STUDIO_GL_FUNCTION(qglPushClientAttrib);
@@ -229,6 +232,10 @@ STUDIO_GL_FUNCTION(qglVertex3f);
 STUDIO_GL_FUNCTION(qglVertex3fv);
 STUDIO_GL_FUNCTION(qglVertexPointer);
 #undef STUDIO_GL_FUNCTION
+
+const cse::fog::Fog* CL_CseFog() {
+    return nullptr;
+}
 
 int CL_UPDATE_MASK = 63;
 dlight_t cl_dlights[MAX_DLIGHTS];

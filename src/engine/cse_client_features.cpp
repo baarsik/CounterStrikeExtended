@@ -24,6 +24,7 @@ using cse::clientfeatures::FeatureCvarPrefix;
 using cse::clientfeatures::FeatureState;
 using cse::clientfeatures::FeatureStateMinimumSize;
 using cse::clientfeatures::FogState;
+using cse::clientfeatures::FogStateMinimumSize;
 using cse::clientfeatures::Status;
 using cse::features::Choice;
 using cse::features::Feature;
@@ -74,6 +75,7 @@ ClientFeature* clientFeatures = nullptr;
 // Stays 0 on a dedicated server, which has no client to initialize.
 std::size_t clientFeatureCount = 0;
 std::vector<NamedCheck> drawingChecks;
+bool (*isFogVolumetric)() = nullptr;
 Decision decision;
 
 ClientFeature* FindFeature(std::string_view name) {
@@ -114,7 +116,7 @@ Drawing DrawingOf(const ClientFeature& feature) {
     }
     // The options page and cse_status also ask about a feature that this player has turned off.
     const bool mayCreate = feature.required || !feature.turnedOff;
-    return named->check(decision.fog ? &*decision.fog : nullptr, mayCreate);
+    return named->check(CL_CseFog(), mayCreate);
 }
 
 bool UsesEffectQuality(const Feature& feature) {
@@ -398,7 +400,7 @@ bool CSE_ABI_CALL State(const char* name, FeatureState* state) {
 }
 
 bool CSE_ABI_CALL ServerFog(FogState* state) {
-    if (!decision.fog || state == nullptr || state->size < sizeof(FogState)) {
+    if (!decision.fog || state == nullptr || state->size < FogStateMinimumSize) {
         return false;
     }
     const Fog& fog = *decision.fog;
@@ -416,6 +418,9 @@ bool CSE_ABI_CALL ServerFog(FogState* state) {
     state->hasSunAngle = fog.hasSunAngle ? 1 : 0;
     state->sunYaw = fog.sunYaw;
     state->sunPitch = fog.sunPitch;
+    if (state->size >= sizeof(FogState)) {
+        state->drawnAsVolumetric = isFogVolumetric != nullptr && isFogVolumetric() ? 1 : 0;
+    }
     return true;
 }
 
@@ -492,6 +497,10 @@ int CL_CseFeatureVersion(std::string_view name) {
     return feature == nullptr ? 0 : VersionInUse(*feature);
 }
 
+const Fog* CL_CseFog() {
+    return decision.fog ? &*decision.fog : nullptr;
+}
+
 bool CL_IsCseFogLocked() {
     return decision.fog && decision.fog->locked;
 }
@@ -505,4 +514,8 @@ void CL_SetCseDrawingCheck(std::string_view feature, DrawingCheck check, EffectQ
         }
     }
     drawingChecks.push_back({std::string(feature), check, usesQuality});
+}
+
+void CL_SetCseFogCheck(bool (*isVolumetric)()) {
+    isFogVolumetric = isVolumetric;
 }

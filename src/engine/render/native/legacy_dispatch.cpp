@@ -1111,6 +1111,17 @@ Status SetNativeWaterWarp(bool enabled, float phase) {
     return failure;
 }
 
+Status SetNativeFogGrid(FogGrid mode) {
+    operationContext = "SetNativeFogGrid";
+    if (!Native()) {
+        return Status::InvalidOperation;
+    }
+    CaptureOwned([&] {
+        CaptureValues(Op::FogGrid, {}, static_cast<std::uint32_t>(mode));
+    });
+    return failure;
+}
+
 Status LegacyDispatchStatus() {
     return failure;
 }

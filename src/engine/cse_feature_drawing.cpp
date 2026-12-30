@@ -4,10 +4,12 @@
 #include "cvar.h"
 #include "render/backend.h"
 #include "soft_smoke.h"
+#include "volumetric_fog.h"
 
 namespace {
 
 constexpr char kSoftSmoke[] = "soft_smoke";
+constexpr char kVolumetricFog[] = "volumetric_fog";
 
 // 1 High, 0 Low. Read for every view, so a change applies at once.
 // cvar_t predates const strings; the engine never writes through the initial name or value pointers.
@@ -32,8 +34,19 @@ Drawing DrawingOfSoftSmoke(const cse::fog::Fog*, bool mayCreate) {
     return Drawing::None;
 }
 
+Drawing DrawingOfVolumetricFog(const cse::fog::Fog* fog, bool mayCreate) {
+    // Matched fog hides exactly what flat fog hides, so flat fog can take its place. Nothing can replace free fog.
+    // Without fog there is nothing to draw, which is no reason to leave a server either.
+    const bool canReplace = fog == nullptr || fog->kind == cse::fog::Kind::Matched;
+    const Drawing without = canReplace ? Drawing::Flat : Drawing::None;
+    // Creates what the renderer needs only for a map that has fog.
+    const bool canDraw = fog != nullptr && mayCreate ? VolumetricFog_CanDraw() : VolumetricFog_MayDraw();
+    return canDraw ? Drawing::Full : without;
+}
+
 #if defined(CSE_ENABLE_GPU_RENDERER)
 void StopDrawing() {
+    VolumetricFog_StopRenderer();
     SoftSmoke_StopRenderer();
 }
 #endif
@@ -43,6 +56,8 @@ void StopDrawing() {
 void CL_InitCseFeatureDrawing() {
     Cvar_RegisterVariable(&cl_effect_quality);
     CL_SetCseDrawingCheck(kSoftSmoke, DrawingOfSoftSmoke, SoftSmoke_MayDraw);
+    CL_SetCseDrawingCheck(kVolumetricFog, DrawingOfVolumetricFog, VolumetricFog_MayDraw);
+    CL_SetCseFogCheck(VolumetricFog_IsDrawn);
 }
 
 void CL_StartCseFeatureDrawing() {
@@ -51,6 +66,7 @@ void CL_StartCseFeatureDrawing() {
     cse::render::RenderThread& thread = *cse::render::BackendRenderThread();
     cse::render::SetBackendShutdownCallback(StopDrawing);
     SoftSmoke_StartRenderer(session, thread);
+    VolumetricFog_StartRenderer(session, thread);
 #endif
 }
 
@@ -60,4 +76,8 @@ bool CL_HighEffectQuality() {
 
 bool SoftSmoke_Allowed() {
     return CL_CseFeatureVersion(kSoftSmoke) != 0;
+}
+
+bool VolumetricFog_Allowed() {
+    return CL_CseFeatureVersion(kVolumetricFog) != 0;
 }

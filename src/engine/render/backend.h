@@ -1,5 +1,6 @@
 #pragma once
 #include "backend_selection.h"
+#include "fog_grid.h"
 #include <array>
 #include <cstddef>
 #include <string>
@@ -27,6 +28,8 @@ inline const char* BackendLabel() {
 inline GpuSession* BackendGpuSession() {
     return nullptr;
 }
+inline void SetBackendFogGrid(FogGrid) {
+}
 #else
 // True when the engine draws through SDL_GPU and no OpenGL context exists.
 bool UsingGpu();
@@ -43,6 +46,9 @@ bool SubmitBackendSurface(const void* identity, const float* vertices, std::size
 // Returns false on OpenGL, where the caller moves the coordinates itself.
 bool BeginBackendWater(float phase);
 void EndBackendWater();
+// Marks the following draws for volumetric fog until the next call. Without a grid in the session, see
+// GpuSession::SetSceneFog, they look as usual. Does nothing on OpenGL.
+void SetBackendFogGrid(FogGrid mode);
 constexpr unsigned kDefaultSceneSamples = 4;
 constexpr unsigned kSingleSceneSample = 1;
 // Makes a renderer active on a window. OpenGL only becomes the active renderer, since its context belongs to the

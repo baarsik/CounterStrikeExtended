@@ -5,6 +5,7 @@
 #define CSE_SHADER_SOFT_SMOKE_H
 
 #include "shader_language.h"
+#include "volumetric_fog.h"
 
 struct SmokeConstants {
     float4 forward;     // View direction; w = scene pixels along the edge of a smoke texel
@@ -18,6 +19,18 @@ struct SmokeConstants {
     float4 tiles;       // Columns, rows, words for each tile, pixels along the edge of a tile
     float4 limits;      // When the composite trusts the smoke texels, see TexelLimits: unknown, spread, shading, gap
 };
+
+// The second uniform block of the fog variants.
+struct SmokeFogConstants {
+    float4 color;    // The color of the fog, 0 to 255; w = density. Flat fog has the same everywhere.
+    float4 viewport; // Where the grid of the view lies in the scene, as in FogSurfaceConstants
+    float4 kind;     // One of the three below; the others are unused
+};
+
+// SmokeFogKind of soft_smoke_renderer.h.
+CSE_CONSTANT float kSmokeFlatFog = 1.0f;
+CSE_CONSTANT float kSmokeMatchedFog = 2.0f;
+CSE_CONSTANT float kSmokeFreeFog = 3.0f;
 
 // The usual number of samples has shaders of its own, because a loop over a number that the compiler knows reads them
 // much faster.
@@ -149,6 +162,16 @@ float4 SmokeDensity(float opacity, float along, float4 distances) {
 
 // Shading -------------------------------------------------------------------------------------------------------------
 
+// Where the front of a puff begins. depth is that of the front before the middle of the puff, in half sides.
+float SmokeFrontPlace(float along, float halfSide, float depth) {
+    return max(along - kSmokeFrontDepth * halfSide * depth, 0.0f);
+}
+
+// The square of that depth, less than 0 beside the puff. size is as below.
+float SmokeSquaredFront(float along, float3 size) {
+    return kSmokeFrontCentre - kSmokeFrontFalloff * (size.z - along * along) / (size.x * size.x);
+}
+
 struct SmokeFront {
     float total;
     float greySum;
@@ -170,13 +193,13 @@ SmokeFront SmokeNoPuffs() {
 // size is the last texel of the puff: half side, density in the middle, squared distance.
 SmokeFront SmokeAddPuff(SmokeFront before, float along, float grey, float3 size) {
     SmokeFront front = before;
-    const float squared = kSmokeFrontCentre - kSmokeFrontFalloff * (size.z - along * along) / (size.x * size.x);
+    const float squared = SmokeSquaredFront(along, size);
     if (squared > 0.0f) {
         const float depth = sqrt(squared);
         const float amount = size.y * squared *
             (1.0f - SmokeBallShare((kSmokeNearPlane - along) / (size.x * depth)));
         if (amount > 0.0f) {
-            const float place = max(along - kSmokeFrontDepth * size.x * depth, 0.0f);
+            const float place = SmokeFrontPlace(along, size.x, depth);
             if (front.nearest == kSmokeNoFront) {
                 front.nearest = place;
             } else if (place < front.nearest) {
@@ -309,7 +332,8 @@ bool SmokeShadingFits(SmokeCorners corners, float tau, float4 limits) {
 
 struct SmokeKnown {
     float tau;
-    bool enough; // False where the texels do not say it well enough, so that the puffs have to.
+    bool enough;   // False where the texels do not say it well enough, so that the puffs have to.
+    float4 shares; // The weights of the texels that know the depth, or of all if none does
 };
 
 // tau at a depth from the texels around the pixel. A texel knows it on its own surfaces and, where its surfaces lie so
@@ -321,6 +345,7 @@ SmokeKnown SmokeKnownTau(SmokeCorners corners, float depth, float texelSize, flo
     const float thin = kSmokeThinShare * SmokeThickness(depth);
     float sum = 0.0f;
     float share = 0.0f;
+    float4 shares = float4(0.0f, 0.0f, 0.0f, 0.0f);
     float2 values = float2(kSmokeLargestTau, 0.0f);
     float2 bounds = float2(kSmokeLargestTau, 0.0f);
     CSE_UNROLL
@@ -357,6 +382,7 @@ SmokeKnown SmokeKnownTau(SmokeCorners corners, float depth, float texelSize, flo
             const float value = 0.5f * (possible.x + possible.y);
             sum += corners.weights[index] * value;
             share += corners.weights[index];
+            shares[index] = corners.weights[index];
             values = float2(min(values.x, value), max(values.y, value));
         }
     }
@@ -366,6 +392,7 @@ SmokeKnown SmokeKnownTau(SmokeCorners corners, float depth, float texelSize, flo
     const bool close = share >= kSmokeSmallestShare && (1.0f - share) * size <= limits.w;
     SmokeKnown known;
     known.tau = share > 0.0f ? sum / share : bounds.y;
+    known.shares = share > 0.0f ? shares : corners.weights;
     known.enough = inside && (settled || close) &&
         (share <= 0.0f || SmokeShown(values.x, values.y) <= limits.y) && SmokeShadingFits(corners, known.tau, limits);
     return known;
@@ -388,6 +415,87 @@ float SmokeTransmission(float tau, float folds) {
 float4 SmokeOverScene(float transmission, float2 shading) {
     const float light = shading.x * SmokeDarkening(shading.y) * (1.0f - transmission);
     return float4(light, light, light, transmission);
+}
+
+// In fog --------------------------------------------------------------------------------------------------------------
+
+// The smoke keeps its brightness in fog, because fog over it would show what the smoke hides. It only takes the hue of
+// the fog before it, and its folds fade as the fog hides them. How much it covers stays the same.
+// The fog is that before the mean depth of the smoke that the eye sees. The front of the folds would not do: it jumps
+// to a near puff where that one begins, long before it hides anything of a cloud far behind it.
+
+CSE_CONSTANT float kSmokeSmallestHaze = 0.001f;
+
+// The smoke that is visible before two distances: the sum of its distances in xy, and how much it covers in zw.
+float4 SmokeNothingVisible() {
+    return float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
+
+// Lays a puff over those that lie farther away. taus is what it adds to tau before the two distances, size as for
+// SmokeAddPuff.
+float4 SmokeAddVisible(float4 before, float2 taus, float along, float3 size) {
+    const float place = SmokeFrontPlace(along, size.x, sqrt(max(SmokeSquaredFront(along, size), 0.0f)));
+    const float2 covers = 1.0f - exp(-taus);
+    return lerp(before, float4(place, place, 1.0f, 1.0f), covers.xyxy);
+}
+
+// The mean depth of the visible smoke before the two distances, 0 without smoke.
+float2 SmokeVisibleDepths(float4 visible, float rayLength) {
+    return float2(visible.z > 0.0f ? visible.x / visible.z : 0.0f, visible.w > 0.0f ? visible.y / visible.w : 0.0f) /
+        rayLength;
+}
+
+// SmokeVisibleDepths of the four texels around a pixel.
+struct SmokeVisibleCorners {
+    float2 depths[4];
+};
+
+// The same between the texels, for a surface at this depth. Texels that show only other surfaces have no share, because
+// other smoke can lie before those.
+float SmokeVisibleDepth(SmokeCorners corners, float4 shares, SmokeVisibleCorners visible, float depth) {
+    float sum = 0.0f;
+    float weight = 0.0f;
+    CSE_UNROLL
+    for (int index = 0; index < 4; ++index) {
+        const float2 range = corners.ranges[index];
+        const float place = saturate((depth - range.x) / max(range.y - range.x, kSmokeOneDepth));
+        const float cover = SmokeShown(0.0f, lerp(corners.texels[index].x, corners.texels[index].y, place));
+        const float share = shares[index] * cover;
+        sum += share * lerp(visible.depths[index].x, visible.depths[index].y, place);
+        weight += share;
+    }
+    return weight > 0.0f ? sum / weight : 0.0f;
+}
+
+// The fog between the eye and a depth.
+struct SmokeHaze {
+    float3 color; // 0 to 255
+    float share;  // Of the light behind the fog that gets through
+};
+
+// grid is the grid of the view at that depth, which flat fog does not read.
+SmokeHaze SmokeHazeAt(float depth, float4 grid, SmokeFogConstants fog) {
+    SmokeHaze haze;
+    if (fog.kind.x == kSmokeFreeFog) {
+        haze.share = grid.a;
+        haze.color = grid.rgb / max(1.0f - grid.a, kSmokeSmallestHaze);
+    } else {
+        const float thickness = fog.color.w * depth;
+        haze.share = exp(-thickness * thickness);
+        haze.color = fog.kind.x == kSmokeMatchedFog ? grid.rgb : fog.color.rgb;
+    }
+    return haze;
+}
+
+// As SmokeOverScene, with the light that the smoke has in fog.
+float4 SmokeOverFoggedScene(float transmission, float2 shading, SmokeHaze haze) {
+    const float grey = kFogWhite * shading.x * SmokeDarkening(shading.y * haze.share);
+    const float3 start = float3(grey, grey, grey);
+    const float3 hue = (haze.color - FogBrightness(haze.color)) * (1.0f - haze.share);
+    const float3 low = max(start - kFogLargestOffset, 0.0f);
+    const float3 high = min(start + kFogLargestOffset, kFogWhite);
+    const float3 light = start + hue * FogLargestShare(start, hue, low, high);
+    return float4(light / kFogWhite * (1.0f - transmission), transmission);
 }
 
 #endif

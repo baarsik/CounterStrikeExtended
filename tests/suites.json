@@ -572,6 +572,7 @@
       "define": {
         "CSE_GPU_SANITIZERS": "ON"
       },
+      "timeout": 1800,
       "exclude_tests": {
         "metal-driver-masked-coverage": "Its pixel limits hold for optimized shaders."
       }
@@ -1847,6 +1848,9 @@
     "windows": {
       "exclude": "Tests code that only the Mac build contains."
     }
+  },
+  "native/vgui1_utf8": {
+    "reloads_modules": true
   },
   "native/vgui2_clipboard": {
     "commands": [

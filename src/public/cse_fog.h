@@ -84,4 +84,13 @@ struct FlatFog {
 // What players without the feature see. Free fog gets replacement values that hide about as much.
 FlatFog ToFlatFog(const Fog& fog);
 
+// The depth of the grid that free fog is drawn from: kFogGridDepth in shared/volumetric_fog.h of the shaders.
+inline constexpr double kFreeFogDepth = 4096.0;
+
+// Share of a point's light that gets through, 0 to 1. Uses the depth along forward for matched and flat fog and the
+// true distance for free fog, which adds nothing behind kFreeFogDepth. drawnAsFree is false for clients that draw the
+// flat replacement. forward has length 1.
+float VisibleShare(const Fog& fog, bool drawnAsFree, const float (&eye)[3], const float (&forward)[3],
+    const float (&point)[3]);
+
 } // namespace cse::fog

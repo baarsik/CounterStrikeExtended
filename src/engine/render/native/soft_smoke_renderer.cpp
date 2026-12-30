@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 
 namespace cse {
 namespace softsmoke {
@@ -32,12 +33,21 @@ struct SmokeConstants {
 };
 static_assert(sizeof(SmokeConstants) == 144, "Smoke uniform layout");
 
+// The same for its second block.
+struct SmokeFogConstants {
+    float color[4];
+    float viewport[4];
+    float kind[4];
+};
+static_assert(sizeof(SmokeFogConstants) == 48, "Smoke fog uniform layout");
+
 constexpr Uint32 kTriangleVertices = 3;
 
 // Textures ------------------------------------------------------------------------------------------------------------
 
 constexpr SDL_GPUTextureFormat kDepthRangeFormat = SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT;
 constexpr SDL_GPUTextureFormat kSmokeFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+constexpr SDL_GPUTextureFormat kVisibleFormat = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
 constexpr SDL_GPUTextureFormat kPuffFormat = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
 // SDL does not let shaders sample integers, so each word is a texel of four bytes.
 constexpr SDL_GPUTextureFormat kWordFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -250,6 +260,15 @@ SmokeConstants MakeConstants(const SoftSmokeFrame& frame, SDL_GPUSampleCount sam
     return constants;
 }
 
+SmokeFogConstants MakeFogConstants(const SmokeFog& fog, const render::SceneFog& scene) {
+    SmokeFogConstants constants{};
+    std::copy(std::begin(fog.color), std::end(fog.color), constants.color);
+    constants.color[3] = fog.density;
+    std::copy(scene.constants.viewport.begin(), scene.constants.viewport.end(), constants.viewport);
+    constants.kind[0] = static_cast<float>(scene.grid ? fog.kind : SmokeFogKind::Flat);
+    return constants;
+}
+
 void SetSource(SmokeConstants& constants, Extent source) {
     constants.texels[0] = static_cast<float>(source.columns);
     constants.texels[1] = static_cast<float>(source.rows);
@@ -310,12 +329,15 @@ private:
     bool EnsureUploadBuffer(std::size_t bytes, std::string& error);
     bool EnsureSprite(render::GpuSession& session, const std::shared_ptr<const SmokeSprite>& wanted,
         std::string& error);
+    // The second target, if there is one, belongs to the depths of the visible smoke.
     SDL_GPUGraphicsPipeline* CreatePipeline(GpuShaderId fragment, SDL_GPUTextureFormat target,
-        SDL_GPUSampleCount targetSamples, bool overScene) const;
-    // Draws one triangle over an area of a target that the pass does not need to keep.
+        SDL_GPUSampleCount targetSamples, bool overScene, bool withVisible = false) const;
+    // Creates or releases the target that only views in fog need. False if there is none.
+    bool EnsureVisible(bool wanted);
+    // Draws one triangle over an area of targets that the pass does not need to keep. The second one can be null.
     bool DrawPart(render::GpuSession& session, SDL_GPUCommandBuffer* command, SDL_GPUGraphicsPipeline* pipeline,
-        SDL_GPUTexture* target, const Area& area, const SDL_GPUTextureSamplerBinding* textures, Uint32 textureCount,
-        const SmokeConstants& constants, std::string& error) const;
+        const std::array<SDL_GPUTexture*, 2>& targets, const Area& area, const SDL_GPUTextureSamplerBinding* textures,
+        Uint32 textureCount, const SmokeConstants& constants, std::string& error) const;
     void ReleaseScenePipelines();
     void ReleaseTargets();
 
@@ -344,11 +366,15 @@ private:
     SDL_GPUTexture* halfDepthRange = nullptr;
     SDL_GPUTexture* quarterDepthRange = nullptr;
     SDL_GPUTexture* smoke = nullptr;
+    // The mean depths of the visible smoke, as large as the smoke. Null while views have no fog.
+    SDL_GPUTexture* visible = nullptr;
 
     SDL_GPUGraphicsPipeline* depthRange = nullptr;
     SDL_GPUGraphicsPipeline* depthRangeReduce = nullptr;
     SDL_GPUGraphicsPipeline* volume = nullptr;
+    SDL_GPUGraphicsPipeline* volumeInFog = nullptr;
     SDL_GPUGraphicsPipeline* composite = nullptr;
+    SDL_GPUGraphicsPipeline* compositeInFog = nullptr;
 };
 
 SoftSmokeRenderer::Resources::~Resources() {
@@ -356,6 +382,7 @@ SoftSmokeRenderer::Resources::~Resources() {
     ReleaseTargets();
     Release(SDL_ReleaseGPUGraphicsPipeline, depthRangeReduce);
     Release(SDL_ReleaseGPUGraphicsPipeline, volume);
+    Release(SDL_ReleaseGPUGraphicsPipeline, volumeInFog);
     Release(SDL_ReleaseGPUTexture, noise);
     Release(SDL_ReleaseGPUTexture, sprite);
     Release(SDL_ReleaseGPUTexture, puffs.texture);
@@ -369,27 +396,30 @@ SoftSmokeRenderer::Resources::~Resources() {
 void SoftSmokeRenderer::Resources::ReleaseScenePipelines() {
     Release(SDL_ReleaseGPUGraphicsPipeline, depthRange);
     Release(SDL_ReleaseGPUGraphicsPipeline, composite);
+    Release(SDL_ReleaseGPUGraphicsPipeline, compositeInFog);
 }
 
 void SoftSmokeRenderer::Resources::ReleaseTargets() {
     Release(SDL_ReleaseGPUTexture, halfDepthRange);
     Release(SDL_ReleaseGPUTexture, quarterDepthRange);
     Release(SDL_ReleaseGPUTexture, smoke);
+    Release(SDL_ReleaseGPUTexture, visible);
 }
 
 SDL_GPUGraphicsPipeline* SoftSmokeRenderer::Resources::CreatePipeline(GpuShaderId fragment,
-    SDL_GPUTextureFormat target, SDL_GPUSampleCount targetSamples, bool overScene) const {
+    SDL_GPUTextureFormat target, SDL_GPUSampleCount targetSamples, bool overScene, bool withVisible) const {
     const SDL_GPUShaderFormat shaderFormat = ShaderFormat(device);
     SDL_GPUGraphicsPipelineCreateInfo info{};
     info.vertex_shader = render::CreateGpuShader(device, shaderFormat, GpuShaderId::SmokeVertex);
     info.fragment_shader = info.vertex_shader ? render::CreateGpuShader(device, shaderFormat, fragment) : nullptr;
     SDL_GPUGraphicsPipeline* pipeline = nullptr;
     if (info.fragment_shader) {
-        SDL_GPUColorTargetDescription description{};
-        description.format = target;
+        std::array<SDL_GPUColorTargetDescription, 2> descriptions{};
+        descriptions[0].format = target;
+        descriptions[1].format = kVisibleFormat;
         if (overScene) {
             // The shader gives the light to add and the share of the background that stays.
-            auto& blend = description.blend_state;
+            auto& blend = descriptions[0].blend_state;
             blend.enable_blend = true;
             blend.color_blend_op = SDL_GPU_BLENDOP_ADD;
             blend.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
@@ -401,8 +431,8 @@ SDL_GPUGraphicsPipeline* SoftSmokeRenderer::Resources::CreatePipeline(GpuShaderI
         info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
         info.rasterizer_state.enable_depth_clip = true;
         info.multisample_state.sample_count = targetSamples;
-        info.target_info.color_target_descriptions = &description;
-        info.target_info.num_color_targets = 1;
+        info.target_info.color_target_descriptions = descriptions.data();
+        info.target_info.num_color_targets = withVisible ? 2 : 1;
         pipeline = SDL_CreateGPUGraphicsPipeline(device, &info);
         SDL_ReleaseGPUShader(device, info.fragment_shader);
     }
@@ -423,7 +453,9 @@ bool SoftSmokeRenderer::Resources::CreateFixedParts(std::string& error) {
         false);
     volume = depthRangeReduce ? CreatePipeline(GpuShaderId::SmokeVolume, kSmokeFormat, SDL_GPU_SAMPLECOUNT_1, false) :
         nullptr;
-    if (!volume) {
+    volumeInFog = volume ? CreatePipeline(GpuShaderId::SmokeVolumeFog, kSmokeFormat, SDL_GPU_SAMPLECOUNT_1, false,
+        true) : nullptr;
+    if (!volumeInFog) {
         return SdlFailure(error, "Create soft smoke pipelines");
     }
     return EnsureRows(puffs, kPuffFormat, kPuffsPerRow * kTexelsPerPuff, DivideUp(kUsualMostPuffs, kPuffsPerRow),
@@ -459,7 +491,7 @@ bool SoftSmokeRenderer::Resources::CreateNoise(std::string& error) {
 
 bool SoftSmokeRenderer::Resources::CreateScenePipelines(SDL_GPUTextureFormat newFormat, SDL_GPUSampleCount newSamples,
     std::string& error) {
-    if (composite && format == newFormat && samples == newSamples) {
+    if (compositeInFog && format == newFormat && samples == newSamples) {
         return true;
     }
     ReleaseScenePipelines();
@@ -467,19 +499,21 @@ bool SoftSmokeRenderer::Resources::CreateScenePipelines(SDL_GPUTextureFormat new
     samples = newSamples;
     GpuShaderId rangeShader = GpuShaderId::SmokeDepthRangeSamples;
     GpuShaderId compositeShader = GpuShaderId::SmokeCompositeSamples;
+    GpuShaderId fogShader = GpuShaderId::SmokeCompositeSamplesFog;
     if (samples == SDL_GPU_SAMPLECOUNT_1) {
         rangeShader = GpuShaderId::SmokeDepthRangeSingle;
         compositeShader = GpuShaderId::SmokeCompositeSingle;
+        fogShader = GpuShaderId::SmokeCompositeSingleFog;
     } else if (samples == SDL_GPU_SAMPLECOUNT_4) {
         rangeShader = GpuShaderId::SmokeDepthRangeUsualSamples;
         compositeShader = GpuShaderId::SmokeCompositeUsualSamples;
+        fogShader = GpuShaderId::SmokeCompositeUsualSamplesFog;
     }
     depthRange = CreatePipeline(rangeShader, kDepthRangeFormat, SDL_GPU_SAMPLECOUNT_1, false);
-    // Last, because its presence says that both are there.
-    if (depthRange) {
-        composite = CreatePipeline(compositeShader, format, samples, true);
-    }
-    return composite || SdlFailure(error, "Create soft smoke pipelines for the scene");
+    composite = depthRange ? CreatePipeline(compositeShader, format, samples, true) : nullptr;
+    // Last, because its presence says that all are there.
+    compositeInFog = composite ? CreatePipeline(fogShader, format, samples, true) : nullptr;
+    return compositeInFog || SdlFailure(error, "Create soft smoke pipelines for the scene");
 }
 
 bool SoftSmokeRenderer::Resources::CreateTargets(std::uint32_t newWidth, std::uint32_t newHeight, std::string& error) {
@@ -511,6 +545,17 @@ bool SoftSmokeRenderer::Resources::CreateTargets(std::uint32_t newWidth, std::ui
         DivideUp(std::size_t{height}, std::size_t{TileLists::TileSize});
     const std::size_t mostWords = tiles * DivideUp(kUsualMostPuffs, TileLists::PuffsPerWord);
     return EnsureRows(words, kWordFormat, kWordsPerRow, DivideUp(mostWords, kWordsPerRow), error);
+}
+
+bool SoftSmokeRenderer::Resources::EnsureVisible(bool wanted) {
+    if (!wanted) {
+        Release(SDL_ReleaseGPUTexture, visible);
+    } else if (!visible) {
+        visible = CreateTexture(device, SDL_GPU_TEXTURETYPE_2D, kVisibleFormat, kTargetUsage,
+            DivideUp(std::size_t{width}, std::size_t{kHalfSize}), DivideUp(std::size_t{height}, std::size_t{kHalfSize}),
+            1);
+    }
+    return visible != nullptr;
 }
 
 bool SoftSmokeRenderer::Resources::EnsureRows(Table& table, SDL_GPUTextureFormat tableFormat, std::size_t texelsPerRow,
@@ -626,15 +671,17 @@ bool SoftSmokeRenderer::Resources::UploadFrame(render::GpuSession& session, cons
 }
 
 bool SoftSmokeRenderer::Resources::DrawPart(render::GpuSession& session, SDL_GPUCommandBuffer* command,
-    SDL_GPUGraphicsPipeline* pipeline, SDL_GPUTexture* target, const Area& area,
+    SDL_GPUGraphicsPipeline* pipeline, const std::array<SDL_GPUTexture*, 2>& targets, const Area& area,
     const SDL_GPUTextureSamplerBinding* textures, Uint32 textureCount, const SmokeConstants& constants,
     std::string& error) const {
-    SDL_GPUColorTargetInfo color{};
-    color.texture = target;
-    color.load_op = SDL_GPU_LOADOP_DONT_CARE;
-    color.store_op = SDL_GPU_STOREOP_STORE;
+    std::array<SDL_GPUColorTargetInfo, 2> colors{};
+    for (std::size_t index = 0; index < colors.size(); ++index) {
+        colors[index].texture = targets[index];
+        colors[index].load_op = SDL_GPU_LOADOP_DONT_CARE;
+        colors[index].store_op = SDL_GPU_STOREOP_STORE;
+    }
     GpuEffectPass pass;
-    if (!pass.Begin(command, &color, 1, nullptr, error)) {
+    if (!pass.Begin(command, colors.data(), targets[1] ? 2 : 1, nullptr, error)) {
         return false;
     }
     session.CountRenderPass();
@@ -651,6 +698,8 @@ bool SoftSmokeRenderer::Resources::DrawPart(render::GpuSession& session, SDL_GPU
 
 bool SoftSmokeRenderer::Resources::DrawPasses(render::GpuSession& session, const render::GpuEffectAccess& access,
     const SoftSmokeFrame& frame, std::string& error) {
+    // Without memory for the target the smoke stays grey in fog and hides as much, which is no reason to end the game.
+    const bool inFog = EnsureVisible(frame.fog.kind != SmokeFogKind::None);
     SDL_GPUCommandBuffer* command = session.Commands(error);
     if (!command) {
         return false;
@@ -679,24 +728,36 @@ bool SoftSmokeRenderer::Resources::DrawPasses(render::GpuSession& session, const
             std::min(depthArea.bottom * kHalfPerQuarter, half.rows)};
     }
     const SDL_GPUTextureSamplerBinding sceneDepth{access.depth, nearest};
-    if (!DrawPart(session, command, depthRange, halfDepthRange, halfArea, &sceneDepth, 1, constants, error)) {
+    if (!DrawPart(session, command, depthRange, {{halfDepthRange, nullptr}}, halfArea, &sceneDepth, 1, constants,
+        error)) {
         return false;
     }
     if (low) {
         const SDL_GPUTextureSamplerBinding source{halfDepthRange, nearest};
         SetSource(constants, half);
-        if (!DrawPart(session, command, depthRangeReduce, quarterDepthRange, depthArea, &source, 1, constants, error)) {
+        if (!DrawPart(session, command, depthRangeReduce, {{quarterDepthRange, nullptr}}, depthArea, &source, 1,
+            constants, error)) {
             return false;
         }
     }
 
     SDL_GPUTexture* depths = low ? quarterDepthRange : halfDepthRange;
-    // The smoke pass reads all but the last two.
-    const std::array<SDL_GPUTextureSamplerBinding, 7> textures{{{puffs.texture, nearest}, {words.texture, nearest},
-        {sprite, linear}, {noise, repeating}, {depths, nearest}, {smoke, nearest}, sceneDepth}};
+    // Read now, because the grid changes with the quality of the fog. Flat fog leaves its slot unread, but there has to
+    // be a volume in it.
+    const render::SceneFog& sceneFog = session.CurrentSceneFog();
+    const SDL_GPUTextureSamplerBinding grid = sceneFog.grid ?
+        SDL_GPUTextureSamplerBinding{sceneFog.grid, sceneFog.sampler} : SDL_GPUTextureSamplerBinding{noise, repeating};
+    // The smoke pass reads the first five, and the composite the last two only in fog.
+    const std::array<SDL_GPUTextureSamplerBinding, 9> textures{{{puffs.texture, nearest}, {words.texture, nearest},
+        {sprite, linear}, {noise, repeating}, {depths, nearest}, {smoke, nearest}, sceneDepth,
+        {visible, nearest}, grid}};
     constexpr Uint32 kVolumeTextures = 5;
+    constexpr Uint32 kFogTextures = 2;
+    const Uint32 compositeTextures = static_cast<Uint32>(textures.size()) - (inFog ? 0 : kFogTextures);
     SetSource(constants, texels);
-    if (!DrawPart(session, command, volume, smoke, smokeArea, textures.data(), kVolumeTextures, constants, error)) {
+    // Without fog there is no second target.
+    if (!DrawPart(session, command, inFog ? volumeInFog : volume, {{smoke, visible}}, smokeArea, textures.data(),
+        kVolumeTextures, constants, error)) {
         return false;
     }
 
@@ -712,9 +773,13 @@ bool SoftSmokeRenderer::Resources::DrawPasses(render::GpuSession& session, const
     const SDL_Rect scissor{frame.viewport.x + scene.left, frame.viewport.y + scene.top, scene.right - scene.left,
         scene.bottom - scene.top};
     SDL_SetGPUScissor(pass.Handle(), &scissor);
-    SDL_BindGPUGraphicsPipeline(pass.Handle(), composite);
-    if (!pass.BindFragmentTextures(0, textures.data(), static_cast<Uint32>(textures.size()), error)) {
+    SDL_BindGPUGraphicsPipeline(pass.Handle(), inFog ? compositeInFog : composite);
+    if (!pass.BindFragmentTextures(0, textures.data(), compositeTextures, error)) {
         return false;
+    }
+    if (inFog) {
+        const SmokeFogConstants fogConstants = MakeFogConstants(frame.fog, sceneFog);
+        SDL_PushGPUFragmentUniformData(command, 1, &fogConstants, sizeof(fogConstants));
     }
     // Each draw covers one sample of a pixel; the first covers pixels on a single surface as a whole.
     const int draws = 1 << static_cast<int>(access.samples);

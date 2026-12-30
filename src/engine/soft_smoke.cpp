@@ -2,12 +2,14 @@
 #include "quakedef.h"
 #include "client.h"
 #include "conprint.h"
+#include "cse_client_features.h"
 #include "cse_feature_drawing.h"
 #include "gl_model.h"
 #include "glquake.h"
 #include "render.h"
 #include "soft_smoke_api.h"
 #include "soft_smoke_shape.h"
+#include "volumetric_fog.h"
 #include "render/backend.h"
 #include "render/native/frame_stream.h"
 #include "render/native/gpu_device.h"
@@ -19,6 +21,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <utility>
@@ -29,6 +32,7 @@ extern vec3_t vup;
 extern vec3_t vpn;
 extern vec3_t vright;
 extern qboolean envmap;
+extern qboolean g_bUserFogOn;
 
 namespace cse {
 namespace softsmoke {
@@ -230,6 +234,28 @@ bool ViewShowsSoftSmoke() {
     return !r_refdef.onlyClientDraws && !CL_IsDevOverviewMode() && !envmap;
 }
 
+// The fog that the world of this view has, a server's or the game's own. The client decides about the fog of the next
+// view while it draws its triangles, so ask before that.
+SmokeFog DescribeFog(const render::RasterState& raster) {
+    // Deeper, the eyes are under water, whose own fog leaves the smoke alone.
+    constexpr int kDeepestLevelWithFog = 2;
+    SmokeFog fog;
+    if (!g_bUserFogOn || cl.waterlevel > kDeepestLevelWithFog || !(raster.fogDensity > 0.0f)) {
+        return fog;
+    }
+    constexpr float kWhite = 255.0f;
+    for (std::size_t channel = 0; channel < std::size(fog.color); ++channel) {
+        fog.color[channel] = raster.fogColor[channel] * kWhite;
+    }
+    fog.density = raster.fogDensity;
+    fog.kind = SmokeFogKind::Flat;
+    const cse::fog::Fog* server = CL_CseFog();
+    if (server && VolumetricFog_InView()) {
+        fog.kind = server->kind == cse::fog::Kind::Free ? SmokeFogKind::Free : SmokeFogKind::Matched;
+    }
+    return fog;
+}
+
 // Reads the view from the engine and the recorded drawing state. False if it does not fit the scene, which can happen
 // for a frame while the window changes its size, or if its depths are not usable. The renderer refuses such views too,
 // but there it ends the game.
@@ -278,13 +304,18 @@ bool DescribeView(SoftSmokeFrame& frame) {
     }
     frame.time = static_cast<float>(cl.time);
     frame.quality = CL_HighEffectQuality() ? SmokeQualityHigh : SmokeQualityLow;
+    frame.fog = DescribeFog(raster);
     return true;
 }
 
-// False if no puff is on the screen.
+// Also brings the puffs into order. False if none is on the screen.
 bool ListTiles(SoftSmokeFrame& frame) {
     if (frame.puffs.empty()) {
         return false;
+    }
+    if (frame.fog.kind != SmokeFogKind::None) {
+        // The client sorts them by their distance to the player, who can be elsewhere than the eye.
+        SortFromFar(frame.puffs);
     }
     View view{};
     for (std::size_t axis = 0; axis < kAxes; ++axis) {

@@ -91,6 +91,10 @@ void CL_ResetInterpolationSmoothing() {}
 void CL_ResetClock() {}
 static int featureResets;
 void CL_ResetCseFeatures() { ++featureResets; }
+static int fogMapsCleared;
+void VolumetricFog_ClearMap() {
+    ++fogMapsCleared;
+}
 void CL_PrecacheBSPModels(const char*) {}
 void CL_Disconnect() {}
 void CL_InitSpectator() {}
@@ -334,6 +338,7 @@ int main() {
     files["scope.webp"] = webp;
     CL_ClearClientState();
     Check(featureResets == 1, "a new connection or map forgets the features the last server allowed");
+    Check(fogMapsCleared == 1, "a new connection or map ends the work on the light of the last map's fog");
     Check(Load("scope.tga") == red, "ordinary TGA request prefers WebP");
     files["Scope.TGA"] = Targa(0, 255, 0);
     SetConsistency({"./Scope.TGA"});

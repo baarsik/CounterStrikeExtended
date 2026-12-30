@@ -109,6 +109,8 @@ Status ValidateScalarArguments(const ScalarCommand& command) {
     case Op::FogHint:
     case Op::PerspectiveHint:
         return command.argument <= static_cast<std::uint32_t>(HintQuality::Nicest) ? Status::Ok : Status::InvalidValue;
+    case Op::FogGrid:
+        return command.argument <= static_cast<std::uint32_t>(FogGrid::Sky) ? Status::Ok : Status::InvalidValue;
     case Op::FogColor:
         floats = 4;
         break;
@@ -251,7 +253,7 @@ bool Recorder::MatchesQuadState(const DrawPacket& draw) const {
         return std::tie(raster.enabled, raster.depthWrite, raster.colorWrite, raster.depthFunction,
             raster.alphaFunction, raster.blendSource, raster.blendDestination, raster.cull, raster.shade,
             raster.viewport, raster.scissor, raster.fogMode, raster.frontCounterClockwise, raster.polygonMode,
-            raster.fogHint, raster.perspectiveHint, raster.waterWarp);
+            raster.fogHint, raster.perspectiveHint, raster.waterWarp, raster.fogGrid);
     };
     const auto& raster = draw.raster;
     const auto& current = state_.raster;
@@ -882,6 +884,9 @@ Status Recorder::ExecuteScalar(const ScalarCommand& command, std::size_t depth, 
     case Op::WaterWarp:
         state_.raster.waterWarp = command.argument != 0;
         state_.raster.waterPhase = f(0);
+        break;
+    case Op::FogGrid:
+        state_.raster.fogGrid = static_cast<FogGrid>(command.argument);
         break;
     case Op::PolygonOffset:
         state_.raster.polygonOffset = {{f(0), f(1)}};

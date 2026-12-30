@@ -46,6 +46,8 @@ Status SubmitNativeQuad(const std::array<Vertex, 4>& vertices);
 Status SubmitNativeSurface(const std::shared_ptr<const SurfaceMesh>& mesh, float scroll, bool detail);
 // Turns the per-pixel water ripple of texture unit 0 on or off for the following draws.
 Status SetNativeWaterWarp(bool enabled, float phase);
+// Says how the following draws use the grid of volumetric fog.
+Status SetNativeFogGrid(FogGrid mode);
 bool InstallLegacyDispatch(DispatchMode mode, FrameRecorder* recorder, std::string& error);
 void RemoveLegacyDispatch();
 // Rebind after qgl logging changes without resetting the current frame or capture failure.

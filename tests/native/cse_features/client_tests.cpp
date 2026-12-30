@@ -27,6 +27,7 @@ using cse::clientfeatures::ClientFeaturesApi;
 using cse::clientfeatures::FeatureState;
 using cse::clientfeatures::FeatureStateMinimumSize;
 using cse::clientfeatures::FogState;
+using cse::clientfeatures::FogStateMinimumSize;
 using cse::clientfeatures::Status;
 
 constexpr std::size_t kConsoleLineBytes = 1024;
@@ -203,9 +204,23 @@ void TestService() {
     assert(Api().State(kSmoke, &feature) && feature.usesEffectQuality == 1);
     smokeUsesQuality = false;
 
+    // The same for the fog and drawnAsVolumetric. Without a check the fog is flat.
+    static_assert(FogStateMinimumSize == 68);
     FogState fog{};
-    fog.size = sizeof(fog) - 1;
-    assert(!Api().Fog(&fog) && !Api().Fog(nullptr));
+    fog.size = FogStateMinimumSize - 1;
+    assert(!Api().Fog(&fog) && !Api().Fog(nullptr) && fog.kind == 0);
+    assert(GetFog(fog) && fog.drawnAsVolumetric == 0);
+    CL_SetCseFogCheck([]() { return true; });
+    for (const std::uint32_t size : {FogStateMinimumSize, static_cast<std::uint32_t>(sizeof(fog)) - 1}) {
+        fog = {};
+        fog.size = size;
+        fog.drawnAsVolumetric = untouched;
+        assert(Api().Fog(&fog) && fog.size == size && fog.kind == 2 && fog.drawnAsVolumetric == untouched);
+    }
+    assert(GetFog(fog) && fog.drawnAsVolumetric == 1);
+    CL_SetCseFogCheck([]() { return false; });
+    assert(GetFog(fog) && fog.drawnAsVolumetric == 0);
+    CL_SetCseFogCheck(nullptr);
     assert(GetFog(fog) && fog.locked == 1 && fog.kind == 2);
     assert(fog.color[0] == 200 && fog.color[1] == 190 && fog.color[2] == 170 && fog.density == 0.0004f);
     assert(fog.base == -64 && fog.falloff == 500 && fog.sun == 300);

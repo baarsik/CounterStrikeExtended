@@ -35,6 +35,7 @@
 #include "registry.h"
 #include "vid.h"
 #include "voice.h"
+#include "volumetric_fog.h"
 #include "zone.h"
 #include "eiface.h"
 #include "frame_limiter.h"
@@ -240,6 +241,7 @@ bool cse::TryShutdownNativeHost() {
             break;
         case NativeHostShutdownPhase::Begin:
             hostShutdownStarted = true;
+            VolumetricFog_ClearMap();
 #if defined(__APPLE__)
             Host_ResetNativeVideoRestart();
             cse_diagnostics::NativeFrameTimings().Flush();
@@ -344,6 +346,7 @@ void Host_Shutdown()
 		return;
 	}
 	hostShutdownStarted = 1;
+    VolumetricFog_ClearMap();
 #if defined(__APPLE__)
     Host_ResetNativeVideoRestart();
     cse_diagnostics::NativeFrameTimings().Flush();
@@ -1475,6 +1478,7 @@ int Host_GetMaxClients()
 
 void Host_ClearMemory( qboolean quiet )
 {
+    VolumetricFog_ClearMap();
 	CM_FreePAS();
 	SV_ClearEntities();
 	if ( !quiet )

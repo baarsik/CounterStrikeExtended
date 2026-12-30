@@ -19,6 +19,28 @@ static void CheckUnattached(const SDL_GPUTextureSamplerBinding* bindings, Uint32
     }
 }
 
+static TrackedTexture Describe(const SDL_GPUTextureCreateInfo& info) {
+    TrackedTexture texture;
+    texture.bytes = SDL_CalculateGPUTextureFormatSize(info.format, info.width, info.height, info.layer_count_or_depth);
+    texture.clear.r = SDL_GetFloatProperty(info.props, SDL_PROP_GPU_TEXTURE_CREATE_D3D12_CLEAR_R_FLOAT, 0.0f);
+    texture.clear.g = SDL_GetFloatProperty(info.props, SDL_PROP_GPU_TEXTURE_CREATE_D3D12_CLEAR_G_FLOAT, 0.0f);
+    texture.clear.b = SDL_GetFloatProperty(info.props, SDL_PROP_GPU_TEXTURE_CREATE_D3D12_CLEAR_B_FLOAT, 0.0f);
+    texture.clear.a = SDL_GetFloatProperty(info.props, SDL_PROP_GPU_TEXTURE_CREATE_D3D12_CLEAR_A_FLOAT, 0.0f);
+    return texture;
+}
+
+static void CheckClear(const SDL_GPUColorTargetInfo& target) {
+    const auto texture = trackedTextures.find(target.texture);
+    if (texture == trackedTextures.end() || target.load_op != SDL_GPU_LOADOP_CLEAR) {
+        return;
+    }
+    const SDL_FColor& named = texture->second.clear;
+    const SDL_FColor& used = target.clear_color;
+    if (named.r != used.r || named.g != used.g || named.b != used.b || named.a != used.a) {
+        Fail("A pass clears a texture to another color than the one named at its creation");
+    }
+}
+
 extern "C" SDL_GPURenderPass* SDL_BeginGPURenderPass(SDL_GPUCommandBuffer* command,
     const SDL_GPUColorTargetInfo* colors, Uint32 count, const SDL_GPUDepthStencilTargetInfo* depth) {
     attachedTextures.clear();
@@ -26,6 +48,9 @@ extern "C" SDL_GPURenderPass* SDL_BeginGPURenderPass(SDL_GPUCommandBuffer* comma
         attachedTextures.push_back(colors[index].texture);
         if (colors[index].resolve_texture) {
             attachedTextures.push_back(colors[index].resolve_texture);
+        }
+        if (trackTextures) {
+            CheckClear(colors[index]);
         }
     }
     if (depth) {
@@ -133,7 +158,18 @@ extern "C" SDL_GPUTexture* SDL_CreateGPUTexture(SDL_GPUDevice* device, const SDL
             created.usage &= ~SDL_GPU_TEXTUREUSAGE_SAMPLER;
         }
     }
-    return Original<decltype(&SDL_CreateGPUTexture)>("SDL_CreateGPUTexture")(device, &created);
+    SDL_GPUTexture* texture = Original<decltype(&SDL_CreateGPUTexture)>("SDL_CreateGPUTexture")(device, &created);
+    if (trackTextures && texture) {
+        trackedTextures[texture] = Describe(created);
+    }
+    return texture;
+}
+
+extern "C" void SDL_ReleaseGPUTexture(SDL_GPUDevice* device, SDL_GPUTexture* texture) {
+    if (trackTextures) {
+        trackedTextures.erase(texture);
+    }
+    Original<decltype(&SDL_ReleaseGPUTexture)>("SDL_ReleaseGPUTexture")(device, texture);
 }
 
 extern "C" SDL_GPUBuffer* SDL_CreateGPUBuffer(SDL_GPUDevice* device, const SDL_GPUBufferCreateInfo* info) {

@@ -30,7 +30,11 @@ FAMILIES = {
     'legacy_fragment': ['LegacyFragmentHardwareSampling', 'LegacyFragmentAlphaTestHardwareSampling', 'LegacyFragment',
                         'LegacyFragmentAlphaTest', 'LegacyFragmentCoverage', 'LegacySingleTextureFragment',
                         'LegacySingleTextureFragmentAlphaTest', 'LegacySingleTextureFragmentCoverage',
-                        'LegacyWaterFragment'],
+                        'LegacyWaterFragment', 'LegacyFragmentHardwareSamplingFog',
+                        'LegacyFragmentAlphaTestHardwareSamplingFog', 'LegacyFragmentFog',
+                        'LegacyFragmentAlphaTestFog', 'LegacyFragmentCoverageFog', 'LegacySingleTextureFragmentFog',
+                        'LegacySingleTextureFragmentAlphaTestFog', 'LegacySingleTextureFragmentCoverageFog',
+                        'LegacyWaterFragmentFog', 'LegacySkyFragmentFog'],
     'effect_vertex': ['RadarVertex'],
     'radar_primitive': ['RadarPrimitive'],
     'radar_mask': ['RadarMask'],
@@ -41,7 +45,9 @@ FAMILIES = {
     'blit': ['BlitVertex', 'BlitFragment'],
     'soft_smoke': ['SmokeVertex', 'SmokeDepthRangeSamples', 'SmokeDepthRangeUsualSamples', 'SmokeDepthRangeSingle',
                    'SmokeDepthRangeReduce', 'SmokeVolume', 'SmokeCompositeSamples', 'SmokeCompositeUsualSamples',
-                   'SmokeCompositeSingle'],
+                   'SmokeCompositeSingle', 'SmokeVolumeFog', 'SmokeCompositeSamplesFog',
+                   'SmokeCompositeUsualSamplesFog', 'SmokeCompositeSingleFog'],
+    'volumetric_fog': ['FogSkyVertex', 'FogSkyDepth', 'FogVertex', 'FogLight', 'FogSum'],
 }
 
 FORMATS = {

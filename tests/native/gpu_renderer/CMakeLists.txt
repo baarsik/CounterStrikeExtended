@@ -98,7 +98,8 @@ function(cse_add_driver_test name)
       list(APPEND environment "SDL_VULKAN_LIBRARY=${CSE_GPU_TEST_VULKAN_LIBRARY}")
     endif()
     add_test(NAME ${prefix}-${name} COMMAND ${case_COMMAND})
-    set_tests_properties(${prefix}-${name} PROPERTIES ENVIRONMENT "${environment}" LABELS "${prefix}" TIMEOUT 300)
+    # Direct3D 12 in software takes four minutes for the pictures of smoke in fog.
+    set_tests_properties(${prefix}-${name} PROPERTIES ENVIRONMENT "${environment}" LABELS "${prefix}" TIMEOUT 600)
     if(case_GL_PARITY)
       set_tests_properties(${prefix}-${name} PROPERTIES SKIP_RETURN_CODE ${gl_parity_skip_code})
     endif()
@@ -268,16 +269,43 @@ target_link_libraries(soft_smoke PUBLIC gpu_session)
 target_include_directories(soft_smoke PUBLIC "${CSE_ROOT}/src/engine")
 cse_fixture_policy(soft_smoke)
 find_package(Threads REQUIRED)
+# Smoke in fog reads the grid that the renderer of the fog fills, so both take part.
+set(fog_reference "${CSE_ROOT}/tests/native/volumetric_fog")
 cse_add_fixture(gpu_smoke_tests SOURCES smoke_tests.cpp sdl_probe.cpp "${smoke_reference}/reference.cpp"
   "${smoke_reference}/sprite.cpp" "${smoke_reference}/todays_smoke.cpp" "${smoke_reference}/views.cpp"
-  LIBRARIES soft_smoke Threads::Threads)
-target_include_directories(gpu_smoke_tests PRIVATE "${smoke_reference}")
+  "${fog_reference}/fog_reference.cpp" "${fog_reference}/test_map.cpp"
+  LIBRARIES soft_smoke volumetric_fog Threads::Threads)
+target_include_directories(gpu_smoke_tests PRIVATE "${smoke_reference}" "${fog_reference}")
 if(APPLE)
   cse_add_fixture_metal(gpu_smoke_tests "${CMAKE_CURRENT_SOURCE_DIR}/shaders/metal/depth_read.metal" kMetalDepthRead)
 endif()
 foreach(case single multisample passes random-views players floors sample-counts sizes many-puffs depth-ranges scene-continues
-    no-puffs lifetime)
+    no-puffs lifetime fog fog-edges fog-cover fog-changes)
   cse_add_driver_test(smoke-${case} COMMAND gpu_smoke_tests ${case})
+endforeach()
+
+# Draws in volumetric fog and the passes that fill its grid, with the reference of ../volumetric_fog.
+cse_add_fixture(gpu_fog_shader_tests SOURCES fog_shader_tests.cpp sdl_probe.cpp "${fog_reference}/fog_reference.cpp"
+  LIBRARIES gpu_session)
+target_include_directories(gpu_fog_shader_tests PRIVATE "${fog_reference}" "${smoke_reference}"
+  "${CSE_ROOT}/src/engine" "${CSE_ROOT}/src/public")
+# Metal shaders are not optimized in this configuration, see CheckSameSurface.
+target_compile_definitions(gpu_fog_shader_tests PRIVATE $<$<CONFIG:Debug>:CSE_DEBUG_SHADERS=1>)
+foreach(case untouched constant other-fog additive free places sky mixed fill lifetime)
+  cse_add_driver_test(fog-shader-${case} COMMAND gpu_fog_shader_tests ${case})
+endforeach()
+# The renderer that fills the grid, over a map whose light the engine's own code calculates.
+add_library(volumetric_fog STATIC "${CSE_ROOT}/src/engine/volumetric_fog_bake.cpp" "${CSE_ROOT}/src/public/cse_fog.cpp"
+  "${native}/volumetric_fog_renderer.cpp")
+target_link_libraries(volumetric_fog PUBLIC gpu_session Threads::Threads)
+target_include_directories(volumetric_fog PUBLIC "${CSE_ROOT}/src/engine" "${CSE_ROOT}/src/public")
+cse_fixture_policy(volumetric_fog)
+cse_add_fixture(gpu_fog_tests SOURCES fog_tests.cpp sdl_probe.cpp "${fog_reference}/fog_reference.cpp"
+  "${fog_reference}/test_map.cpp" LIBRARIES volumetric_fog)
+target_include_directories(gpu_fog_tests PRIVATE "${fog_reference}" "${smoke_reference}")
+foreach(case grid pictures values march last-slice viewports changes no-sun no-sky closed-end large-map failures
+    lifetime memory)
+  cse_add_driver_test(fog-${case} COMMAND gpu_fog_tests ${case})
 endforeach()
 
 cse_add_fixture(gpu_mesh_tests SOURCES mesh_tests.cpp LIBRARIES gpu_session)

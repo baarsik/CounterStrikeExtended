@@ -6,8 +6,9 @@ which of them its players may use. A server that knows nothing about them plays 
 | Feature | What it does | CounterStrikeExtended server and hosted games | Module |
 | --- | --- | --- | --- |
 | [`soft_smoke`](#soft-smoke) | Smoke grenades fade out at walls and floors instead of ending in a hard edge | Allowed | Off until you choose |
+| [`volumetric_fog`](#volumetric-fog) | Fog takes its light from the sun and sky of the map | Allowed | Off until you choose |
 
-The file also sets fog. For now everybody sees it as the game's own flat fog.
+The file also decides [whether there is fog](#fog), and which.
 
 ## For server operators
 
@@ -29,18 +30,20 @@ One file, `cse_features.json`, decides everything. The server creates it at the 
 {
   // "default", "off", "allow" or "require"
   "features": {
-    "soft_smoke": "allow"
+    "soft_smoke":     "allow",
+    "volumetric_fog": "require"
   },
 
   "fog": {
     "show": "on",
+    "kind": "matched",
     "color": [200, 190, 170],
     "density": 0.0005
   },
 
   "maps": {
     "cs_italy": { "fog": { "density": 0.0008 } },
-    "aim_*":    { "features": { "soft_smoke": "off" }, "fog": { "show": "off" } }
+    "aim_*":    { "features": { "volumetric_fog": "off" }, "fog": { "show": "off" } }
   }
 }
 ```
@@ -63,14 +66,37 @@ it starts.
 
 ### Fog
 
+`show` decides whether there is fog. The feature `volumetric_fog` decides whether players may see it as volumetric fog
+instead of the game's own flat fog.
+
 | `show` | Meaning |
 | --- | --- |
-| `"map"` | The map's own fog, if it has any. No stock map does. This is the default. |
+| `"map"` | The map's own fog, if it has any. No stock map does. This is the default. Volumetric fog is then always matched. |
 | `"on"` | The fog from this file, for everybody. |
 | `"off"` | No fog, not even the map's own. |
 
-CounterStrikeExtended players cannot turn off fog from `"show": "on"`. Stock players can, with `gl_fog 0`, and then see
-farther. Only a required feature keeps them out.
+**To force fog on everybody you need both `"show": "on"` and `"volumetric_fog": "require"`.** Without `"require"` stock
+players can join and turn the fog off with `gl_fog 0`, while CounterStrikeExtended players cannot, which gives stock
+players an advantage. Without `"show": "on"` a map that has no fog stays clear.
+
+| Setup | CounterStrikeExtended players | Stock players |
+| --- | --- | --- |
+| `"on"`, feature off | flat fog, cannot turn it off | flat fog, can turn it off |
+| `"on"`, feature allowed | volumetric or flat fog, cannot turn it off | flat fog, can turn it off |
+| `"on"`, feature required | volumetric fog, cannot turn it off | refused |
+| `"map"` with fog, feature off | flat fog, can turn it off | flat fog, can turn it off |
+| `"map"` with fog, feature allowed | matched or flat fog, can turn it off | flat fog, can turn it off |
+| `"map"` with fog, feature required | matched fog, cannot turn it off | refused |
+| `"off"`, or a map without fog | no fog | no fog, but refused if the feature is required |
+
+There are two kinds of volumetric fog:
+
+| | `"matched"` | `"free"` |
+| --- | --- | --- |
+| Look | Close to flat fog, warmer in the sun and cooler in the shade. No light beams. | Light beams under roofs, bridges and arches, haze in the sky, fog near the ground. |
+| Distant players | About as visible as in flat fog. In front of the sky up to a quarter less. | More or less visible in sun, shade and at height. |
+| Players without the feature | Get flat fog of the same density and see about the same. | Get a denser and darker flat fog, and usually see distant players better. |
+| Meant for | Normal play, and competitive play together with `"require"`. | Atmosphere, or servers that require it. |
 
 | Value | For kind | Limits | Default |
 | --- | --- | --- | --- |
@@ -82,9 +108,19 @@ farther. Only a required feature keeps them out.
 | `base` | free | `"spawns"`, or -4096 to 4096 | `"spawns"` |
 | `falloff` | free | 0 to 4096 | 500 |
 | `sun` | free | 0 to 400 | 300 |
-| `sun_angle` | both | `[yaw, pitch]`, whole degrees | from the map |
+| `sun_angle` | both | `[yaw, pitch]`, whole degrees, -360 to 360 and -90 to 90 | from the map |
 
-For now both kinds look like flat fog. Free fog is then drawn denser and darker than the numbers say.
+Of free fog `color` sets only the brightness. Its hue comes from the sunlight of the map, so blue and red of the same
+brightness look alike. Players who see the flat replacement get the hue of `color`, darker.
+
+`light`, `sky_color`, `sky_brightness`, `tint` and `sun` are percentages. `light` is how much sun and shade may change
+the brightness of the fog, and `sun` how strongly the sun lights it. `base` is the height above which the fog gets
+thinner, `"spawns"` that of the feet at the player spawns, and `falloff` how fast: 0 keeps the same density everywhere.
+`sun_angle` is the way the light travels, so a pitch of -90 is straight down. If a map writes the pitch
+as 270 to 360, subtract 360: 330 becomes -30.
+
+If the kind is free and the feature only allowed, the server log says once per map that players without the feature see
+more.
 
 ### Single maps
 
@@ -129,8 +165,10 @@ Rain, snow, grass and splashes in and around a cloud are about as visible as wit
 stay clear, those inside it fade, and those behind it are hidden. Near a cloud and inside it rain and blown mist can be
 somewhat fainter, because soft smoke hides more there.
 
-Soft smoke is always grey. If the game folder has its own `sprites/gas_puff_01.spr` with other colors, the player sees
-the usual smoke with those pictures, even if the server requires soft smoke.
+Without fog soft smoke is always grey. If the game folder has its own `sprites/gas_puff_01.spr` with other colors, the
+player sees the usual smoke with those pictures, even if the server requires soft smoke.
+
+Inside fog the cloud takes on the color of the fog, but hides as much as without it.
 
 **Fairness.** Through the whole cloud soft smoke hides practically the same as the usual smoke. At the edge of the cloud
 and from inside it hides clearly more. In a few views it is clearer: in calculated views from random places 1.5 % showed
@@ -148,7 +186,53 @@ allows or requires it. Overview pictures always show the usual smoke.
 
 **Effect quality** in Options > Video, or `cl_effect_quality`, makes the smoke cheaper for slow graphics cards: `1` is
 High, the default, and `0` is Low. Low hides nearly the same. Single points can differ, mostly on thin things far away
-such as fences. A change applies at once. The option is hidden if the renderer cannot draw soft smoke.
+such as fences. A change applies at once. The option counts for volumetric fog too, and is hidden only if the renderer
+can draw neither.
+
+## Volumetric fog
+
+The game's own fog has one color and gets denser with distance. With `volumetric_fog` it takes its light from the sun
+and sky of the map. [Fog](#fog) describes the two kinds, matched and free, and how to set them up. Players without the
+feature see the game's own flat fog. It works through HLTV and in demos too, where the viewer's own setting decides.
+
+**Fairness.** Matched fog hides nearly the same as flat fog of the same density: in calculated pictures distant players
+in front of a wall were 0.81 to 1.07 times as visible, and in front of the sky down to 0.75 times. Free fog is
+different. At the default density a distant player was typically 0.87 times as visible as for players without the
+feature, and one in ten only about half as visible. The extremes were 0.29 and 1.43 times. Use `"require"` with free fog
+if everybody has to see the same.
+
+**Radar.** While fog cannot be turned off, the radar of CounterStrikeExtended does not mark an enemy or an objective of
+which less than 5 % is visible through the fog. That also holds for players who see flat fog, but not for eyes under
+water, which see the fog of the water instead.
+
+**When a player sees something else**
+
+- Metal, Direct3D 12 and Vulkan draw volumetric fog with any antialiasing. OpenGL does not.
+- OpenGL shows matched fog as flat fog, even if the feature is required.
+- OpenGL shows free fog as a denser and darker flat fog. If the server requires the feature, a map with free fog cannot
+  be joined with OpenGL, and the message says to choose another renderer.
+- Matched fog is flat until the light of the map has been worked out, at most a few seconds after the map starts.
+- Free fog can make the map load longer instead. After 10 seconds the game starts with the flat replacement and changes to
+  free fog when it is ready.
+- If the light of a map cannot be worked out, or the graphics card runs out of memory, the fog stays flat for that map
+  and the console says so. If this happens during the map, nobody has to leave.
+- If the graphics card cannot prepare volumetric fog while a player joins or the map changes, the fog is flat as with
+  OpenGL. A map with free fog cannot be joined then if the server requires the feature.
+- Maps without a usable sun, such as cs_office, cs_backalley, cs_estate and de_prodigy, have fog without sunlight and
+  beams. `sun_angle` gives them a sun.
+- Overview pictures and `envmap` show flat fog.
+- In single-player, and through HLTV if the fog was left out of `serverinfo`, a map's own fog is flat.
+
+Fog that can be turned off also stops in waist-deep water, as in the game. Fog that cannot be turned off stays there.
+
+**Memory and loading.** On maps with fog the feature needs about 9 MB of graphics memory at High and 4 MB at Low. The
+sun and sky of the map take up to 2 MB more, or up to 13 MB with free fog at High. Working them out takes up to 1.1
+seconds for matched and up to 5 seconds for free fog on one core of an Apple M5 Max. The game uses up to eight cores and
+needed at most 0.7 seconds there, so only free fog on a slow processor can take noticeably longer to load. Without fog
+nothing is worked out and no memory is used.
+
+**Effect quality** makes the fog cheaper as well. With Low the edges between light and shade are coarser, above all in
+free fog. A change applies at once, except for the detail of the sunlight in free fog, which changes with the next map.
 
 ## For plugin authors
 
@@ -186,7 +270,7 @@ and change nothing. The choices are forgotten when the map ends, so make them on
 the map. It is the server's choice only: the player may have turned an allowed feature off.
 
 With `"show": "on"` or `CseFogShow_On` the module removes every `env_fog` entity and sends the game's fog message
-itself. Plugins that look for that entity find none.
+itself. Plugins that look for that entity find none. To force fog on everybody, also require `volumetric_fog`.
 
 The client reports its level itself, so do not use `cse_client_level` as a security check. `csextended.inc` documents
 the natives in full.
@@ -195,7 +279,8 @@ the natives in full.
 
 Options > Video lists these features under **Depends on the server**. Each is **Off** or **If server allows**, which is
 the default. During a game the line below shows what the current server does with it. The console names are
-`cl_cse_<name>`, such as `cl_cse_soft_smoke`. A change applies from the next map or connection.
+`cl_cse_<name>`, such as `cl_cse_soft_smoke` and `cl_cse_volumetric_fog`. A change applies from the next map or
+connection.
 
 `cse_status` in the console shows every feature of this client, the version in use or the reason why it is off, and the
 server's fog.

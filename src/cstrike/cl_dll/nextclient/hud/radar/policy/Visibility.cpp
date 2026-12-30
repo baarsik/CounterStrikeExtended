@@ -32,6 +32,8 @@ constexpr float kTeamFovDeg = 65.0f; // half-cone; teammate aim is unknown
 constexpr int kBlindAlpha = 150;
 constexpr float kTraceClearFrac = 0.99f;
 constexpr float kObjTolerance = 32.0f;
+// Through fog that cannot be turned off, a target that shows less than this share of its light is not marked.
+constexpr float kLowestVisibleShare = 0.05f;
 
 // pm_shared's hull table: 0 standing, 1 ducking, 2 point, 3 large.
 constexpr int kDuckHull = 1;
@@ -96,6 +98,12 @@ bool IsPathClear(radar::integration::Performance& performance, const ncl_math::V
     return frac * dist >= dist - tolerance;
 }
 
+// The rule of the player movement for eyes under water. Needs the same preparation as the traces.
+bool IsUnderWater(const ncl_math::Vector3& eye) {
+    const int contents = gEngfuncs.PM_PointContents(const_cast<float*>(eye.data()), nullptr);
+    return contents <= CONTENTS_WATER && contents > CONTENTS_TRANSLUCENT;
+}
+
 bool IsLocalBlind() {
     screenfade_t sf = {};
     gEngfuncs.pfnGetScreenFade(&sf);
@@ -119,6 +127,7 @@ void RadarVisibility::Reset() {
     last_update_ = 0.0f;
     objective_tests_open_ = false;
     traces_begun_ = false;
+    locked_fog_.reset();
 }
 
 void RadarVisibility::BeginTraces() {
@@ -127,6 +136,20 @@ void RadarVisibility::BeginTraces() {
     gEngfuncs.pEventAPI->EV_SetUpPlayerPrediction(FALSE, TRUE);
     gEngfuncs.pEventAPI->EV_PushPMStates();
     gEngfuncs.pEventAPI->EV_SetTraceHull(kPointHull);
+}
+
+bool RadarVisibility::IsHiddenByFog(const Viewer& viewer, const ncl_math::Vector3& point) const {
+    // Under water there is only the fog of the water.
+    if (!locked_fog_ || viewer.under_water) {
+        return false;
+    }
+
+    const float eye[] = {viewer.eye.x, viewer.eye.y, viewer.eye.z};
+    const float forward[] = {viewer.fwd.x, viewer.fwd.y, viewer.fwd.z};
+    const float target[] = {point.x, point.y, point.z};
+
+    return cse::fog::VisibleShare(locked_fog_->line, locked_fog_->drawn_as_free, eye, forward, target) <
+           kLowestVisibleShare;
 }
 
 bool RadarVisibility::AnyViewerSees(const ncl_math::Vector3 (&target_points)[2], float time, float tolerance) const {
@@ -143,6 +166,10 @@ bool RadarVisibility::AnyViewerSees(const ncl_math::Vector3 (&target_points)[2],
             }
 
             if (smoke_.Blocks(viewer.eye, point, time)) {
+                continue;
+            }
+
+            if (IsHiddenByFog(viewer, point)) {
                 continue;
             }
 
@@ -205,6 +232,12 @@ void RadarVisibility::AddTeamViewers(const SweepContext& ctx, const RadarPolicy&
     }
 }
 
+void RadarVisibility::FindViewersUnderWater() {
+    for (int i = 0; i < viewer_count_; i++) {
+        viewers_[i].under_water = IsUnderWater(viewers_[i].eye);
+    }
+}
+
 void RadarVisibility::SpotEnemies(const SweepContext& ctx, const RadarPolicy& policy, float time) {
     for (int i = 1; i <= ctx.max_clients; i++) {
         extra_player_info_t& ex = ctx.extra[i];
@@ -262,6 +295,7 @@ void RadarVisibility::Update(int self_player_id, RadarTeam my_team, bool spectat
 
     last_update_ = time;
     spotted_.fill(Spotted{});
+    locked_fog_ = NativeRadar_LockedFog();
 
     cl_entity_t* local = gEngfuncs.GetLocalPlayer();
 
@@ -288,6 +322,11 @@ void RadarVisibility::Update(int self_player_id, RadarTeam my_team, bool spectat
     AddTeamViewers(sweep_context, policy);
 
     BeginTraces();
+
+    if (locked_fog_) {
+        FindViewersUnderWater();
+    }
+
     SpotEnemies(sweep_context, policy, time);
     gEngfuncs.pEventAPI->EV_PopPMStates();
 }

@@ -726,6 +726,24 @@ void QuadExactState() {
     Check(std::signbit(recorder.Draws()[1].raster.fogEnd), "negative raster zero retained");
 }
 
+void QuadFogGrid() {
+    constexpr std::array<FogGrid, 3> kModes{{FogGrid::Surface, FogGrid::Sky, FogGrid::None}};
+    Recorder recorder;
+    std::array<Vertex, 4> quad{};
+    Check(recorder.SubmitQuad(quad) == Status::Ok, "quad without fog grid");
+    for (const auto mode : kModes) {
+        Check(recorder.Submit(Make(Op::FogGrid, static_cast<std::uint32_t>(mode))) == Status::Ok, "fog grid change");
+        Check(recorder.SubmitQuad(quad) == Status::Ok && recorder.SubmitQuad(quad) == Status::Ok,
+            "two quads with one fog grid");
+    }
+    const auto& draws = recorder.Draws();
+    Check(draws.size() == kModes.size() + 1, "quads with different fog grids must not merge");
+    for (std::size_t index = 0; index < kModes.size(); ++index) {
+        Check(draws[index + 1].raster.fogGrid == kModes[index] && draws[index + 1].vertices.size() == 2 * quad.size(),
+            "quads with one fog grid merge and keep it");
+    }
+}
+
 void QuadTextureVersions() {
     FrameRecorder frame;
     Begin(frame);
@@ -916,6 +934,9 @@ void RejectionPolicies() {
     water.values[0] = std::numeric_limits<double>::infinity();
     Check(ignoring.Submit(water) == Status::InvalidValue && ignoring.CaptureStatus() == Status::Ok &&
         !ignoring.State().raster.waterWarp, "nonfinite water phase ignored");
+    const Command unknownFogGrid = Make(Op::FogGrid, static_cast<std::uint32_t>(FogGrid::Sky) + 1);
+    Check(ignoring.Submit(unknownFogGrid) == Status::InvalidValue && ignoring.CaptureStatus() == Status::Ok &&
+        ignoring.State().raster.fogGrid == FogGrid::None, "unknown fog grid ignored");
     Check(ignoring.Submit(Make(Op::End)) == Status::InvalidOperation && ignoring.CaptureStatus() == Status::Ok,
         "end without begin ignored");
     Check(!ignoring.NearCapacity(kTriangleVertices), "empty frame has capacity");
@@ -942,6 +963,7 @@ int main(int argc, char** argv) {
         QuadTextureVersions();
         SampledTextureSnapshots();
         QuadExactState();
+        QuadFogGrid();
     } else if (name == "order") {
         Order();
     } else if (name == "owned") {
