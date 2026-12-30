@@ -27,9 +27,10 @@ char g_leadCVarName[] = "bot_brain_grenade_lead";
 char g_leadCVarDefault[] = "1";
 cvar_t cv_bot_brain_grenade_lead = { g_leadCVarName, g_leadCVarDefault, 0, 0.0f, nullptr };
 // Whether a bot on its way runs on while it throws, one that stands stays, and a throw is
-// given up as soon as the bot's brain sees an enemy.
+// given up as soon as the bot's brain sees an enemy. Off: in 36 games against 36 bots stood
+// for 17 instead of 41 % of their throws, but threw less often, 0.45 instead of 0.49 a minute.
 char g_runCVarName[] = "bot_brain_grenade_run";
-char g_runCVarDefault[] = "1";
+char g_runCVarDefault[] = "0";
 cvar_t cv_bot_brain_grenade_run = { g_runCVarName, g_runCVarDefault, 0, 0.0f, nullptr };
 
 // How a thrown grenade flies, as CGrenade and the engine move it.

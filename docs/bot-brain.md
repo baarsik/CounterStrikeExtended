@@ -472,7 +472,7 @@ nothing of the engine, decides what to tell of and writes the text:
 
 ```
 bot_brain: map de_dust2 crc 451b6da9 ways 77 graph 673d9294
-bot_brain: settings de_dust2 log 2 brain 2 type bbot model bc81af88 model-t 0 temperature 1 onset 1 odds-off 15 pace 1 team 1 nav 1 lookout 0 hurry 0 sidestep 0 senses 1 any-weapon 0 break 1 blocks 0 ladders 1 ways 1 ride 0 nade-presence 1 nade-places 0 nade-lead 1 nade-run 1 looks 2 looks-rein 0.3 looks-model 9db74dd8
+bot_brain: settings de_dust2 log 2 brain 2 type bbot model bc81af88 model-t 0 temperature 1 onset 1 odds-off 15 pace 1 team 1 nav 1 lookout 0 hurry 0 sidestep 0 senses 1 any-weapon 0 break 1 blocks 0 ladders 1 ways 1 ride 0 nade-presence 1 nade-places 0 nade-lead 1 nade-run 0 looks 2 looks-rein 0.3 looks-model 9db74dd8
 bot_brain: skill de_dust2 3 team ct reaction 0.268 settle 0.331 preaim-cut 0.73
 bot_brain: failed de_dust2 (1158 2587 96) -> (1294 2595 129) way time after 2.5 s enemy no tries 1 took-off (1181 2589 96) speed 157 rest 9.9 rose 45/33 touched (1216 2597 96) at (1248 2598 96)
 bot_brain: landed de_dust2 (-1368 2568 10) -> (-1368 2584 64) crouchjump after 1.4 s enemy no tries 1 took-off (-1371 2567 10) speed 154 rest 1.5 rose 54/54 touched (-1367 2576 64) at (-1368 2583 64)
@@ -953,7 +953,6 @@ The game comes with one bbot, tested as a whole in 12 games at Expert, all but i
 | Where a team goes | `botbrain/coordinator.bbteam`, `bot_brain_team 1` |
 | Where enemies [show up](#threats), and [likely are](#presence) at a time of the round, for de_dust2, de_inferno, de_nuke and de_train | `maps/<map>.bbthreat`, `maps/<map>.bbpresence` |
 | Grenades only at places where enemies are likely, planned from where the bot will be | `bot_brain_grenade_presence 1`, `bot_brain_grenade_lead 1` |
-| Runs on while it throws, and puts the grenade away once it sees an enemy | `bot_brain_grenade_run 1` |
 | How often a still bot starts to act: as the policy learned, in self-play that held it to people's chances | `bot_brain_onset 1` |
 | Rules that this policy learned to do without | `bot_brain_odds_off 15`, `bot_brain_sidestep 0` |
 
@@ -987,7 +986,6 @@ bot_brain_looks 0
 bot_brain_stops 0
 bot_brain_grenade_presence 0
 bot_brain_grenade_lead 0
-bot_brain_grenade_run 0
 ```
 
 A configuration that already names one of these settings keeps its value. The server cannot tell whether a policy
@@ -1195,7 +1193,7 @@ The adapter keeps some of ZBot's judgement over the policy:
     up, and wasted ones rise from 0.22 to 0.39 a minute in the replay below (0.41 before
     bots kept off their own explosives).
   - `bot_brain_grenade_run 1`: a bot on its way runs on while it throws, and one whose pin is
-    still in puts the grenade away once it sees an enemy (below).
+    still in puts the grenade away once it sees an enemy (below). Off by default.
   - `bot_brain_grenade_log 1` writes the [log](#grenade-log).
 
   With any of the first three on, three faults go too. A throw given up is none: the
@@ -1329,6 +1327,18 @@ The adapter keeps some of ZBot's judgement over the policy:
   | Given up an hour, for all else | 12.2 ± 3.5 | 11.4 ± 4.5 |
   | Went off over 150 units from where it was aimed | 10.2 ± 4.2 % | 11.0 ± 4.3 % |
   | Median distance from the place it was for | 88 units | 101 units |
+
+  Then 36 games with it, a standing bot setting out too, and 36 without, on de_dust2, de_inferno and de_nuke:
+
+  | | Without | With | Professionals |
+  | --- | --- | --- | --- |
+  | Stands as the grenade leaves | 41.1 ± 2.1 % | 16.6 ± 1.8 % | 17.9 % |
+  | An enemy has a clear line to the thrower in the last second | 16.5 ± 2.1 % | 9.8 ± 1.8 % | 4.7 % |
+  | Throws a minute | 0.490 ± 0.022 | 0.450 ± 0.028 | 1.2 |
+  | Hits by grenades per 100 explosives | 26.5 | 18.1 (−8.3 ± 6.5) | |
+
+  Bots threw less often, although people throw more than twice as much, and their grenades hurt less, probably
+  because throws near an enemy are given up. So the setting is `0`.
 - **Knife.** Players hold their knife about half the time where enemies
   seldom show up (under one first sighting in two minutes there), one time in
   ten where they show up four or more times a minute and almost never once
@@ -3262,7 +3272,19 @@ de_inferno and de_nuke. In 54 other simulated games of 6 minutes, against the sa
 | Mean length of a stand | 2.7 s | 2.7 s | 5.7 s |
 
 The first two rows go by enemy places from other recordings than those of the files. Hits, kills, planted bombs and
-bots in each other's way did not change. No games on a server were played with them yet.
+bots in each other's way did not change.
+
+In 36 games of 20 minutes on a server with them and 36 without, on the same maps:
+
+| | Without | With | Professionals |
+| --- | --- | --- | --- |
+| 20 s stretches with 2 s or more of standing in the open | 15.6 ± 1.1 % | 9.9 ± 0.9 % | 5.1 % |
+| Of the time standing, in the open | 31.8 ± 2.3 % | 19.2 ± 2.2 % | 4.0 % |
+| Standing, of the time with no enemy about | 14.2 ± 0.6 % | 15.4 ± 0.9 % | 37.7 % |
+| 20 s stretches with 2 s or more of standing in cover, facing something within 150 units | 9.2 % | 13.7 % (+4.4 ± 2.0) | 7.3 % |
+
+Kills, hits, planted bombs and bots in each other's way did not change by more than the error. But, as the last row
+shows, most of the stands they no longer make in the open they make in front of a wall.
 
 Bots still stand half as long at a time as people. The factors hold for 38 % of their quiet standing from 10 to
 30 s into a round and 56 % of it later, since bots often still know of an enemy they heard or were told of, and a
