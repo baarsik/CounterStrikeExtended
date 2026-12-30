@@ -6547,6 +6547,49 @@ std::vector<bb_player_state> SceneAlone(const bb_vec3 &enemy, int entity = Enemy
     return players;
 }
 
+// A team knows of an enemy as long after one was seen or heard as it is asked for, but no longer once that one is
+// dead or the round is over.
+void TestTeamKnowsEnemy() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr float Seconds = 5.0f;
+    constexpr int Updates = static_cast<int>(Seconds / TellSeconds);
+    const std::vector<bb_player_state> quiet = SceneAlone(EnemyHidden);
+    for (const bool hears : { false, true }) {
+        std::vector<bb_player_state> noticed = hears ? quiet : SceneAlone(EnemyInView);
+        noticed.back().flags |= hears ? BB_PLAYER_FIRING : 0u;
+        Team team(world);
+        const auto knows = [&team](float seconds) {
+            return team.memory.KnowsEnemy(seconds, team.time);
+        };
+        team.Update(quiet);
+        CHECK(!knows(Seconds));
+        team.Update(noticed);
+        CHECK(knows(0.0f) && knows(Seconds));
+        for (int update = 1; update < Updates; update++) {
+            team.Update(quiet);
+            CHECK(knows(Seconds));
+        }
+
+        // Two more, as a sum of tenths is not exact.
+        team.Update(quiet);
+        team.Update(quiet);
+        CHECK(!knows(Seconds) && knows(2.0f * Seconds));
+
+        team.Update(noticed);
+        std::vector<bb_player_state> dead = quiet;
+        dead.back().flags = 0;
+        team.Update(dead);
+        CHECK(!knows(Seconds));
+
+        Team over(world);
+        over.Update(noticed);
+        CHECK(over.memory.KnowsEnemy(Seconds, over.time));
+        over.Update(noticed, true);
+        CHECK(!over.memory.KnowsEnemy(Seconds, over.time));
+    }
+}
+
 // A player told to notice late calls out only whom it has noticed, and of them only whom
 // it sees; everybody else calls out whom they see at once.
 void TestCalloutOut() {
@@ -8770,6 +8813,7 @@ int main(int argc, char **argv) {
     TestLookStyles();
     TestReactionWhilePlaying();
     TestKnownEnemies();
+    TestTeamKnowsEnemy();
     TestCalloutOut();
     TestCalloutKinds();
     TestCalloutIn();

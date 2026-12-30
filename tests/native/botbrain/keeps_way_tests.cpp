@@ -214,6 +214,8 @@ struct Game {
     // For how many decisions the host moves the bot, and for how many the bot hardly moves.
     int ruledDecisions = 0;
     int slowDecisions = 0;
+    // Before which decision the bot forgets all, as at the start of a round; never at -1.
+    int forgetsAt = -1;
     int otherTeam = BB_TEAM_UNASSIGNED;
     float otherX = 0.0f;
     float otherY = 0.0f;
@@ -267,6 +269,10 @@ Played Play(const Game &game) {
         snapshot.player_count = game.otherTeam != BB_TEAM_UNASSIGNED && otherThere ? 2 : 1;
         snapshot.intent.flags = game.intent;
         snapshot.intent.way_yaw = game.wayYaw;
+        if (decision == game.forgetsAt) {
+            bot.Forget();
+        }
+
         bb_command command {};
         CHECK(bot.Think(snapshot, command) == BB_OK);
         played.commands.push_back({ command.view_angles.x, command.view_angles.y, command.forward_move,
@@ -390,7 +396,11 @@ void TestBots() {
     constexpr int StartDecisions = 5;
     other.slowDecisions = StartDecisions;
     CHECK(Play(other).firstKept == StartDecisions);
+    // A new life knows nothing of what held up the last one.
     other.slowDecisions = HeldUpDecisions;
+    other.forgetsAt = HeldUpDecisions;
+    CHECK(Play(other).firstKept == HeldUpDecisions);
+    other.forgetsAt = -1;
     other.ruledDecisions = HeldUpDecisions;
     // Its keys were the host's until the last of these had run.
     CHECK(Play(other).firstKept == HeldUpDecisions + 1);
