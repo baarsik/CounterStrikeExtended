@@ -62,7 +62,7 @@ Image ReadPage(const std::uint32_t* texels, int stride, int width, int height, c
 }
 
 double Light(int tableValue) {
-    // A byte of the old pages held four table steps and lost one and a half of them on average.
+    // A byte of a lightmap holds four table steps and loses one and a half of them on average.
     return std::clamp((tableValue - 1.5) / (255.0 * 4.0), 0.0, 1.0);
 }
 

@@ -6,7 +6,7 @@ namespace cse {
 namespace smoothlight {
 namespace {
 
-// Light is counted in halves of a step of the light table, 0 to 2040. The old pages cut a table value to 8 bits, which
+// Light is counted in halves of a step of the light table, 0 to 2040. The lightmaps cut a table value to 8 bits, which
 // takes away 1.5 steps on average. The same is taken away here, so that the average brightness stays.
 constexpr int UnitsPerStep = 2;
 constexpr int CutUnits = 3;

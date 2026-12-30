@@ -181,7 +181,7 @@ void EvenLight(Checks& checks) {
             char name[64];
             std::snprintf(name, sizeof(name), "gamma %.1f, brightness %.0f, %s", GammaSettings[setting].gamma,
                 GammaSettings[setting].brightness, format.name);
-            // A page with 8 bits holds exactly the old byte.
+            // A page with 8 bits holds exactly the byte of a lightmap.
             const bool sameBytes = format.format == PageFormat::RGBA8;
             checks.True(std::string(name) + ", the same everywhere", even);
             checks.AtMost(std::string(name) + ", largest difference in levels", worst, sameBytes ? 0.0 : 0.51);

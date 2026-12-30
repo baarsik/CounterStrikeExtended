@@ -789,7 +789,9 @@ void R_RenderView()
     VolumetricFog_EndView();
 
 	if ( !r_refdef.onlyClientDraws )
+	{
 		R_DrawViewModel();
+	}
 
     SmoothLight_EndView();
 

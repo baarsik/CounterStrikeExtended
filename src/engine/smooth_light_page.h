@@ -1,6 +1,6 @@
 #pragma once
 
-// Writes the light of a surface into a light page with twice the size of the old one. Each luxel becomes 2 x 2 texels
+// Writes the light of a surface into a light page with twice the size of a lightmap. Each luxel becomes 2 x 2 texels
 // that lie a quarter of a luxel beside it, so a surface needs no border and its texture coordinates stay as they are.
 // It knows nothing about the engine or a graphics API.
 
