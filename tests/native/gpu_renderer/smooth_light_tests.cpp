@@ -14,6 +14,19 @@
 
 using namespace cse::render;
 using namespace cse::render::fixture;
+using cse::smoothlight::PageFormat;
+
+// Makes the driver one that cannot sample pages with 10 bits.
+static bool refusePackedPages = false;
+
+extern "C" bool SDL_GPUTextureSupportsFormat(SDL_GPUDevice* device, SDL_GPUTextureFormat format,
+    SDL_GPUTextureType type, SDL_GPUTextureUsageFlags usage) {
+    if (refusePackedPages && format == SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM) {
+        return false;
+    }
+    return Original<decltype(&SDL_GPUTextureSupportsFormat)>("SDL_GPUTextureSupportsFormat")(device, format, type,
+        usage);
+}
 
 namespace {
 
@@ -24,10 +37,12 @@ constexpr std::size_t kSmoothShaders = 7;
 
 // Draws ---------------------------------------------------------------------------------------------------------------
 
-std::shared_ptr<const TextureObject> Image(int width, int height, std::vector<unsigned char> pixels, Filter filter) {
+std::shared_ptr<const TextureObject> Image(int width, int height, std::vector<unsigned char> pixels, Filter filter,
+    InternalFormat internal = InternalFormat::RGBA8) {
     auto image = std::make_shared<TextureImage>();
     image->width = width;
     image->height = height;
+    image->internal = internal;
     image->defined = true;
     image->pixels.assign(pixels.begin(), pixels.end());
     auto texture = std::make_shared<TextureObject>();
@@ -41,6 +56,22 @@ std::shared_ptr<const TextureObject> Image(int width, int height, std::vector<un
 
 std::shared_ptr<const TextureObject> Plain(unsigned char level) {
     return Image(1, 1, {level, level, level, 255}, Filter::Nearest);
+}
+
+std::vector<unsigned char> Bytes(const std::vector<std::uint32_t>& texels) {
+    std::vector<unsigned char> bytes;
+    for (const auto texel : texels) {
+        for (const int shift : {0, 8, 16, 24}) {
+            bytes.push_back(static_cast<unsigned char>(texel >> shift));
+        }
+    }
+    return bytes;
+}
+
+std::shared_ptr<const TextureObject> Page(int side, const std::vector<std::uint32_t>& texels, PageFormat format,
+    Filter filter) {
+    return Image(side, side, Bytes(texels), filter,
+        format == PageFormat::RGB10A2 ? InternalFormat::RGB10A2 : InternalFormat::RGBA8);
 }
 
 DrawPacket Marked(DrawPacket draw, SmoothColor mode) {
@@ -305,8 +336,8 @@ constexpr int kBlockRow = 7;
 constexpr int kLightValues = 1024;
 
 // A block of light on a page whose other texels belong to other surfaces.
-Wall MakeWall(int width, int height, const std::function<int(int, int, int)>& light) {
-    using cse::smoothlight::PageFormat;
+Wall MakeWall(int width, int height, const std::function<int(int, int, int)>& light,
+    PageFormat format = PageFormat::RGBA8) {
     using cse::smoothlight::TexelsPerLuxel;
     std::vector<cse::smoothlight::Luxel> luxels;
     for (int y = 0; y < height; ++y) {
@@ -321,21 +352,15 @@ Wall MakeWall(int width, int height, const std::function<int(int, int, int)>& li
     constexpr std::uint32_t kOther = 0xffff00ffu;
     std::vector<std::uint32_t> texels(static_cast<std::size_t>(kPageTexels) * kPageTexels, kOther);
     auto* block = texels.data() + kBlockRow * kPageTexels + kBlockColumn;
-    cse::smoothlight::WriteBlock(luxels.data(), width, height, PageFormat::RGBA8, block, kPageTexels);
+    cse::smoothlight::WriteBlock(luxels.data(), width, height, format, block, kPageTexels);
 
     Wall wall;
     wall.width = width;
     wall.height = height;
-    std::vector<unsigned char> bytes;
-    for (const auto texel : texels) {
-        for (const int shift : {0, 8, 16, 24}) {
-            bytes.push_back(static_cast<unsigned char>(texel >> shift));
-        }
-    }
-    wall.page = Image(kPageTexels, kPageTexels, bytes, Filter::Linear);
+    wall.page = Page(kPageTexels, texels, format, Filter::Linear);
     for (int color = 0; color < kColors; ++color) {
         wall.light[static_cast<std::size_t>(color)] = light_test::ReadPage(block, kPageTexels,
-            width * TexelsPerLuxel, height * TexelsPerLuxel, PageFormat::RGBA8, color);
+            width * TexelsPerLuxel, height * TexelsPerLuxel, format, color);
     }
     // From the middle of the first luxel to the middle of the last one.
     const auto place = [](int start, int luxel) {
@@ -389,23 +414,29 @@ double ShareWithinLevel(const Picture& picture, const Wall& wall, Reading read) 
 }
 
 // The whole range of light with an edge between any two luxels.
-Wall RandomWall(int width, int height, std::uint32_t seed) {
+Wall RandomWall(int width, int height, std::uint32_t seed, PageFormat format = PageFormat::RGBA8) {
     std::mt19937 random(seed);
     return MakeWall(width, height, [&random](int, int, int) {
         return static_cast<int>(random() % kLightValues);
-    });
+    }, format);
 }
 
-void SmoothReading() {
+// The format that the engine takes for its light pages.
+PageFormat UsedFormat(const GpuSession& session) {
+    return session.SamplesRgb10A2() ? PageFormat::RGB10A2 : PageFormat::RGBA8;
+}
+
+void CheckReading() {
     constexpr double kLeastShare = 0.999;
     constexpr std::array<std::array<int, 2>, 4> kSizes{{{{2, 2}}, {{9, 7}}, {{18, 18}}, {{3, 16}}}};
     GpuSession session;
     Open(session);
+    const auto format = UsedFormat(session);
     std::uint32_t seed = 1;
     for (const auto samples : {1u, 4u}) {
         Open(session, samples);
         for (const auto& size : kSizes) {
-            const auto wall = RandomWall(size[0], size[1], seed++);
+            const auto wall = RandomWall(size[0], size[1], seed++, format);
             for (const bool blended : {false, true}) {
                 const auto change = blended ? Blended : +[](DrawPacket draw) {
                     return draw;
@@ -421,6 +452,151 @@ void SmoothReading() {
             }
         }
     }
+}
+
+void SmoothReading() {
+    GpuSession session;
+    CHECK(!session.SamplesRgb10A2());
+    Open(session);
+    CHECK(UsedFormat(session) == PageFormat::RGB10A2);
+    CheckReading();
+}
+
+// A driver without the format gets pages with 8 bits, which draw the same light.
+void Fallback() {
+    refusePackedPages = true;
+    GpuSession session;
+    Open(session);
+    CHECK(UsedFormat(session) == PageFormat::RGBA8);
+    CheckReading();
+    session.Shutdown();
+    refusePackedPages = false;
+    Open(session);
+    CHECK(UsedFormat(session) == PageFormat::RGB10A2);
+}
+
+// All 1024 values of a color reach the shader. Four times as bright, two neighbors differ by one level.
+void PackedValues() {
+    constexpr int kPageSide = 32;
+    constexpr int kTexelPixels = kSide / kPageSide;
+    constexpr int kValues = kPageSide * kPageSide;
+    constexpr int kScale = 4;
+    constexpr double kFullValue = kValues - 1;
+    constexpr double kRounding = 0.52;
+    const auto texel = [](int index) {
+        return std::array<int, 4>{{index, kValues - 1 - index, index * 5 % kValues, index % 4}};
+    };
+    std::vector<std::uint32_t> texels;
+    for (int index = 0; index < kValues; ++index) {
+        const auto value = texel(index);
+        texels.push_back(static_cast<std::uint32_t>(value[0]) | static_cast<std::uint32_t>(value[1]) << 10 |
+            static_cast<std::uint32_t>(value[2]) << 20 | static_cast<std::uint32_t>(value[3]) << 30);
+    }
+    auto draw = Flat(1.0f);
+    Texture(draw, 0, Plain(255));
+    Texture(draw, 1, Page(kPageSide, texels, PageFormat::RGB10A2, Filter::Nearest));
+    draw.textures[1].environment = EnvironmentMode::Combine;
+    draw.textures[1].rgbScale = kScale;
+    GpuSession session;
+    Open(session);
+    const auto picture = Render(session, {draw});
+    for (int y = 0; y < kSide; ++y) {
+        for (int x = 0; x < kSide; ++x) {
+            const auto value = texel(y / kTexelPixels * kPageSide + x / kTexelPixels);
+            for (int color = 0; color < kColors; ++color) {
+                const double light = value[static_cast<std::size_t>(color)] / kFullValue;
+                CHECK(std::fabs(Level(picture, x, y, color) - std::min(1.0, light * kScale) * kFullLevel) < kRounding);
+            }
+            CHECK(Level(picture, x, y, kColors) == value[3] * 85);
+        }
+    }
+}
+
+// A page that changes as the engine's do: made whole, changed in part, given again, and made in the other format.
+void PageUpdates() {
+    constexpr int kPageSide = 16;
+    constexpr std::size_t kPageArea = kPageSide * kPageSide;
+    constexpr int kLeft = 3;
+    constexpr int kTop = 5;
+    constexpr int kWidth = 6;
+    constexpr int kHeight = 4;
+    std::mt19937 random(1);
+    std::vector<std::uint32_t> texels(kPageArea);
+    std::generate(texels.begin(), texels.end(), [&random] {
+        return static_cast<std::uint32_t>(random());
+    });
+    LegacyState state;
+    TextureStore store;
+    CHECK(store.Bind(state, TextureTarget::Texture2D, 1) == Status::Ok);
+    for (const auto filter : {TextureParameter::MinFilter, TextureParameter::MagFilter}) {
+        CHECK(store.Parameter(state, TextureTarget::Texture2D, filter, static_cast<double>(Filter::Nearest)) ==
+            Status::Ok);
+    }
+    const auto uploadPage = [&](PageFormat format) {
+        const bool packed = format == PageFormat::RGB10A2;
+        TextureUpload upload;
+        upload.width = kPageSide;
+        upload.height = kPageSide;
+        upload.internal = packed ? InternalFormat::RGB10A2 : InternalFormat::RGBA8;
+        upload.format = packed ? PixelFormat::RGB10A2 : PixelFormat::RGBA;
+        upload.bytes = Bytes(texels);
+        CHECK(store.Upload(state, TextureTarget::Texture2D, upload, {}, false) == Status::Ok);
+    };
+    const auto uploadPart = [&] {
+        TextureUpload upload;
+        upload.x = kLeft;
+        upload.y = kTop;
+        upload.width = kWidth;
+        upload.height = kHeight;
+        upload.format = PixelFormat::RGB10A2;
+        PixelStoreState rows;
+        rows.unpackRowLength = kPageSide;
+        const std::vector<std::uint32_t> part(texels.begin() + kTop * kPageSide + kLeft, texels.end());
+        upload.bytes = Bytes(part);
+        CHECK(store.Upload(state, TextureTarget::Texture2D, upload, rows, true) == Status::Ok);
+    };
+    GpuSession session;
+    Open(session);
+    session.EnableDiagnostics(true);
+    const auto white = Plain(255);
+    const auto draw = [&white](const std::shared_ptr<const TextureObject>& page) {
+        auto wall = Flat(1.0f);
+        Texture(wall, 0, white);
+        Texture(wall, 1, page);
+        return wall;
+    };
+    Render(session, {draw(white)});
+    // Draws the page, which has to look like one that never changed, and counts its work.
+    const auto check = [&](const char* name, PageFormat format, std::size_t uploads, unsigned made, unsigned patched) {
+        const auto before = session.Diagnostics();
+        uploadedTexels = 0;
+        const auto picture = Render(session, {draw(store.Bound(state, TextureTarget::Texture2D))});
+        const auto after = session.Diagnostics();
+        CHECK(uploadedTexels == uploads);
+        CHECK(after.sampledTextureAllocations - before.sampledTextureAllocations == made);
+        CHECK(after.sampledTexturePatches - before.sampledTexturePatches == patched);
+        CheckSame(name, picture, Render(session, {draw(Page(kPageSide, texels, format, Filter::Nearest))}));
+        return picture;
+    };
+    uploadPage(PageFormat::RGB10A2);
+    const auto whole = check("Whole page", PageFormat::RGB10A2, kPageArea, 1, 0);
+    for (int y = kTop; y < kTop + kHeight; ++y) {
+        for (int x = kLeft; x < kLeft + kWidth; ++x) {
+            texels[static_cast<std::size_t>(y * kPageSide + x)] ^= 0x15555555u;
+        }
+    }
+    uploadPart();
+    const auto changed = check("Part of a page", PageFormat::RGB10A2, kWidth * kHeight, 0, 1);
+    CheckDifferent("Part of a page", changed, whole);
+    const auto version = store.Bound(state, TextureTarget::Texture2D);
+    uploadPart();
+    CHECK(store.Bound(state, TextureTarget::Texture2D) == version);
+    check("Unchanged page", PageFormat::RGB10A2, 0, 0, 0);
+    // The same size, but the texture on the graphics card cannot take these texels.
+    uploadPage(PageFormat::RGBA8);
+    CheckDifferent("Page of bytes", check("Page of bytes", PageFormat::RGBA8, kPageArea, 1, 0), changed);
+    uploadPage(PageFormat::RGB10A2);
+    check("Packed page again", PageFormat::RGB10A2, kPageArea, 1, 0);
 }
 
 // A decal repeats the light of its wall. Read in another way, it would stand out at the edge of a shadow.
@@ -509,9 +685,10 @@ struct Case {
     const char* name;
     void (*run)();
 };
-constexpr std::array<Case, 9> kCases{{{"untouched", Untouched}, {"shaders", Shaders}, {"greys", Greys},
-    {"gradient", Gradient}, {"sample-counts", SampleCounts}, {"reading", SmoothReading}, {"decal", Decal},
-    {"failures", Failures}, {"lifetime", Lifetime}}};
+constexpr std::array<Case, 12> kCases{{{"untouched", Untouched}, {"shaders", Shaders}, {"greys", Greys},
+    {"gradient", Gradient}, {"sample-counts", SampleCounts}, {"reading", SmoothReading}, {"fallback", Fallback},
+    {"values", PackedValues}, {"updates", PageUpdates}, {"decal", Decal}, {"failures", Failures},
+    {"lifetime", Lifetime}}};
 
 }
 

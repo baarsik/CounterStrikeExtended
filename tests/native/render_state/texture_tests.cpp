@@ -1,5 +1,6 @@
 #include "legacy_commands.h"
 #include "legacy_texture.h"
+#include <algorithm>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -229,6 +230,74 @@ void PaddedSubimage() {
     Check(store.Bound(state, TextureTarget::Texture2D) != updated &&
         store.Bound(state, TextureTarget::Texture2D)->levels.at(0)->pixels[36] == update.bytes[16] &&
         updated->levels.at(0)->pixels == expected, "changed row creates an exact immutable version");
+}
+
+// Texels of 10 bits a color, as the pages of smooth light have, stay bit for bit what the caller gave.
+void PackedTexels() {
+    constexpr int kWidth = 4;
+    constexpr int kHeight = 3;
+    constexpr std::size_t kTexelBytes = 4;
+    LegacyState state;
+    TextureStore store;
+    const auto current = [&] {
+        return store.Bound(state, TextureTarget::Texture2D);
+    };
+    TextureUpload page;
+    page.width = kWidth;
+    page.height = kHeight;
+    page.internal = InternalFormat::RGB10A2;
+    page.format = PixelFormat::RGB10A2;
+    for (std::size_t index = 0; index < kWidth * kHeight * kTexelBytes; ++index) {
+        page.bytes.push_back(static_cast<std::uint8_t>(index * 37 + 11));
+    }
+    Check(store.Upload(state, TextureTarget::Texture2D, page, {}, false) == Status::Ok, "packed page");
+    const auto first = current();
+    Check(first->levels.at(0)->pixels == page.bytes && first->levels.at(0)->internal == InternalFormat::RGB10A2 &&
+        store.StorageBytes() == page.bytes.size(), "packed page keeps its bits");
+
+    // Two texels in the last two rows, taken out of rows as long as the page.
+    TextureUpload part = page;
+    part.x = 1;
+    part.y = 1;
+    part.width = 2;
+    part.height = 2;
+    part.bytes.assign((kWidth + 2) * kTexelBytes, 0xa5);
+    PixelStoreState rows;
+    rows.unpackRowLength = kWidth;
+    std::size_t extent = 0;
+    Check(TextureStore::UploadByteExtent(part, rows, extent) == Status::Ok && extent == part.bytes.size(),
+        "packed texels have four bytes");
+    Check(store.Upload(state, TextureTarget::Texture2D, part, rows, true) == Status::Ok, "part of a packed page");
+    auto expected = page.bytes;
+    for (const std::size_t texel : {5, 6, 9, 10}) {
+        std::fill_n(expected.begin() + static_cast<std::ptrdiff_t>(texel * kTexelBytes), kTexelBytes, 0xa5);
+    }
+    const auto second = current();
+    Check(second->levels.at(0)->pixels == expected && second->levels.at(0)->internal == InternalFormat::RGB10A2,
+        "only the part changes");
+    Check(first->levels.at(0)->pixels == page.bytes, "a queued draw keeps the old page");
+    const auto& update = second->recentUpdates[second->revision % kTrackedTextureUpdates];
+    Check(second->revision == first->revision + 1 && update.x == 1 && update.y == 1 && update.width == 2 &&
+        update.height == 2, "the part is known to the GPU cache");
+    Check(store.Upload(state, TextureTarget::Texture2D, part, rows, true) == Status::Ok && current() == second,
+        "the same texels again keep the version");
+
+    // The other formats would read the bits in another way.
+    auto wrong = page;
+    wrong.format = PixelFormat::RGBA;
+    Check(store.Upload(state, TextureTarget::Texture2D, wrong, {}, false) == Status::InvalidOperation,
+        "bytes cannot make a packed page");
+    Check(store.Upload(state, TextureTarget::Texture2D, wrong, {}, true) == Status::InvalidOperation,
+        "bytes cannot change a packed page");
+    wrong = page;
+    wrong.internal = InternalFormat::RGBA8;
+    Check(store.Upload(state, TextureTarget::Texture2D, wrong, {}, false) == Status::InvalidOperation,
+        "packed texels cannot make a page of bytes");
+    Check(current() == second, "refused uploads change nothing");
+    wrong.format = PixelFormat::RGBA;
+    Check(store.Upload(state, TextureTarget::Texture2D, wrong, {}, false) == Status::Ok, "page of bytes");
+    Check(store.Upload(state, TextureTarget::Texture2D, page, {}, true) == Status::InvalidOperation,
+        "packed texels cannot change a page of bytes");
 }
 
 void Palettes() {
@@ -587,6 +656,8 @@ int main(int argc, char** argv) {
         ListsAndBounds();
     } else if (test == "formats") {
         Formats();
+    } else if (test == "packed") {
+        PackedTexels();
     } else if (test == "raster") {
         RasterAndSampler();
     } else if (test == "lifetime") {

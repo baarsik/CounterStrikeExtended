@@ -122,6 +122,11 @@ bool SupportsDepthReads(SDL_GPUDevice* device, const GpuBackendTraits& traits, S
         SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
 }
 
+SDL_GPUTextureFormat SampledFormat(InternalFormat internal) {
+    return internal == InternalFormat::RGB10A2 ? SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM :
+        SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+}
+
 void NormalizeSampler(const GpuBackendTraits& traits, unsigned levels, SDL_GPUSamplerCreateInfo& info) {
     if (!traits.restrictsAnisotropy || !info.enable_anisotropy) {
         return;

@@ -92,7 +92,7 @@ bool ConvertImage(const std::shared_ptr<const TextureImage>& image,
     std::string& error) {
     const auto& source = *image;
     if (!source.defined || source.width <= 0 || source.height <= 0 || source.width > kTextureDimension ||
-        source.height > kTextureDimension || source.internal > InternalFormat::Intensity) {
+        source.height > kTextureDimension || source.internal > InternalFormat::RGB10A2) {
         return Fail(error, "Invalid owned texture image dimensions/format");
     }
     const auto pixels = static_cast<std::size_t>(source.width) * source.height;
@@ -104,7 +104,8 @@ bool ConvertImage(const std::shared_ptr<const TextureImage>& image,
     if (indexed && !palette) {
         return Fail(error, "Indexed texture has no owned palette");
     }
-    if (source.internal == InternalFormat::RGBA8 || source.internal == InternalFormat::RGBA) {
+    if (source.internal == InternalFormat::RGBA8 || source.internal == InternalFormat::RGBA ||
+        source.internal == InternalFormat::RGB10A2) {
         // These immutable levels already have the exact GPU upload bytes.
         result = image;
         return true;

@@ -271,6 +271,7 @@ struct GpuSession::Impl {
         std::weak_ptr<const SharedPalette> palette;
         SceneTextureData data;
         SDL_GPUTexture* texture = nullptr;
+        SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_INVALID;
         unsigned levels = 0;
         unsigned width = 0;
         unsigned height = 0;
@@ -390,6 +391,7 @@ struct GpuSession::Impl {
     const GpuBackendTraits* traits = &GpuTraits(Backend::OpenGL);
     SDL_GPUDevice* device = nullptr;
     std::string deviceName;
+    bool samplesRgb10A2 = false;
     GpuBlit blit;
     SDL_Window* window = nullptr;
     SDL_GPUShader* vertex = nullptr;
@@ -1062,8 +1064,8 @@ struct GpuSession::Impl {
     static bool PatchRegions(const Texture& previous, const TextureObject& object, const SharedPalette* palette,
         Texture& entry) {
         if (!previous.uploaded || previous.data.incomplete || entry.data.incomplete ||
-            previous.generation != object.generation || previous.levels != entry.levels ||
-            previous.width != entry.width || previous.height != entry.height ||
+            previous.generation != object.generation || previous.format != entry.format ||
+            previous.levels != entry.levels || previous.width != entry.width || previous.height != entry.height ||
             previous.revision > object.revision || object.revision - previous.revision > kTrackedTextureUpdates) {
             return false;
         }
@@ -1164,6 +1166,7 @@ struct GpuSession::Impl {
             entry.bytes += image->pixels.size();
         }
         const auto& image = *entry.data.levels.front();
+        entry.format = SampledFormat(image.internal);
         entry.levels = static_cast<unsigned>(entry.data.levels.size());
         entry.width = static_cast<unsigned>(image.width);
         entry.height = static_cast<unsigned>(image.height);
@@ -1211,11 +1214,11 @@ struct GpuSession::Impl {
                 entry.data.levels.clear();
             }
         } else {
-            entry.texture = CreateTexture(device, entry.width, entry.height, kSceneFormat,
+            entry.texture = CreateTexture(device, entry.width, entry.height, entry.format,
                 SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPU_SAMPLECOUNT_1, entry.levels);
             if (!entry.texture && ReleaseUnusedTextures()) {
                 // Device memory can run out below the cache budget. Free images this segment does not sample.
-                entry.texture = CreateTexture(device, entry.width, entry.height, kSceneFormat,
+                entry.texture = CreateTexture(device, entry.width, entry.height, entry.format,
                     SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPU_SAMPLECOUNT_1, entry.levels);
             }
             if (!entry.texture) {
@@ -1709,6 +1712,9 @@ bool GpuSession::Initialize(Backend backend, SDL_Window* window, const GpuDevice
     }
     state.deviceName = SDL_GetStringProperty(SDL_GetGPUDeviceProperties(state.device),
         SDL_PROP_GPU_DEVICE_NAME_STRING, "unknown");
+    // SDL does not promise this format.
+    state.samplesRgb10A2 = SDL_GPUTextureSupportsFormat(state.device, SampledFormat(InternalFormat::RGB10A2),
+        SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_SAMPLER);
     if (window) {
         if (!SDL_ClaimWindowForGPUDevice(state.device, window)) {
             return fail("Claim GPU presentation window");
@@ -1831,6 +1837,10 @@ const std::string* GpuSession::SmoothColorFailure() const {
 
 const GpuBackendTraits& GpuSession::Traits() const {
     return *impl_->traits;
+}
+
+bool GpuSession::SamplesRgb10A2() const {
+    return impl_->samplesRgb10A2;
 }
 
 const char* GpuSession::DeviceName() const {

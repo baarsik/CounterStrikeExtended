@@ -163,6 +163,8 @@ public:
     // Describe the initialized device. The name is empty, and the traits are OpenGL's, before initialization.
     const GpuBackendTraits& Traits() const;
     const char* DeviceName() const;
+    // Whether draws can sample textures with InternalFormat::RGB10A2. Do not draw with one otherwise.
+    bool SamplesRgb10A2() const;
     // Accepts 1, 2, 4 or 8 samples and uses the largest count up to it that the device supports.
     bool Resize(std::uint32_t width, std::uint32_t height, std::uint32_t samples, std::string& error);
     // The count the last successful Resize used.

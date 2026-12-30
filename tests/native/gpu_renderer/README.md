@@ -203,6 +203,9 @@ OpenGL is checked separately in the game.
 | `<driver>-smooth-light-gradient` | Dark light that rises slowly over a texture: seen through a blur of 3 pixels, noise leaves a mean error below 0.05 levels. Without noise the same wall has more than twice that |
 | `<driver>-smooth-light-sample-counts` | The noise is the same for every sample count |
 | `<driver>-smooth-light-reading` | Light pages with any light, read four times and once, against the reference of [smooth_light](../smooth_light): 99.9 percent of the colors within 1 level |
+| `<driver>-smooth-light-fallback` | The same with a driver that does not sample RGB10A2, where the pages have 8 bits |
+| `<driver>-smooth-light-values` | All 1024 values of each color and the four of alpha in an RGB10A2 page reach the picture |
+| `<driver>-smooth-light-updates` | An RGB10A2 page that is made, changed in part, given again and made in the other format looks like a new one. A part uploads only its texels, and the same texels again upload nothing |
 | `<driver>-smooth-light-decal` | A blended decal over the edge of a shadow stays within 1 level of its wall, and does not if it reads the light in another way |
 | `<driver>-smooth-light-failures`, `-smooth-light-lifetime` | Without one of the shaders or the pipeline, marked draws look as unmarked ones. The shaders come with the first marked draw and go with the device |
 | `renderer-depth-shaders` | The committed Direct3D 12 and Vulkan code of the depth cases matches `shaders/hlsl/` and the production `bindings.hlsli`; `compile_shaders.py` rebuilds it |
@@ -221,7 +224,7 @@ OpenGL is checked separately in the game.
 | `renderer-policy` | Rules that need no device: backend traits, samplers, depth bias, upload rows and the parity mode |
 | `renderer-selection` | Default/override/conflict policy, Metal-disabled and non-Apple behavior |
 | `radar-public-release` | Actual engine interface factory/table callback: null, half-null, stale and current-unavailable handles |
-| `<driver>-radar-effects` | Layer depth/order, independent base/lightmap modulation, tone, texture lifetime, generated-image retirement, aggregate map-index/per-draw expansion bounds, one geometry upload for a map of thousands of polygons, glyph shadow, pre-HUD blur and odd resize |
+| `<driver>-radar-effects` | Layer depth/order, independent base/lightmap modulation, the same map colors from light pages with 8 and 10 bits, tone, texture lifetime, generated-image retirement, aggregate map-index/per-draw expansion bounds, one geometry upload for a map of thousands of polygons, glyph shadow, pre-HUD blur and odd resize |
 | `<driver>-lifetime-names` | 131,072 generations with one live reservation, all 65,535 simultaneous names, explicit exhaustion and reuse |
 | `<driver>-lifetime-session` | 96 completed NPOT updates under a three-image source budget, exact retained bytes, persistent live-cache reuse and no image reupload after redundant sampler parameters |
 | `<driver>-lifetime-radar` | 96 register/upload/delete cycles without querying stale handles, exact source reclamation and balanced actual SDL GPU ownership |

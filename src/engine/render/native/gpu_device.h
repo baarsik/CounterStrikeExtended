@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../backend_selection.h"
+#include "legacy_texture.h"
 #include <SDL3/SDL_gpu.h>
 #include <cstddef>
 #include <cstdint>
@@ -45,6 +46,9 @@ SDL_GPUDevice* CreateGpuDevice(Backend backend, const GpuDeviceOptions& options,
 // Whether a shader can read a depth target of this renderer with that many samples.
 bool SupportsDepthReads(SDL_GPUDevice* device, const GpuBackendTraits& traits, SDL_GPUSampleCount samples);
 
+// The format of a GPU texture that holds an image from PrepareSceneTexture.
+SDL_GPUTextureFormat SampledFormat(InternalFormat internal);
+
 // Rewrites a sampler only where the backend cannot represent it, without changing the texels it selects.
 void NormalizeSampler(const GpuBackendTraits& traits, unsigned levels, SDL_GPUSamplerCreateInfo& info);
 
@@ -57,9 +61,9 @@ struct UploadLayout {
     std::size_t bytes = 0;
 };
 
-// Row layout for an RGBA8 upload of the given size.
+// Row layout for an upload of the given size with four bytes per texel, as every SampledFormat has.
 UploadLayout PlanUpload(const GpuBackendTraits& traits, std::uint32_t width, std::uint32_t height);
-// Copies tightly packed RGBA8 rows from a larger image into the planned layout.
+// Copies tightly packed rows from a larger image into the planned layout.
 void CopyUploadRows(const UploadLayout& layout, const std::uint8_t* source, std::size_t sourceRowBytes,
     std::uint32_t width, std::uint32_t height, std::uint8_t* destination);
 

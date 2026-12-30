@@ -301,7 +301,7 @@ cse_add_fixture(gpu_smooth_light_tests SOURCES smooth_light_tests.cpp sdl_probe.
   "${CSE_ROOT}/src/engine/smooth_light_page.cpp" LIBRARIES gpu_session)
 target_include_directories(gpu_smooth_light_tests PRIVATE "${light_reference}" "${CSE_ROOT}/src/engine")
 target_compile_definitions(gpu_smooth_light_tests PRIVATE $<$<CONFIG:Debug>:CSE_DEBUG_SHADERS=1>)
-foreach(case untouched shaders greys gradient sample-counts reading decal failures lifetime)
+foreach(case untouched shaders greys gradient sample-counts reading fallback values updates decal failures lifetime)
   cse_add_driver_test(smooth-light-${case} COMMAND gpu_smooth_light_tests ${case})
 endforeach()
 

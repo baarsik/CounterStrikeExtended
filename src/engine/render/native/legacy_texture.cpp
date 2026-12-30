@@ -25,6 +25,7 @@ std::size_t Components(PixelFormat format) {
     switch (format) {
     case PixelFormat::RGBA:
     case PixelFormat::BGRA:
+    case PixelFormat::RGB10A2:
         return 4;
     case PixelFormat::RGB:
         return 3;
@@ -89,6 +90,7 @@ std::array<std::uint8_t, 4> Decode(const std::uint8_t* source, PixelFormat forma
     case PixelFormat::LuminanceAlpha:
         return {{source[0], source[0], source[0], source[1]}};
     case PixelFormat::ColorIndex:
+    case PixelFormat::RGB10A2:
         return {{0, 0, 0, 0}};
     }
     return {{0, 0, 0, 0}};
@@ -353,7 +355,7 @@ Status TextureStore::Parameter(const LegacyState& state, TextureTarget target, T
 Status TextureStore::UploadByteExtent(const TextureUpload& upload, const PixelStoreState& unpack,
     std::size_t& output) {
     if (upload.width < 0 || upload.height < 0 || upload.width > kTextureDimension ||
-        upload.height > kTextureDimension || upload.format > PixelFormat::ColorIndex) {
+        upload.height > kTextureDimension || upload.format > PixelFormat::RGB10A2) {
         return Status::InvalidValue;
     }
     std::size_t stride = 0;
@@ -376,11 +378,11 @@ Status TextureStore::ValidateUpload(const TextureUpload& upload, const PixelStor
     std::size_t bytes) {
     if (upload.level < 0 || upload.level >= kTextureLevels || upload.width < 0 || upload.height < 0 ||
         upload.width > kTextureDimension || upload.height > kTextureDimension || upload.x < 0 || upload.y < 0 ||
-        upload.internal > InternalFormat::Intensity || upload.format > PixelFormat::ColorIndex ||
+        upload.internal > InternalFormat::RGB10A2 || upload.format > PixelFormat::RGB10A2 ||
         (!subimage && (upload.x != 0 || upload.y != 0)) || (subimage && upload.allocateOnly)) {
         return Status::InvalidValue;
     }
-    if (!subimage && ((upload.internal == InternalFormat::ColorIndex8) != (upload.format == PixelFormat::ColorIndex))) {
+    if (!subimage && !FormatsMatch(upload.internal, upload.format)) {
         return Status::InvalidOperation;
     }
     std::size_t stride = 0;
@@ -417,7 +419,7 @@ Status TextureStore::Upload(const LegacyState& state, TextureTarget target, cons
     }
     const auto internal = subimage ? old->internal : upload.internal;
     const bool indexed = internal == InternalFormat::ColorIndex8;
-    if (indexed != (upload.format == PixelFormat::ColorIndex)) {
+    if (!FormatsMatch(internal, upload.format)) {
         return Status::InvalidOperation;
     }
     if (subimage && (upload.width == 0 || upload.height == 0)) {
@@ -435,7 +437,7 @@ Status TextureStore::Upload(const LegacyState& state, TextureTarget target, cons
     Layout(upload, unpack, stride, extent);
     const auto components = Components(upload.format);
     const auto rowBytes = static_cast<std::size_t>(upload.width) * components;
-    const bool copyRows = indexed || (upload.format == PixelFormat::RGBA &&
+    const bool copyRows = indexed || internal == InternalFormat::RGB10A2 || (upload.format == PixelFormat::RGBA &&
         (internal == InternalFormat::RGBA || internal == InternalFormat::RGBA8));
     const auto offset = (static_cast<std::size_t>(upload.y) * width + upload.x) * components;
     const auto destinationStride = static_cast<std::size_t>(width) * components;

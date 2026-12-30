@@ -24,9 +24,17 @@ constexpr int kDefaultTextureMaximumLevel = 1000;
 constexpr std::size_t kEngineCachedTextureUnits = 2;
 
 enum class TextureTarget : std::uint32_t { Texture2D, Rectangle };
-enum class PixelFormat : std::uint32_t { RGBA, BGRA, RGB, Luminance, Alpha, LuminanceAlpha, ColorIndex };
+enum class PixelFormat : std::uint32_t { RGBA, BGRA, RGB, Luminance, Alpha, LuminanceAlpha, ColorIndex,
+    RGB10A2 };
 enum class InternalFormat : std::uint32_t { RGBA8, RGB8, RGB5A1, RGB5, RGBA4, Luminance8, Alpha8,
-    Intensity8, ColorIndex8, RGBA, RGB, Luminance, Alpha, Intensity };
+    Intensity8, ColorIndex8, RGBA, RGB, Luminance, Alpha, Intensity, RGB10A2 };
+
+// Palette indices and the packed texels of RGB10A2 are stored as they come, so only the same format can fill them.
+inline bool FormatsMatch(InternalFormat internal, PixelFormat format) {
+    return (internal == InternalFormat::ColorIndex8) == (format == PixelFormat::ColorIndex) &&
+        (internal == InternalFormat::RGB10A2) == (format == PixelFormat::RGB10A2);
+}
+
 enum class Filter : std::uint32_t { Nearest, Linear, NearestMipmapNearest, LinearMipmapNearest,
     NearestMipmapLinear, LinearMipmapLinear };
 enum class Wrap : std::uint32_t { Repeat, Clamp, ClampToEdge };
@@ -64,8 +72,8 @@ struct TextureImage {
     int width = 0;
     int height = 0;
     InternalFormat internal = InternalFormat::RGBA8;
-    // Tight logical RGBA8 components, or one byte/index. Requested low precision remains
-    // explicit in internal; backend storage conversion is not approximated on this CPU lane.
+    // Tight logical RGBA8 components, one byte/index, or 32-bit RGB10A2 texels with red in the lowest bits. Requested
+    // low precision remains explicit in internal; backend storage conversion is not approximated on this CPU lane.
     std::vector<std::uint8_t> pixels;
     bool defined = false;
 };
