@@ -258,6 +258,9 @@ in the air where only that gets it up there, and brakes to come down where it sh
 The route tries by the game's rules which of these lands from where the bot is; if none
 does, it takes another way for 20 s without a jump.
 
+A move that landed twice within 15 s leads to where the bot falls off again. The next plan
+leaves it out for 20 s, with those up to 48 units beside it.
+
 - **Breaking.** With `BB_MOVEMENT_BREAKS` a route leads through breakables where
   that is quicker, and has the bot break them (`BB_ROUTE_BREAK`): turn the view
   toward `look`, from 128 units before the way narrows with a gun, walk up to it,

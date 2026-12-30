@@ -455,9 +455,21 @@ private:
     void FailMove(const NavGraph &graph, const RouteInput &input, NavLive *live, bb_route_cause cause,
         bb_route_event &event);
     // Leaves the special link key names out of plans for some seconds from
-    // time, with the area's others between the same places: a jump and a
+    // time, with the area's others between places no farther aside: a jump and a
     // crouch jump from one takeoff fail together.
-    void Shut(const NavGraph &graph, const NavKey &key, float time, float seconds);
+    void Shut(const NavGraph &graph, const NavKey &key, float time, float seconds, float aside);
+    // A special move that landed, and how often in a row: each time soon after the one before.
+    struct Landing {
+        NavKey key;
+        Vec3 from;
+        Vec3 to;
+        int count = 0;
+        float lastAt = 0.0f;
+    };
+    // Notes that the special move the bot heads for landed.
+    void CountLanding(float time);
+    // Shuts the moves that landed again and again: the bot falls off where they lead.
+    void ShutVainMoves(const NavGraph &graph, float time);
     // What the route avoids by itself until a time. Shut: not in a plan at
     // all until then; else a plan may wait for it.
     struct Closure {
@@ -579,6 +591,7 @@ private:
     float m_waitedAt = 0.0f;
     std::vector<Closure> m_closures;
     std::vector<StuckClock> m_clocks;
+    std::vector<Landing> m_landings;
     // The last push; long ago before the first one.
     float m_pushedAt = std::numeric_limits<float>::lowest();
     Break m_break;

@@ -1642,6 +1642,45 @@ void TestLateThroughDoorway() {
     }
 }
 
+// A player that gets up a ledge and falls off it again and again leaves that for the longer way.
+void TestFallsOffAgain() {
+    constexpr float Ledge = 45.0f;
+    constexpr float Top = 90.0f;
+    constexpr float South = -24.0f;
+    constexpr float North = 24.0f;
+    constexpr float FarEast = 350.0f;
+    constexpr float Step = 15.0f;
+    constexpr float Tread = 32.0f;
+    constexpr int Steps = 5;
+    constexpr float MostSeconds = 40.0f;
+    constexpr std::size_t MostLandings = 6;
+    std::vector<TestBox> boxes = { { 118.0f, South, 150.0f, North, Ledge }, { 150.0f, South, FarEast, North, Top } };
+    // Stairs go up along its north side to the far end.
+    for (int step = 0; step < Steps; step++) {
+        const float west = FarEast - Tread * static_cast<float>(Steps - step);
+        boxes.push_back({ west, North, west + Tread, North + 64.0f, Step * static_cast<float>(step + 1) });
+    }
+
+    const Vec3 foot(90.0f, 0.0f, 0.0f);
+    const Vec3 goal(170.0f, 0.0f, Top);
+    Walker walker(BoxesMap(boxes), foot);
+    walker.route.SetGoal(goal);
+    const float end = walker.time + MostSeconds;
+    std::size_t landings = 0;
+    while (!walker.At(goal) && walker.time < end) {
+        walker.Frame();
+        if (walker.events.size() > landings) {
+            landings = walker.events.size();
+            if (walker.Feet().z > 1.0f && walker.Feet().x < 160.0f) {
+                walker.Place(foot);
+            }
+        }
+    }
+
+    CHECK(walker.At(goal));
+    CHECK(landings >= 2 && landings <= MostLandings);
+}
+
 // A gap that takes a run-up, for players that stand anywhere near its takeoff: they run
 // up from where there is room for that. Nobody is sent over one that no run-up is enough for.
 void TestGapRunUp() {
@@ -8741,6 +8780,7 @@ int main() {
     TestBrokenAreCheap();
     TestWalksNowhere();
     TestLateThroughDoorway();
+    TestFallsOffAgain();
     TestGapUp();
     TestGapRunUp();
     TestDuckedDrop();

@@ -30,6 +30,13 @@ constexpr float WallLookahead = 64.0f;
 // Where a wall is in the way to every place of its line, a new way leads the bot out, at
 // most so often.
 constexpr float WallSeconds = 0.5f;
+// A move that lands this often, each time so soon after the one before, leads to where the bot
+// falls off again: up a ledge, off it and back takes 2 to 10 s. The next time it may take the
+// same ledge some way aside. The last so many are remembered.
+constexpr int VainLandings = 2;
+constexpr float LandingAgainSeconds = 15.0f;
+constexpr float TwinDistance = 48.0f;
+constexpr std::size_t MaxLandings = 4;
 // A bot that walks, no slower than this, and does not come so much nearer to its goal for so
 // long runs to and fro between two ways round a corner, each of which looks better from the
 // other's side. It is led straight from point to point then for a while, as walls lead it on too.
@@ -638,6 +645,11 @@ bool IsOverEdge(const Vec3 &feet, const Bsp *map) {
 }
 
 constexpr float DuckingHalfHeight = 18.0f;
+
+// Whether two places are nearer to each other than aside, and neither is more than a step above.
+bool IsBeside(const Vec3 &left, const Vec3 &right, float aside) {
+    return Length(left - right) < aside && std::fabs(left.z - right.z) <= StepHeight;
+}
 
 // Whether a wall keeps a player at feet, standing or ducked, from going straight
 // to a place; a step does not.
@@ -1256,6 +1268,48 @@ void Route::EndMove(bb_route_event_kind kind, bb_route_cause cause, float time, 
     m_asks = false;
     if (!m_getsOff) {
         TellMove(kind, cause, time, event);
+        if (kind == BB_ROUTE_EVENT_LANDED) {
+            CountLanding(time);
+        }
+    }
+}
+
+void Route::CountLanding(float time) {
+    const NavWaypoint &landed = m_points[m_next];
+    if (landed.move == NavMove::Ride || landed.move == NavMove::Teleport) {
+        return;
+    }
+
+    m_landings.erase(std::remove_if(m_landings.begin(), m_landings.end(),
+                         [time](const Landing &landing) {
+                             return landing.lastAt > time || landing.lastAt < time - LandingAgainSeconds;
+                         }),
+        m_landings.end());
+    const Vec3 &from = m_points[m_next - 1].point;
+    const auto same = std::find_if(m_landings.begin(), m_landings.end(), [&](const Landing &landing) {
+        return IsBeside(landing.from, from, TwinDistance) && IsBeside(landing.to, landed.point, TwinDistance);
+    });
+    if (same != m_landings.end()) {
+        same->key = landed.key;
+        same->count++;
+        same->lastAt = time;
+        return;
+    }
+
+    if (m_landings.size() >= MaxLandings) {
+        m_landings.erase(m_landings.begin());
+    }
+
+    m_landings.push_back({ landed.key, from, landed.point, 1, time });
+}
+
+void Route::ShutVainMoves(const NavGraph &graph, float time) {
+    for (Landing &landing : m_landings) {
+        if (landing.count >= VainLandings) {
+            Shut(graph, landing.key, time, FailureSeconds, TwinDistance);
+            // The next one like it, if another area has that, does not get as many tries.
+            landing.count = VainLandings - 1;
+        }
     }
 }
 
@@ -1294,7 +1348,7 @@ void Route::FailMove(const NavGraph &graph, const RouteInput &input, NavLive *li
     const NavKey key = m_points[m_next].key;
     const NavLink *link = LinkOf(graph, key);
     if (cause == BB_ROUTE_CAUSE_TIME || link == nullptr) {
-        Shut(graph, key, input.time, FailureSeconds);
+        Shut(graph, key, input.time, FailureSeconds, SameMoveDistance);
         if (!m_getsOff) {
             Report(input, live, key);
         }
@@ -1307,7 +1361,7 @@ void Route::FailMove(const NavGraph &graph, const RouteInput &input, NavLive *li
     Drop();
 }
 
-void Route::Shut(const NavGraph &graph, const NavKey &key, float time, float seconds) {
+void Route::Shut(const NavGraph &graph, const NavKey &key, float time, float seconds, float aside) {
     if (key.area < 0 || static_cast<std::size_t>(key.area) >= graph.Areas().size()) {
         return;
     }
@@ -1320,8 +1374,8 @@ void Route::Shut(const NavGraph &graph, const NavKey &key, float time, float sec
     const NavLink &failed = links[static_cast<std::size_t>(key.link)];
     for (std::size_t index = 0; index < links.size(); index++) {
         const NavLink &link = links[index];
-        if (!Special(link.move) || Length(link.from - failed.from) >= SameMoveDistance
-            || Length(link.to - failed.to) >= SameMoveDistance) {
+        if (!Special(link.move) || !IsBeside(link.from, failed.from, aside)
+            || !IsBeside(link.to, failed.to, aside)) {
             continue;
         }
 
@@ -1353,6 +1407,7 @@ void Route::Plan(const NavGraph &graph, const RouteInput &input, const Bsp *map,
                              return closure.until <= input.time || closure.until > input.time + MaxClosureSeconds;
                          }),
         m_closures.end());
+    ShutVainMoves(graph, input.time);
     // Whether the bot is by what it breaks is found out anew.
     m_break.active = false;
     NavAbility ability = NavAbility::From(input.movement);
@@ -1830,7 +1885,7 @@ void Route::Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map
         // Nor over a gap that it would not cross from here, with any run-up there is room for.
         if (move == NavMove::Gap && map != nullptr
             && !ChooseGap(*map, PlayerOf(input), input.movement, takeoff, landing, m_gap, m_gapProgress)) {
-            Shut(graph, m_points[m_next].key, input.time, FailureSeconds);
+            Shut(graph, m_points[m_next].key, input.time, FailureSeconds, SameMoveDistance);
             m_plannedAt = std::min(m_plannedAt, input.time - ReplanSeconds);
             return;
         }
@@ -3460,6 +3515,7 @@ void Route::Lead(const NavGraph &graph, const RouteInput &input, RouteOutput &ou
             m_break = Break();
             m_ride = Ride();
             m_clocks.clear();
+            m_landings.clear();
             m_hangs = false;
             m_leaves = false;
             m_goes = false;
