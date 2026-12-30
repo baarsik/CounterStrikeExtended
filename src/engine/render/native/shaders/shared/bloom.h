@@ -36,6 +36,7 @@ CSE_CONSTANT float kBloomDepthTolerance = 1.0f; // Units that a surface may lie 
 CSE_CONSTANT float kBloomFarthest = 65536.0f;   // Units
 CSE_CONSTANT int kBloomReads = 2;               // Of the scene for each texel, in each direction.
 CSE_CONSTANT float kBloomReadSpread = 0.25f;    // Texels from the place to each of them.
+CSE_CONSTANT float kBloomDeep = 4.0f;           // Texels from the edge of a lamp to where each read needs one depth.
 // A lamp is read a pixel and this share of a texel from its edge, if it is wide enough. bloom_lamps.cpp repeats it.
 CSE_CONSTANT float kBloomInsideTexel = 0.5f;
 CSE_CONSTANT float kBloomBorder = 4.0f;         // Texels from the edge of the view to where a lamp counts fully.
@@ -61,6 +62,10 @@ struct BloomLamp {
                   // share of the light that counts
     float4 most;  // The lamp's own color and 1 for lamps that the scene shows only at the end, else 0
 };
+
+bool BloomIsLate(BloomLamp lamp) {
+    return lamp.most.w >= 0.5f;
+}
 
 // How much of a texel the lamp covers.
 float BloomCoverage(BloomLamp lamp, BloomConstants u) {
@@ -103,12 +108,25 @@ float BloomNearestShown(BloomLamp lamp) {
     return inverse + lamp.plane.z + kBloomDepthTolerance * inverse * inverse;
 }
 
+// The samples of a pixel whose depth a read looks at: the first and their number. Deep inside a lamp each read takes
+// another one: the depths cost the most, and only something small before the lamp could show the difference.
+int2 BloomSamples(int2 read, BloomLamp lamp, BloomConstants u) {
+    const int samples = int(u.lamps.y);
+    const int own = (read.y * kBloomReads + read.x) & (samples - 1);
+    return lamp.edge.x >= kBloomDeep * u.lamps.x ? int2(own, 1) : int2(0, samples);
+}
+
 bool BloomIsShown(float depth, float nearestShown, BloomConstants u) {
     return SmokeEyeDepth(depth, u.depthRange) * nearestShown >= 1.0f;
 }
 
 float BloomDepth(BloomLamp lamp) {
     return 1.0f / max(lamp.plane.x + lamp.plane.y * BloomInward(lamp), 1.0f / kBloomFarthest);
+}
+
+// What hid a lamp in the first step still does. found is what that step saw of the lamps there.
+bool BloomCanShow(BloomLamp lamp, float4 found) {
+    return BloomIsLate(lamp) || found.w > 0.0f;
 }
 
 // How much of a lamp shows through what was drawn over it without a depth. Light on top of a lamp changes nothing.

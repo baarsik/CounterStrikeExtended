@@ -560,6 +560,36 @@ void Covered() {
     });
 }
 
+// A lamp that fills most of the view, behind things of several sizes: most of it reads fewer depths than its edges do.
+// Lamps behind it cost nothing that shows, however many there are.
+void LargeLamps() {
+    constexpr float kNearest = 100;
+    const auto stack = [](int lamps) {
+        constexpr float kApart = 4;
+        Room room = EmptyRoom();
+        for (int index = 0; index < lamps; ++index) {
+            const float away = kNearest + kApart * static_cast<float>(index);
+            room.AddLamp(OnWall(away, 110, -110, -50, 55), index == 0 ? kWarmLamp : kWhite);
+        }
+        room.later = {{OnWall(60, 30, 12, kBottom, 20), kDark}, {OnWall(60, -20, -20.4f, kBottom, 50), kDark},
+            {OnWall(60, 60, 40, 8, 8.3f), kWhite}, {OnWall(60, -40, -60, -20, 30), kSmoke, Look::SeeThrough}};
+        return room;
+    };
+    for (const Size size : {Size{640, 360}, Size{1920, 1080}, Size{1366, 768}}) {
+        ForSampleCounts(size, [&](GpuSession& session, BloomRenderer& renderer, std::uint32_t samples) {
+            const Camera camera = LookAhead(size);
+            const std::string name = std::to_string(size.height) + " rows, " + std::to_string(samples) + " samples";
+            const Room room = stack(1);
+            const Drawn alone = DrawView(session, renderer, room, camera);
+            Compare("a large lamp, " + name, alone, room, camera);
+            const Room two = stack(2);
+            Compare("two, " + name, DrawView(session, renderer, two, camera), two, camera);
+            Require(DrawView(session, renderer, stack(100), camera).result.bytes == alone.result.bytes,
+                "a hundred lamps behind each other: the nearest one looks different, " + name);
+        });
+    }
+}
+
 // Fog -----------------------------------------------------------------------------------------------------------------
 
 constexpr int kGridColumns = 5;
@@ -940,14 +970,17 @@ void Passes() {
 // No texture stays when a view of another shape takes its place, and none after the renderer.
 void Memory() {
     constexpr std::size_t kTextures = 11; // The one of the fixed parts among them.
-    constexpr std::size_t kMostBytes = 11u << 20;
+    constexpr double kMostBytes = 11 << 20; // Of a view of the usual shape. A wider one needs more, up to the limit.
+    constexpr double kMostBytesOfWide = 32 << 20;
+    constexpr double kUsualShape = 16.0 / 9;
     GpuSession session;
     CHECK(OpenSession(session, nullptr, error));
     BloomRenderer renderer;
     const Room room = FullRoom();
     trackTextures = true;
     for (const std::uint32_t samples : {1u, kMultisample}) {
-        for (const Size size : {Size{320, 240}, Size{1280, 720}, Size{1920, 1080}, Size{3840, 2160}}) {
+        for (const Size size : {Size{320, 240}, Size{1280, 720}, Size{1920, 1080}, Size{3840, 2160},
+            Size{3440, 1440}, Size{5120, 1440}, Size{6480, 1080}, Size{8192, 1080}}) {
             trackTextures = false;
             Resize(session, size, samples);
             const Camera camera = LookAhead(size);
@@ -963,7 +996,8 @@ void Memory() {
                 bytes += texture.second.bytes;
             }
             std::printf("%dx%d: %zu bytes\n", size.width, size.height, bytes);
-            CHECK(bytes <= kMostBytes);
+            const double shape = static_cast<double>(size.width) / size.height;
+            CHECK(bytes <= std::min(kMostBytes * std::max(shape / kUsualShape, 1.0), kMostBytesOfWide));
             // Only pipelines depend on the format of the scene.
             const auto textures = trackedTextures;
             const auto access = session.EffectAccess();
@@ -1113,7 +1147,7 @@ struct Mode {
     void (*run)();
 };
 
-constexpr std::array<Mode, 13> kModes{{
+constexpr std::array<Mode, 14> kModes{{
     {"single", SinglePicture},
     {"multisample", MultisamplePicture},
     {"sample-counts", OtherSampleCounts},
@@ -1121,6 +1155,7 @@ constexpr std::array<Mode, 13> kModes{{
     {"sizes", Sizes},
     {"depth-ranges", DepthRanges},
     {"covered", Covered},
+    {"large-lamps", LargeLamps},
     {"fog", Fog},
     {"unchanged", Unchanged},
     {"scene-continues", SceneContinues},

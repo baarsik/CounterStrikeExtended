@@ -318,8 +318,8 @@ target_include_directories(gpu_bloom_tests PRIVATE "${bloom_reference}")
 if(APPLE)
   cse_add_fixture_metal(gpu_bloom_tests "${CMAKE_CURRENT_SOURCE_DIR}/shaders/metal/depth_read.metal" kMetalDepthRead)
 endif()
-foreach(case single multisample sample-counts every-lamp sizes depth-ranges covered fog unchanged scene-continues
-    passes memory lifetime)
+foreach(case single multisample sample-counts every-lamp sizes depth-ranges covered large-lamps fog unchanged
+    scene-continues passes memory lifetime)
   cse_add_driver_test(bloom-${case} COMMAND gpu_bloom_tests ${case})
 endforeach()
 

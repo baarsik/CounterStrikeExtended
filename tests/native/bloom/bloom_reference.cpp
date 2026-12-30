@@ -294,8 +294,10 @@ std::vector<Bloom::Shape> Bloom::ShapesOf(const BloomLamps& lamps) const {
     return shapes;
 }
 
-// x and y are the middle of a texel, in pixels of the view.
-Bloom::Sight Bloom::Look(const Scene& scene, const Shape& shape, double x, double y) const {
+Bloom::Sight Bloom::Look(const Scene& scene, const Shape& shape, int column, int row) const {
+    // The middle of the texel, in pixels of the view.
+    const double x = (column + 0.5) * pixels_;
+    const double y = (row + 0.5) * pixels_;
     const Shape::Edge* nearest = nullptr;
     double inside = std::numeric_limits<double>::infinity();
     for (const Shape::Edge& edge : shape.edges) {
@@ -324,6 +326,8 @@ Bloom::Sight Bloom::Look(const Scene& scene, const Shape& shape, double x, doubl
     const auto& viewport = view_.viewport;
     int weights = 0;
     int shown = 0;
+    const bool isDeep = inside >= constants_.deep * pixels_;
+    const int samples = isDeep ? 1 : scene.depths.samples; // Of each read.
     for (int read = 0; read < 4; ++read) {
         const auto placeOf = [&](double middle, bool isSecond, int size) {
             const double pixel = std::floor(middle) + 0.5;
@@ -332,8 +336,9 @@ Bloom::Sight Bloom::Look(const Scene& scene, const Shape& shape, double x, doubl
         };
         const double placeX = viewport.x + placeOf(middleX, read % 2 != 0, viewport.width);
         const double placeY = viewport.y + placeOf(middleY, read / 2 != 0, viewport.height);
-        const float* depths = scene.depths.At(static_cast<int>(placeX), static_cast<int>(placeY));
-        const int count = static_cast<int>(std::count_if(depths, depths + scene.depths.samples, [&](float depth) {
+        const float* depths = scene.depths.At(static_cast<int>(placeX), static_cast<int>(placeY)) +
+            (isDeep ? read % scene.depths.samples : 0);
+        const int count = static_cast<int>(std::count_if(depths, depths + samples, [&](float depth) {
             return depth >= nearestShown;
         }));
         if (count > 0) {
@@ -346,7 +351,7 @@ Bloom::Sight Bloom::Look(const Scene& scene, const Shape& shape, double x, doubl
     if (shown > 0) {
         sight.color = sight.color * (1.0 / weights);
     }
-    sight.shown = shown / (4.0 * scene.depths.samples);
+    sight.shown = shown / (4.0 * samples);
     return sight;
 }
 
@@ -363,7 +368,7 @@ void Bloom::AddLamp(const Scene& world, const Scene& finished, const std::vector
         };
         for (int row = from(shape.top); row < to(shape.bottom, lamps_.Rows()); ++row) {
             for (int column = from(shape.left); column < to(shape.right, lamps_.Columns()); ++column) {
-                use(column, row, (column + 0.5) * pixels_, (row + 0.5) * pixels_);
+                use(column, row);
             }
         }
     };
@@ -371,8 +376,8 @@ void Bloom::AddLamp(const Scene& world, const Scene& finished, const std::vector
         if (shape.isLate || shape.halfWidth <= constants_.narrowest) {
             continue;
         }
-        forTexels(shape, [&](int column, int row, double x, double y) {
-            const Sight sight = Look(world, shape, x, y);
+        forTexels(shape, [&](int column, int row) {
+            const Sight sight = Look(world, shape, column, row);
             const double share = sight.coverage * sight.shown;
             for (std::size_t channel = 0; channel < sight.color.size(); ++channel) {
                 double& stored = early.At(column, row)[channel];
@@ -387,8 +392,8 @@ void Bloom::AddLamp(const Scene& world, const Scene& finished, const std::vector
         if (wide <= 0) {
             continue;
         }
-        forTexels(shape, [&](int column, int row, double x, double y) {
-            const Sight sight = Look(finished, shape, x, y);
+        forTexels(shape, [&](int column, int row) {
+            const Sight sight = Look(finished, shape, column, row);
             if (sight.shown <= 0) {
                 return;
             }
@@ -407,6 +412,8 @@ void Bloom::AddLamp(const Scene& world, const Scene& finished, const std::vector
                 clear = std::clamp((Strongest(sight.color) / std::max(Strongest(color), constants_.least) -
                     constants_.hiddenShare) / constants_.clearRange, 0.0, 1.0);
             }
+            const double x = (column + 0.5) * pixels_;
+            const double y = (row + 0.5) * pixels_;
             const Haze before = haze ? haze(view_.viewport.x + x, view_.viewport.y + y, sight.depth) : Haze{};
             const double toEdge = std::min({x, y, view_.viewport.width - x, view_.viewport.height - y});
             const double inView = std::clamp(toEdge / (constants_.border * pixels_), 0.0, 1.0);

@@ -498,6 +498,63 @@ void TestSmokeAndFog(Checks& checks) {
     }
 }
 
+// Deep inside a lamp the glow looks at a quarter of the depths. It must look as with all of them, over plain and
+// striped lamps and while something passes before them.
+void TestLargeLamps(Checks& checks) {
+    constexpr int kWidth = 640;
+    constexpr int kSteps = 12;
+    struct Pattern {
+        const char* name;
+        double across; // Pixels from one dark line to the next.
+        double down;
+    };
+    const auto draw = [](int height, const Pattern& pattern, double offset, bool isCovered) {
+        constexpr double kLeft = 120.4;
+        constexpr double kSize = 400;
+        const double top = height / 2.0 - 150.3;
+        FlatScene scene(kWidth, height, Grey(0.1));
+        scene.AddLampRectangle(kLeft, top, kSize, kSize * 0.75, kWhite);
+        for (double x = offset; pattern.across > 0 && x < kSize - pattern.across / 2; x += pattern.across) {
+            scene.Colors().FillRectangle(kLeft + x, top, pattern.across / 2, kSize * 0.75, Grey(0.65));
+        }
+        for (double y = offset; pattern.down > 0 && y < kSize * 0.75 - pattern.down / 2; y += pattern.down) {
+            scene.Colors().FillRectangle(kLeft, top + y, kSize, pattern.down / 2, Grey(0.65));
+        }
+        if (isCovered) {
+            scene.CoverRectangle(kLeft + 90 + offset, top - 40, 35, 420, Grey(0.05));
+            scene.CoverRectangle(kLeft + 250 + offset, top + 60, 3.3, 420, Grey(0.05));
+        }
+        return scene;
+    };
+    for (const int height : {768, 1080, 2160}) {
+        const double texel = height / 680.0;
+        for (const Pattern& pattern : {Pattern{"even", 0, 0}, Pattern{"lines of a texel", texel, 0},
+            Pattern{"lines of two texels", 0, 2 * texel}, Pattern{"lines of three texels", 3 * texel, 0},
+            Pattern{"a net of two texels", 2 * texel, 2 * texel}, Pattern{"a net of seven pixels", 7, 7}}) {
+            for (const bool isCovered : {false, true}) {
+                std::vector<double> differences(kSteps);
+                smoke_test::InParallel(kSteps, [&](int step) {
+                    const FlatScene scene = draw(height, pattern, step * 0.27, isCovered);
+                    const Scene shown = scene.Shown();
+                    bloom_test::Constants everyDepth;
+                    everyDepth.deep = std::numeric_limits<double>::infinity();
+                    const Bloom few(shown, shown, scene.Lamps(), scene.View());
+                    const Bloom all(shown, shown, scene.Lamps(), scene.View(), {}, everyDepth);
+                    for (int row = 4; row < height; row += 16) {
+                        for (int column = 4; column < kWidth; column += 16) {
+                            differences[static_cast<std::size_t>(step)] = std::max(
+                                differences[static_cast<std::size_t>(step)],
+                                std::fabs(LevelsAt(few, column, row) - LevelsAt(all, column, row)));
+                        }
+                    }
+                });
+                checks.AtMost(std::to_string(height) + " rows, " + pattern.name + (isCovered ? ", covered" : "") +
+                    ", levels", *std::max_element(differences.begin(), differences.end()), kMostStep);
+            }
+        }
+    }
+}
+
 // Every shape of a view has usable pictures.
 void TestSizes(Checks& checks) {
     struct Shape {
@@ -574,6 +631,7 @@ int main(int argumentCount, char** arguments) {
         {"picture-edge", TestPictureEdge},
         {"half-covered", TestHalfCovered},
         {"smoke-and-fog", TestSmokeAndFog},
+        {"large-lamps", TestLargeLamps},
         {"sizes", TestSizes},
         {"limits", TestLimits},
     });

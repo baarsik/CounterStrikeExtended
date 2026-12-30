@@ -57,21 +57,24 @@ float3 ReadScene(float2 place) {
 // The color of the scene where it shows the lamp, times how much of the lamp it shows. That is in w.
 float4 ReadLampSamples(float2 position, BloomLamp lamp) {
     const float nearestShown = BloomNearestShown(lamp);
-    const int samples = int(u.lamps.y);
     float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
     float all = 0.0f;
+    float most = 0.0f;
     [unroll] for (int y = 0; y < kBloomReads; ++y) {
         [unroll] for (int x = 0; x < kBloomReads; ++x) {
             const float2 place = BloomScenePlace(position, int2(x, y), lamp, u);
+            const int2 samples = BloomSamples(int2(x, y), lamp, u);
             float shown = 0.0f;
-            [loop] for (int index = 0; index < samples; ++index) {
-                shown += BloomIsShown(SceneDepthSamples.Load(int2(place), index), nearestShown, u) ? 1.0f : 0.0f;
+            [loop] for (int index = 0; index < samples.y; ++index) {
+                const float depth = SceneDepthSamples.Load(int2(place), samples.x + index);
+                shown += BloomIsShown(depth, nearestShown, u) ? 1.0f : 0.0f;
             }
+            most += float(samples.y);
             all += shown;
             sum += shown * shown * float4(ReadScene(place), 1.0f);
         }
     }
-    return BloomSeen(sum, all, float(kBloomReads * kBloomReads) * u.lamps.y);
+    return BloomSeen(sum, all, most);
 }
 
 float4 ReadLampSingle(float2 position, BloomLamp lamp) {
@@ -100,16 +103,15 @@ float4 BloomFindLampsSingle(BloomLampVarying input) : SV_Target0 {
     return ReadLampSingle(input.position.xy, lamp) * BloomCoverage(lamp, u);
 }
 
-float4 LightOf(float2 position, BloomLamp lamp, float4 finished) {
+float4 LightOf(float2 position, BloomLamp lamp, float4 found, float4 finished) {
     float3 light = float3(0.0f, 0.0f, 0.0f);
     [branch] if (finished.w > 0.0f) {
         const float3 color = finished.xyz / finished.w;
         float3 early = min(color, lamp.most.xyz);
         float clear = 1.0f;
-        [branch] if (lamp.most.w < 0.5f) {
-            const float4 found = Found.Load(int3(position, 0));
+        [branch] if (!BloomIsLate(lamp)) {
             early = found.xyz / max(found.w, kBloomLeast);
-            clear = found.w > 0.0f ? BloomClear(early, color) : 0.0f;
+            clear = BloomClear(early, color);
         }
         const float depth = BloomDepth(lamp);
         float4 grid = float4(0.0f, 0.0f, 0.0f, 1.0f);
@@ -127,12 +129,22 @@ float4 LightOf(float2 position, BloomLamp lamp, float4 finished) {
 // The light of the lamps that the finished view still shows.
 float4 BloomShowLampsSamples(BloomLampVarying input) : SV_Target0 {
     const BloomLamp lamp = LampOf(input);
-    return LightOf(input.position.xy, lamp, ReadLampSamples(input.position.xy, lamp));
+    const float4 found = Found.Load(int3(input.position.xy, 0));
+    float4 finished = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    [branch] if (BloomCanShow(lamp, found)) {
+        finished = ReadLampSamples(input.position.xy, lamp);
+    }
+    return LightOf(input.position.xy, lamp, found, finished);
 }
 
 float4 BloomShowLampsSingle(BloomLampVarying input) : SV_Target0 {
     const BloomLamp lamp = LampOf(input);
-    return LightOf(input.position.xy, lamp, ReadLampSingle(input.position.xy, lamp));
+    const float4 found = Found.Load(int3(input.position.xy, 0));
+    float4 finished = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    [branch] if (BloomCanShow(lamp, found)) {
+        finished = ReadLampSingle(input.position.xy, lamp);
+    }
+    return LightOf(input.position.xy, lamp, found, finished);
 }
 
 // Smaller and larger pictures -----------------------------------------------------------------------------------------

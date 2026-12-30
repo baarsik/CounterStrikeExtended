@@ -73,6 +73,7 @@ struct Constants {
     double clearRange = 0.27;
     double thickHaze = 0.02;
     double tolerance = 1.0; // Units
+    double deep = 4.0; // Texels from the edge of a lamp to where each read looks at the depth of one sample.
     double border = 4.0; // Texels, in which lamps fade before the edge of the view.
     double narrowest = 0.9; // Pixels of half the width.
     double narrowRange = 0.5;
@@ -139,7 +140,7 @@ private:
     struct Sight;
 
     std::vector<Shape> ShapesOf(const BloomLamps& lamps) const;
-    Sight Look(const Scene& scene, const Shape& shape, double x, double y) const;
+    Sight Look(const Scene& scene, const Shape& shape, int column, int row) const;
     void AddLamp(const Scene& world, const Scene& finished, const std::vector<Shape>& shapes, const HazeAt& haze);
 
     const Scene& finished_;

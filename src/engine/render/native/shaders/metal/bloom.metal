@@ -42,11 +42,11 @@ struct BloomScene {
 struct SampledDepth {
     depth2d_ms<float> texture;
 
-    // How many samples of a pixel show the lamp.
-    float Shown(uint2 pixel, float nearestShown, constant BloomConstants& u) const {
+    // How many of these samples of a pixel show the lamp.
+    float Shown(uint2 pixel, int2 samples, float nearestShown, constant BloomConstants& u) const {
         float shown = 0.0f;
-        for (int index = 0; index < int(u.lamps.y); ++index) {
-            shown += BloomIsShown(texture.read(pixel, uint(index)), nearestShown, u) ? 1.0f : 0.0f;
+        for (int index = 0; index < samples.y; ++index) {
+            shown += BloomIsShown(texture.read(pixel, uint(samples.x + index)), nearestShown, u) ? 1.0f : 0.0f;
         }
         return shown;
     }
@@ -55,7 +55,7 @@ struct SampledDepth {
 struct SingleDepth {
     depth2d<float> texture;
 
-    float Shown(uint2 pixel, float nearestShown, constant BloomConstants& u) const {
+    float Shown(uint2 pixel, int2, float nearestShown, constant BloomConstants& u) const {
         return BloomIsShown(texture.read(pixel), nearestShown, u) ? 1.0f : 0.0f;
     }
 };
@@ -66,10 +66,13 @@ static float4 ReadLamp(float2 position, BloomLamp lamp, constant BloomConstants&
     const float nearestShown = BloomNearestShown(lamp);
     float4 sum = float4(0.0f);
     float all = 0.0f;
+    float most = 0.0f;
     for (int y = 0; y < kBloomReads; ++y) {
         for (int x = 0; x < kBloomReads; ++x) {
             const float2 place = BloomScenePlace(position, int2(x, y), lamp, u);
-            const float shown = depth.Shown(uint2(place), nearestShown, u);
+            const int2 samples = BloomSamples(int2(x, y), lamp, u);
+            const float shown = depth.Shown(uint2(place), samples, nearestShown, u);
+            most += float(samples.y);
             if (shown > 0.0f) {
                 all += shown;
                 const float3 color = scene.color.sample(scene.sampling, place * u.scene.zw, level(0.0f)).xyz;
@@ -77,7 +80,7 @@ static float4 ReadLamp(float2 position, BloomLamp lamp, constant BloomConstants&
             }
         }
     }
-    return BloomSeen(sum, all, float(kBloomReads * kBloomReads) * u.lamps.y);
+    return BloomSeen(sum, all, most);
 }
 
 static BloomLamp LampOf(BloomLampVarying input) {
@@ -106,6 +109,10 @@ struct BloomBefore {
 template<typename Depth>
 static float4 LightOf(float2 position, BloomLamp lamp, constant BloomConstants& u, constant SmokeFogConstants& fog,
     BloomScene scene, Depth sceneDepth, BloomBefore before) {
+    const float4 found = before.found.read(uint2(position));
+    if (!BloomCanShow(lamp, found)) {
+        return float4(0.0f);
+    }
     const float4 finished = ReadLamp(position, lamp, u, scene, sceneDepth);
     if (finished.w <= 0.0f) {
         return float4(0.0f);
@@ -113,10 +120,9 @@ static float4 LightOf(float2 position, BloomLamp lamp, constant BloomConstants& 
     const float3 color = finished.xyz / finished.w;
     float3 early = min(color, lamp.most.xyz);
     float clear = 1.0f;
-    if (lamp.most.w < 0.5f) {
-        const float4 found = before.found.read(uint2(position));
+    if (!BloomIsLate(lamp)) {
         early = found.xyz / max(found.w, kBloomLeast);
-        clear = found.w > 0.0f ? BloomClear(early, color) : 0.0f;
+        clear = BloomClear(early, color);
     }
     const float depth = BloomDepth(lamp);
     float4 grid = float4(0.0f, 0.0f, 0.0f, 1.0f);
