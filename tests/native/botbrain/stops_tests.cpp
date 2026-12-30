@@ -1,4 +1,5 @@
-// Where bots stop: the files that tell it, the odds they shift, and the bots that go by them.
+// Where bots stop and where they look as they stand: the files that tell it, the odds they shift, and the bots that go
+// by them.
 
 #include <array>
 #include <cmath>
@@ -10,6 +11,7 @@
 #include <vector>
 
 #include "bot.h"
+#include "intent_fixture.h"
 #include "map_fixture.h"
 #include "model.h"
 #include "stops.h"
@@ -286,7 +288,10 @@ constexpr int Decisions = 600;
 struct Game {
     const World *world = nullptr;
     const Model *model = nullptr;
+    const IntentModel *looks = nullptr;
     bool stops = true;
+    bool wallLooks = false;
+    float speed = 0.0f;
     float seconds = LateInRound;
     float roundStart = RoundStart;
     float x = -150.0f;
@@ -304,13 +309,20 @@ struct Game {
 
 struct Played {
     std::vector<std::array<float, 5>> commands;
+    // At which decisions the odds of stops were shifted, and how often.
+    std::vector<bool> shifts;
     int shifted = 0;
     int standing = 0;
 };
 
 Played Play(const Game &game) {
-    Bot bot(*game.world, BB_POLICY_LEARNED, game.model, 5);
+    LookOptions looks;
+    looks.model = game.looks;
+    looks.mode = game.looks != nullptr ? BB_LOOKS_STEER : BB_LOOKS_OFF;
+    Bot bot(*game.world, BB_POLICY_LEARNED, game.model, 5, ModelTemperature, ModelOnset, nullptr, 0, looks);
     bot.SetStops(game.stops);
+    bot.SetWallLooks(game.wallLooks);
+    bb_vec3 view {};
     Played played;
     for (int decision = 0; decision < Decisions; decision++) {
         std::array<bb_player_state, 2> players {};
@@ -324,6 +336,9 @@ Played Play(const Game &game) {
         players[0].team = BB_TEAM_TERRORIST;
         players[0].weapon_id = game.weapon;
         players[0].flags |= game.flags;
+        players[0].velocity.x = game.speed;
+        // Without looks the view stays where it is.
+        players[0].view_angles = view;
         players[1].entity_index = 2;
         players[1].team = BB_TEAM_CT;
         players[1].origin.x += game.enemyAhead;
@@ -340,9 +355,11 @@ Played Play(const Game &game) {
         snapshot.player_count = game.enemy && (enemyThere || game.enemyDies) ? 2 : 1;
         bb_command command {};
         CHECK(bot.Think(snapshot, command, nullptr, game.roundStart) == BB_OK);
+        view = game.looks != nullptr ? command.view_angles : view;
         played.commands.push_back({ command.view_angles.x, command.view_angles.y, command.forward_move,
             command.side_move, static_cast<float>(command.buttons) });
-        played.shifted += (bot.DecisionBasis() & BB_BASIS_STOPS) != 0 ? 1 : 0;
+        played.shifts.push_back((bot.DecisionBasis() & BB_BASIS_STOPS) != 0);
+        played.shifted += played.shifts.back() ? 1 : 0;
         played.standing += command.forward_move == 0.0f && command.side_move == 0.0f ? 1 : 0;
         if (game.ruled && decision < game.ruledDecisions) {
             bot.Overrule(BB_PART_MOVE);
@@ -443,6 +460,102 @@ void TestBots() {
     CHECK(Play(game).commands == learned.commands);
 }
 
+// A bot next to a wall looks elsewhere than it did only while it stands with no enemy about, and else sends every
+// command as before.
+void TestWallLooks() {
+    const std::vector<std::uint8_t> bsp = RoomMap();
+    const std::vector<std::uint8_t> nav = NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()));
+    World world("room");
+    std::string error;
+    CHECK(world.LoadMap(bsp.data(), bsp.size(), nav.data(), nav.size(), error));
+    Model model;
+    const std::vector<std::uint8_t> file = EvenModel();
+    CHECK(model.Load(file.data(), file.size(), error));
+    // Looks that go anywhere, with an enemy as likely everywhere.
+    LookUse use;
+    use.draws = 32;
+    use.expect = 5.0f;
+    constexpr float QuickTurn = -2.0f;
+    IntentTurnLaw law(3 + LookTurnBinCount - 1, 0.0f);
+    law[2] = QuickTurn;
+    const std::vector<float> anywhere(IntentOutputCount, 0.0f);
+    const std::vector<std::uint8_t> looksFile =
+        IntentFile(law, ConstantIntent(anywhere), ConstantIntent(anywhere), use);
+    IntentModel looks;
+    CHECK(looks.Load(looksFile.data(), looksFile.size(), error));
+
+    Game game;
+    game.world = &world;
+    game.model = &model;
+    game.looks = &looks;
+    // In front of the pillar's west side.
+    constexpr float BesidePillar = -60.0f;
+    game.x = BesidePillar;
+    const auto changes = [](Game other) {
+        other.wallLooks = false;
+        const Played before = Play(other);
+        other.wallLooks = true;
+        return Play(other).commands != before.commands;
+    };
+    CHECK(changes(game));
+    Game other = game;
+    constexpr float WalkingSpeed = 100.0f;
+    other.speed = WalkingSpeed;
+    CHECK(!changes(other));
+    other = game;
+    other.flags = BB_PLAYER_ON_LADDER;
+    CHECK(!changes(other));
+    other = game;
+    constexpr int HighExplosive = 4;
+    other.weapon = HighExplosive;
+    CHECK(!changes(other));
+    other = game;
+    other.enemy = true;
+    CHECK(!changes(other));
+    other = game;
+    other.roundStart = -1.0f;
+    CHECK(!changes(other));
+    // Nor does it apply in the first 10 s of a round.
+    constexpr int FirstDecisions = 319;
+    const auto changesFrom = [](Game late) {
+        late.wallLooks = false;
+        const Played before = Play(late);
+        late.wallLooks = true;
+        const Played after = Play(late);
+        int decision = 0;
+        while (decision < Decisions && after.commands[static_cast<std::size_t>(decision)]
+                == before.commands[static_cast<std::size_t>(decision)]) {
+            decision++;
+        }
+
+        return decision;
+    };
+    other = game;
+    other.seconds = 0.0f;
+    const int early = changesFrom(other);
+    CHECK(early >= FirstDecisions && early < Decisions);
+    other = game;
+    other.enemy = true;
+    other.enemyAhead = 100.0f;
+    constexpr int EnemyDecisions = 100;
+    other.enemyDecisions = EnemyDecisions;
+    // With an enemy that it saw it waits until the bot has forgotten him, as the odds of stops do.
+    const std::vector<std::uint8_t> open = OpenFile(world.MapCrc());
+    const std::vector<std::uint8_t> stops = StopsFile(DifferentFactors);
+    CHECK(world.LoadOpenPlaces(open.data(), open.size(), error));
+    CHECK(world.LoadStops(stops.data(), stops.size(), error));
+    const int forgotten = changesFrom(other);
+    CHECK(forgotten > EnemyDecisions && forgotten < Decisions);
+    other.wallLooks = true;
+    const std::vector<bool> quiet = Play(other).shifts;
+    CHECK(forgotten < Decisions && quiet[static_cast<std::size_t>(forgotten)]);
+    CHECK(!quiet[static_cast<std::size_t>(EnemyDecisions)]);
+    // Without looks there is nothing to change.
+    other = game;
+    other.looks = nullptr;
+    CHECK(!changes(other));
+}
+
 void TestInterface() {
     const std::vector<std::uint8_t> bsp = RoomMap();
     const std::vector<std::uint8_t> nav = NavFile(TestAreas, static_cast<std::uint32_t>(bsp.size()));
@@ -479,6 +592,9 @@ void TestInterface() {
     botDesc.stops = 2;
     CHECK(bb_bot_create(world, &botDesc, &bot) == BB_INVALID_ARGUMENT);
     botDesc.stops = 1;
+    botDesc.wall_looks = 2;
+    CHECK(bb_bot_create(world, &botDesc, &bot) == BB_INVALID_ARGUMENT);
+    botDesc.wall_looks = 1;
     CHECK(bb_bot_create(world, &botDesc, &bot) == BB_OK);
     bb_bot_destroy(bot);
     bb_model_destroy(model);
@@ -492,6 +608,7 @@ int main() {
     TestStopTable();
     TestOddsOfStops();
     TestBots();
+    TestWallLooks();
     TestInterface();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d checks failed\n", g_failures);

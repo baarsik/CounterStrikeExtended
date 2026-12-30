@@ -106,6 +106,11 @@ public:
         m_stops = stops;
     }
 
+    // Whether the bot, while it stands, looks past the walls next to it (WallsAround).
+    void SetWallLooks(bool wallLooks) {
+        m_wallLooks = wallLooks;
+    }
+
     // How many decisions the learned policy has made.
     std::uint32_t Decisions() const {
         return m_decisions;
@@ -185,11 +190,13 @@ private:
     // Goes on with the bot's look, or begins one, and returns whether it has
     // one; lookRates then turn the view as the look wants. onClock says whether
     // this decision follows the last one by a DecisionSeconds step.
-    bool HoldLook(const bb_player_state &self, float time, bool onClock, TurnRates &lookRates);
+    bool HoldLook(const bb_player_state &self, float time, float roundStart, bool onClock, TurnRates &lookRates);
+    // Whether the bot looks past walls now: it stands in quiet, so long after the round began.
+    bool LooksPastWalls(const bb_player_state &self, float roundSeconds) const;
     // Goes on with m_look for the seconds until the next decision as the looks' hand does, and
     // returns the rates that turn the view meanwhile. The hand is a decision ahead, so that the
     // view's speed can go evenly from one to the next.
-    TurnRates TurnByHand(const HandModel &hand, const LookDirection &view, float seconds);
+    TurnRates TurnByHand(const HandModel &hand, const LookDirection &view, float seconds, const WallsAround *walls);
     // Finds where enemies come into sight from where the bot is, for m_sights; null on a map
     // that the looks do not know.
     const Sights *FindSights(const bb_player_state &self);
@@ -208,6 +215,7 @@ private:
     float m_onset;
     bb_skill m_skill {};
     bool m_stops = false;
+    bool m_wallLooks = false;
     // Whether the host moved the bot since the last decision, as a route or a bomb does.
     bool m_moveOverruled = false;
     Observer m_observer;

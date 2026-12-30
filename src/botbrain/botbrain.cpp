@@ -80,6 +80,7 @@ struct bb_bot {
                   desc.looks_rein }) {
         bot.SetSkill(desc.skill);
         bot.SetStops(desc.stops != 0);
+        bot.SetWallLooks(desc.wall_looks != 0);
     }
 
     bb_world &world;
@@ -598,7 +599,7 @@ bb_result bb_bot_create(bb_world *world, const bb_bot_desc *desc, bb_bot **out_b
         || desc->temperature < 0.0f || !std::isfinite(desc->onset) || desc->onset < 0.0f
         || desc->onset > cse::botbrain::ModelOnset || !cse::botbrain::IsValidSkill(desc->skill)
         || (desc->odds_off & ~static_cast<std::uint32_t>(BB_ODDS_ALL)) != 0 || desc->looks_mode > BB_LOOKS_STEER
-        || desc->stops > 1
+        || desc->stops > 1 || desc->wall_looks > 1
         || !std::isfinite(desc->looks_rein) || desc->looks_rein < 0.0f
         || desc->looks_rein > cse::botbrain::ModelOnset) {
         return BB_INVALID_ARGUMENT;

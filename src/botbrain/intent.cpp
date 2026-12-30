@@ -337,13 +337,23 @@ HeightShares SharesOfHeight(const std::array<float, LookPitchBinCount> &pitchSha
 
 // How much likelier than here, where the view is, an enemy comes into sight at the
 // likeliest of the threat places, the enemies out of sight and the middle of the likeliest bin.
-float BetterElsewhere(const Shares &expected, const Candidates &candidates, float here) {
+// shareAt tells how much a direction counts, by its yaw from the view and its pitch in the world.
+template <typename ShareAt>
+float BetterElsewhere(const Shares &expected, const Candidates &candidates, float here, const ShareAt &shareAt) {
+    float best = here;
+    const auto weigh = [&](float yaw, float pitch) {
+        const float near = ShareNear(expected, candidates, yaw, ViewDegrees);
+        // Where it would not count more even with nothing before it, it need not be asked.
+        if (near > best) {
+            best = std::max(best, near * shareAt(yaw, pitch));
+        }
+    };
     const auto likeliest = std::max_element(expected.begin(), expected.begin() + LookYawBinCount) - expected.begin();
-    float best = std::max(here, ShareNear(expected, candidates, MiddleOf(static_cast<int>(likeliest)), ViewDegrees));
+    weigh(MiddleOf(static_cast<int>(likeliest)), 0.0f);
     for (int candidate = LookThreat; candidate < LookWay; candidate++) {
         const auto index = static_cast<std::size_t>(candidate);
         if (candidates.present[index]) {
-            best = std::max(best, ShareNear(expected, candidates, candidates.yaw[index], ViewDegrees));
+            weigh(candidates.yaw[index], candidates.pitch[index]);
         }
     }
 
@@ -375,12 +385,18 @@ float Reached(float yaw, float reach) {
     return reach > 0.0f ? std::exp(-std::fabs(yaw) / reach) : 1.0f;
 }
 
-// As the other, of sights: at the middle of the bin that counts most.
-float BetterElsewhere(const SightShares &sights, float here, float reach) {
+// As the other, of sights: at the middle of the bin that counts most. shareAt tells how much a direction
+// from the view does.
+template <typename ShareAt>
+float BetterElsewhere(const SightShares &sights, float here, float reach, const ShareAt &shareAt) {
     float best = here;
     for (int bin = 0; bin < SightBinCount; bin++) {
         const float middle = SightMiddle(bin);
-        best = std::max(best, SightsNear(sights, middle, ViewDegrees) * Reached(middle, reach));
+        const float near = SightsNear(sights, middle, ViewDegrees) * Reached(middle, reach);
+        // Where it would not count more even with nothing before it, it need not be asked.
+        if (near > best) {
+            best = std::max(best, near * shareAt(middle));
+        }
     }
 
     return best - here;
@@ -502,6 +518,14 @@ bool ReadUse(const std::array<float, SightUseCount> &values, SightUse &use) {
 }
 
 } // namespace
+
+bool SeesWall(const Bsp &map, const Vec3 &eye, const LookDirection &direction) {
+    const float yaw = direction.yaw * DegreesToRadians;
+    const float pitch = direction.pitch * DegreesToRadians;
+    const float level = std::cos(pitch);
+    const Vec3 ahead(level * std::cos(yaw), level * std::sin(yaw), -std::sin(pitch));
+    return map.Trace(eye, eye + ahead * WallUnits, Hull::Point, TraceMask::Vision).fraction < 1.0f;
+}
 
 LookState LookState::At(const LookDirection &view) {
     // A turn that is long over.
@@ -649,7 +673,8 @@ float IntentModel::TurnSeconds(int bin, float angle, float uniform) const {
 }
 
 LookStep IntentModel::Advance(const Features &features, const LookDirection &view, const LookDirection &rest,
-    float seconds, const LookSettings &settings, Random &random, LookState &state, const Sights *sights) const {
+    float seconds, const LookSettings &settings, Random &random, LookState &state, const Sights *sights,
+    const WallsAround *walls) const {
     assert(Loaded() && (sights == nullptr || m_watcher.Loaded()));
     const Candidates candidates = FindCandidates(features, view, state);
     IntentOutputs looks;
@@ -705,21 +730,37 @@ LookStep IntentModel::Advance(const Features &features, const LookDirection &vie
         sighted = ExpectSights(inputs, *sights, view.yaw);
     }
 
+    // How much the chance that an enemy comes into sight in a direction counts. The sights go by cells of the map
+    // and do not know that a wall stands before these eyes. With this share bots that stand turn from a wall to a
+    // free side .49 times a second, as people in recordings do (.48); without it .23 times, and half of the looks
+    // that they leave a wall for go to a wall again.
+    constexpr float WallShare = 0.03f;
+    const auto shareAt = [walls](const LookDirection &direction) {
+        return walls != nullptr && SeesWall(*walls->map, walls->eye, direction) ? WallShare : 1.0f;
+    };
     const float counts = ready && asksChance ? CountOfEnemies(enemies, m_use.sure) : 1.0f;
     float rate = 0.0f;
     if (ready) {
-        const float here = sights != nullptr ? SightsNear(sighted, 0.0f, ViewDegrees)
-                                             : ShareNear(expected, candidates, 0.0f, ViewDegrees);
+        const float here = shareAt(view)
+            * (sights != nullptr ? SightsNear(sighted, 0.0f, ViewDegrees)
+                                 : ShareNear(expected, candidates, 0.0f, ViewDegrees));
         const float elsewhere = std::max(LeastElsewhere, 1.0f - here) / (1.0f - LeastElsewhere);
         const float factor = std::clamp(elsewhere, LeastFactor, MostFactor);
         // Not every library's power of 1 is the number to the last bit, and files without a chance play as before.
         rate = std::exp(std::clamp(looks[IntentOutputLeave], MinLogRate, MaxLogRate))
             * (counts < 1.0f ? std::pow(factor, counts) : factor);
         if (sights != nullptr) {
-            const float better = BetterElsewhere(sighted, here, m_sightUse.reach);
+            const float better = BetterElsewhere(sighted, here, m_sightUse.reach, [&](float yaw) {
+                LookDirection side { view.yaw + yaw, 0.0f };
+                sights->PitchAt(side.yaw, side.pitch);
+                return shareAt(side);
+            });
             rate += m_sightUse.pull * counts * better * SetIn(state.age, m_sightUse.patience);
         } else if (m_use.pull > 0.0f) {
-            rate += m_use.pull * counts * BetterElsewhere(expected, candidates, here);
+            const float better = BetterElsewhere(expected, candidates, here, [&](float yaw, float pitch) {
+                return shareAt({ view.yaw + yaw, pitch });
+            });
+            rate += m_use.pull * counts * better;
         }
     }
 
@@ -746,6 +787,7 @@ LookStep IntentModel::Advance(const Features &features, const LookDirection &vie
             }
 
             const float expect = sights != nullptr ? m_sightUse.expect : m_use.expect;
+            near *= shareAt({ view.yaw + look.yaw, look.pitch });
             return std::pow(std::max(near, LeastWorth), expect * counts);
         };
         const auto drawNext = [&]() {

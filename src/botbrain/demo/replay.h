@@ -8,14 +8,15 @@
 namespace cse::botbrain::demo {
 
 // What servers give their learned bots, the defaults of bot_brain_temperature,
-// bot_brain_onset, bot_brain_odds_off, bot_brain_looks and bot_brain_stops
-// (src/cstrike/regamedll/bot_brain_adapter.cpp). Keep them alike.
+// bot_brain_onset, bot_brain_odds_off, bot_brain_looks, bot_brain_stops and
+// bot_brain_wall_looks (src/cstrike/regamedll/bot_brain_adapter.cpp). Keep them alike.
 constexpr float ServerTemperature = 1.0f;
 constexpr float ServerOnset = 1.0f;
 constexpr std::uint32_t ServerOddsOff =
     BB_ODDS_WALL | BB_ODDS_LOOSE_FIRE | BB_ODDS_TRAVEL | BB_ODDS_QUIET_PITCH;
 constexpr bb_looks_mode ServerLooks = BB_LOOKS_STEER;
 constexpr std::uint32_t ServerStops = 1;
+constexpr std::uint32_t ServerWallLooks = 1;
 
 struct ReplayInput {
     // A policy; the coordinator model "coordinator.bbteam" and the held looks

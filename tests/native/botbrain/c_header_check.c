@@ -54,7 +54,7 @@ int botbrain_c_header_check(void) {
     }
 
     bb_bot_desc bot = { BB_POLICY_LEARNED, 0, 0u, 0.0f, 0.0f, 0, { 0.0f, 0.1f, 1.0f }, 0u, 0, BB_LOOKS_OFF, 0.0f,
-        0u };
+        0u, 0u };
     if (bb_bot_set_skill(0, &bot.skill) != BB_INVALID_ARGUMENT) {
         return (int)(bot.skill.reaction + bot.skill.settle + bot.skill.preaim_cut);
     }

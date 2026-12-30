@@ -11,10 +11,10 @@ GAME = ROOT / 'src/cstrike/regamedll'
 # What the shipped policy and looks were tested with. Change a value only together with a test of the whole.
 TESTED = {
     'bot_type': 'zbot', 'bot_brain_onset': '1', 'bot_brain_odds_off': '15', 'bot_brain_sidestep': '0',
-    'bot_brain_looks': '2', 'bot_brain_stops': '1', 'bot_brain_hurry': '0', 'bot_brain_lookout': '0',
-    'bot_brain_place_costs': '0', 'bot_brain_beside_cost': '0.15', 'bot_brain_temperature': '1',
-    'bot_brain_grenade_presence': '1', 'bot_brain_grenade_lead': '1', 'bot_brain_grenade_places': '0',
-    'bot_brain_grenade_run': '0',
+    'bot_brain_looks': '2', 'bot_brain_wall_looks': '1', 'bot_brain_stops': '1', 'bot_brain_hurry': '0',
+    'bot_brain_lookout': '0', 'bot_brain_place_costs': '0', 'bot_brain_beside_cost': '0.15',
+    'bot_brain_temperature': '1', 'bot_brain_grenade_presence': '1', 'bot_brain_grenade_lead': '1',
+    'bot_brain_grenade_places': '0', 'bot_brain_grenade_run': '0',
 }
 MAPS = ('de_dust2', 'de_inferno', 'de_nuke', 'de_train')
 
@@ -55,6 +55,7 @@ class BotDefaultsTests(unittest.TestCase):
             self.assertEqual(float(constant(f'Server{name}').rstrip('f')), float(defaults[f'bot_brain_{name.lower()}']))
         self.assertEqual(value(constant('ServerLooks')), defaults['bot_brain_looks'])
         self.assertEqual(constant('ServerStops'), defaults['bot_brain_stops'])
+        self.assertEqual(constant('ServerWallLooks'), defaults['bot_brain_wall_looks'])
         rules = [int(value(rule)) for rule in constant('ServerOddsOff').split(' | ')]
         self.assertEqual(str(sum(1 << rule for rule in rules)), defaults['bot_brain_odds_off'])
 
