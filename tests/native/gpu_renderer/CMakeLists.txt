@@ -323,13 +323,13 @@ foreach(case single multisample sample-counts every-lamp sizes depth-ranges cove
   cse_add_driver_test(bloom-${case} COMMAND gpu_bloom_tests ${case})
 endforeach()
 
-# Ambient occlusion in the engine's own order of drawing, with the views of ../ambient_occlusion_views and the real
-# backend.
+# Ambient occlusion and bloom in the engine's own order of drawing, with the views of ../ambient_occlusion_views and the
+# real backend.
 include("${CSE_ROOT}/tests/native/ambient_occlusion_views/engine_view.cmake")
 cse_add_occlusion_engine_view(occlusion_engine_view)
 cse_add_fixture(gpu_occlusion_view_tests SOURCES occlusion_view_tests.cpp "${native}/../backend.cpp"
   "${native}/legacy_dispatch.cpp" "${native}/frame_stream.cpp" "${CSE_ROOT}/src/engine/night_vision_gpu.cpp"
-  LIBRARIES occlusion_engine_view ambient_occlusion)
+  LIBRARIES occlusion_engine_view ambient_occlusion bloom volumetric_fog)
 target_include_directories(gpu_occlusion_view_tests PRIVATE "${native}/.." "${CSE_ROOT}/src/engine"
   "${CSE_ROOT}/src/public")
 target_compile_definitions(gpu_occlusion_view_tests PRIVATE CSE_ENABLE_GPU_RENDERER=1
@@ -337,6 +337,7 @@ target_compile_definitions(gpu_occlusion_view_tests PRIVATE CSE_ENABLE_GPU_RENDE
 foreach(case strength-zero later-things passes night-vision)
   cse_add_driver_test(occlusion-view-${case} COMMAND gpu_occlusion_view_tests ${case})
 endforeach()
+cse_add_driver_test(bloom-view-lamps COMMAND gpu_occlusion_view_tests lamps)
 
 # Draws in volumetric fog and the passes that fill its grid, with the reference of ../volumetric_fog.
 cse_add_fixture(gpu_fog_shader_tests SOURCES fog_shader_tests.cpp sdl_probe.cpp "${fog_reference}/fog_reference.cpp"

@@ -10,6 +10,8 @@ namespace nightvision {
 
 // Applies the current request to the rectangle (GL window coordinates, bottom-left origin) of the main view.
 void ApplyToView(int x, int y, int width, int height);
+// Whether ApplyToView has something to do in the view that is being drawn. Changes nothing.
+bool WillApply();
 // Releases OpenGL resources and forgets the request, adaptation and unavailable mark.
 void Shutdown();
 

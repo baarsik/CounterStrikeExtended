@@ -130,11 +130,11 @@ void TestDefaults() {
         Join(module);
         RequireState(Status::Prohibited, true);
     }
-    // A file from before this feature stays valid, and one note shows the line to add.
+    // A file from before this feature stays valid, and a note for each feature shows the line to add.
     std::vector<Message> messages;
     const std::string older = "{\"features\": {\"soft_smoke\": \"allow\", \"volumetric_fog\": \"off\"}}";
     assert(cse::features::ReadFeatureFile(older, table, messages) != nullptr);
-    assert(messages.size() == 1 && !messages[0].mistake && messages[0].line == 0);
+    assert(messages.size() == table.size - 2 && !messages[0].mistake && messages[0].line == 0);
     assert(messages[0].text.find("\"ambient_occlusion\": \"default\"") != std::string::npos);
 }
 

@@ -44,6 +44,9 @@ enum class Drawing {
     None,
     // The same, but it could if the player turned antialiasing off.
     OnlyWithoutAntialiasing,
+    // The renderer can draw the feature, but the player has chosen Low for cl_effect_quality, which leaves it out
+    // unless the server requires it.
+    OnlyHighQuality,
 };
 
 // Asked for the current map, with its fog or null. Without mayCreate this player does not get to see the feature. The

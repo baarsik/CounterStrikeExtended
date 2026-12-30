@@ -133,7 +133,9 @@ Status StatusOf(const ClientFeature& feature) {
         const bool lostThroughHltv = decision.throughHltv && !feature.known->hltv && feature.offered != 0;
         return lostThroughHltv ? Status::Hltv : Status::Prohibited;
     }
-    if (DrawingOf(feature) != Drawing::Full) {
+    const Drawing drawing = DrawingOf(feature);
+    const bool leftOut = drawing == Drawing::OnlyHighQuality;
+    if (drawing != Drawing::Full && !leftOut) {
         return feature.known->fog && decision.fog ? Status::RendererFlatFog : Status::Renderer;
     }
     if (!feature.required) {
@@ -142,6 +144,9 @@ Status StatusOf(const ClientFeature& feature) {
         }
         if (feature.turnedOff) {
             return feature.known->fog && decision.fogFromServer ? Status::TurnedOffFlatFog : Status::TurnedOff;
+        }
+        if (leftOut) {
+            return Status::LowQuality;
         }
     }
     if (feature.known->fog && !decision.fog) {
@@ -161,6 +166,9 @@ int VersionInUse(const ClientFeature& feature) {
             return feature.version;
         case Status::Changed:
             // Only the next map uses the new setting.
+            if (DrawingOf(feature) == Drawing::OnlyHighQuality) {
+                return 0;
+            }
             return feature.known->fog && !decision.fog ? 0 : feature.version;
         default:
             return 0;
@@ -209,6 +217,7 @@ std::string RequirementProblem(int number, const Choice& choice) {
     switch (DrawingOf(*feature)) {
         case Drawing::Full:
         case Drawing::Flat:
+        case Drawing::OnlyHighQuality:
             break;
         case Drawing::None:
             return "This server requires " + name +
@@ -305,6 +314,9 @@ void PrintFeature(const ClientFeature& feature) {
             break;
         case Status::TurnedOffFlatFog:
             text = std::string("turned off by ") + variable + ", flat fog instead";
+            break;
+        case Status::LowQuality:
+            text = "left out by cl_effect_quality 0";
             break;
         case Status::NoFog:
             text = "allowed, but the server sent no fog for this map";

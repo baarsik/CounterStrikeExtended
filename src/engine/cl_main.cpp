@@ -6,6 +6,7 @@
 #endif
 
 #include "ambient_occlusion.h"
+#include "bloom.h"
 #include "client.h"
 #include "cse_client_features.h"
 #include "cse_features.h"
@@ -413,8 +414,9 @@ void CL_ClearClientState()
     CL_ResetClock();
     // Before the fog line that it was started for goes.
     VolumetricFog_ClearMap();
-    // Before the next server says whether it allows shade.
+    // Before the next server says whether it allows shade and glow.
     AmbientOcclusion_ClearMap();
+    Bloom_ClearMap();
     CL_ResetCseFeatures();
 
 	Q_memset( &cl, 0, sizeof( cl ) );

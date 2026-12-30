@@ -1,6 +1,7 @@
 #include "cse_feature_drawing.h"
 
 #include "ambient_occlusion.h"
+#include "bloom.h"
 #include "cse_client_features.h"
 #include "cvar.h"
 #include "render/backend.h"
@@ -10,6 +11,7 @@
 namespace {
 
 constexpr char kAmbientOcclusion[] = "ambient_occlusion";
+constexpr char kBloom[] = "bloom";
 constexpr char kSoftSmoke[] = "soft_smoke";
 constexpr char kVolumetricFog[] = "volumetric_fog";
 
@@ -41,6 +43,13 @@ Drawing DrawingOfAmbientOcclusion(const cse::fog::Fog*, bool mayCreate) {
     return DrawingOfEffect(mayCreate, AmbientOcclusion_MayDraw, AmbientOcclusion_Support);
 }
 
+// Reading the scene a second time costs as much at every quality, so Low leaves bloom out. What it needs is created
+// all the same, because the quality can change at any time.
+Drawing DrawingOfBloom(const cse::fog::Fog*, bool mayCreate) {
+    const Drawing drawing = DrawingOfEffect(mayCreate, Bloom_MayDraw, Bloom_Support);
+    return drawing == Drawing::Full && !CL_HighEffectQuality() ? Drawing::OnlyHighQuality : drawing;
+}
+
 Drawing DrawingOfSoftSmoke(const cse::fog::Fog*, bool mayCreate) {
     return DrawingOfEffect(mayCreate, SoftSmoke_MayDraw, SoftSmoke_Support);
 }
@@ -58,6 +67,7 @@ Drawing DrawingOfVolumetricFog(const cse::fog::Fog* fog, bool mayCreate) {
 #if defined(CSE_ENABLE_GPU_RENDERER)
 void StopDrawing() {
     AmbientOcclusion_StopRenderer();
+    Bloom_StopRenderer();
     VolumetricFog_StopRenderer();
     SoftSmoke_StopRenderer();
 }
@@ -68,6 +78,7 @@ void StopDrawing() {
 void CL_InitCseFeatureDrawing() {
     Cvar_RegisterVariable(&cl_effect_quality);
     CL_SetCseDrawingCheck(kAmbientOcclusion, DrawingOfAmbientOcclusion, AmbientOcclusion_MayDraw);
+    CL_SetCseDrawingCheck(kBloom, DrawingOfBloom, Bloom_MayDraw);
     CL_SetCseDrawingCheck(kSoftSmoke, DrawingOfSoftSmoke, SoftSmoke_MayDraw);
     CL_SetCseDrawingCheck(kVolumetricFog, DrawingOfVolumetricFog, VolumetricFog_MayDraw);
     CL_SetCseFogCheck(VolumetricFog_IsDrawn);
@@ -79,6 +90,7 @@ void CL_StartCseFeatureDrawing() {
     cse::render::RenderThread& thread = *cse::render::BackendRenderThread();
     cse::render::SetBackendShutdownCallback(StopDrawing);
     AmbientOcclusion_StartRenderer(session, thread);
+    Bloom_StartRenderer(session, thread);
     SoftSmoke_StartRenderer(session, thread);
     VolumetricFog_StartRenderer(session, thread);
 #endif
@@ -90,6 +102,10 @@ bool CL_HighEffectQuality() {
 
 bool AmbientOcclusion_Allowed() {
     return CL_CseFeatureVersion(kAmbientOcclusion) != 0;
+}
+
+bool Bloom_Allowed() {
+    return CL_CseFeatureVersion(kBloom) != 0;
 }
 
 bool SoftSmoke_Allowed() {

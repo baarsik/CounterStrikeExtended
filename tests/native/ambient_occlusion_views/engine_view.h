@@ -20,6 +20,10 @@ struct Settings {
     // What stands for the decision of the server and the player.
     bool allowed = true;
     bool highQuality = true;
+    // The same for bloom.
+    bool bloomAllowed = false;
+    // Whether the client library asks for night vision.
+    bool wantsNightVision = false;
     // Of the shade, or negative for the one of the game.
     float strength = -1.0f;
     // The marks of smooth colors and light around a view.
@@ -38,13 +42,20 @@ enum class Fog {
     Free,
 };
 
-// Creates the textures and the map for a window of this size. The graphics API must be connected.
-void SetUp(int width, int height);
+// Creates the textures and the map for a window of this size. The graphics API must be connected. With lamps the map
+// also has one on a wall, "lamp", and one of each kind of entity: "lantern", which hides what is behind it, "shade",
+// which does not, and the sprite "glow". SetThings chooses which of them the view shows.
+void SetUp(int width, int height, bool hasLamps = false);
 void SetThings(const Things& things);
 // Where the sprite is. With a point of an entity's model it follows that, if the model has it.
 void PlaceSprite(const std::array<float, 3>& origin, int owner = 0, int point = 0);
 // The only point that any model has.
 void SetAttachmentPoint(int owner, int point, const std::array<float, 3>& place);
+// Moves an entity or turns it.
+void PlaceEntity(const std::string& name, const std::array<float, 3>& origin, const std::array<float, 3>& angles);
+void SetStrengthOf(const std::string& name, int amount, const std::array<int, 3>& color = {});
+// The switch of an entity. Its lamps then show another texture.
+void SwitchOff(const std::string& name, bool off);
 // The fog that the server of this map has.
 void SetServerFog(Fog fog);
 // What the game decides about the fog of the next view while it draws one: density 0 is no fog.

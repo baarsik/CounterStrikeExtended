@@ -99,6 +99,10 @@ static int shadedMapsCleared;
 void AmbientOcclusion_ClearMap() {
     ++shadedMapsCleared;
 }
+static int glowingMapsCleared;
+void Bloom_ClearMap() {
+    ++glowingMapsCleared;
+}
 void CL_PrecacheBSPModels(const char*) {}
 void CL_Disconnect() {}
 void CL_InitSpectator() {}
@@ -344,6 +348,7 @@ int main() {
     Check(featureResets == 1, "a new connection or map forgets the features the last server allowed");
     Check(fogMapsCleared == 1, "a new connection or map ends the work on the light of the last map's fog");
     Check(shadedMapsCleared == 1, "a new connection or map gives ambient occlusion another try");
+    Check(glowingMapsCleared == 1, "a new connection or map forgets the lamps of the last one");
     Check(Load("scope.tga") == red, "ordinary TGA request prefers WebP");
     files["Scope.TGA"] = Targa(0, 255, 0);
     SetConsistency({"./Scope.TGA"});

@@ -126,6 +126,10 @@ void ApplyToView(int x, int y, int width, int height) {
     }
 }
 
+bool WillApply() {
+    return R_IsMainView() && !unavailable && slot.Current(FrameNumber()).has_value();
+}
+
 void Shutdown() {
     if (!render::UsingGpu()) {
         renderer.Shutdown();

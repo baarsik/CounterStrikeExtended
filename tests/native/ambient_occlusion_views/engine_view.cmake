@@ -17,11 +17,12 @@ function(cse_add_occlusion_engine_view target)
         DrawGLPoly R_SetRenderMode R_DrawSequentialPoly R_RecursiveWorldNode R_DrawWorld
         R_DrawSkyAndWater R_DrawBrushModel)
     set(triangle_functions R_RenderFinalFog)
-    set(main_functions R_RotateForEntity R_IsSolidBrushEntity R_DrawOtherEntity R_DrawSpriteEntities
+    set(main_functions R_PlaceEntity R_RotateForEntity R_IsSolidBrushEntity R_DrawOtherEntity R_DrawSpriteEntities
         R_DrawEntitiesOnList R_DrawSolidBrushEntities R_DrawOtherEntities R_DrawSkyAndWaterAfterBrushes
-        R_DrawBrushesAndFindWater R_DrawRestWithShade "line:^constexpr double kNearPlane" R_AdjustHorizontalFov
-        R_VerticalFov R_ServerFarPlane "line:^static bool isMainView" R_SetMainView R_IsMainView R_ViewRectangle
-        R_ViewSpread R_Clear R_SetupGL R_SetupFrame R_RenderScene R_RenderView)
+        R_DrawBrushesAndFindWater R_DrawsSolidWorldFirst R_DrawRestAfterSolidWorld
+        "line:^constexpr double kNearPlane" R_AdjustHorizontalFov R_VerticalFov R_ServerFarPlane
+        "line:^static bool isMainView" R_SetMainView R_IsMainView R_ViewRectangle R_ViewSpread R_Clear R_SetupGL
+        R_SetupFrame R_RenderScene R_RenderView)
     foreach(part "gl_warp;warp" "gl_draw;draw" "gl_rsurf;surface" "r_triangle;triangle" "gl_rmain;main")
         list(GET part 0 source)
         list(GET part 1 group)
@@ -32,11 +33,12 @@ function(cse_add_occlusion_engine_view target)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${extract}")
 
     add_library(${target} STATIC "${occlusion_views_directory}/engine_view.cpp"
-        "${occlusion_views_directory}/graphics_slots.cpp" "${engine}/ambient_occlusion.cpp"
-        "${engine}/effect_view.cpp" "${engine}/mathlib.cpp")
+        "${occlusion_views_directory}/graphics_slots.cpp" "${engine}/ambient_occlusion.cpp" "${engine}/bloom.cpp"
+        "${engine}/bloom_map.cpp" "${engine}/bloom_view.cpp" "${engine}/bloom_world.cpp" "${engine}/effect_view.cpp"
+        "${engine}/mathlib.cpp" "${engine}/world_effect.cpp")
     # The tests choose the strength of the shade in the place where the view is described.
     set_source_files_properties("${engine}/ambient_occlusion.cpp" PROPERTIES
-        COMPILE_DEFINITIONS DescribeEffectView=DescribeTestView)
+        COMPILE_DEFINITIONS DescribeWorldView=DescribeTestView)
     target_compile_features(${target} PUBLIC cxx_std_17)
     target_include_directories(${target} PUBLIC "${occlusion_views_directory}")
     target_include_directories(${target} PRIVATE "${output}")

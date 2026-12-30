@@ -1,8 +1,11 @@
 // Loads any bytes as a map with the loader of the client or of the dedicated server, then uses the map as the game
-// does: visibility, movement and light traces, light maps, polygons, animated textures and the drawing order.
+// does: visibility, movement and light traces, light maps, polygons, animated textures, the drawing order and the lamps
+// of bloom.
 #if defined(CSE_DEDICATED_ENGINE)
 #include "model.h"
 #else
+#include "bloom_map.h"
+#include "bloom_world.h"
 #include "gl_model.h"
 #include "glquake.h"
 #include "smooth_light.h"
@@ -68,7 +71,8 @@ std::vector<byte> MakeWad() {
     constexpr int Width = 16;
     constexpr int PixelBytes = Width * Width / 64 * (64 + 16 + 4 + 1);
     constexpr unsigned short PaletteEntries = 256;
-    const char* const names[] = {"WALL", "!WATER", "SKY", "{FENCE", "SCROLLBELT", "+0LAMP", "+1LAMP", "+ALAMP"};
+    const char* const names[] = {"WALL", "!WATER", "SKY", "{FENCE", "SCROLLBELT", "+0LAMP", "+1LAMP", "+ALAMP",
+        "~LIGHT"};
     std::vector<byte> bytes(sizeof(wadinfo_t));
     std::vector<lumpinfo_t> directory;
     for (const char* name : names) {
@@ -87,7 +91,9 @@ std::vector<byte> MakeWad() {
         Append(bytes, texture);
         bytes.resize(bytes.size() + PixelBytes, 1);
         Append(bytes, PaletteEntries);
-        bytes.resize(bytes.size() + PaletteEntries * 3, 2);
+        constexpr byte Dark = 2;
+        constexpr byte Bright = 250;
+        bytes.resize(bytes.size() + PaletteEntries * 3, name[0] == '~' ? Bright : Dark);
         entry.disksize = static_cast<int>(bytes.size()) - entry.filepos;
         directory.push_back(entry);
     }
@@ -262,6 +268,15 @@ int GL_LoadTexture(char*, GL_TEXTURETYPE, int width, int height, byte* pixels, q
     constexpr int LastPaletteByte = 256 * 3 - 1;
     readBytes = readBytes + pixels[0] + pixels[static_cast<std::size_t>(width) * height - 1] + palette[LastPaletteByte];
     return 1;
+}
+
+// As the game does it with a renderer that can draw bloom.
+void Bloom_BeginTextures(bool) {
+    cse::bloom::ForgetTextures();
+}
+
+void Bloom_AddTexture(const texture_s& texture, const std::uint8_t* texels, const std::uint8_t* palette) {
+    cse::bloom::RememberTexture(texture, texels, palette);
 }
 
 #include "client_loader.inc"
@@ -559,6 +574,28 @@ void ReadBorders(const model_t& map) {
     }
 }
 
+// Finds the lamps and reads what a view takes from them.
+void FindLamps(const model_t& map) {
+    const cse::bloom::WorldLamps lamps = cse::bloom::FindWorldLamps(map);
+    if (lamps.surfaces.size() > cse::bloom::kMostSurfaceLamps || lamps.sprites.size() > cse::bloom::kMostSpriteLamps ||
+        !std::is_sorted(lamps.surfaces.begin(), lamps.surfaces.end())) {
+        std::abort();
+    }
+    for (const msurface_t* lamp : lamps.surfaces) {
+        const bool isInMap = lamp >= map.surfaces && lamp < map.surfaces + map.numsurfaces;
+        if (!isInMap || !lamp->polys || lamp->polys->numverts <= 0 ||
+            lamp->polys->numverts > static_cast<int>(cse::bloom::kMostLampCorners) ||
+            !cse::bloom::IsBright(cse::bloom::LookOf(*lamp->texinfo->texture))) {
+            std::abort();
+        }
+    }
+    for (const cse::bloom::SpriteLamp& sprite : lamps.sprites) {
+        if (!std::isfinite(sprite.place[0] + sprite.place[1] + sprite.place[2]) || !std::isfinite(sprite.behind)) {
+            std::abort();
+        }
+    }
+}
+
 void Draw(model_t* map, const std::vector<Point>& places) {
     constexpr int FirstModel = 1;
     std::fill(std::begin(d_lightstylevalue), std::end(d_lightstylevalue), NormalLight);
@@ -575,6 +612,7 @@ void Draw(model_t* map, const std::vector<Point>& places) {
     waterchain = nullptr;
     GL_BuildLightmaps();
     ReadBorders(*map);
+    FindLamps(*map);
     for (int index = 0; index < map->numtextures; ++index) {
         if (map->textures[index]) {
             map->textures[index]->texturechain = nullptr;

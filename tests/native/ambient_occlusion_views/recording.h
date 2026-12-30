@@ -1,9 +1,10 @@
 #pragma once
 
-// Stand-ins for the backend, the session and the renderer of ambient occlusion. The recorder of the draws is the
-// production one, so the engine reads real state from it.
+// Stand-ins for the backend, the session and the renderers of ambient occlusion and bloom. The recorder of the draws is
+// the production one, so the engine reads real state from it.
 
 #include "render/native/ambient_occlusion_renderer.h"
+#include "render/native/bloom_renderer.h"
 
 #include <cstddef>
 #include <string>
@@ -27,7 +28,7 @@ enum class DepthReads {
 };
 
 // Connects the graphics API, sets the map up and starts the renderer.
-void Start(Threading threading = Threading::Inline, DepthReads depth = DepthReads::Yes);
+void Start(Threading threading = Threading::Inline, DepthReads depth = DepthReads::Yes, bool hasLamps = false);
 void Stop();
 // A renderer that restarts, as after a new window.
 void Restart(DepthReads depth);
@@ -49,6 +50,14 @@ std::vector<DrawMarks> TakeMarks();
 
 // What the renderer was asked to draw.
 std::vector<cse::occlusion::OcclusionFrame> TakeFrames();
+// What the renderer of bloom was asked to do in one view.
+struct GlowWork {
+    cse::bloom::BloomFrame frame;
+    cse::bloom::BloomLamps lamps;
+    bool isDrawn = false; // And not only looked for.
+};
+std::vector<GlowWork> TakeGlows();
+// Of either renderer.
 void FailPreparing(bool fails);
 void FailDrawing(bool fails);
 // Renderers with resources on the graphics card.

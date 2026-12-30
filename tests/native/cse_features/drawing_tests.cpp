@@ -1,8 +1,9 @@
-// Checks how a server's choice and the renderer decide together about soft smoke, volumetric fog and ambient occlusion,
-// with the real feature table and the real client code. The renderer is a stand-in.
+// Checks how a server's choice and the renderer decide together about soft smoke, volumetric fog, ambient occlusion and
+// bloom, with the real feature table and the real client code. The renderer is a stand-in.
 #include "cse_feature_drawing.h"
 
 #include "ambient_occlusion.h"
+#include "bloom.h"
 #include "client.h"
 #include "cmd.h"
 #include "conprint.h"
@@ -31,6 +32,7 @@ using cse::clientfeatures::Status;
 using cse::features::Mode;
 
 constexpr char kAmbientOcclusion[] = "ambient_occlusion";
+constexpr char kBloom[] = "bloom";
 constexpr char kSoftSmoke[] = "soft_smoke";
 constexpr char kVolumetricFog[] = "volumetric_fog";
 constexpr char kFogAllowed[] = "1,01";
@@ -49,8 +51,9 @@ struct EffectRenderer {
 };
 EffectRenderer smokeRenderer;
 EffectRenderer occlusionRenderer;
+EffectRenderer bloomRenderer;
 
-// Both effects follow the same rules. The policies are about this one only.
+// These effects follow the same rules. The policies are about this one only.
 struct Effect {
     std::string name;
     const char* allowed;
@@ -61,6 +64,7 @@ struct Effect {
 const Effect kEffects[] = {
     {kSoftSmoke, "1,1", "1,!1", smokeRenderer, SoftSmoke_Allowed},
     {kAmbientOcclusion, "1,001", "1,00!1", occlusionRenderer, AmbientOcclusion_Allowed},
+    {kBloom, "1,0001", "1,000!1", bloomRenderer, Bloom_Allowed},
 };
 
 // Whether there is a GPU renderer without a known failure, and whether volumetric fog can be prepared on it.
@@ -162,7 +166,7 @@ void TestVariables() {
     assert(!CL_HighEffectQuality());
     variables.at("cl_effect_quality")->value = 1.0f;
     assert(CL_HighEffectQuality());
-    assert(!SoftSmoke_Allowed() && !VolumetricFog_Allowed() && !AmbientOcclusion_Allowed());
+    assert(!SoftSmoke_Allowed() && !VolumetricFog_Allowed() && !AmbientOcclusion_Allowed() && !Bloom_Allowed());
 }
 
 void TestAllowed(const Effect& effect) {
@@ -257,8 +261,10 @@ void TestEffectQuality() {
     fogPreparations = 0;
     smokeRenderer.supportQuestions = 0;
     occlusionRenderer.supportQuestions = 0;
+    bloomRenderer.supportQuestions = 0;
     const std::map<std::string, bool*> renderers = {{kSoftSmoke, &smokeRenderer.mayDraw},
-        {kVolumetricFog, &fogMayDraw}, {kAmbientOcclusion, &occlusionRenderer.mayDraw}};
+        {kVolumetricFog, &fogMayDraw}, {kAmbientOcclusion, &occlusionRenderer.mayDraw},
+        {kBloom, &bloomRenderer.mayDraw}};
     for (const auto& [drawn, mayDraw] : renderers) {
         for (const auto& renderer : renderers) {
             *renderer.second = renderer.second == mayDraw;
@@ -270,7 +276,37 @@ void TestEffectQuality() {
     for (const auto& renderer : renderers) {
         *renderer.second = true;
     }
-    assert(fogPreparations == 0 && smokeRenderer.supportQuestions == 0 && occlusionRenderer.supportQuestions == 0);
+    assert(fogPreparations == 0 && smokeRenderer.supportQuestions == 0 && occlusionRenderer.supportQuestions == 0 &&
+        bloomRenderer.supportQuestions == 0);
+}
+
+// Low leaves only bloom out, at once and only as long as the server does not require it.
+void TestLowQuality() {
+    cvar_t& quality = *variables.at("cl_effect_quality");
+    for (const Effect& effect : kEffects) {
+        const bool isBloom = effect.name == kBloom;
+        Join(effect, effect.allowed, EffectSupport::Yes);
+        quality.value = 0.0f;
+        RequireStatus(effect, isBloom ? Status::LowQuality : Status::On);
+        printStatus();
+        quality.value = 1.0f;
+        RequireStatus(effect, Status::On);
+
+        quality.value = 0.0f;
+        Join(effect, effect.required, EffectSupport::Yes, 0.0f);
+        RequireStatus(effect, Status::Required);
+        assert(LeaveReason().empty());
+        // Everything is created although the quality is low, because the player can change it during the game.
+        effect.renderer.supportQuestions = 0;
+        Join(effect, effect.allowed, EffectSupport::Yes);
+        assert(effect.renderer.supportQuestions > 0);
+        // The other reasons come first.
+        Join(effect, effect.allowed, EffectSupport::No);
+        RequireStatus(effect, Status::Renderer);
+        Join(effect, effect.allowed, EffectSupport::Yes, 0.0f);
+        RequireStatus(effect, Status::TurnedOff);
+        quality.value = 1.0f;
+    }
 }
 
 // Every answer about a map without fog. Nothing is prepared for it, and nobody has to leave.
@@ -353,9 +389,12 @@ void TestFogWithoutServer() {
 void TestRendererLifetime() {
     calls.clear();
     CL_StartCseFeatureDrawing();
-    assert((calls == std::vector<std::string>{"start shade", "start", "start fog"}) && shutdownCallback != nullptr);
+    assert((calls == std::vector<std::string>{"start shade", "start glow", "start", "start fog"}));
+    assert(shutdownCallback != nullptr);
     shutdownCallback();
-    assert((calls == std::vector<std::string>{"start shade", "start", "start fog", "stop shade", "stop fog", "stop"}));
+    // The glow uses the renderer of the fog.
+    assert((calls == std::vector<std::string>{"start shade", "start glow", "start", "start fog", "stop shade",
+        "stop glow", "stop fog", "stop"}));
 }
 }
 
@@ -375,6 +414,24 @@ cse::EffectSupport AmbientOcclusion_Support() {
 
 bool AmbientOcclusion_MayDraw() {
     return occlusionRenderer.mayDraw;
+}
+
+void Bloom_StartRenderer(cse::render::GpuSession& session, cse::render::RenderThread& thread) {
+    assert(&session == kSession && &thread == kThread);
+    calls.push_back("start glow");
+}
+
+void Bloom_StopRenderer() {
+    calls.push_back("stop glow");
+}
+
+cse::EffectSupport Bloom_Support() {
+    ++bloomRenderer.supportQuestions;
+    return bloomRenderer.support;
+}
+
+bool Bloom_MayDraw() {
+    return bloomRenderer.mayDraw;
 }
 
 SoftSmokeSupport SoftSmoke_Support() {
@@ -465,6 +522,7 @@ int main() {
         TestFailureDuringMap(effect);
     }
     TestEffectQuality();
+    TestLowQuality();
     TestMapWithoutFog();
     TestMapWithFog();
     TestFogWithLateLight();

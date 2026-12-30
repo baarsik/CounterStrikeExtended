@@ -43,8 +43,9 @@ image exercise:
 - Owned request strings, programmatic
   RGBA/BGRA overwrites, texture deletion, and owner destruction.
 
-The connection cleanup must also forget the server's extended features and call `VolumetricFog_ClearMap` and
-`AmbientOcclusion_ClearMap` once each, so that no work or failure of the last map reaches the next one.
+The connection cleanup must also forget the server's extended features and call `VolumetricFog_ClearMap`,
+`AmbientOcclusion_ClearMap` and `Bloom_ClearMap` once each, so that no work or failure of
+the last map reaches the next one.
 
 These fixtures verify loader/cache behavior. Full Windows builds and gameplay or
 visual acceptance remain separate validation.

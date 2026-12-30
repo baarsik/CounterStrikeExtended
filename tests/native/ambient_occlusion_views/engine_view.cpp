@@ -2,6 +2,8 @@
 #include "glquake.h"
 #include "client.h"
 #include "ambient_occlusion.h"
+#include "bloom.h"
+#include "bloom_world.h"
 #include "conprint.h"
 #include "cse_client_features.h"
 #include "cse_feature_drawing.h"
@@ -16,6 +18,7 @@
 #include "sound.h"
 #include "sys.h"
 #include "volumetric_fog.h"
+#include "world_effect.h"
 #include "../common/r_studioint.h"
 #include "../pm_shared/pm_movevars.h"
 #include "render/backend.h"
@@ -117,6 +120,7 @@ int r_framecount;
 int r_visframecount = 1;
 int skytexturenum = -1;
 int gSkyTexNumber[6];
+byte texgammatable[256];
 constexpr int kFirstTextureUnit = 0x835E; // GL_TEXTURE0_SGIS
 int TEXTURE0_SGIS = kFirstTextureUnit;
 int TEXTURE1_SGIS = kFirstTextureUnit + 1;
@@ -265,7 +269,8 @@ qboolean R_UsingShaders() {
 }
 
 texture_t* R_TextureAnimation(msurface_t* surface) {
-    return surface->texinfo->texture;
+    texture_t* texture = surface->texinfo->texture;
+    return currententity->curstate.frame != 0.0f && texture->alternate_anims ? texture->alternate_anims : texture;
 }
 
 qboolean CL_IsDevOverviewMode() {
@@ -299,6 +304,10 @@ bool AmbientOcclusion_Allowed() {
     return settings.allowed;
 }
 
+bool Bloom_Allowed() {
+    return settings.bloomAllowed;
+}
+
 bool CL_HighEffectQuality() {
     return settings.highQuality;
 }
@@ -309,6 +318,11 @@ const cse::fog::Fog* CL_CseFog() {
 
 bool VolumetricFog_InView() {
     return serverFog == occlusion_views::Fog::Matched || serverFog == occlusion_views::Fog::Free;
+}
+
+// The renderers in these tests have no grid.
+const cse::volfog::VolumetricFogRenderer* VolumetricFog_Renderer() {
+    return nullptr;
 }
 
 void VolumetricFog_BeginView() {
@@ -350,14 +364,18 @@ void cse::nightvision::ApplyToView(int x, int y, int width, int height) {
     }
 }
 
+bool cse::nightvision::WillApply() {
+    return settings.wantsNightVision && R_IsMainView();
+}
+
 namespace cse {
 
-// ambient_occlusion.cpp calls this in the place of DescribeEffectView, for the view that it is a part of.
+// ambient_occlusion.cpp calls this in the place of DescribeWorldView, for the view that it is a part of.
 bool DescribeTestView(const render::SceneExtent& scene, render::EffectView& view) {
     if (settings.strength >= 0.0f) {
         static_cast<occlusion::OcclusionFrame&>(view).strength = settings.strength;
     }
-    return DescribeEffectView(scene, view);
+    return DescribeWorldView(scene, view);
 }
 
 } // namespace cse
@@ -409,6 +427,10 @@ struct Map {
     mleaf_t open = {};
     mleaf_t solid = {};
     cl_entity_t worldEntity = {};
+    // Only a map with lamps has these.
+    std::vector<texture_t*> textureList;
+    std::vector<dmodel_t> parts;
+    std::string entityText;
 };
 std::unique_ptr<Map> map;
 
@@ -515,6 +537,98 @@ void AddOtherModel(const std::string& name, modtype_t type) {
     model->name = name;
     model->engine.type = type;
     map->models[name] = std::move(model);
+}
+
+constexpr char kLampTexture[] = "+0~lamp";
+constexpr float kHalfLamp = 12.0f;
+const Corner kGlowPlace = {120.0f, 185.0f, 75.0f};
+
+// Lit by the brightest light that a map can have.
+void AddLight(msurface_t& surface) {
+    constexpr int kExtent = 32;
+    constexpr int kPlaces = (kExtent / 16 + 1) * (kExtent / 16 + 1);
+    static std::array<color24, kPlaces> white;
+    white.fill({255, 255, 255});
+    std::fill(std::begin(surface.extents), std::end(surface.extents), static_cast<short>(kExtent));
+    std::fill(std::begin(surface.styles), std::end(surface.styles), static_cast<byte>(255));
+    surface.styles[0] = 0;
+    surface.samples = white.data();
+}
+
+// As the engine builds the polygons of a map, with the corners in clockwise order for who sees the bright side.
+void AddLampSurface(const std::string& name, const Box& box, int axis, bool upper) {
+    std::array<Corner, 4> corners = SideOf(box, axis, upper);
+    // SideOf counts them the other way around the axes x and z, seen from their upper end.
+    constexpr int kSideways = 1;
+    if (upper != (axis == kSideways)) {
+        std::reverse(corners.begin(), corners.end());
+    }
+    AddSurface(name, *map->textures.at(kLampTexture), 0, corners, axis, upper ? 1.0f : -1.0f);
+    AddLight(map->surfaces.back());
+}
+
+void AddLampModel(const std::string& name) {
+    auto model = std::make_unique<Model>();
+    model->name = name;
+    model->engine.type = mod_brush;
+    model->engine.firstmodelsurface = static_cast<int>(map->surfaces.size());
+    const Box box = {{-kHalfLamp, -kHalfLamp, -kHalfLamp}, {kHalfLamp, kHalfLamp, kHalfLamp}};
+    for (int axis = 0; axis < 3; ++axis) {
+        for (const bool upper : {false, true}) {
+            AddLampSurface(name, box, axis, upper);
+        }
+    }
+    model->engine.nummodelsurfaces = static_cast<int>(map->surfaces.size()) - model->engine.firstmodelsurface;
+    model->engine.radius = 2.0f * kHalfLamp;
+    map->models[name] = std::move(model);
+}
+
+void AddLampTexture(const std::string& name, const Color& color) {
+    Texture& texture = AddTexture(name, color);
+    std::copy(name.begin(), name.end(), texture.engine.name);
+    texture.engine.width = kTextureSize;
+    texture.engine.height = kTextureSize;
+    // As gl_model.cpp does while it loads a map.
+    const std::array<std::uint8_t, kTextureSize * kTextureSize> texels = {};
+    std::array<std::uint8_t, cse::bloom::kPaletteColors * 3> colors = {};
+    std::copy(color.begin(), color.end() - 1, colors.begin());
+    cse::bloom::RememberTexture(texture.engine, texels.data(), colors.data());
+}
+
+void AddLampTextures() {
+    cse::bloom::ForgetTextures();
+    AddLampTexture(kLampTexture, {255, 250, 240, 255});
+    AddLampTexture("+a~lamp", {60, 60, 60, 255});
+    map->textures.at(kLampTexture)->engine.alternate_anims = &map->textures.at("+a~lamp")->engine;
+}
+
+// What the map file says about the lamps.
+void DescribeLamps(int worldSurfaces) {
+    for (const auto& [name, texture] : map->textures) {
+        map->textureList.push_back(&texture->engine);
+    }
+    dmodel_t part = {};
+    part.numfaces = worldSurfaces;
+    map->parts.push_back(part);
+    map->entityText = "{\n\"classname\" \"worldspawn\"\n}\n";
+    for (const auto& [name, keys] : {std::pair{"lantern", "\"func_wall\""},
+            {"shade", "\"func_illusionary\" \"rendermode\" \"2\" \"renderamt\" \"255\""}}) {
+        const model_t& model = map->models.at(name)->engine;
+        part.firstface = model.firstmodelsurface;
+        part.numfaces = model.nummodelsurfaces;
+        map->entityText += "{ \"model\" \"*" + std::to_string(map->parts.size()) + "\" \"classname\" " + keys + " }\n";
+        map->parts.push_back(part);
+    }
+    map->entityText += "{ \"classname\" \"env_glow\" \"model\" \"sprites/glow01.spr\" \"rendermode\" \"5\" "
+        "\"renderamt\" \"255\" \"origin\" \"" + std::to_string(kGlowPlace[0]) + " " +
+        std::to_string(kGlowPlace[1]) + " " + std::to_string(kGlowPlace[2]) + "\" }\n";
+    map->world.textures = map->textureList.data();
+    map->world.numtextures = static_cast<int>(map->textureList.size());
+    map->world.submodels = map->parts.data();
+    map->world.numsubmodels = static_cast<int>(map->parts.size());
+    map->world.numsurfaces = static_cast<int>(map->surfaces.size());
+    map->world.nummodelsurfaces = worldSurfaces;
+    map->world.entities = map->entityText.data();
 }
 
 constexpr int kPlayerIndex = 1;
@@ -690,7 +804,7 @@ constexpr Color kWood = {140, 100, 60, 255};
 constexpr Color kWorldWater = {30, 60, 120, 200};
 constexpr Color kPoolWater = {20, 110, 60, 90};
 
-void AddWorld() {
+void AddWorld(bool hasLamps) {
     Texture& stone = AddTexture("stone", kStone);
     for (int axis = 0; axis < 3; ++axis) {
         for (const bool upper : {false, true}) {
@@ -701,6 +815,11 @@ void AddWorld() {
         }
     }
     AddBox("wall", stone, 0, {{90, 40, 0}, {150, 100, 60}});
+    if (hasLamps) {
+        // On the wall that the view looks at.
+        AddLampTextures();
+        AddLampSurface("lamp", {{255, 0, 130}, {256, 32, 162}}, 0, false);
+    }
     AddSurface("sky", AddTexture("sky", kStone), SURF_DRAWSKY, SideOf(kRoom, 2, true), 2, -1.0f);
     AddSurface("water", AddTexture("water", LateColor(kWorldWater)), SURF_DRAWTURB,
         SideOf({{-60, -220, 0}, {80, -90, 6}}, 2, true), 2, 1.0f);
@@ -740,7 +859,7 @@ void LinkWorld() {
 
 } // namespace
 
-void SetUp(int width, int height) {
+void SetUp(int width, int height, bool hasLamps) {
     glwidth = width;
     glheight = height;
     r_refdef = {};
@@ -770,7 +889,10 @@ void SetUp(int width, int height) {
     // As the engine does before a new map: the backend finds the shape of a surface by its address.
     cse::render::ClearBackendSurfaceMeshes();
     map = std::make_unique<Map>();
-    AddWorld();
+    for (std::size_t value = 0; value < std::size(texgammatable); ++value) {
+        texgammatable[value] = static_cast<byte>(value);
+    }
+    AddWorld(hasLamps);
     AddBrushModel("door", AddTexture("door", kWood), 0, {{180, -100, 0}, {200, -30, 110}});
     AddBrushModel("crate", AddTexture("crate", kWood), 0, {{100, -90, 0}, {140, -50, 40}});
     AddBrushModel("pool", AddTexture("pool", kPoolWater), SURF_DRAWTURB, {{-40, 140, -10}, {30, 220, 8}});
@@ -780,6 +902,11 @@ void SetUp(int width, int height) {
     AddOtherModel("carried weapon", mod_studio);
     AddOtherModel("sprite", mod_sprite);
     AddOtherModel("glow", mod_sprite);
+    if (hasLamps) {
+        AddLampModel("lantern");
+        AddLampModel("shade");
+        DescribeLamps(map->models.at("door")->engine.firstmodelsurface);
+    }
     LinkWorld();
 
     int index = kPlayerIndex;
@@ -794,6 +921,16 @@ void SetUp(int width, int height) {
     AddEntity("fence", ++index, kRenderTransAlpha);
     AddEntity("glass", ++index, kRenderTransTexture);
     AddEntity("glow", ++index, kRenderTransAdd);
+    if (hasLamps) {
+        AddEntity("lantern", ++index);
+        AddEntity("shade", ++index, kRenderTransTexture);
+        PlaceEntity("lantern", {100, 150, 120}, {0, 0, 0});
+        PlaceEntity("shade", {150, -60, 130}, {0, 0, 0});
+        PlaceEntity("glow", kGlowPlace, {0, 0, 0});
+        constexpr int kMostAmount = 255;
+        SetStrengthOf("shade", kMostAmount);
+        SetStrengthOf("glow", kMostAmount);
+    }
     for (int face = 0; face < static_cast<int>(std::size(gSkyTexNumber)); ++face) {
         gSkyTexNumber[face] = CreateTexture(LateColor({90, 130, static_cast<std::uint8_t>(180 + face * 10), 255}));
     }
@@ -823,6 +960,22 @@ void PlaceSprite(const std::array<float, 3>& origin, int owner, int point) {
     std::copy(origin.begin(), origin.end(), sprite.origin);
     sprite.curstate.skin = static_cast<short>(owner);
     sprite.curstate.body = point;
+}
+
+void PlaceEntity(const std::string& name, const std::array<float, 3>& origin, const std::array<float, 3>& angles) {
+    cl_entity_t& entity = *map->entities.at(name);
+    std::copy(origin.begin(), origin.end(), entity.origin);
+    std::copy(angles.begin(), angles.end(), entity.angles);
+}
+
+void SetStrengthOf(const std::string& name, int amount, const std::array<int, 3>& color) {
+    entity_state_t& state = map->entities.at(name)->curstate;
+    state.renderamt = amount;
+    state.rendercolor = {static_cast<byte>(color[0]), static_cast<byte>(color[1]), static_cast<byte>(color[2])};
+}
+
+void SwitchOff(const std::string& name, bool off) {
+    map->entities.at(name)->curstate.frame = off ? 1.0f : 0.0f;
 }
 
 void SetAttachmentPoint(int owner, int point, const std::array<float, 3>& place) {
@@ -921,6 +1074,11 @@ std::string NameOfTexture() {
         if (map->textures.at(name)->engine.gl_texturenum == currenttexture) {
             return name;
         }
+    }
+    // The other lamps are drawn as surfaces.
+    const auto lamp = map->textures.find(kLampTexture);
+    if (lamp != map->textures.end() && lamp->second->engine.gl_texturenum == currenttexture) {
+        return "shade";
     }
     return {};
 }

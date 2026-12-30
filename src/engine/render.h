@@ -70,6 +70,13 @@ ViewSpread R_ViewSpread();
 // client library.
 void R_SetMainView(bool isMainView);
 bool R_IsMainView();
+
+// Whether the view that is being drawn shows the solid world, for the effects that read it, before sky, water and
+// everything else.
+bool R_DrawsSolidWorldFirst();
+
+// The place and the angles that the view gives an entity with this origin.
+void R_PlaceEntity(const vec_t* origin, const struct cl_entity_s& entity, vec_t* place, vec_t* angles);
 #endif
 
 extern int r_dointerp;

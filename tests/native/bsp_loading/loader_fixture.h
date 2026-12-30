@@ -10,6 +10,7 @@
 #include <memory>
 #include <cassert>
 #include <cstdarg>
+#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <stdexcept>
@@ -152,6 +153,12 @@ int GL_LoadTexture(char*, GL_TEXTURETYPE, int, int, byte*, qboolean, int, byte*)
 void DT_LoadDetailTexture(char*, int) {}
 void Mod_AdSwap(texture_t*, int, byte**, byte**, int) {}
 void GL_SubdivideSurface(msurface_t*) {}
+// Whether bloom was told that the last textures belong to the map.
+static bool bloomSeesMapTextures;
+void Bloom_BeginTextures(bool isMap) {
+    bloomSeesMapTextures = isMap;
+}
+void Bloom_AddTexture(const texture_s&, const std::uint8_t*, const std::uint8_t*) {}
 #else
 void Mod_AdSwap(texture_t*, int, int) {}
 #endif
