@@ -2,6 +2,7 @@
 #include "shaders/shader_code.h"
 
 #ifdef CSE_GPU_SHADERS_METAL
+#include "metal_ambient_occlusion.h"
 #include "metal_blur.h"
 #include "metal_effect_vertex.h"
 #include "metal_glass.h"
@@ -16,6 +17,7 @@
 #endif
 
 #ifdef CSE_GPU_SHADERS_DXBC
+#include "dxbc_ambient_occlusion.h"
 #include "dxbc_blit.h"
 #include "dxbc_blur.h"
 #include "dxbc_effect_vertex.h"
@@ -31,6 +33,7 @@
 #endif
 
 #ifdef CSE_GPU_SHADERS_SPIRV
+#include "spirv_ambient_occlusion.h"
 #include "spirv_blit.h"
 #include "spirv_blur.h"
 #include "spirv_effect_vertex.h"
@@ -106,7 +109,16 @@
     SHADER(FogSkyDepth, VolumetricFog, FRAGMENT, 0, 0) \
     SHADER(FogVertex, VolumetricFog, VERTEX, 0, 0) \
     SHADER(FogLight, VolumetricFog, FRAGMENT, 3, 1) \
-    SHADER(FogSum, VolumetricFog, FRAGMENT, 2, 1)
+    SHADER(FogSum, VolumetricFog, FRAGMENT, 2, 1) \
+    SHADER(OcclusionVertex, AmbientOcclusion, VERTEX, 0, 0) \
+    SHADER(OcclusionDepthSamples, AmbientOcclusion, FRAGMENT, 1, 1) \
+    SHADER(OcclusionDepthSingle, AmbientOcclusion, FRAGMENT, 1, 1) \
+    SHADER(OcclusionSearchHigh, AmbientOcclusion, FRAGMENT, 1, 1) \
+    SHADER(OcclusionSearchLow, AmbientOcclusion, FRAGMENT, 1, 1) \
+    SHADER(OcclusionFilter, AmbientOcclusion, FRAGMENT, 2, 1) \
+    SHADER(OcclusionCompositeUsualSamples, AmbientOcclusion, FRAGMENT, 4, 1) \
+    SHADER(OcclusionCompositeFirstSample, AmbientOcclusion, FRAGMENT, 4, 1) \
+    SHADER(OcclusionCompositeSingle, AmbientOcclusion, FRAGMENT, 4, 1)
 
 // Metal has no code for these because it uses SDL's blit.
 #define CSE_BLIT_SHADERS(SHADER) \

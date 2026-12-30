@@ -51,6 +51,9 @@ FAMILIES = {
                    'SmokeCompositeSingle', 'SmokeVolumeFog', 'SmokeCompositeSamplesFog',
                    'SmokeCompositeUsualSamplesFog', 'SmokeCompositeSingleFog'],
     'volumetric_fog': ['FogSkyVertex', 'FogSkyDepth', 'FogVertex', 'FogLight', 'FogSum'],
+    'ambient_occlusion': ['OcclusionVertex', 'OcclusionDepthSamples', 'OcclusionDepthSingle', 'OcclusionSearchHigh',
+                          'OcclusionSearchLow', 'OcclusionFilter', 'OcclusionCompositeUsualSamples',
+                          'OcclusionCompositeFirstSample', 'OcclusionCompositeSingle'],
 }
 
 FORMATS = {
