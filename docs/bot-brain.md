@@ -501,7 +501,7 @@ should pass over keys it does not know.
   models' files, `0` for none. `type` is the [type](#zbot-or-bbot) of the bots in the
   game and `brain` how they play, which is always `2` for `bbot`, whatever `bot_brain`
   says. A new such cvar belongs in the table of `BrainSettings` in the adapter.
-  `looks`, `looks-rein` and `looks-model` are there only with `bot_brain_looks` on. `stops` is `1` where
+  `looks`, `looks-rein`, `looks-model` and `wall-looks` are there only with `bot_brain_looks` on. `stops` is `1` where
   bots [stop where people stop](#stops) and `0` with `bot_brain_stops 0` or without the files for it.
   `model-version`, `model-t-version` (`0` for no such model) and `decision-rate`, how often
   a second the model decides, are there only when one is a [model that draws
@@ -510,7 +510,7 @@ should pass over keys it does not know.
   `decision-rate-t` and the first the CTs'. `places` is there only when one is told of
   [places](#places): `table`, or `shape` on a map without a table. `course-plan` is there, as `1`, only
   when a coordinator goes by [where its bots went](#where-its-bots-went). Bots of a model that draws
-  turns leave out `looks`, `stops`, `odds-off`, `pace`, `onset`, `hurry`, `sidestep` and `lookout`.
+  turns leave out `looks`, `wall-looks`, `stops`, `odds-off`, `pace`, `onset`, `hurry`, `sidestep` and `lookout`.
 - `start` comes once a map, after `settings`, where a model [draws turns](#models-that-draw-turns) and
   `bot_brain_seed` is `0`. `seed` is the number that the server took from the clock as it started: given to
   `bot_brain_seed`, it brings back the habits of the bots' first lives. Only the log tells it.
@@ -943,12 +943,14 @@ How to choose:
 
 ##### What bbot is made of
 
-The game comes with one bbot, tested as a whole in 12 games at Expert, all but its stops, which came later:
+The game comes with one bbot, tested as a whole in 12 games at Expert, all but its stops and its looks
+past walls, which came later:
 
 | Part | File or setting |
 | --- | --- |
 | The policy: movement, fire, and the view in fights | `botbrain/policy.bbmodel` |
 | [Held looks](#looks): where bots look while no enemy is about, and how they turn there | `botbrain/looks.bbintent`, `bot_brain_looks 2` |
+| [Looks past walls](#walls-next-to-a-bot) next to a bot that stands | `bot_brain_wall_looks 1` |
 | [Stops](#stops): where bots stand still while no enemy is about, for de_dust2, de_inferno, de_nuke and de_train | `maps/<map>.bbopen`, `botbrain/stops.bbstops`, `bot_brain_stops 1` |
 | Where a team goes | `botbrain/coordinator.bbteam`, `bot_brain_team 1` |
 | Where enemies [show up](#threats), and [likely are](#presence) at a time of the round, for de_dust2, de_inferno, de_nuke and de_train | `maps/<map>.bbthreat`, `maps/<map>.bbpresence` |
@@ -983,6 +985,7 @@ bot_brain_sidestep 1
 bot_brain_hurry 1
 bot_brain_lookout 1
 bot_brain_looks 0
+bot_brain_wall_looks 0
 bot_brain_stops 0
 bot_brain_grenade_presence 0
 bot_brain_grenade_lead 0
@@ -1673,8 +1676,11 @@ under [Looks](#looks); games with the changed looks are told of there too.
   With ZBots only the file is not read.
 
 Changing them restarts every bot's brain. While bots have looks, the server's log
-names `looks`, `looks-rein` and the file's checksum `looks-model` in its settings. On an Apple
+names `looks`, `looks-rein`, the file's checksum `looks-model` and `wall-looks` in its settings. On an Apple
 processor a look takes about 20 microseconds of a decision and the hand 3, against 13 for the policy's network.
+
+`bot_brain_wall_looks` (default `1`) lets learned bots that stand look [past the walls next to
+them](#walls-next-to-a-bot); `0` leaves their held looks as they were learned. Changing it restarts every bot's brain.
 
 `bot_brain_stops` (default `1`) lets learned bots [stop where people stop](#stops); `0` leaves it to the
 policy, which stops everywhere alike. Changing it restarts every bot's brain.
@@ -3284,7 +3290,8 @@ In 36 games of 20 minutes on a server with them and 36 without, on the same maps
 | 20 s stretches with 2 s or more of standing in cover, facing something within 150 units | 9.2 % | 13.7 % (+4.4 ± 2.0) | 7.3 % |
 
 Kills, hits, planted bombs and bots in each other's way did not change by more than the error. But, as the last row
-shows, most of the stands they no longer make in the open they make in front of a wall.
+shows, most of the stands they no longer make in the open they make in front of a wall. [Looks past
+walls](#walls-next-to-a-bot) came after these games.
 
 Bots still stand half as long at a time as people. The factors hold for 38 % of their quiet standing from 10 to
 30 s into a round and 56 % of it later, since bots often still know of an enemy they heard or were told of, and a
@@ -5415,6 +5422,46 @@ looks, and stand with all their rows [under the keys](#results-in-games):
   degrees nearer than before. Bots backed into unchecked places less, but still more than people.
 - The view went back and forth 0.9 ± 1.1 times a minute more, which is within the spread, and spins stayed as rare. The
   full turns within 2 s were not counted there.
+
+##### Walls next to a bot
+
+With `bot_brain_wall_looks 1` a bot that stands looks past the walls next to it. In cover bots faced something
+within 150 units 35 % of the time that they stood, people 10 to 13 %: people less often look at a wall as they stop, and
+those who do turn away twice as soon. In simulated games held looks turned the bots' view 96 % of the time that they
+faced a wall, and 92 % of those looks ended at it. The looks changed often enough, 0.7 times a second, but 81 % of the
+next ones went to a wall again: the sights go by cells of the map, so a place where enemies often come into sight counts
+in full also where a wall hides it from these eyes.
+
+So the chance of an enemy counts only 3 % in a direction with something solid within 150 units before the eyes
+(`WallShare` in `src/botbrain/intent.cpp`): where the view is, at the best other place, and for each look drawn. This
+holds only
+
+- while the bot is slower than 20 units a second;
+- while it knows of no enemy, from 10 s into a round on, and not when the age of the round is not known;
+- off ladders and without a grenade in hand.
+
+The 3 % come from people. In 260 HLTV recordings those who stand with no enemy about turn from a wall to a free
+side 0.48 times a second. Bots did so 0.23 times, with a share of 50 % 0.29, with 10 % 0.40 and with 3 % 0.49 times.
+On a map whose sights the looks do not know only the view and the draws are weighed, not the best other place. With
+`bot_brain_wall_looks 0` a bot sends the same commands as before, to the last bit.
+
+In 54 simulated games of 6 minutes on de_dust2, de_inferno and de_nuke, against the same games without it, none of
+which the share was fitted to:
+
+| | Without | With |
+| --- | --- | --- |
+| 20 s stretches with 2 s or more of standing in the open or facing something within 150 units | 23.3 % | 18.5 % (−4.8 ± 1.9) |
+| The same in cover, facing something within 150 units | 12.2 % | 7.1 % (−5.0 ± 1.5) |
+| The same in the open | 11.9 % | 11.7 % (−0.3 ± 1.5) |
+| Standing, of the time with no enemy about | 15.7 % | 16.0 % (+0.3 ± 1.0) |
+| Looking at a wall within 150 units for 1.5 s or more, of the time with no enemy about | 12.7 % | 11.2 % (−1.5 ± 0.7) |
+| Turns of 90 degrees or more within 1 s, a minute of standing | 1.3 | 1.6 (+0.3 ± 0.3) |
+| Walks to and fro, of stretches of 10 s with no enemy about | 6.2 % | 7.3 % (+1.0 ± 0.4) |
+
+The last two rows are the price. In the 54 games that the share was fitted to, walks to and fro went down by
+0.4 ± 0.8, and over all 108 they changed by +0.3 ± 0.5. Hits, kills, planted bombs and blocked bots did not change by
+more than the error; the detector knew the bots by 0.0025 ± 0.0016 more. A door counts as closed. No game on a server
+has been played with it yet.
 
 ##### How likely an enemy comes at all
 

@@ -301,7 +301,8 @@ void Bot::Forget() {
     m_handAhead = false;
 }
 
-TurnRates Bot::TurnByHand(const HandModel &hand, const LookDirection &view, float seconds) {
+TurnRates Bot::TurnByHand(const HandModel &hand, const LookDirection &view, float seconds,
+    const WallsAround *walls) {
     const auto draw = [this, &hand](const LookDirection &from, float way) {
         const auto feature = [this](int index) {
             return m_features[static_cast<std::size_t>(SelfOffset + index)];
@@ -330,7 +331,8 @@ TurnRates Bot::TurnByHand(const HandModel &hand, const LookDirection &view, floa
     const LookDirection next { view.yaw + now.yaw * seconds,
         std::clamp(view.pitch + now.pitch * seconds, -SteepestPitch, SteepestPitch) };
     const bool left =
-        m_looks.model->Advance(m_features, view, next, seconds, m_lookSettings, m_lookRandom, m_look, m_sightsNow)
+        m_looks.model
+            ->Advance(m_features, view, next, seconds, m_lookSettings, m_lookRandom, m_look, m_sightsNow, walls)
             .left;
     // The way stays that round which the look began. Were it always the shorter one, a view half
     // a turn past the look's end, or that set out the other way, would be told to go on all the
@@ -356,7 +358,15 @@ const Sights *Bot::FindSights(const bb_player_state &self) {
     return &m_sights;
 }
 
-bool Bot::HoldLook(const bb_player_state &self, float time, bool onClock, TurnRates &lookRates) {
+bool Bot::LooksPastWalls(const bb_player_state &self, float roundSeconds) const {
+    // Slower than this people count as standing, and from so late in a round, in the turns that WallShare is set by.
+    constexpr float StandingSpeed = 20.0f;
+    constexpr float FirstSeconds = 10.0f;
+    return m_wallLooks && roundSeconds >= FirstSeconds && !KnowsEnemy(m_features) && Speed(m_features) < StandingSpeed
+        && (self.flags & BB_PLAYER_ON_LADDER) == 0 && !IsGrenade(self.weapon_id);
+}
+
+bool Bot::HoldLook(const bb_player_state &self, float time, float roundStart, bool onClock, TurnRates &lookRates) {
     // The policy fights and looks for an enemy it just lost; the looks learned
     // from the time between.
     constexpr float PauseSeconds = 1.5f;
@@ -401,15 +411,18 @@ bool Bot::HoldLook(const bb_player_state &self, float time, bool onClock, TurnRa
     // comes to rest, a place would seem to jump with every change of the view's speed.
     const LookDirection view { self.view_angles.y, self.view_angles.x };
     m_sightsNow = FindSights(self);
+    const WallsAround around { &m_world.Map(), EyePosition(self) };
+    const WallsAround *walls =
+        roundStart >= 0.0f && LooksPastWalls(self, time - roundStart) ? &around : nullptr;
     const HandModel *hand = m_looks.model->Hand();
     if (hand != nullptr && m_looks.mode == BB_LOOKS_STEER) {
-        lookRates = TurnByHand(*hand, view, seconds);
+        lookRates = TurnByHand(*hand, view, seconds, walls);
         return true;
     }
 
     const LookDirection from = m_looks.mode == BB_LOOKS_STEER ? rest : view;
-    const LookStep step =
-        m_looks.model->Advance(m_features, view, from, seconds, m_lookSettings, m_lookRandom, m_look, m_sightsNow);
+    const LookStep step = m_looks.model->Advance(
+        m_features, view, from, seconds, m_lookSettings, m_lookRandom, m_look, m_sightsNow, walls);
     const LookDirection now = step.left ? from : m_lookView;
     m_lookView = step.view;
     // Commands come at other times than decisions, so the view strays from the
@@ -612,7 +625,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         // and round, would pull against a look the bot holds.
         constexpr std::uint32_t LookRules = BB_ODDS_THREAT | BB_ODDS_CORNER | BB_ODDS_SPIN;
         TurnRates lookRates;
-        const bool looks = HoldLook(self, snapshot.time, onClock, lookRates);
+        const bool looks = HoldLook(self, snapshot.time, roundStart, onClock, lookRates);
         const std::uint32_t oddsOff = m_oddsOff | (looks ? LookRules : 0u);
         // In a fight the bot reacts as the model learned: players turn to an
         // enemy they see at once.

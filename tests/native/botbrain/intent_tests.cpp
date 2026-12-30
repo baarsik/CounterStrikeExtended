@@ -319,6 +319,111 @@ void TestPlacesAsTheTool() {
     }
 }
 
+// The room of the map fixture and an eye a little west of its east wall.
+struct EyeAtWall {
+    EyeAtWall() {
+        const std::vector<std::uint8_t> file = RoomMap();
+        std::string error;
+        CHECK(room.Load(file.data(), file.size(), error));
+    }
+
+    Bsp room;
+    const Vec3 eye { RoomHalfWidth - 60.0f, 100.0f, 53.0f };
+};
+
+// A wall is before the eyes when something is nearer than 150 units in that direction, the floor too.
+void TestSeesWall() {
+    const EyeAtWall at;
+    CHECK(SeesWall(at.room, at.eye, {}));
+    CHECK(SeesWall(at.room, at.eye, { 45.0f, 0.0f }));
+    CHECK(!SeesWall(at.room, at.eye, { 80.0f, 0.0f }));
+    CHECK(!SeesWall(at.room, at.eye, { 180.0f, 0.0f }));
+    CHECK(SeesWall(at.room, at.eye, { 180.0f, 45.0f }));
+    CHECK(!SeesWall(at.room, at.eye, { 180.0f, -45.0f }));
+    const Vec3 near(RoomHalfWidth - WallUnits + 1.0f, 100.0f, 53.0f);
+    const Vec3 far(RoomHalfWidth - WallUnits - 1.0f, 100.0f, 53.0f);
+    CHECK(SeesWall(at.room, near, {}) && !SeesWall(at.room, far, {}));
+}
+
+// Of looks that are drawn anywhere alike, with an enemy as likely anywhere, hardly one goes to a wall once walls count,
+// also where the network of sights asks for them.
+void TestLooksPastWalls() {
+    constexpr float Often = 4.0f;
+    constexpr float Second = 1.0f;
+    constexpr int Looks = 1000;
+    LookUse use;
+    use.draws = 32;
+    use.expect = 5.0f;
+    std::vector<float> anywhere(IntentOutputCount, 0.0f);
+    std::vector<float> leaves = anywhere;
+    leaves[IntentOutputLeave] = Often;
+    const IntentTurnLaw law(3 + LookTurnBinCount - 1, 0.0f);
+    const std::vector<std::uint8_t> file = IntentFile(law, ConstantIntent(leaves), ConstantIntent(anywhere), use);
+    IntentModel model;
+    std::string error;
+    CHECK(model.Load(file.data(), file.size(), error));
+    const EyeAtWall at;
+    const WallsAround beside { &at.room, at.eye };
+    const WallsAround middle { &at.room, Vec3(-250.0f, 250.0f, 128.0f) };
+    const auto toWalls = [&](const WallsAround *walls) {
+        Random random(3);
+        int count = 0;
+        for (int look = 0; look < Looks; look++) {
+            LookState state = LookState::At({});
+            CHECK(model.Advance({}, {}, {}, Second, {}, random, state, nullptr, walls).left);
+            count += SeesWall(at.room, at.eye, state.target) ? 1 : 0;
+        }
+
+        return count;
+    };
+    const int before = toWalls(nullptr);
+    CHECK(before > Looks / 4);
+    CHECK(toWalls(&beside) < Looks / 100);
+    // Where no wall is near, looks go where they went, to the last one.
+    Random plain(5);
+    Random open(5);
+    LookState plainState = LookState::At({});
+    LookState openState = LookState::At({});
+    for (int look = 0; look < Looks; look++) {
+        model.Advance({}, {}, {}, Second, {}, plain, plainState);
+        const LookDirection level { plainState.target.yaw, plainState.target.pitch };
+        model.Advance({}, {}, {}, Second, {}, open, openState, nullptr, &middle);
+        if (SeesWall(at.room, middle.eye, level)) {
+            break;
+        }
+
+        CHECK(plainState.target.yaw == openState.target.yaw && plainState.target.pitch == openState.target.pitch);
+    }
+}
+
+// An enemy that is expected where the view is keeps it there, but not when a wall stands before it.
+void TestLeavesWalls() {
+    constexpr int Ahead = 18;
+    constexpr float Middle = 5.0f;
+    constexpr int Looks = 4000;
+    LookUse use;
+    const IntentTurnLaw law(3 + LookTurnBinCount - 1, 0.0f);
+    const std::vector<std::uint8_t> file = IntentFile(law, Goes(0, 0.0f), Goes(Ahead, 0.0f), use);
+    IntentModel model;
+    std::string error;
+    CHECK(model.Load(file.data(), file.size(), error));
+    const EyeAtWall at;
+    const auto left = [&](float yaw, const WallsAround *walls) {
+        Random random(3);
+        int count = 0;
+        for (int look = 0; look < Looks; look++) {
+            LookState state = LookState::At({ yaw, 0.0f });
+            count += model.Advance({}, { yaw, 0.0f }, { yaw, 0.0f }, DecisionSeconds, {}, random, state, nullptr, walls)
+                         .left ? 1 : 0;
+        }
+
+        return count;
+    };
+    const WallsAround walls { &at.room, at.eye };
+    CHECK(left(Middle, &walls) > 2 * left(Middle, nullptr));
+    CHECK(left(180.0f, &walls) == left(180.0f, nullptr));
+}
+
 // Looks that go to one place and are left at once, or never.
 struct LookPair {
     explicit LookPair(int place) {
@@ -930,6 +1035,44 @@ void TestLooksGoToSights() {
     }
 }
 
+// A place where enemies often came into sight draws the view away, but not when a wall stands between.
+void TestNoPullToWalls() {
+    constexpr float Never = -12.0f;
+    constexpr int Tries = 1000;
+    const EyeAtWall at;
+    const Vec3 origin(-60.0f, 40.0f, 37.0f);
+    // The place lies at 92.5 degrees, to the north.
+    const SightUse use { 1.0f, 0.0f, 0.0f, 1.0f, 48.0f, 8 };
+    const std::vector<std::uint8_t> file = OneSightFile(SightPeople, Never, use, Vec3(300.0f, -60.0f, 100.0f));
+    IntentModel model;
+    std::string error;
+    CHECK(model.Load(file.data(), file.size(), error));
+    const SightMap *map = model.SightsOf(RoomCrc);
+    CHECK(map != nullptr);
+    if (map == nullptr) {
+        return;
+    }
+
+    const Sights sights = map->Look(at.room, 0, origin, origin + Vec3(0.0f, 0.0f, 17.0f), {});
+    const auto left = [&](const WallsAround *walls) {
+        Random random(3);
+        int count = 0;
+        for (int index = 0; index < Tries; index++) {
+            const LookDirection view { 180.0f, 0.0f };
+            LookState state = LookState::At(view);
+            count += model.Advance({}, view, view, DecisionSeconds, {}, random, state, &sights, walls).left ? 1 : 0;
+        }
+
+        return count;
+    };
+    const WallsAround north { &at.room, Vec3(0.0f, RoomHalfWidth - 60.0f, 53.0f) };
+    const WallsAround open { &at.room, Vec3(-250.0f, 0.0f, 53.0f) };
+    const int drawn = left(nullptr);
+    CHECK(drawn > Tries / 2);
+    CHECK(left(&north) < drawn / 5);
+    CHECK(left(&open) == drawn);
+}
+
 // Whether a map's one point is told of as in sight, or as coming into sight after either time.
 struct Told {
     bool open = false;
@@ -1216,6 +1359,7 @@ int main() {
     TestSightsAsTheTool(WantedSightLooks, Chance::Unknown);
     TestSightsAsTheTool(WantedChanceSightLooks, Chance::Told);
     TestLooksGoToSights();
+    TestNoPullToWalls();
     TestNoStepThroughWalls();
     TestSightsFromTwoHeights();
     TestDrawnElsewhere();
@@ -1225,6 +1369,9 @@ int main() {
     TestHeights();
     TestOwnHeight();
     TestNarrowWindow();
+    TestSeesWall();
+    TestLooksPastWalls();
+    TestLeavesWalls();
     TestVelocityStays();
     TestFollowing();
     TestPastStays();

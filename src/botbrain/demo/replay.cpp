@@ -249,6 +249,7 @@ bool Replayer::Create(const ReplayInput &input, const SnapshotFileHeader &header
     desc.looks = m_looks.get();
     desc.looks_mode = m_looks != nullptr ? ServerLooks : BB_LOOKS_OFF;
     desc.stops = ServerStops;
+    desc.wall_looks = ServerWallLooks;
     desc.recorder = m_recorder.get();
     bb_bot *bot = nullptr;
     bb_route *route = nullptr;

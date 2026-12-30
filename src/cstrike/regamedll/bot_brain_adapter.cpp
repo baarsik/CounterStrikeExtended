@@ -127,6 +127,11 @@ cvar_t cv_bot_brain_looks_model = { g_botBrainLooksModelCVarName, g_botBrainLook
 char g_botBrainStopsCVarName[] = "bot_brain_stops";
 char g_botBrainStopsCVarDefault[] = "1";
 cvar_t cv_bot_brain_stops = { g_botBrainStopsCVarName, g_botBrainStopsCVarDefault, 0, 0.0f, nullptr };
+// Whether learned bots that stand with no enemy about look past the walls next to them, as people
+// do; 0 lets their held looks go to such a wall as often as the looks learned.
+char g_botBrainWallLooksCVarName[] = "bot_brain_wall_looks";
+char g_botBrainWallLooksCVarDefault[] = "1";
+cvar_t cv_bot_brain_wall_looks = { g_botBrainWallLooksCVarName, g_botBrainWallLooksCVarDefault, 0, 0.0f, nullptr };
 constexpr char StopsPath[] = "botbrain/stops.bbstops";
 // The share of BB_INTENT_GOAL_SECONDS of running that a learned bot's goal
 // leads it along ZBot's path. Players cover about half that distance in that
@@ -247,6 +252,7 @@ struct BrainSlot {
     uint32_t looksMode = BB_LOOKS_OFF;
     float looksRein = 0.0f;
     bool stops = false;
+    bool wallLooks = false;
     // The bb_skill::reaction the brain plays with: whoever gives it another skill
     // sets this too. At 0 nobody asks what the bot has noticed.
     float reaction = 0.0f;
@@ -642,8 +648,8 @@ uint32_t SeedFor(unsigned int botId, const bb_model *model) {
 }
 
 // Returns the brain of the bot in this slot, recreating it when another bot
-// took the slot or the mode, model, temperature, onset, odds, looks or stops changed since the
-// last command. A new one gets the skill kept for the bot.
+// took the slot or the mode, model, temperature, onset, odds, looks, stops or looks past walls
+// changed since the last command. A new one gets the skill kept for the bot.
 bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     const unsigned int botId = bot->GetID();
     const float temperature = std::isfinite(cv_bot_brain_temperature.value)
@@ -657,9 +663,10 @@ bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     const bool sameLooks =
         slot.looksMode == looksMode && (looksMode != BB_LOOKS_REIN || slot.looksRein == looksRein);
     const bool stops = cv_bot_brain_stops.value != 0.0f;
+    const bool wallLooks = cv_bot_brain_wall_looks.value != 0.0f;
     if (slot.brain != nullptr && slot.botId == botId && slot.mode == mode && slot.model == model
         && slot.temperature == temperature && slot.onset == onset && slot.oddsOff == oddsOff && sameLooks
-        && slot.stops == stops) {
+        && slot.stops == stops && slot.wallLooks == wallLooks) {
         return slot.brain;
     }
 
@@ -676,6 +683,7 @@ bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     desc.looks_mode = looksMode;
     desc.looks_rein = looksRein;
     desc.stops = stops ? 1 : 0;
+    desc.wall_looks = wallLooks ? 1 : 0;
     desc.recorder = g_recorder;
     if (mode == BotBrainLearned) {
         desc.skill = SkillFor(bot);
@@ -703,6 +711,7 @@ bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     slot.looksMode = looksMode;
     slot.looksRein = looksRein;
     slot.stops = stops;
+    slot.wallLooks = wallLooks;
     slot.reaction = desc.skill.reaction;
     if (mode == BotBrainLearned) {
         LogSkill(bot, desc.skill);
@@ -2839,6 +2848,7 @@ cse::botbrain_watch::LogPairs BrainSettings() {
         settings.emplace_back("looks-rein", value);
         std::snprintf(value, sizeof(value), "%08x", static_cast<unsigned int>(g_looksId));
         settings.emplace_back("looks-model", value);
+        settings.emplace_back("wall-looks", cv_bot_brain_wall_looks.value != 0.0f ? "1" : "0");
     }
 
     return settings;
@@ -3909,6 +3919,7 @@ void BotBrain_RegisterCVars() {
     CVAR_REGISTER(&cv_bot_brain_looks_rein);
     CVAR_REGISTER(&cv_bot_brain_looks_model);
     CVAR_REGISTER(&cv_bot_brain_stops);
+    CVAR_REGISTER(&cv_bot_brain_wall_looks);
     CVAR_REGISTER(&cv_bot_brain_pace);
     CVAR_REGISTER(&cv_bot_brain_rollout);
     CVAR_REGISTER(&cv_bot_brain_play);

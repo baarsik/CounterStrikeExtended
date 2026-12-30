@@ -232,6 +232,11 @@ typedef struct bb_bot_desc {
     // the world's files say (bb_world_load_open_places and bb_world_load_stops; nothing
     // without both). 0 stops as the model learned; other values are refused.
     uint32_t stops;
+    // With looks only: with 1 a bot that stands with no enemy about looks past the
+    // walls next to it, as people do: a side where something solid is within 150 units before its
+    // eyes hardly counts as one where an enemy may come into sight. 0 looks as the looks learned;
+    // other values are refused.
+    uint32_t wall_looks;
 } bb_bot_desc;
 
 // Parts of a bot's command a host can replace with its own.
