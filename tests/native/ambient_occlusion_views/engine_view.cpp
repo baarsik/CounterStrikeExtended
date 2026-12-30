@@ -753,6 +753,8 @@ void SetUp(int width, int height) {
     oldtarget = kFirstTextureUnit;
     qglEnable(GL_TEXTURE_2D);
 
+    // As the engine does before a new map: the backend finds the shape of a surface by its address.
+    cse::render::ClearBackendSurfaceMeshes();
     map = std::make_unique<Map>();
     AddWorld();
     AddBrushModel("door", AddTexture("door", kWood), 0, {{180, -100, 0}, {200, -30, 110}});

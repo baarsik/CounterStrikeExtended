@@ -213,6 +213,9 @@ void FlushBackend(bool resolve) {
     Require(Submit(nullptr), "the draws so far can be submitted");
 }
 
+void ClearBackendSurfaceMeshes() {
+}
+
 bool SubmitBackendSurface(const void* polygon, const float*, std::size_t, std::size_t, float, bool) {
     const std::string name = NameOfSurface(polygon);
     AddEvent(name);
