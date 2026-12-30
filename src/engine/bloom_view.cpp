@@ -32,24 +32,20 @@ using SurfaceRange = std::pair<const msurface_s* const*, const msurface_s* const
 constexpr float kWhite = 255.0f;
 constexpr int kMostAmount = 255;
 
-bool IsMovedModel(const cl_entity_t& entity) {
-    return entity.origin[0] != 0.0f || entity.origin[1] != 0.0f || entity.origin[2] != 0.0f ||
-        entity.angles[0] != 0.0f || entity.angles[1] != 0.0f || entity.angles[2] != 0.0f;
-}
-
-// Where an entity shows its model now.
+// Where the view shows a model. The world never moves.
 class Placement {
 public:
     Placement() = default;
 
-    explicit Placement(const cl_entity_t& entity) : moves(IsMovedModel(entity)) {
+    // An entity can be on its way even while its last place is the one in the map.
+    explicit Placement(const cl_entity_t& entity) : isWorld(false) {
         vec3_t angles;
         R_PlaceEntity(entity.origin, entity, place, angles);
         AngleMatrix(angles, axes);
     }
 
     Place Of(const float* corner) const {
-        if (!moves) {
+        if (isWorld) {
             return {corner[0], corner[1], corner[2]};
         }
         Place moved;
@@ -60,7 +56,7 @@ public:
     }
 
 private:
-    bool moves = false;
+    bool isWorld = true;
     vec3_t place = {};
     float axes[3][4] = {};
 };

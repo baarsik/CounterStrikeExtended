@@ -10,8 +10,10 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -268,6 +270,35 @@ void ChangingLamps(Checks& checks) {
     Stop();
 }
 
+// Where the graphics API draws the model of the last entity.
+Place PlaceOfLastDrawn() {
+    const std::string move = "Translatef ";
+    Place place = {};
+    for (const std::string& call : TakeCalls()) {
+        if (call.rfind(move, 0) == 0) {
+            std::istringstream(call.substr(move.size())) >> place[0] >> place[1] >> place[2];
+        }
+    }
+    return place;
+}
+
+// The engine draws a door between its last places, also when one of them is the place in the map, 0 0 0.
+void MovingDoor(Checks& checks) {
+    StartGlow();
+    SetThings({{"lantern"}});
+    const Place mapPlace = {0, 0, 0};
+    for (const auto& [name, from, to] : {std::tuple<const char*, Place, Place>{"starts", mapPlace, {10, 0, 5}},
+            {"comes back", {10, 0, 5}, mapPlace}, {"goes on", {30, -20, 5}, {40, -20, 5}}}) {
+        MoveEntity("lantern", from, to);
+        TakeCalls();
+        const cse::bloom::BloomLamps lamps = LampsOfNextView();
+        const Place drawn = PlaceOfLastDrawn();
+        checks.True(std::string("a door that ") + name + " is between two places", !IsNear(drawn, to));
+        checks.True("its lamp is where it is drawn", IsNear(MiddleOf(lamps, 1, kSidesOfBox), drawn));
+    }
+    Stop();
+}
+
 void Views(Checks& checks) {
     StartGlow();
     checks.True("the player's view has a glow", Glows());
@@ -408,6 +439,7 @@ int main(int argc, char** argv) {
         {"on", On},
         {"lamps", Lamps},
         {"changing-lamps", ChangingLamps},
+        {"moving-door", MovingDoor},
         {"views", Views},
         {"late-start", LateStart},
         {"failures", Failures},

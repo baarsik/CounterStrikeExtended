@@ -968,6 +968,17 @@ void PlaceEntity(const std::string& name, const std::array<float, 3>& origin, co
     std::copy(angles.begin(), angles.end(), entity.angles);
 }
 
+void MoveEntity(const std::string& name, const std::array<float, 3>& from, const std::array<float, 3>& to) {
+    constexpr float kBetweenUpdates = 0.05f; // Seconds
+    constexpr double kShare = 0.8;           // Of that time since the last one.
+    PlaceEntity(name, to, {0, 0, 0});
+    cl_entity_t& entity = *map->entities.at(name);
+    entity.curstate.movetype = MOVETYPE_PUSH;
+    entity.curstate.animtime = static_cast<float>(cl.time - kBetweenUpdates * kShare);
+    entity.latched.prevanimtime = entity.curstate.animtime - kBetweenUpdates;
+    std::copy(from.begin(), from.end(), entity.latched.prevorigin);
+}
+
 void SetStrengthOf(const std::string& name, int amount, const std::array<int, 3>& color) {
     entity_state_t& state = map->entities.at(name)->curstate;
     state.renderamt = amount;

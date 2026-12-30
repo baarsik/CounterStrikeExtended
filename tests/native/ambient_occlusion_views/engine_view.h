@@ -53,6 +53,8 @@ void PlaceSprite(const std::array<float, 3>& origin, int owner = 0, int point = 
 void SetAttachmentPoint(int owner, int point, const std::array<float, 3>& place);
 // Moves an entity or turns it.
 void PlaceEntity(const std::string& name, const std::array<float, 3>& origin, const std::array<float, 3>& angles);
+// An entity that the server moves was at from and is at to since the last update. The view shows it on its way there.
+void MoveEntity(const std::string& name, const std::array<float, 3>& from, const std::array<float, 3>& to);
 void SetStrengthOf(const std::string& name, int amount, const std::array<int, 3>& color = {});
 // The switch of an entity. Its lamps then show another texture.
 void SwitchOff(const std::string& name, bool off);
