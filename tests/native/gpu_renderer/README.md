@@ -208,11 +208,12 @@ OpenGL is checked separately in the game.
 | `<driver>-bloom-every-lamp` | The same with one lamp at a time. Each gives light, except for the one that is seen from behind |
 | `<driver>-bloom-sizes`, `-bloom-depth-ranges` | The same from 64x64 to 301x2160, for views in a part of the scene, and for ranges of the stored depth in both directions |
 | `<driver>-bloom-covered` | A player, the weapon and thick smoke before a lamp leave nothing of its glow, half a player and thin smoke a part, and none of them nor a flash adds any |
+| `<driver>-bloom-large-lamps` | A lamp that fills most of the view, behind things of several sizes, and two such lamps behind each other, against the reference. A hundred behind each other give the picture of the nearest one, byte for byte |
 | `<driver>-bloom-fog` | Flat, matched and free fog against the reference, the last two with a grid and without. Fog takes its share of the glow, and thick bright fog leaves none |
 | `<driver>-bloom-unchanged` | Strength 0, a view without lamps, lamps that are out of sight, narrower than a pixel or no polygon, and lamps that are switched off leave every byte as it is. All but the last also draw, copy and create nothing |
 | `<driver>-bloom-scene-continues` | What is drawn after the glow covers it, and two views in one frame keep their own lamps |
 | `<driver>-bloom-passes` | Finding the lamps costs one pass and drawing the glow ten, and each uploads its triangles once. With more samples each costs another pass, unless the scene has been resolved already, and the picture is the same |
-| `<driver>-bloom-memory` | Eleven textures with at most 11 MiB for each size and sample count, and none after the release of the renderer |
+| `<driver>-bloom-memory` | Eleven textures with at most 11 MiB for each size and sample count, more only for views wider than 16:9 and never more than 32 MiB, and none after the release of the renderer |
 | `<driver>-bloom-lifetime` | A failure of each texture, pipeline and shader leaves the renderer without a glow and the scene as it was, unusable frames are refused with a reason, a glow needs the lamps of its own view, and sizes, sample counts and devices can change |
 | `<driver>-fog-grid` | The grid that `VolumetricFogRenderer` fills, layer for layer, against the one that the reference of [volumetric_fog](../volumetric_fog) calculates: light within 1 level, its share within 0.002 |
 | `<driver>-fog-pictures` | Matched and free fog in five views of the test map, at both qualities: 99.9 percent of the pixels within 1 level of the calculated grid. Flat fog too, against its formula. Floors and walls pass the eye there, so their depth has to be right although some of their corners lie behind it |

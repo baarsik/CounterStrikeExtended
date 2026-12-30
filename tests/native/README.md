@@ -143,14 +143,17 @@ call of a view without shade, to compare two versions of the engine by hand.
 The cases `bloom-views-*` do the same for bloom over a map with a lamp on a wall, a lantern, a see-through lamp and a
 sprite: without the feature, without lamps, with night vision and with a renderer that cannot draw it, every graphics
 call is as before. They also check which lamps the renderer gets, with their places and colors, that a lamp that is
-broken, dark or faded is not among them and one that moves is in its new place, and that the glow comes after the weapon
-and before night vision and the colors that lie over the whole view, such as those of a flash bang.
+broken, dark or faded is not among them, that one that moves is in its new place and one on a moving door where the
+engine draws the door, also while that starts from its place in the map, and that the glow comes after the weapon and
+before night vision and the colors that lie over the whole view, such as those of a flash bang.
 
-`bloom` holds the formulas of bloom in double precision (`bloom_reference.*`) for the tests of the GPU. It gets the lamps
-as the renderer does. The cases `bloom-*` check that nothing but lamps glows, that a lamp behind a wall or a player does
-not, that every smaller picture holds the same light, how strong the glow is beside a lamp at 720 to 2160 rows, how much
-of it smoke and fog leave, the sizes of the small pictures, and that no pixel gets darker or takes more than the allowed
-share of the way to white. Four of them move something in small steps:
+`bloom` holds the formulas of bloom in double precision (`bloom_reference.*`) for the tests of the GPU. It gets the
+lamps as the renderer does. The cases `bloom-*` check that nothing but lamps glows, that a lamp behind a wall or a
+player does not, that every smaller picture holds the same light, how strong the glow is beside a lamp at 720 to 2160
+rows, how much of it smoke and fog leave, the sizes of the small pictures, and that no pixel gets darker or takes more
+than the allowed share of the way to white. Deep inside a lamp the glow looks at fewer depths: `bloom-large-lamps`
+compares it with one that looks at all, over striped lamps behind moving bars, and allows 2.5 levels. Four other cases
+move something in small steps:
 
 | Case | What must hold |
 | --- | --- |
@@ -159,19 +162,25 @@ share of the way to white. Four of them move something in small steps:
 | `bloom-picture-edge` | A lamp leaves the view: at most 6 levels for a quarter of a pixel, and the glow does not return |
 | `bloom-half-covered` | A wall or a player covers a lamp: at most 24 levels for a quarter of a pixel, most of it at the last pixel, and the glow does not return |
 
-The cases `bloom-fairness-*` draw box figures near lamps, dark figures before dark walls and figures before bright doors,
-with two seeds and at 1080 and 1440 rows, and print how much easier or harder to see the glow makes them, for both
-numbers of `../ambient_occlusion/figure_test.h`. The glow keeps no limits for that, which is why no server allows it
-unless its owner does. The cases fail when the numbers get clearly worse than those that the glow was chosen with: dark
-figures beside a lamp stand out from the ring around them up to 2.9 times and 11.3 levels more. `bright-figures` makes
-sure that bright players away from lamps get no halo, and `hidden-figures` that a figure that hardly differs from the lamp
-behind it stays hidden.
+The cases `bloom-fairness-*` draw box figures near lamps, dark figures before dark walls and figures before bright
+doors, with two seeds and at 1080 and 1440 rows, and print how much easier or harder to see the glow makes them, for
+both numbers of `../ambient_occlusion/figure_test.h`. The glow keeps no limits for that, which is why no server allows
+it unless its owner does. The cases fail when the numbers get clearly worse than those that the glow was chosen with:
+dark figures beside a lamp stand out from the ring around them up to 2.9 times and 11.3 levels more. `bright-figures`
+makes sure that bright players away from lamps get no halo, and `hidden-figures` that a figure that hardly differs from
+the lamp behind it stays hidden.
 
 The cases `bloom-lamps-*` check how the client finds the lamps of a map: what a texture shows, how bright a surface is
 lit, each rule and what must not count, the sun, the entities, and maps made to do harm. `bloom-lamps-stock-maps`
 prints a table with the lamps of the installed stock maps and their textures, and fails if their number changes much,
 if a wall that is known to look like a lamp becomes one, or if a lamp would shine into its wall. It looks for the maps
 as `smooth_light` does and is skipped without them.
+
+The cases `bloom-load-*` check the limit for what the lamps of a view cost, with the code of the renderer that cuts them
+into triangles: lamps behind each other and lamps with many corners stay within it, the nearest ones keep their light,
+those of a usual view keep all of it, and none fades faster than 5 percent in a small step while the eye or a lamp
+moves. `bloom-views-stock-maps` prints a table with the most expensive of 1.4 million views of the installed stock maps,
+and fails if one of them costs so much that a lamp would lose light.
 
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the

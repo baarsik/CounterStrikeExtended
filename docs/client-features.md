@@ -385,12 +385,19 @@ choose so in `cse_features.json`:
   spectator's inset picture, overview pictures, `envmap`, views under water and views with fewer than 64 rows or
   columns have none. Night vision has a glow of its own, so it leaves bloom out.
 - **HLTV and demos.** The viewer's own setting decides. HLTV viewers need a server that allows or requires bloom.
-- **Time.** On an Apple M5 Max with 4x antialiasing the glow takes 0.16 to 0.33 ms for a picture of 1920x1080 and 0.38
-  to 0.98 ms at 3840x2160, depending on how many lamps are in view. Slower graphics cards have not been measured.
-- **Memory.** At most 9.3 MB of graphics memory. Maps where bloom is not in use need none.
+- **Time.** On an Apple M5 Max with 4x antialiasing the glow takes 0.15 to 0.29 ms for a picture of 1920x1080 and 0.38
+  to 0.85 ms at 3840x2160, depending on how many lamps are in view. A lamp right before your eyes that fills the view
+  takes 0.35 and 1.06 ms. No map can ask for much more than 1.1 and 3 ms, because of the limit below. The processor
+  takes 0.2 ms for the 350 lamps of a stock map if all of them are in view, and less than 1 ms for any map. Slower
+  graphics cards and processors have not been measured.
+- **Memory.** 9.3 MB of graphics memory for a view of 16:9, whatever its resolution. A wider one needs more: 12.5 MB for
+  21:9, 18.6 MB for 32:9 and at most 32 MB. Maps where bloom is not in use need none.
 
 **Limits of the look**
 
+- Lamps that lie behind each other cost time even where nobody sees them. If those in view together cover more than
+  2.5 times the picture, or have very many corners, the farthest ones lose their glow, gradually and not at once. In 1.4
+  million calculated views of the 25 stock maps this never happened; the most was 2 times.
 - A lamp narrower than about 2 pixels has no glow. The glow grows from there and is complete from 3 pixels on, so lamps
   far away and thin tubes lose theirs.
 - The glow fades while a lamp leaves the picture, and ends with it.
