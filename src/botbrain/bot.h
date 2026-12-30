@@ -106,6 +106,11 @@ public:
         m_stops = stops;
     }
 
+    // Whether the bot's keys keep to the way its host tells it of (BB_INTENT_WAY).
+    void SetKeepsWay(bool keepsWay) {
+        m_keepsWay = keepsWay;
+    }
+
     // How many decisions the learned policy has made.
     std::uint32_t Decisions() const {
         return m_decisions;
@@ -199,6 +204,10 @@ private:
     // Shifts the odds of standing by how open the place is, with no enemy about. ownMoves
     // says whether the bot moved by its own keys since the last decision.
     void BiasStops(const bb_player_state &self, float time, float roundStart, bool ownMoves, Bias &bias);
+    // Shifts the odds of the movement keys toward the bot's way, with no enemy about and nothing in it.
+    void BiasWay(const bb_snapshot &snapshot, bool ownMoves, Bias &bias);
+    // Notes when something last held the bot up: it pressed movement keys and hardly moved.
+    void WatchHeldUp(float time, bool ownMoves);
 
     const World &m_world;
     bb_policy m_policy;
@@ -208,6 +217,12 @@ private:
     float m_onset;
     bb_skill m_skill {};
     bool m_stops = false;
+    bool m_keepsWay = false;
+    // Since when the bot has pressed movement keys and hardly moved, and when it last had for a while.
+    bool m_pushes = false;
+    float m_pushesSince = 0.0f;
+    bool m_wasHeldUp = false;
+    float m_heldUpTime = 0.0f;
     // Whether the host moved the bot since the last decision, as a route or a bomb does.
     bool m_moveOverruled = false;
     Observer m_observer;

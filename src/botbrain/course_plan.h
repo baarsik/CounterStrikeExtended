@@ -13,4 +13,10 @@ constexpr std::size_t CourseParts = 11;
 constexpr std::size_t CoursePlanSize = 4 + CourseParts;
 using CoursePlan = std::array<float, CoursePlanSize>;
 
+// The numbers for bots whose model brings none. They were fitted to where the players of 219 recordings went next;
+// on recordings of others the log loss of that fell from 1.75 to 1.59.
+constexpr CoursePlan PeoplesCoursePlan = { 0.60445684f, -0.7537303f, 0.5154935f, 0.7537303f, -1.324661f, -1.3216535f,
+    -1.1581259f, -0.92118055f, -0.8654531f, -0.36312f, -0.7302595f, -0.32824662f, -0.06043573f, 0.16084246f,
+    0.58377314f };
+
 } // namespace cse::botbrain

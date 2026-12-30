@@ -369,6 +369,26 @@ float SampleRate(const float *logits, float temperature, Random &random, float p
     return previous * RateCarry + drawn * (1.0f - RateCarry);
 }
 
+// What a bot's way makes of the odds of a pair of movement keys, by classes.
+static float WayFactor(int forward, int side, const Bias &bias) {
+    // Where each pair takes a player, in degrees to the left of its view: back, none and forward, each with left,
+    // none and right.
+    constexpr float KeyYaws[MoveClassCount][MoveClassCount] = {
+        { 135.0f, 180.0f, -135.0f },
+        { 90.0f, 0.0f, -90.0f },
+        { 45.0f, 0.0f, -45.0f },
+    };
+    constexpr float FullCircle = 360.0f;
+    constexpr float AlongDegrees = 45.0f;
+    constexpr float BackDegrees = 90.0f;
+    if (forward == MoveNone && side == MoveNone) {
+        return ModelOnset;
+    }
+
+    const float off = std::fabs(std::remainder(KeyYaws[forward][side] - bias.wayYaw, FullCircle));
+    return off <= AlongDegrees ? bias.way : off > BackDegrees ? ModelOnset / bias.way : ModelOnset;
+}
+
 Action SampleAction(const Outputs &outputs, Random &random, float temperature, const Action *previous,
     const Bias &bias, Draw *draw) {
     assert(temperature > 0.0f);
@@ -378,6 +398,7 @@ Action SampleAction(const Outputs &outputs, Random &random, float temperature, c
         && bias.look > 0.0f && bias.lookSeconds > 0.0f && bias.lookPitchHold > 0.0f && bias.spin > 0.0f
         && bias.pitchMove > 0.0f && bias.fastPitch > 0.0f);
     assert(bias.stopBegin > 0.0f && bias.stopLeave > 0.0f);
+    assert(bias.way > 0.0f);
     assert(bias.lookPassing > 0.0f && bias.lookPassing <= ModelOnset);
     assert(bias.rein > 0.0f && bias.rein <= ModelOnset);
     Outputs logits = outputs;
@@ -549,11 +570,40 @@ Action SampleAction(const Outputs &outputs, Random &random, float temperature, c
     const float previousPitch = previous != nullptr ? previous->pitchRate : 0.0f;
     action.yawRate = SampleRate(logits.data() + OutputYaw, temperature, random, previousYaw, yawBin);
     action.pitchRate = SampleRate(logits.data() + OutputPitch, temperature, random, previousPitch, pitchBin);
-    action.forward = SampleSoftmax(logits.data() + OutputForward, MoveClassCount, temperature, random);
     // The side key is the last one held once the draw holds neither forward nor back.
-    if (previous != nullptr && previous->side != MoveNone && action.forward == MoveNone
-        && bias.stopBegin != ModelOnset) {
+    const bool lastSide = previous != nullptr && previous->side != MoveNone && bias.stopBegin != ModelOnset;
+    if (bias.way != ModelOnset) {
+        // The way weighs the two movement keys together. The key ahead is drawn by what its pairs weigh, and the
+        // side key by its own pair with it, so both are drawn as ever and a learner is told the odds of each.
+        for (int forward = 0; forward < MoveClassCount; forward++) {
+            Outputs sides = logits;
+            if (lastSide && forward == MoveNone) {
+                sides[static_cast<std::size_t>(OutputSide + MoveNone)] += std::log(bias.stopBegin) * temperature;
+            }
+
+            const float *side = sides.data() + OutputSide;
+            const float top = *std::max_element(side, side + MoveClassCount);
+            float all = 0.0f;
+            float weighed = 0.0f;
+            for (int index = 0; index < MoveClassCount; index++) {
+                const float share = std::exp((side[index] - top) / temperature);
+                all += share;
+                weighed += share * WayFactor(forward, index, bias);
+            }
+
+            scale(OutputForward + forward, weighed / all);
+        }
+    }
+
+    action.forward = SampleSoftmax(logits.data() + OutputForward, MoveClassCount, temperature, random);
+    if (lastSide && action.forward == MoveNone) {
         scale(OutputSide + MoveNone, bias.stopBegin);
+    }
+
+    if (bias.way != ModelOnset) {
+        for (int index = 0; index < MoveClassCount; index++) {
+            scale(OutputSide + index, WayFactor(action.forward, index, bias));
+        }
     }
 
     action.side = SampleSoftmax(logits.data() + OutputSide, MoveClassCount, temperature, random);

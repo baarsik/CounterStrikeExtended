@@ -139,6 +139,9 @@ public:
     // round and in the last seconds before time. Hearing one does not count.
     bool SawEnemyNear(const Vec3 &point, float reach, float seconds, float time) const;
 
+    // Whether a player of the team saw or heard a live enemy this round, in the last seconds before time.
+    bool KnowsEnemy(float seconds, float time) const;
+
     // Whether this player of the team itself saw a live enemy this round, in the last seconds before time. For a
     // person as for a bot that is what lay in its view and in a clear line, not whether it took note, which the
     // host tells of slow bots alone (SetNoticed).
@@ -244,8 +247,9 @@ public:
         const bb_round_state &round, float time);
 
     // From now on weighs the regions for the bots it sends by these numbers too: by how much of a bot's last
-    // CourseSeconds of way led to each. Null to go by its model alone again, as at first.
-    void PlanByCourse(const CoursePlan *plan);
+    // CourseSeconds of way led to each. Null to go by its model alone again, as at first. With quietOnly it goes by
+    // its model alone while the team knows of an enemy, too.
+    void PlanByCourse(const CoursePlan *plan, bool quietOnly = false);
 
     // The region the bot with this entity index is sent to, the region a
     // person is taken to be heading for, or -1.
@@ -414,6 +418,7 @@ private:
     std::array<Errand, TeamEntityCount> m_errands {};
     // The numbers of PlanByCourse, and the last CourseSeconds of each bot's way, the oldest point first.
     bool m_plansByCourse = false;
+    bool m_courseQuietOnly = false;
     CoursePlan m_coursePlan {};
     std::array<std::vector<CoursePoint>, TeamEntityCount> m_courses;
     // The team's live players at the last update: entity index and feet.

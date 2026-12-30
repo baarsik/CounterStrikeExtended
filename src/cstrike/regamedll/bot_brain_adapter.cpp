@@ -128,6 +128,15 @@ char g_botBrainStopsCVarName[] = "bot_brain_stops";
 char g_botBrainStopsCVarDefault[] = "1";
 cvar_t cv_bot_brain_stops = { g_botBrainStopsCVarName, g_botBrainStopsCVarDefault, 0, 0.0f, nullptr };
 constexpr char StopsPath[] = "botbrain/stops.bbstops";
+// Whether learned bots keep to their way, so that they walk to and fro less: 1 has their team's
+// coordinator weigh where to send a bot by where it went in the last 2 s while no enemy is about, 2 has the bot press
+// the keys that lead along its way more often as well, while it runs with no enemy about; 0 does neither.
+char g_botBrainWayCVarName[] = "bot_brain_way";
+char g_botBrainWayCVarDefault[] = "0";
+cvar_t cv_bot_brain_way = { g_botBrainWayCVarName, g_botBrainWayCVarDefault, 0, 0.0f, nullptr };
+constexpr int WayOff = 0;
+constexpr int WayPlan = 1;
+constexpr int WayKeys = 2;
 // The share of BB_INTENT_GOAL_SECONDS of running that a learned bot's goal
 // leads it along ZBot's path. Players cover about half that distance in that
 // time, stopping and checking corners on the way; a shorter lead slows bots
@@ -247,6 +256,7 @@ struct BrainSlot {
     uint32_t looksMode = BB_LOOKS_OFF;
     float looksRein = 0.0f;
     bool stops = false;
+    bool keepsWay = false;
     // The bb_skill::reaction the brain plays with: whoever gives it another skill
     // sets this too. At 0 nobody asks what the bot has noticed.
     float reaction = 0.0f;
@@ -402,6 +412,8 @@ bb_recorder *g_recorder = nullptr;
 std::array<bb_coordinator *, 2> g_coordinators {};
 // Whether one of them goes by where its bots went, as some models have it.
 bool g_planByCourse = false;
+// The bot_brain_way they were last told of.
+int g_planWay = WayOff;
 float g_coordinatorTime = 0.0f;
 // When the freeze period of the round under way ended; negative during it.
 float g_liveSince = -1.0f;
@@ -606,6 +618,16 @@ uint32_t WantedLooks() {
     return setting == static_cast<float>(BB_LOOKS_STEER) ? BB_LOOKS_STEER : BB_LOOKS_OFF;
 }
 
+// How much bot_brain_way asks for; what is none of its values asks for nothing.
+int WantedWay() {
+    const float setting = cv_bot_brain_way.value;
+    if (setting == static_cast<float>(WayPlan)) {
+        return WayPlan;
+    }
+
+    return setting == static_cast<float>(WayKeys) ? WayKeys : WayOff;
+}
+
 // The factor of bot_brain_looks_rein; one that is no number changes no odds.
 float LooksRein() {
     const float setting = cv_bot_brain_looks_rein.value;
@@ -642,8 +664,8 @@ uint32_t SeedFor(unsigned int botId, const bb_model *model) {
 }
 
 // Returns the brain of the bot in this slot, recreating it when another bot
-// took the slot or the mode, model, temperature, onset, odds, looks or stops changed since the
-// last command. A new one gets the skill kept for the bot.
+// took the slot or the mode, model, temperature, onset, odds, looks, stops or the way's keys changed
+// since the last command. A new one gets the skill kept for the bot.
 bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     const unsigned int botId = bot->GetID();
     const float temperature = std::isfinite(cv_bot_brain_temperature.value)
@@ -657,9 +679,10 @@ bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     const bool sameLooks =
         slot.looksMode == looksMode && (looksMode != BB_LOOKS_REIN || slot.looksRein == looksRein);
     const bool stops = cv_bot_brain_stops.value != 0.0f;
+    const bool keepsWay = WantedWay() == WayKeys;
     if (slot.brain != nullptr && slot.botId == botId && slot.mode == mode && slot.model == model
         && slot.temperature == temperature && slot.onset == onset && slot.oddsOff == oddsOff && sameLooks
-        && slot.stops == stops) {
+        && slot.stops == stops && slot.keepsWay == keepsWay) {
         return slot.brain;
     }
 
@@ -676,6 +699,7 @@ bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     desc.looks_mode = looksMode;
     desc.looks_rein = looksRein;
     desc.stops = stops ? 1 : 0;
+    desc.keeps_way = keepsWay ? 1 : 0;
     desc.recorder = g_recorder;
     if (mode == BotBrainLearned) {
         desc.skill = SkillFor(bot);
@@ -703,6 +727,7 @@ bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     slot.looksMode = looksMode;
     slot.looksRein = looksRein;
     slot.stops = stops;
+    slot.keepsWay = keepsWay;
     slot.reaction = desc.skill.reaction;
     if (mode == BotBrainLearned) {
         LogSkill(bot, desc.skill);
@@ -1241,6 +1266,11 @@ bb_intent DescribeIntent(BrainSlot &slot, CBot *bot, const bb_player_state &self
     bb_intent intent {};
     intent.flags = BB_INTENT_GOAL;
     intent.goal = ToVec3(point);
+    if ((slot.routeResult.flags & BB_ROUTE_PATH) != 0) {
+        intent.flags |= BB_INTENT_WAY;
+        intent.way_yaw = slot.routeResult.path_yaw;
+    }
+
     return intent;
 }
 
@@ -2672,6 +2702,29 @@ const bb_model *ModelOf(int team) {
     return g_modelT != nullptr && team == TERRORIST ? g_modelT : g_model;
 }
 
+// Has the coordinator of this team go by where its bots went too, where their model holds the numbers
+// for that or bot_brain_way asks for it, and returns whether it does. Models that draw whole turns go by
+// their own numbers or by none.
+bool PlansByCourse(bb_coordinator *coordinator, int team) {
+    if (bb_coordinator_plan_by_course(coordinator, ModelOf(team)) != 0) {
+        return true;
+    }
+
+    if (coordinator == nullptr || g_planWay == WayOff || bb_model_version(ModelOf(team)) != 1) {
+        return false;
+    }
+
+    bb_coordinator_plan_by_people(coordinator);
+    return true;
+}
+
+void TellCoordinatorsOfWay() {
+    g_planWay = WantedWay();
+    const bool terrorists = PlansByCourse(g_coordinators[0], TERRORIST);
+    const bool counterTerrorists = PlansByCourse(g_coordinators[1], CT);
+    g_planByCourse = terrorists || counterTerrorists;
+}
+
 // Loads the models bot_brain_model and bot_brain_model_t name, after every
 // brain using the current ones is gone.
 void LoadModel() {
@@ -2686,10 +2739,7 @@ void LoadModel() {
     g_modelTPath = CVarString(cv_bot_brain_model_t);
     g_model = ReadModel(g_modelPath, g_modelId);
     g_modelT = ReadModel(g_modelTPath, g_modelTId);
-    // Some models have their team's coordinator go by where its bots went too.
-    const bool terrorists = bb_coordinator_plan_by_course(g_coordinators[0], ModelOf(TERRORIST)) != 0;
-    const bool counterTerrorists = bb_coordinator_plan_by_course(g_coordinators[1], ModelOf(CT)) != 0;
-    g_planByCourse = terrorists || counterTerrorists;
+    TellCoordinatorsOfWay();
 }
 
 // Loads the models again when one of their settings names another file.
@@ -2699,6 +2749,8 @@ void LoadRenamedModels() {
         // What was told may not be so any more, or be so again for another file.
         g_toldConsole = false;
         g_toldHost = false;
+    } else if (g_planWay != WantedWay()) {
+        TellCoordinatorsOfWay();
     }
 }
 
@@ -2829,6 +2881,7 @@ cse::botbrain_watch::LogPairs BrainSettings() {
     if (isVersion1) {
         const bool stops = cv_bot_brain_stops.value != 0.0f && bb_world_has_stops(g_world) != 0;
         settings.emplace_back("stops", stops ? "1" : "0");
+        settings.emplace_back("way", std::to_string(WantedWay()));
     }
 
     // Only while bots hold looks, as those of version 1 do.
@@ -3909,6 +3962,7 @@ void BotBrain_RegisterCVars() {
     CVAR_REGISTER(&cv_bot_brain_looks_rein);
     CVAR_REGISTER(&cv_bot_brain_looks_model);
     CVAR_REGISTER(&cv_bot_brain_stops);
+    CVAR_REGISTER(&cv_bot_brain_way);
     CVAR_REGISTER(&cv_bot_brain_pace);
     CVAR_REGISTER(&cv_bot_brain_rollout);
     CVAR_REGISTER(&cv_bot_brain_play);
