@@ -3936,6 +3936,18 @@ ZBot's test, which only version 1 bots had, let shots through: it minds teammate
 fire on when ZBot presses the trigger itself, goes by the view of the command before, and by a line without
 width against the parts of the body instead of its box.
 
+In six games of 20 minutes each, two on de_dust2, de_inferno and de_nuke, presses with a teammate under
+200 units away in the line:
+
+| An hour of life | Without the check | With it | People |
+| --- | --- | --- | --- |
+| a version 1 bot | 5.6 ±1.9 (18 games) | 0.2 ±0.2 | 2.1 |
+| a bot that draws its turns | 13.6 ±4.9 (6 games) | 0.1 ±0.1 | 2.1 |
+
+A version 1 bot was held back 30 ±16 times an hour, half of them with an enemy in sight, one that draws
+its turns 65 ±12 times. Kills an hour went from 64 by -1.6 ±4.7 and from 46 by -2.1 ±4.6, compared map by
+map. The games without the check of the second kind ran on an older build.
+
 #### What really happened
 
 The game does not always run what the network drew. The planner has the view and the trigger
