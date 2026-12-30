@@ -1,8 +1,9 @@
 #pragma once
 
 // The luxels just outside a surface, taken from the surfaces beside it. The map compiler cuts large faces into pieces
-// on one grid of luxels, so a luxel beyond the edge of one piece usually exists in the next one. It is taken only where
-// both pieces have nearly the same light at their edge.
+// on one grid of luxels, so a luxel beyond the edge of one piece usually exists in the next one. It is taken from there
+// only where both pieces have nearly the same light at their edge. A neighbor without the luxel passes on the one that
+// it takes itself, so a third piece that agrees with both can still bring the light of a piece that differs more.
 
 #include <cstdint>
 #include <vector>

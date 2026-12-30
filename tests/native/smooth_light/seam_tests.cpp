@@ -731,6 +731,68 @@ void CrowdedMap(Checks& checks) {
     CheckCost(checks, "with neighbors for each", spread, 70000);
 }
 
+// Where the list of the light styles around all surfaces is full, a surface gets no light from its neighbors. It would
+// not hear of a change of that light.
+void ManyStyles(Checks& checks) {
+    constexpr int MostStyles = 30000; // In the list.
+    constexpr int StylesAround = 9;   // Of each piece, three from each of the others at its corner.
+    constexpr int Groups = 900;
+    constexpr int FirstWithout = MostStyles / StylesAround;
+    constexpr int LuxelBytes = 2 * 2 * ColorChannels; // Of one piece and style.
+    constexpr int OwnLamps = 3;
+    constexpr int Unknown = cse::smoothlight::UnknownLight;
+    const StoredMap corner = MakeWall({{0, 0, 16, 16}, {16, 0, 32, 16}, {0, 16, 16, 32}, {16, 16, 32, 32}}, AnyLight);
+    const int pieces = static_cast<int>(corner.surfaces.size());
+    StoredMap map = corner;
+    map.surfaces.clear();
+    map.corners.clear();
+    // Weak lamps, so that the pieces agree at their edges.
+    map.light.assign(LuxelBytes, 100);
+    map.light.resize(LuxelBytes * light_test::MostStyles, 4);
+    const auto add = [&](int piece, const std::array<std::uint8_t, light_test::MostStyles>& styles) {
+        StoredSurface surface = corner.surfaces[piece];
+        for (int& index : surface.corners) {
+            index += static_cast<int>(map.corners.size() - corner.corners.size());
+        }
+        surface.styles = styles;
+        surface.firstLight = 0;
+        map.surfaces.push_back(surface);
+    };
+    const auto addCorners = [&] {
+        map.corners.insert(map.corners.end(), corner.corners.begin(), corner.corners.end());
+    };
+    for (int group = 0; group < Groups; ++group) {
+        addCorners();
+        for (int piece = 0; piece < pieces; ++piece) {
+            const int lamp = 1 + OwnLamps * piece;
+            add(piece, {0, static_cast<std::uint8_t>(lamp), static_cast<std::uint8_t>(lamp + 1),
+                           static_cast<std::uint8_t>(lamp + 2)});
+        }
+    }
+    // One more style still fits.
+    const int last = static_cast<int>(map.surfaces.size());
+    addCorners();
+    add(0, {0, light_test::NoStyle, light_test::NoStyle, light_test::NoStyle});
+    add(1, {0, 1, light_test::NoStyle, light_test::NoStyle});
+    map.models = {{0, static_cast<int>(map.surfaces.size())}};
+
+    Start(true, true, On, map);
+    const auto lightBeside = [](int surface, int column) { return LightAt(LightAround(surface), 2, column, 0); };
+    // The second and the first piece of a group have each other on their left and right.
+    static_assert(FirstWithout % 4 == 1);
+    checks.AtMost("the last piece that fits, light beside it", lightBeside(FirstWithout - 1, 2), Unknown - 1);
+    checks.InRange("the next piece, light beside it", lightBeside(FirstWithout, -1), Unknown, Unknown);
+    checks.AtMost("a later piece with one style, light beside it", lightBeside(last, 2), Unknown - 1);
+    checks.AtMost("pages that hold something else", WrongPages(map), 0);
+    const std::vector<std::uint32_t> lit = LightOf(1);
+    for (int style = 1; style <= OwnLamps; ++style) {
+        SetOneLightStyle(style, 0);
+    }
+    DrawView();
+    checks.True("the lamps of the first piece change the second one", LightOf(1) != lit);
+    checks.AtMost("lamps off, pages that hold something else", WrongPages(map), 0);
+}
+
 // The other lists of a map cannot count so many surfaces, but its file can have them. The last ones have a page all the
 // same.
 void ManySurfaces(Checks& checks) {
@@ -812,6 +874,7 @@ int main(int argumentCount, char** arguments) {
         {"light-styles", LightStyles},
         {"setting-off", SettingOff},
         {"crowded-map", CrowdedMap},
+        {"many-styles", ManyStyles},
         {"many-surfaces", ManySurfaces},
         {"many-edges", ManyEdges},
         {"skewed-texture", SkewedTexture},

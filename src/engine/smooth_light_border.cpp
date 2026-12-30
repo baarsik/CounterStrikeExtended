@@ -539,19 +539,27 @@ private:
         }
     }
 
+    // The styles tell when the light around a surface changes. A surface whose styles do not fit gets no border, as its
+    // light would then stay old.
     void AddStyles(int index, std::size_t firstRun, Borders& borders) const {
         std::vector<BorderStyle>& styles = borders.styles;
-        const std::ptrdiff_t firstStyle = static_cast<std::ptrdiff_t>(styles.size());
+        const std::size_t firstStyle = styles.size();
         for (std::size_t run = firstRun; run < borders.runs.size(); ++run) {
             const byte* others = map.surfaces[borders.runs[run].surface].styles;
             for (int number = 0; number < MAXLIGHTMAPS && others[number] != NoStyle; ++number) {
                 const byte style = others[number];
                 const bool isKnown = FindStyle(map.surfaces[index], style) < MAXLIGHTMAPS
-                    || std::any_of(styles.begin() + firstStyle, styles.end(),
+                    || std::any_of(styles.begin() + static_cast<std::ptrdiff_t>(firstStyle), styles.end(),
                         [style](const BorderStyle& known) { return known.style == style; });
-                if (!isKnown && styles.size() < MostStyles) {
-                    styles.push_back({index, style});
+                if (isKnown) {
+                    continue;
                 }
+                if (styles.size() == MostStyles) {
+                    styles.resize(firstStyle);
+                    borders.runs.resize(firstRun);
+                    return;
+                }
+                styles.push_back({index, style});
             }
         }
     }
