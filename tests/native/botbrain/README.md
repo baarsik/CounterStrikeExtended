@@ -89,6 +89,22 @@ A player whom hostages follow goes up steps rather than by a crouch jump or a la
 takes those where there is no other way, still jumps onto a low box, and its route plans
 anew when hostages begin or cease to follow.
 
+Between turned walls no way cuts a corner, and a player that is led along it is on
+time.
+
+Players that see where their way leads up to 0.12 s late run along a wall to a doorway in it and
+get through. One that is put back down each time it gets up a ledge takes the stairs then,
+but where the ledge is the only way it keeps that. One that runs behind another as fast as
+itself is still led round corners.
+Straight walks end for places far off and for ones that are no numbers, and one in a map of many
+breakables, of which one is gone, costs no more than a few traces.
+
+A gap that takes a run-up is crossed from anywhere near its takeoff, and not tried where
+there is no room to run, unless a jump from a stand does it, as down from a sill.
+
+Ducked, a player hops off a high ledge and over the edge above a ladder instead of
+creeping.
+
 Learned ways are checked over a gap that lies in none of the generator's
 directions: without the way nothing leads over it, with it a simulated player
 that a route leads lands from eight directions, standing and running, runs

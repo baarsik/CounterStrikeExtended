@@ -810,7 +810,7 @@ void TestJson() {
     CHECK(refused > 0 && crouchOnly > 0);
 
     // The document's numbers are enough to find the routes and their costs. The
-    // vent's ledge takes a ducked player about two seconds to creep over.
+    // vent's ledge takes a ducked player a hop, about 0.6 seconds.
     const std::vector<Json> &routes = document["routes"].items;
     CHECK(routes.size() == data.routes.size());
     for (const Json &route : routes) {
@@ -824,9 +824,9 @@ void TestJson() {
     }
 
     if (routes.size() == data.routes.size()) {
-        constexpr double CreepSeconds = 2.0;
+        constexpr double HopSeconds = 0.6;
         const double straight = Length(west - vent) / movement.maxSpeed;
-        CHECK(routes[0]["found"].boolean && routes[0]["cost"].number > straight + CreepSeconds);
+        CHECK(routes[0]["found"].boolean && routes[0]["cost"].number > straight + HopSeconds);
         CHECK(routes[0]["length"].number >= Length2D(west - vent));
         CHECK(!routes[1]["found"].boolean && !routes[2]["found"].boolean);
         CHECK(routes[2]["toArea"].number >= 0.0);

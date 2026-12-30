@@ -97,9 +97,11 @@ jump height, as `World::BuildGraph` does for every world the server creates
   way down, as out of a vent; jumps and crouch jumps with their rise, where the
   hull fits through the arc; gaps, found by simulating a running jump with
   `PlayerMover` frame by frame, with the slowest run-up that still lands;
-  and ladders, joining every floor along a `func_ladder` that sees it. Each
+  and ladders, joining every floor along a `func_ladder` that sees it, or from
+  which a body gets to touch it, but below its top none behind it. Each
   ladder link names its ladder (`NavLink::record` in `NavGraph::Ladders()`):
-  the box, and the side of it that has room for a climber.
+  the box, and the side of it that has room for a climber; of a box as thick as it
+  is wide, the side where a climber has room to touch it.
 - **Jumps are tried.** Of the places two areas have for a jump or crouch jump, the
   graph takes one that works. A simulated player tries up to four of them, the lowest
   rise first, from the takeoff, from 16 and 8 units before it and from the side,
@@ -128,6 +130,13 @@ jump height, as `World::BuildGraph` does for every world the server creates
   Bots are as easy to tell from people as before: the detector described under
   [Learned ways](#learned-ways) gives 0.836 on de_dust2 and 0.856 on de_nuke, against
   0.829 and 0.851, with 0.01 to 0.02 between games of the same build.
+- **Gaps are tried** in the same way, with the steering of
+  [`map/gaps.h`](../src/botbrain/map/gaps.h): from a stand at the takeoff and 24
+  units around it. Of the places two areas have for one, those that ask for the shortest
+  leap come first. A gap that never lands is left out where there is another way.
+  On the 25 stock maps this leaves 3,619 of 4,050 links, and simulated players that begin
+  them from anywhere near land about nine times in ten, against 18 in 100 before, when the
+  route jumped from where it was.
 - **Areas.** Samples that walk to each other both ways on one plane merge
   into rectangles of up to 16 by 16 cells; ground no player reaches from a
   spawn (roofs, sealed spaces) is dropped. An area link keeps the boundary
@@ -178,9 +187,9 @@ jump height, as `World::BuildGraph` does for every world the server creates
   weapons and low jumps alike. How tired a player is right now belongs to the
   player, not to the ability: the route is told it.
 - **Paths.** `FindPath` is A* over areas by time. A drop off crouch-only
-  ground more than 52 units high costs 2 s more than the way across and the
-  fall, in proportion more for slower players: that is about how long a ducked
-  player creeps over the edge, so a ladder or a detour that is quicker wins. A jump
+  ground more than 52 units high costs 0.6 s more than the way across and the
+  fall: that is about how much longer the hop off the edge takes, so a ladder or a
+  detour that is quicker wins. A jump
   costs what the simulated player took. One soon after another costs the wait for
   legs that get the player up there again too (`NavGraph::RestSeconds`), besides the
   flight and the walk between the two: a crouch jump of 58 units needs over a second
@@ -196,22 +205,36 @@ jump height, as `World::BuildGraph` does for every world the server creates
   that explodes and one the world was not told of are walls until they are
   gone. `Smooth` pulls a path
   tight through the area boundaries (the simple stupid funnel algorithm),
-  keeping each special move's takeoff and landing.
+  keeping each special move's takeoff and landing. The boundaries are where the
+  middles of bodies were tried, 16 units apart, so a tight line may still cut a
+  wall's corner. Given the map, `Smooth` moves a ducked body along each line
+  (`WalksStraight`) and has the way go round what is hit: up to 40 units aside, or
+  through the middles of the boundaries.
+  Where something breakable is gone, only the breakables by the line are tried one by one.
 
 [`map/route.h`](../src/botbrain/map/route.h) leads one bot along such a path
 (`bb_route_*` in the interface): it plans for the bot's movement, replans when
 the destination moves, the bot strays or falls, and every three seconds, and
-gives the goal a distance ahead along the way. Walking stays the policy's;
+gives the goal a distance ahead along the way. Before a corner the bot heads for that
+until the way behind it is clear. Beside its line, with a wall between it and the next
+point, it is led back onto the line, and if a wall hides all of that it gets a new way
+after half a second. Along a wall to a doorway it presses into the wall too for the last 40
+units, and so slides in: one that turned only once it was there ran past by all it runs
+until it reacts, turned back and ran past again, for good. At rest against the edge of an opening
+it steps aside by as much as it takes. A bot that runs for 1.25 s and does not come 32 units
+nearer to its goal is led straight from point to point for 2 s, unless the goal itself moved
+on, as a teammate does that it follows. Walking stays the policy's;
 through a jump, crouch jump, gap, drop, ladder, lift or teleport the route moves the bot
 itself, from the takeoff to the landing, jumping at the edge and ducking in
 the air where the move needs it, and aims the view on ladders. A drop off
 crouch-only ground keeps the bot ducked until it lands. A move that
-has not landed after 2.5 s failed, a jump or crouch jump after 5 s, and the route plans
+has not landed after 2.5 s failed, a jump, crouch jump or gap after 5 s, and the route plans
 around it for 20 s: planned again at once, a bot blocked at a takeoff on
 de_dust2 tried the same jump for 8 s and more. A ladder may take 8 s and a
 ducked drop 7 s, longer for a player slower than 250 units a second and at
-most 12 s, as friction near a ledge all but stops a ducked player. A ducked
-drop also fails as soon as the bot stands more than 20 units below its landing.
+most 12 s. Friction near a deep ledge takes more speed from a slow ducked player than
+its legs give it, so it would creep for two seconds and more; it hops off, also onto a
+ladder below. A ducked drop also fails as soon as the bot stands more than 20 units below its landing.
 
 A jump or crouch jump goes as a person does it. A bot that comes running at a low ledge
 jumps as it comes, and brakes in the air to come down on a narrow top. Any other lines
@@ -229,6 +252,17 @@ stands a little in from the edge, or hangs on a ladder there. After two jumps th
 missed, or 2 s without getting to the start, it has failed. A jump that did not get it
 off the ground is no try, and it lines up again: while a bot throws a grenade the host
 takes its jumps away, for a second or more. The view stays the policy's.
+
+Over a gap a bot goes at once if it comes running fast enough along it. Any other steps
+back first, 24 to 96 units as there is ground for, runs up and jumps at the edge, or from a
+stand where only that lands. It ducks in the air where only that gets it up there, and
+brakes to come down where it should.
+The route tries by the game's rules which of these lands from where the bot is; if none
+does, it takes another way for 20 s without a jump.
+
+A move that landed twice within 15 s leads to where the bot falls off again. For the next 20 s
+plans count it as open only after those, with moves up to 48 units beside it: the bot takes
+another way that is quicker than waiting would be, and the same one where there is no other.
 
 - **Breaking.** With `BB_MOVEMENT_BREAKS` a route leads through breakables where
   that is quicker, and has the bot break them (`BB_ROUTE_BREAK`): turn the view
@@ -301,7 +335,8 @@ takes its jumps away, for a second or more. The view stays the policy's.
   player climbs at a third of the speed and does not get off the ground at the
   foot; into a crouch-only place it stays ducked until it stands there. At the
   height of its landing it moves along the face, goes over the top,
-  lowers itself onto the floor or jumps off, whichever leads there; a jump leaves
+  lowers itself onto the floor or jumps off, whichever leads there; one that sank onto
+  the ladder's top, where no key moves it, jumps up from there. A jump leaves
   the face at 270 units a second, so in the air the bot brakes for a narrow
   ledge. On the way down it slows before the edge and begins to look down as it
   steps off. A bot that
