@@ -139,6 +139,12 @@ struct Bias {
     // again (above 0).
     float stopBegin = ModelOnset;
     float stopLeave = ModelOnset;
+    // The degrees of yaw from the view to where the bot's way leads, and the
+    // factor on the odds of the pairs of movement keys that run along it,
+    // within 45 degrees; those that run more than 90 degrees off it are
+    // divided by it (above 0). Pressing none, and running across, keep theirs.
+    float wayYaw = 0.0f;
+    float way = ModelOnset;
     // Turning toward a point this many degrees of yaw and pitch from the
     // crosshair, at a rate that would not pass it within lookSeconds; 0
     // leaves an axis as learned.
@@ -195,7 +201,7 @@ struct Draw {
 // ways to start as they were, bias.attackOnset those of starting to fire
 // where it did not fire, and bias.forwardRelease those of letting go of
 // forward where it held forward; bias.forward, bias.look, bias.lookPassing,
-// bias.lookPitchHold, bias.spin and bias.rein apply with or without one.
+// bias.lookPitchHold, bias.spin, bias.rein and bias.way apply with or without one.
 // draw, when given, receives what the draw chose from.
 Action SampleAction(const Outputs &outputs, Random &random, float temperature = ModelTemperature,
     const Action *previous = nullptr, const Bias &bias = Bias(), Draw *draw = nullptr);

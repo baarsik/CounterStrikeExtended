@@ -440,6 +440,15 @@ bool TeamMemory::SawEnemyNear(const Vec3 &point, float reach, float seconds, flo
     });
 }
 
+bool TeamMemory::KnowsEnemy(float seconds, float time) const {
+    const auto recent = [&](const Sighting &sighting) {
+        return sighting.known && time - sighting.time <= seconds;
+    };
+    return m_live
+        && (std::any_of(m_enemies.begin(), m_enemies.end(), recent)
+            || std::any_of(m_heard.begin(), m_heard.end(), recent));
+}
+
 bool TeamMemory::SawEnemy(int spotter, float seconds, float time) const {
     return m_live && ValidEntity(spotter) && time - m_sawEnemyAt[static_cast<std::size_t>(spotter)] <= seconds;
 }
@@ -783,8 +792,9 @@ std::vector<Coordinator::Trouble>::const_iterator Coordinator::FindCall(int enti
         [entity](const Trouble &trouble) { return trouble.entity == entity; });
 }
 
-void Coordinator::PlanByCourse(const CoursePlan *plan) {
+void Coordinator::PlanByCourse(const CoursePlan *plan, bool quietOnly) {
     m_plansByCourse = plan != nullptr;
+    m_courseQuietOnly = quietOnly;
     m_coursePlan = plan != nullptr ? *plan : CoursePlan {};
     for (std::vector<CoursePoint> &course : m_courses) {
         course.clear();
@@ -955,6 +965,10 @@ void Coordinator::Update(const World &world, const TeamModel &model, const bb_pl
     std::vector<float> global(TeamGlobalFeatures);
     std::vector<float> regionFeatures(static_cast<std::size_t>(regions) * TeamRegionFeatures);
     std::vector<float> logits(static_cast<std::size_t>(regions));
+    // As long as a bot itself remembers an enemy.
+    constexpr float EnemySeconds = 5.0f;
+    const bool weighsCourse =
+        m_plansByCourse && !(m_courseQuietOnly && m_memory.KnowsEnemy(EnemySeconds, time));
     for (const std::uint32_t index : order) {
         const std::size_t slot = static_cast<std::size_t>(players[index].entity_index);
         if (OnErrand(players[index].entity_index)) {
@@ -966,7 +980,7 @@ void Coordinator::Update(const World &world, const TeamModel &model, const bb_pl
 
         m_memory.Describe(world, players, count, index, assigned.data(), time, global.data(), regionFeatures.data());
         model.Evaluate(global.data(), regionFeatures.data(), regions, logits.data());
-        if (m_plansByCourse && IsBot(players[index])) {
+        if (weighsCourse && IsBot(players[index])) {
             WeighByCourse(world, players[index].entity_index, FeetPosition(players[index]), logits);
         }
 

@@ -62,6 +62,8 @@ add_executable(bot_type_tests bot_type_tests.cpp "${CSE_SDK_DIR}/cstrike/regamed
 add_executable(skill_tests skill_tests.cpp "${CSE_SDK_DIR}/cstrike/regamedll/bbot_skill.cpp" ${CSE_BOTBRAIN_SOURCES})
 # Where learned bots stop.
 add_executable(stops_tests stops_tests.cpp ${CSE_BOTBRAIN_SOURCES})
+# When they keep to their way.
+add_executable(keeps_way_tests keeps_way_tests.cpp ${CSE_BOTBRAIN_SOURCES})
 # That the bots of two starts of a server are not the same people.
 add_executable(bot_seed_tests bot_seed_tests.cpp "${CSE_SDK_DIR}/cstrike/regamedll/bbot_seed.cpp")
 # Which enemies ZBot overlooks under a bot that has not noticed them.
@@ -78,7 +80,7 @@ foreach(test_target botbrain_tests map_tests ladder_turn_tests demo_container_te
     grenade_set_tests grenade_tables_tests features_tests intent_tests turn_network_tests
     output_check_tests play_record_tests nav_tool_tests way_audit_tests weapon_choice_tests
     fire_line_tests turn_limit_tests blocked_tests beside_tests bot_watch_tests bot_type_tests skill_tests sight_tests
-    command_clock_tests bot_seed_tests grenade_rules_tests stops_tests nav_bench)
+    command_clock_tests bot_seed_tests grenade_rules_tests stops_tests keeps_way_tests nav_bench)
   target_compile_features(${test_target} PRIVATE cxx_std_17)
   target_include_directories(${test_target} PRIVATE "${CSE_BOTBRAIN_INCLUDE_DIR}" "${CSE_SDK_DIR}")
   if(MSVC)
@@ -136,6 +138,7 @@ add_test(NAME bot_seed COMMAND bot_seed_tests)
 add_test(NAME sight COMMAND sight_tests)
 add_test(NAME grenade_rules COMMAND grenade_rules_tests)
 add_test(NAME stops COMMAND stops_tests)
+add_test(NAME keeps_way COMMAND keeps_way_tests)
 # The logic of the viewer's page, without a browser.
 find_program(CSE_NODE_EXECUTABLE NAMES node nodejs)
 if(CSE_NODE_EXECUTABLE)

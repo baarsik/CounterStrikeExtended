@@ -94,6 +94,10 @@ Cvar cv_bot_brain_model_t;
 Cvar cv_bot_brain { "0" };
 Cvar cv_bot_brain_looks { "2", 2.0f };
 Cvar cv_bot_brain_looks_model { "looks.bbintent" };
+Cvar cv_bot_brain_way { "0" };
+constexpr int WayOff = 0;
+constexpr int WayPlan = 1;
+constexpr int WayKeys = 2;
 bool g_dedicated = true;
 std::vector<std::string> g_console;
 std::vector<std::string> g_chat;
@@ -179,8 +183,17 @@ bool g_worldHasMap = false;
 extern bool g_onlyNavMissing;
 extern bool g_navMisfit;
 
+int g_planWay = WayOff;
+int g_toldOfWay = 0;
+
 void LoadModel();
 void LoadWantedLooks();
+int WantedWay();
+
+void TellCoordinatorsOfWay() {
+    g_planWay = WantedWay();
+    g_toldOfWay++;
+}
 
 void ReadMap() {
     g_worldHasMap = g_hasNav && g_navFits;
@@ -195,6 +208,7 @@ void ReadMap() {
 void LoadModel() {
     g_modelPath = CVarString(cv_bot_brain_model);
     g_model = g_modelMissing ? nullptr : &g_loaded;
+    TellCoordinatorsOfWay();
 }
 '''
 
@@ -631,9 +645,30 @@ void TestLooks() {
     g_looksFit = true;
 }
 
+void TestWay() {
+    StartMap("bbot");
+    Frames(Long);
+    CHECK(g_planWay == WayOff);
+
+    // The coordinators are told at once, and only of a change. What is none of the values asks for nothing.
+    constexpr struct {
+        float value;
+        int way;
+        int told;
+    } Settings[] = { { 1.0f, WayPlan, 1 }, { 2.0f, WayKeys, 1 }, { 3.0f, WayOff, 1 }, { 0.5f, WayOff, 0 },
+        { 2.0f, WayKeys, 1 }, { 0.0f, WayOff, 1 } };
+    for (const auto &setting : Settings) {
+        const int before = g_toldOfWay;
+        cv_bot_brain_way.value = setting.value;
+        Frames(Long);
+        CHECK(g_planWay == setting.way && g_toldOfWay == before + setting.told);
+    }
+}
+
 int main() {
     TestChangeOfType();
     TestLooks();
+    TestWay();
     TestMapNobodyCanLearn();
     TestSecondLearner();
     TestLearnerKickedByHand();
@@ -666,7 +701,7 @@ void BotsGoByHand() {
 
 # The adapter's functions on which bot plays, in an order that compiles.
 FUNCTIONS = ('bool PlaysBbot()', 'int BrainMode()', 'bool BotsLeave()', 'uint32_t WantedLooks()',
-             'void LoadRenamedModels()', 'void LoadWantedLooks()', 'BotType WantedType()',
+             'int WantedWay()', 'void LoadRenamedModels()', 'void LoadWantedLooks()', 'BotType WantedType()',
              'void TellAgainAfter(', 'void CatchUp()', 'bool LearnsMap()', 'void EndLearning()',
              'cse::bbot::JoinInput JoinFacts()', 'std::string WhyNot()', 'void TellWhyNot(',
              'void BotBrain_ServerActivate()', 'void BotBrain_Frame()', 'bool BotBrain_BotMayJoin(',

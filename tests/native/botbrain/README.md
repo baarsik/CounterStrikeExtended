@@ -349,6 +349,15 @@ any of it, to the bit. The rule stays out of the first 10 s, and off ladders, gr
 places nobody was at and enemies the bot knows of. It comes back after a move of the host's, once an enemy is dead
 and 5 s after the bot lost sight of one.
 
+`keeps_way_tests` checks bots that keep to their way: that of keys drawn many times each pair has the odds it had
+times its factor, for ways ahead, behind and to the side, at another temperature and together with the stops' factors;
+that the view and the buttons are drawn as before; and that a learner is told what the keys were drawn from. Bots that
+play in the room send the same commands as without it, to the bit, with the setting off, where the host tells of
+no way, when slow, on a ladder, with a grenade, behind a teammate and while they know of an enemy, and leave it for 3 s
+after something held them up, but not in a new life. `features_tests` checks that a coordinator that plans by people's
+numbers sends a bot on the run back less often, and goes by its model alone while the team hears an enemy fire, and
+that a team knows of an enemy for 5 s after one was seen or heard, but not once it is dead or the round is over.
+
 `skill_tests` compiles `src/cstrike/regamedll/bbot_skill.cpp`, which reads the lines that say
 how good learned bots are at each difficulty, without GameDLL code. It checks the four
 built-in lines, that the settings' default texts say the same to the last bit, words in any

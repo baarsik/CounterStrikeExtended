@@ -2023,7 +2023,7 @@ WalkStop WalkStraight(const Bsp &map, const Vec3 &feet, const Vec3 &place, float
     constexpr int PieceParts = 4;
     // One that jumps or falls comes down first.
     constexpr float LandingReach = 72.0f;
-    // Ways run along walls where a body just fits, and bodies touch those.
+    // Ways run along walls where a body just fits, and bodies touch those. Static, or MSVC wants it captured below.
     static constexpr float Graze = 1.0f;
     // Farther apart than two places of a map, whose bounds are 16-bit numbers.
     constexpr float LongestWalk = 65536.0f;

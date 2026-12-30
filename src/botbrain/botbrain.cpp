@@ -81,6 +81,7 @@ struct bb_bot {
         bot.SetSkill(desc.skill);
         bot.SetStops(desc.stops != 0);
         bot.SetWallLooks(desc.wall_looks != 0);
+        bot.SetKeepsWay(desc.keeps_way != 0);
     }
 
     bb_world &world;
@@ -599,7 +600,7 @@ bb_result bb_bot_create(bb_world *world, const bb_bot_desc *desc, bb_bot **out_b
         || desc->temperature < 0.0f || !std::isfinite(desc->onset) || desc->onset < 0.0f
         || desc->onset > cse::botbrain::ModelOnset || !cse::botbrain::IsValidSkill(desc->skill)
         || (desc->odds_off & ~static_cast<std::uint32_t>(BB_ODDS_ALL)) != 0 || desc->looks_mode > BB_LOOKS_STEER
-        || desc->stops > 1 || desc->wall_looks > 1
+        || desc->stops > 1 || desc->wall_looks > 1 || desc->keeps_way > 1
         || !std::isfinite(desc->looks_rein) || desc->looks_rein < 0.0f
         || desc->looks_rein > cse::botbrain::ModelOnset) {
         return BB_INVALID_ARGUMENT;
@@ -909,6 +910,12 @@ int bb_coordinator_plan_by_course(bb_coordinator *coordinator, const bb_model *m
     const cse::botbrain::CoursePlan *plan = network != nullptr ? network->Plan() : nullptr;
     coordinator->coordinator.PlanByCourse(plan);
     return plan != nullptr ? 1 : 0;
+}
+
+void bb_coordinator_plan_by_people(bb_coordinator *coordinator) {
+    if (coordinator != nullptr) {
+        coordinator->coordinator.PlanByCourse(&cse::botbrain::PeoplesCoursePlan, true);
+    }
 }
 
 void bb_coordinator_set_noticed(bb_coordinator *coordinator, int spotter, uint32_t enemies) {

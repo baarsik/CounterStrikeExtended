@@ -506,14 +506,16 @@ should pass over keys it does not know.
   says. A new such cvar belongs in the table of `BrainSettings` in the adapter.
   `looks`, `looks-rein`, `looks-model` and `wall-looks` are there only with `bot_brain_looks` on. `stops` is `1` where
   bots [stop where people stop](#stops) and `0` with `bot_brain_stops 0` or without the files for it.
+  `way` is how much of [keeping to their way](#keeping-to-the-way) bots do, as in `bot_brain_way`.
   `model-version`, `model-t-version` (`0` for no such model) and `decision-rate`, how often
   a second the model decides, are there only when one is a [model that draws
   turns](#models-that-draw-turns), and `seed` only then and with `bot_brain_seed` set. Without it the
   line `start` has the seed. Where the terrorists have a model of their own, theirs is
   `decision-rate-t` and the first the CTs'. `places` is there only when one is told of
   [places](#places): `table`, or `shape` on a map without a table. `course-plan` is there, as `1`, only
-  when a coordinator goes by [where its bots went](#where-its-bots-went). Bots of a model that draws
-  turns leave out `looks`, `wall-looks`, `stops`, `odds-off`, `pace`, `onset`, `hurry`, `sidestep` and `lookout`.
+  when a coordinator goes by [where its bots went](#where-its-bots-went), as with `bot_brain_way`. Bots
+  of a model that draws turns leave out `looks`, `wall-looks`, `stops`, `way`, `odds-off`, `pace`, `onset`,
+  `hurry`, `sidestep` and `lookout`.
 - `start` comes once a map, after `settings`, where a model [draws turns](#models-that-draw-turns) and
   `bot_brain_seed` is `0`. `seed` is the number that the server took from the clock as it started: given to
   `bot_brain_seed`, it brings back the habits of the bots' first lives. Only the log tells it.
@@ -990,6 +992,7 @@ bot_brain_lookout 1
 bot_brain_looks 0
 bot_brain_wall_looks 0
 bot_brain_stops 0
+bot_brain_way 0
 bot_brain_grenade_presence 0
 bot_brain_grenade_lead 0
 ```
@@ -1687,6 +1690,11 @@ them](#walls-next-to-a-bot); `0` leaves their held looks as they were learned. C
 
 `bot_brain_stops` (default `1`) lets learned bots [stop where people stop](#stops); `0` leaves it to the
 policy, which stops everywhere alike. Changing it restarts every bot's brain.
+
+`bot_brain_way` (default `0`) lets learned bots [keep to their way](#keeping-to-the-way): `1` has the
+[coordinator](#where-its-bots-went) of their team weigh where they went, `2` has them press the keys along their
+way more often as well. It counts at once; a change to or from `2` restarts every bot's brain. Bots of a model that
+[draws turns](#models-that-draw-turns) are not touched by it.
 
 `bot_brain_pace` (default `1`) is the share of six seconds of running that a
 learned bot's goal leads it along ZBot's path. Players cover less than half
@@ -3310,6 +3318,43 @@ refused, the console says so, and bots stop as they learned.
 | `.bbstops` | 32 | The magic "BBSTOPS\0" (0), then u32: version (8: 1), ages of the round (12: 2), classes (16: 3) |
 | | 48 | f32 factors: of beginning, then of going on; for each the earlier age first, and in it covered, between, open |
 
+### Keeping to the way
+
+Bots walk back to where they have just been more often than people: they get 150 units away and are back within 64
+units inside 12 s, with no enemy in sight, 2.3 times a minute, people 1.6 times. The coordinator does not know
+where a bot is going when it sends it somewhere, and the bot follows its way only half the time: for 28 % of its own
+walking it goes against it, and half of the turns back come right after that.
+
+`bot_brain_way` changes both. With `1` the coordinator weighs [where its bots went](#where-its-bots-went) as
+long as the team knows of no enemy. With `2` a bot of a version 1 model keeps to its way as well. The host says
+in which direction the way goes on, `way_yaw` of the [intent](#intent) with `BB_INTENT_WAY`, which is the
+`path_yaw` of the bot's [route](#generated-navigation). The odds of each pair of movement keys that leads within
+45 degrees of it are multiplied by 2.5, those of each pair that leads more than 90 degrees off it are divided by
+as much, and those of running across and of standing stay. The view and the buttons are drawn as ever. It does
+so only on the run, at 100 units a second or more, and not:
+
+- while the bot knows of an enemy;
+- on a ladder, with a grenade in hand, or after a decision whose movement keys the server replaced;
+- with a living teammate within 200 units ahead, up to 60 degrees to either side of the way;
+- for 3 s after something held it up: it pressed movement keys for a quarter of a second at less than 40 units a second.
+
+With `0`, or where the host tells of no way, a bot sends the same commands as before, to the last bit.
+
+In 54 simulated games of 6 minutes on de_dust2, de_inferno and de_nuke with `2`, against the same games with `0`:
+
+| | `0` | `2` | People |
+| --- | --- | --- | --- |
+| There and back, a minute with no enemy in sight for 3 s | 2.26 | 1.99 (−0.27 ± 0.12) | 1.6 |
+| Straight distance of the way walked in 10 s, median | 57.0 % | 61.5 % (+4.5 ± 1.6) | 66 % |
+| Own walking against the way | 26.7 % | 17.9 % (−8.8 ± 0.8) | |
+| From a call to the bomb or a site until 200 units nearer | 4.2 s | 3.7 s (−0.5 ± 0.4) | |
+| Slowed with a teammate within 60 units, of life | 0.98 % | 0.70 % (−0.28 ± 0.16) | |
+| Enemies that come into sight more than 30 degrees off the crosshair | 14.4 % | 16.3 % (+1.9 ± 2.8) | 12 to 13 % |
+
+Being stuck, kills, planted bombs, the time to turn to a new enemy and where bots stand did not get worse by more than
+the error. Bots that kept to their way with a teammate 100 to 200 units ahead ran into him more often. No game on a
+server has been played with it yet, so it is off.
+
 ### Places
 
 Where to look depends on the place, and walls alone do not tell it. A table of places holds what
@@ -3732,7 +3777,10 @@ network's score times the first number, plus one of the others:
 How much of the way led there is how much shorter the walk to the region has become, as a share of how far
 the bot came. A region that the bot could not walk to then or cannot now counts like one the way did not
 lead to. The way starts anew with each round and life. People are weighed as before, and so is every bot
-of a team whose model has no such numbers.
+of a team whose model has no such numbers, unless `bot_brain_way` is `1` or `2`: then the coordinator goes by
+numbers that the library holds (`PeoplesCoursePlan`, `bb_coordinator_plan_by_people`). They were fitted to where
+the players of 219 recordings went next. On recordings of others the log loss of that fell from 1.75 to 1.59. These
+count only while the team knows of no enemy: none of its players saw or heard one in the last 5 s.
 
 ### Training samples
 

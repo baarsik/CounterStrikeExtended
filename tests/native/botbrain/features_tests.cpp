@@ -6547,6 +6547,49 @@ std::vector<bb_player_state> SceneAlone(const bb_vec3 &enemy, int entity = Enemy
     return players;
 }
 
+// A team knows of an enemy as long after one was seen or heard as it is asked for, but no longer once that one is
+// dead or the round is over.
+void TestTeamKnowsEnemy() {
+    World world("room");
+    CHECK(LoadRoom(world));
+    constexpr float Seconds = 5.0f;
+    constexpr int Updates = static_cast<int>(Seconds / TellSeconds);
+    const std::vector<bb_player_state> quiet = SceneAlone(EnemyHidden);
+    for (const bool hears : { false, true }) {
+        std::vector<bb_player_state> noticed = hears ? quiet : SceneAlone(EnemyInView);
+        noticed.back().flags |= hears ? BB_PLAYER_FIRING : 0u;
+        Team team(world);
+        const auto knows = [&team](float seconds) {
+            return team.memory.KnowsEnemy(seconds, team.time);
+        };
+        team.Update(quiet);
+        CHECK(!knows(Seconds));
+        team.Update(noticed);
+        CHECK(knows(0.0f) && knows(Seconds));
+        for (int update = 1; update < Updates; update++) {
+            team.Update(quiet);
+            CHECK(knows(Seconds));
+        }
+
+        // Two more, as a sum of tenths is not exact.
+        team.Update(quiet);
+        team.Update(quiet);
+        CHECK(!knows(Seconds) && knows(2.0f * Seconds));
+
+        team.Update(noticed);
+        std::vector<bb_player_state> dead = quiet;
+        dead.back().flags = 0;
+        team.Update(dead);
+        CHECK(!knows(Seconds));
+
+        Team over(world);
+        over.Update(noticed);
+        CHECK(over.memory.KnowsEnemy(Seconds, over.time));
+        over.Update(noticed, true);
+        CHECK(!over.memory.KnowsEnemy(Seconds, over.time));
+    }
+}
+
 // A player told to notice late calls out only whom it has noticed, and of them only whom
 // it sees; everybody else calls out whom they see at once.
 void TestCalloutOut() {
@@ -8494,6 +8537,95 @@ void TestPlanByCourse() {
     CHECK(strayed > Seeds);
 }
 
+// By the numbers that were learned from people a bot on the run is sent back the way it came less often. That ends
+// with a model that holds none, and it is not so while the team hears an enemy fire.
+void TestPlanByPeople() {
+    constexpr float Width = 448.0f;
+    constexpr int Regions = 6;
+    std::vector<TestArea> areas;
+    for (int index = 0; index < Regions; index++) {
+        const auto id = static_cast<std::uint32_t>(index + 1);
+        const float west = static_cast<float>(index - Regions / 2) * Width;
+        areas.push_back({ id, west, -Width * 0.5f, west + Width, Width * 0.5f, 0.0f, { id - 1, id + 1 } });
+    }
+
+    const std::vector<std::uint8_t> bsp = RoomMap();
+    const std::vector<std::uint8_t> nav = NavFile(areas, static_cast<std::uint32_t>(bsp.size()));
+    bb_world_desc desc {};
+    desc.map_name = "room";
+    desc.bsp_data = bsp.data();
+    desc.bsp_size = static_cast<std::uint32_t>(bsp.size());
+    desc.nav_data = nav.data();
+    desc.nav_size = static_cast<std::uint32_t>(nav.size());
+    bb_world *world = nullptr;
+    CHECK(bb_world_create(&desc, &world) == BB_OK);
+    const std::vector<std::uint8_t> file = TeamModelFile();
+
+    constexpr int BotEntity = 3;
+    constexpr int EnemyEntity = 6;
+    constexpr float UpdateSeconds = 0.1f;
+    constexpr int Seeds = 60;
+    // From one end to the other, at 100 units a second. A destination lasts for 8 s and more.
+    constexpr float Start = -1300.0f;
+    constexpr float Step = 10.0f;
+    constexpr int RunUpdates = 250;
+    enum Kind { People, Plain, Ended, Kinds };
+    std::array<int, Kinds> back {};
+    bool ended = true;
+    bool sameInFights = true;
+    for (int game = 0; game < 2 * Seeds; game++) {
+        const bool fires = game >= Seeds;
+        std::array<bb_coordinator *, Kinds> teams {};
+        for (bb_coordinator *&team : teams) {
+            CHECK(bb_coordinator_create(world, file.data(), static_cast<std::uint32_t>(file.size()), BB_TEAM_CT,
+                      static_cast<std::uint64_t>(game + 1), &team)
+                == BB_OK);
+        }
+
+        bb_coordinator_plan_by_people(teams[People]);
+        bb_coordinator_plan_by_people(teams[Ended]);
+        CHECK(bb_coordinator_plan_by_course(teams[Ended], nullptr) == 0);
+        std::array<bb_player_state, 2> players = {
+            Player(BotEntity, BB_TEAM_CT, Start, 0.0f, BB_PLAYER_ALIVE | BB_PLAYER_BOT),
+            Player(EnemyEntity, BB_TEAM_TERRORIST, -Start, 0.0f, BB_PLAYER_ALIVE | BB_PLAYER_BOT) };
+        bb_player_state &player = players.front();
+        // A clock that jumps up is that of a new round.
+        bb_round_state round {};
+        round.time_remaining = 5.0f;
+        for (bb_coordinator *team : teams) {
+            bb_coordinator_update(team, players.data(), static_cast<std::uint32_t>(players.size()), &round,
+                UpdateSeconds);
+        }
+
+        round.time_remaining = 300.0f;
+        players.back().flags |= fires ? BB_PLAYER_FIRING : 0u;
+        for (int update = 0; update < RunUpdates; update++) {
+            player.origin.x = Start + Step * static_cast<float>(update);
+            // One that fires runs along, behind the bot's back.
+            players.back().origin.x = fires ? player.origin.x - Width : -Start;
+            std::array<bb_vec3, Kinds> points {};
+            for (std::size_t kind = 0; kind < teams.size(); kind++) {
+                bb_coordinator_update(teams[kind], players.data(), static_cast<std::uint32_t>(players.size()), &round,
+                    UpdateSeconds * static_cast<float>(update + 2));
+                CHECK(bb_coordinator_destination(teams[kind], BotEntity, &points[kind]) >= 0);
+                back[kind] += !fires && points[kind].x < player.origin.x - Width ? 1 : 0;
+            }
+
+            ended = ended && points[Ended].x == points[Plain].x;
+            sameInFights = sameInFights && (!fires || points[People].x == points[Plain].x);
+        }
+
+        for (bb_coordinator *team : teams) {
+            bb_coordinator_destroy(team);
+        }
+    }
+
+    CHECK(ended && sameInFights);
+    CHECK(back[Plain] > Seeds && 3 * back[People] < 2 * back[Plain]);
+    bb_coordinator_plan_by_people(nullptr);
+    bb_world_destroy(world);
+}
+
 // Who leads hostages waits for one that fell far behind until it is near again, but
 // not without an end.
 void TestHostageWaits() {
@@ -8681,6 +8813,7 @@ int main(int argc, char **argv) {
     TestLookStyles();
     TestReactionWhilePlaying();
     TestKnownEnemies();
+    TestTeamKnowsEnemy();
     TestCalloutOut();
     TestCalloutKinds();
     TestCalloutIn();
@@ -8700,6 +8833,7 @@ int main(int argc, char **argv) {
     TestRotateKinds();
     TestTeam();
     TestPlanByCourse();
+    TestPlanByPeople();
     TestReplay(directory);
     TestReplayKeepsInputs(directory);
 

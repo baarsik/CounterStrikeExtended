@@ -114,12 +114,16 @@ typedef enum bb_intent_flags {
     // and chooses its own line, spot and view there; a goal in the bot's own
     // region holds it there.
     BB_INTENT_GOAL = 1u << 0,
+    // way_yaw tells where the way to where the bot is sent goes on from where it is now. The
+    // policy is not told; bots with bb_bot_desc::keeps_way keep to it.
+    BB_INTENT_WAY = 1u << 1,
 } bb_intent_flags;
 
 // What the bot means to do, which a learned policy turns into human input.
 typedef struct bb_intent {
     uint32_t flags;     // bb_intent_flags
     bb_vec3 goal;       // a feet position: hull bottom, not origin; with BB_INTENT_GOAL
+    float way_yaw;      // degrees, as bb_route_result::path_yaw; with BB_INTENT_WAY
 } bb_intent;
 
 typedef struct bb_snapshot {
@@ -237,6 +241,10 @@ typedef struct bb_bot_desc {
     // eyes hardly counts as one where an enemy may come into sight. 0 looks as the looks learned;
     // other values are refused.
     uint32_t wall_looks;
+    // BB_POLICY_LEARNED with a model of version 1 only: with 1, a bot that runs with no enemy about
+    // presses the movement keys that lead along its way (BB_INTENT_WAY) more often, and those that lead
+    // back less often. 0 draws them as the model learned; other values are refused.
+    uint32_t keeps_way;
 } bb_bot_desc;
 
 // Parts of a bot's command a host can replace with its own.
@@ -476,6 +484,7 @@ typedef enum bb_decision_basis {
     BB_BASIS_ENEMY_KNOWN = 1u << 3,       // an enemy out of sight, and where it would come into it
     BB_BASIS_LOOK = 1u << 4,              // a held look (bb_bot_desc::looks)
     BB_BASIS_STOPS = 1u << 5,             // with no enemy about, a place people stop at more or less (stops)
+    BB_BASIS_WAY = 1u << 6,               // on the run with no enemy about, where its way leads (keeps_way)
 } bb_decision_basis;
 
 // The bb_decision_basis bits of the bot's latest decision, to tell what a replay
@@ -545,6 +554,10 @@ void bb_coordinator_destroy(bb_coordinator *coordinator);
 // there. They are copied. Returns whether it does; with another model, or null, it goes by its
 // own file alone again, as at first. Leaves alone what it tells of people.
 int bb_coordinator_plan_by_course(bb_coordinator *coordinator, const bb_model *model);
+// The same by numbers that were learned from people, for a model that holds none, and only
+// while the team knows of no enemy: none was seen or heard in the last 5 s. A later
+// bb_coordinator_plan_by_course ends it. Ignored for a null coordinator.
+void bb_coordinator_plan_by_people(bb_coordinator *coordinator);
 // Tells the coordinator where every player is, at the server time in
 // seconds; call it often (ten times a second) and in time order.
 void bb_coordinator_update(bb_coordinator *coordinator, const bb_player_state *players, uint32_t player_count,

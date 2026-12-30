@@ -52,6 +52,31 @@ float YawBetween(float from, float to) {
     return std::remainder(to - from, FullCircle);
 }
 
+// Whether a living teammate stands close by where a player's way leads.
+bool TeammateAhead(const bb_snapshot &snapshot, float wayYaw) {
+    // Most teammates whom bots ran up to and pushed at in simulated games stood nearer than this 2 s before.
+    constexpr float Near = 200.0f;
+    constexpr float AheadDegrees = 60.0f;
+    // One a player's height above or below stands elsewhere.
+    constexpr float SameFloor = 72.0f;
+    constexpr float RadiansToDegrees = 180.0f / 3.14159265f;
+    const bb_player_state &self = snapshot.players[snapshot.self];
+    for (std::uint32_t index = 0; index < snapshot.player_count; index++) {
+        const bb_player_state &player = snapshot.players[index];
+        if (index == snapshot.self || player.team != self.team || (player.flags & BB_PLAYER_ALIVE) == 0) {
+            continue;
+        }
+
+        const Vec3 to = ToVec3(player.origin) - ToVec3(self.origin);
+        if (Length2D(to) < Near && std::fabs(to.z) < SameFloor
+            && std::fabs(YawBetween(wayYaw, std::atan2(to.y, to.x) * RadiansToDegrees)) < AheadDegrees) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 bool IsSupportedPolicy(std::underlying_type_t<bb_policy> policy) {
@@ -80,6 +105,10 @@ bool IsValidSnapshot(const bb_snapshot &snapshot) {
     }
 
     if ((snapshot.intent.flags & BB_INTENT_GOAL) != 0 && !IsFinite(snapshot.intent.goal)) {
+        return false;
+    }
+
+    if ((snapshot.intent.flags & BB_INTENT_WAY) != 0 && !std::isfinite(snapshot.intent.way_yaw)) {
         return false;
     }
 
@@ -282,6 +311,8 @@ void Bot::Forget() {
     m_hasRun = false;
     m_viewOverruled = false;
     m_moveOverruled = false;
+    m_pushes = false;
+    m_wasHeldUp = false;
     m_hasDecision = false;
     m_decisionTime = 0.0f;
     m_turns.fill(0.0f);
@@ -592,6 +623,57 @@ void Bot::BiasStops(const bb_player_state &self, float time, float roundStart, b
     bias.stopLeave = factors.leave;
 }
 
+void Bot::WatchHeldUp(float time, bool ownMoves) {
+    // Slower than this, a bot that presses keys counts as blocked. One that sets off is faster within a few
+    // decisions, and the server helps one that pushes at something after 0.3 s.
+    constexpr float SlowSpeed = 40.0f;
+    constexpr float HeldUpSeconds = 0.25f;
+    const bool pressed = m_action.forward != MoveNone || m_action.side != MoveNone;
+    if (!ownMoves || !pressed || Speed(m_features) >= SlowSpeed) {
+        m_pushes = false;
+        return;
+    }
+
+    if (!m_pushes || time < m_pushesSince) {
+        m_pushes = true;
+        m_pushesSince = time;
+    }
+
+    if (time - m_pushesSince >= HeldUpSeconds) {
+        m_wasHeldUp = true;
+        m_heldUpTime = time;
+    }
+}
+
+void Bot::BiasWay(const bb_snapshot &snapshot, bool ownMoves, Bias &bias) {
+    // The policy is told where to go and runs there about half the time: against its way it did 28 % of its own
+    // walking, and half of its turns back to where it had just been came after that. People who set off with
+    // their way behind them go along it after 2, 3 and 5 s in 36, 40 and 45 % of cases, bots did in 29, 34 and 39,
+    // and with this factor in 35, 40 and 44.
+    constexpr float AlongWay = 2.5f;
+    // Slower than this the bot stands, sets off or picks its way past something, which the policy does by itself.
+    constexpr float RunningSpeed = 100.0f;
+    // What held the bot up may still be in the way.
+    constexpr float HeldUpPause = 3.0f;
+    if (!m_keepsWay) {
+        return;
+    }
+
+    WatchHeldUp(snapshot.time, ownMoves);
+    const bb_player_state &self = snapshot.players[snapshot.self];
+    const bool pauses =
+        m_wasHeldUp && snapshot.time >= m_heldUpTime && snapshot.time - m_heldUpTime < HeldUpPause;
+    if ((snapshot.intent.flags & BB_INTENT_WAY) == 0 || !ownMoves || pauses || KnowsEnemy(m_features)
+        || (self.flags & BB_PLAYER_ON_LADDER) != 0 || IsGrenade(self.weapon_id)
+        || Speed(m_features) < RunningSpeed || TeammateAhead(snapshot, snapshot.intent.way_yaw)) {
+        return;
+    }
+
+    m_basis |= BB_BASIS_WAY;
+    bias.wayYaw = YawBetween(self.view_angles.y, snapshot.intent.way_yaw);
+    bias.way = AlongWay;
+}
+
 bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Callout> *callouts, float roundStart) {
     if (const TurnNetwork *network = m_model->GetTurnNetwork()) {
         return ThinkByTurns(*network, snapshot);
@@ -879,6 +961,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         }
 
         BiasStops(self, snapshot.time, roundStart, !m_moveOverruled, bias);
+        BiasWay(snapshot, !m_moveOverruled, bias);
         m_moveOverruled = false;
         if (looks) {
             m_basis |= BB_BASIS_LOOK;
