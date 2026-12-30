@@ -56,13 +56,15 @@ target_include_directories(engine_view SYSTEM PRIVATE ${engine_headers})
 target_compile_definitions(engine_view PRIVATE HL25_HW_ENGINE CSE_ENABLE_GPU_RENDERER=1)
 add_executable(smooth_light_view_tests view_tests.cpp)
 add_executable(smooth_light_seam_tests seam_tests.cpp)
+add_executable(smooth_light_place_tests place_tests.cpp)
 # The stock maps.
 add_library(map_pages STATIC map_pages.cpp)
 add_executable(smooth_light_map_report map_report.cpp)
 add_executable(smooth_light_seam_report seam_report.cpp)
 
 foreach(target engine_light engine_view smooth_light_page map_pages engine_light_tests smooth_light_page_tests
-        smooth_light_map_report smooth_light_seam_report smooth_light_seam_tests smooth_light_view_tests)
+        smooth_light_map_report smooth_light_place_tests smooth_light_seam_report smooth_light_seam_tests
+        smooth_light_view_tests)
     target_compile_features(${target} PRIVATE cxx_std_17)
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../soft_smoke")
     if(MSVC)
@@ -89,7 +91,7 @@ foreach(target smooth_light_seam_tests smooth_light_view_tests)
     target_link_libraries(${target} PRIVATE engine_view smooth_light_page Threads::Threads)
 endforeach()
 target_link_libraries(map_pages PUBLIC engine_view smooth_light_page)
-foreach(target smooth_light_map_report smooth_light_seam_report)
+foreach(target smooth_light_map_report smooth_light_place_tests smooth_light_seam_report)
     target_link_libraries(${target} PRIVATE map_pages Threads::Threads)
 endforeach()
 
@@ -107,7 +109,11 @@ foreach(case shadow other-surfaces other-light moving-light light-styles setting
         many-styles many-surfaces many-edges skewed-texture)
     add_test(NAME smooth-light-seam-${case} COMMAND smooth_light_seam_tests ${case})
 endforeach()
+foreach(case any-size largest-sizes too-many-surfaces)
+    add_test(NAME smooth-light-place-${case} COMMAND smooth_light_place_tests ${case})
+endforeach()
 # These need the maps of an installed Counter-Strike.
 add_test(NAME smooth-light-maps COMMAND smooth_light_map_report)
 add_test(NAME smooth-light-map-seams COMMAND smooth_light_seam_report)
-set_tests_properties(smooth-light-maps smooth-light-map-seams PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME smooth-light-map-places COMMAND smooth_light_place_tests stock-maps)
+set_tests_properties(smooth-light-maps smooth-light-map-seams smooth-light-map-places PROPERTIES SKIP_RETURN_CODE 77)

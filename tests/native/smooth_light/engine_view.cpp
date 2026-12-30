@@ -222,6 +222,7 @@ cvar_t v_lightgamma;
 cvar_t v_texgamma;
 
 int allocated[MAX_LIGHTMAPS][BLOCK_WIDTH];
+int lowest_free[MAX_LIGHTMAPS][BLOCK_WIDTH];
 int lightmap_bytes;
 int lightmap_textures[MAX_LIGHTMAPS];
 int lightmap_used;
@@ -482,6 +483,12 @@ std::unique_ptr<Map> map;
 
 int Luxels(const msurface_t& surface, int axis) {
     return surface.extents[axis] / LuxelUnits + 1;
+}
+
+// Whether the engine gives the surface a place in a light page.
+bool HasPlace(const msurface_t& surface) {
+    return !(surface.flags & (SURF_DRAWSKY | SURF_DRAWTURB))
+        && !((surface.flags & SURF_DRAWTILED) && (surface.texinfo->flags & TEX_SPECIAL));
 }
 
 void AddSurface(const light_test::StoredMap& stored, int number) {
@@ -865,10 +872,26 @@ std::vector<Texture> Pages() {
     return pages;
 }
 
+std::vector<PagePlace> PagePlaces() {
+    std::vector<PagePlace> places;
+    for (const msurface_t& surface : map->surfaces) {
+        if (HasPlace(surface)) {
+            places.push_back({surface.lightmaptexturenum, surface.light_s, surface.light_t, Luxels(surface, 0),
+                Luxels(surface, 1)});
+        }
+    }
+    return places;
+}
+
+PagePlace PlaceBlock(int width, int height) {
+    PagePlace place = {0, 0, 0, width, height};
+    place.page = AllocBlock(width, height, &place.left, &place.top);
+    return place;
+}
+
 std::vector<std::uint32_t> LightOf(int surface) {
     const msurface_t& wanted = map->surfaces[surface];
-    if ((wanted.flags & (SURF_DRAWSKY | SURF_DRAWTURB))
-        || ((wanted.flags & SURF_DRAWTILED) && (wanted.texinfo->flags & TEX_SPECIAL))) {
+    if (!HasPlace(wanted)) {
         return {};
     }
     return BlockOf(wanted, textures[lightmap_textures[wanted.lightmaptexturenum]]);

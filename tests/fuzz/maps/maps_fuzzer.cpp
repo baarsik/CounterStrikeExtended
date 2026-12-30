@@ -305,6 +305,7 @@ int lightmap_bytes;
 int lightmap_used;
 int lightmap_textures[MAX_LIGHTMAPS];
 int allocated[MAX_LIGHTMAPS][BLOCK_WIDTH];
+int lowest_free[MAX_LIGHTMAPS][BLOCK_WIDTH];
 qboolean lightmap_modified[MAX_LIGHTMAPS];
 byte lightmaps[LightMapPixelBytes * MAX_LIGHTMAPS * BLOCK_WIDTH * BLOCK_HEIGHT];
 qboolean filterMode;

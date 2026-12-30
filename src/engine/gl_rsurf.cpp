@@ -1634,6 +1634,9 @@ void R_BlendLightmaps()
 
 colorVec blocklights[MAX_BLOCK_LIGHTS];
 int allocated[MAX_LIGHTMAPS][BLOCK_WIDTH];
+// The lowest row where a block of each width can still lie in a page, as far as AllocBlock knows from its searches. The
+// true one can only be higher, as the pages fill from row 0 up.
+static int lowest_free[MAX_LIGHTMAPS][BLOCK_WIDTH];
 int lightmap_used;
 model_t* currentmodel;
 mvertex_t* r_pcurrentvertbase;
@@ -1808,6 +1811,11 @@ int AllocBlock( int w, int h, int* x, int* y )
 
 	for ( texnum = 0; texnum < MAX_LIGHTMAPS; texnum++ )
 	{
+		if ( w < BLOCK_WIDTH && lowest_free[texnum][w] + h > BLOCK_HEIGHT )
+		{
+			continue;
+		}
+
 		best = BLOCK_HEIGHT;
 
 		for ( i = 0; i < BLOCK_WIDTH - w; i++ )
@@ -1827,6 +1835,12 @@ int AllocBlock( int w, int h, int* x, int* y )
 				*x = i;
 				*y = best = best2;
 			}
+		}
+
+		// A wider block finds no lower row.
+		for ( i = w; i < BLOCK_WIDTH && lowest_free[texnum][i] < best; i++ )
+		{
+			lowest_free[texnum][i] = best;
 		}
 
 		if ( best + h > BLOCK_HEIGHT )
@@ -1880,6 +1894,7 @@ void GL_BuildLightmaps()
 	wasUsingShaders = R_UsingShaders();
 
 	Q_memset( allocated, 0, sizeof( allocated ) );
+	Q_memset( lowest_free, 0, sizeof( lowest_free ) );
 
 	r_framecount = 1; // no dlightcache
 

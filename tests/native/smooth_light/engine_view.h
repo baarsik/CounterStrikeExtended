@@ -111,6 +111,27 @@ bool UpdateWorldOnlyReads();
 std::vector<Texture> Pages();
 // The part of its page that a surface has. Empty for sky, water and other surfaces without a place in a page.
 std::vector<std::uint32_t> LightOf(int surface);
+// Where a surface lies in the light pages, in luxels.
+struct PagePlace {
+    int page;
+    int left;
+    int top;
+    int width;
+    int height;
+
+    bool operator==(const PagePlace& other) const {
+        return page == other.page && left == other.left && top == other.top && width == other.width
+            && height == other.height;
+    }
+
+    bool operator!=(const PagePlace& other) const {
+        return !(*this == other);
+    }
+};
+// Of all surfaces that have one, in the order in which the engine placed them.
+std::vector<PagePlace> PagePlaces();
+// Places a block that belongs to no surface. BuildWithoutMap empties the pages.
+PagePlace PlaceBlock(int width, int height);
 // What the page writer should get for a surface with the light styles of this moment and without moving lights: also
 // the luxels just outside it, from the surfaces that the engine finds beside it.
 std::vector<cse::smoothlight::Luxel> LightAround(int surface);
