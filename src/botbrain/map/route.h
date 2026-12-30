@@ -364,6 +364,9 @@ private:
     void SteerClimb(const NavGraph &graph, const RouteInput &input, const Bsp *map, RouteOutput &output);
     // Leads a bot that fell onto a ladder down it, to its landing.
     void SlideDown(const NavGraph &graph, const RouteInput &input, const Vec3 &landing, RouteOutput &output);
+    // Whether the bot gets off a ledge by a hop. Ducked it is too slow for the friction
+    // there, which all but stops it, and in the air there is none.
+    bool HopsOffEdge(const RouteInput &input, const Bsp *map) const;
     // Aims the view on a ladder: from where the bot looks toward these angles
     // (degrees), as fast as people turn there.
     void LookOnLadder(const RouteInput &input, RouteOutput &output, float pitch, float yaw) const;
@@ -533,8 +536,7 @@ private:
     // The climb under way only gets the bot off a ladder; it is no part of a
     // way to the goal.
     bool m_getsOff = false;
-    // The special move is a drop that began ducked: the bot may creep over the
-    // edge.
+    // The special move is a drop that began ducked: the edge may hold the bot up.
     bool m_creeps = false;
     // The special move is a climb and the bot on its ladder, or off the ground
     // since it was, or a ride and the bot on the lift: it outlives the goal.

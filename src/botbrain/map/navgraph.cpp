@@ -86,10 +86,11 @@ constexpr float JumpPrepareSeconds = 0.1f;
 constexpr float CrouchJumpExtraSeconds = 0.05f;
 constexpr float TeleportSeconds = 0.1f;
 // Friction doubles where the ground ahead lies deeper than this below a
-// ducked player's feet, and all but stops it: at the default speed it creeps
-// over such a ledge for about this long, slower players for longer.
+// ducked player's feet, and all but stops it: it hops off such a ledge, which
+// takes it this much longer than to walk and fall (0.58 s over 178 such drops
+// of 25 maps, by the simulated player).
 constexpr float LedgeDepth = 34.0f + DuckingHalfHeight;
-constexpr float LedgeCreepSeconds = 2.0f;
+constexpr float LedgeHopSeconds = 0.6f;
 // Of the places to hop from one area to another so many are tried, those with a
 // rise in steps of this from the least first.
 constexpr std::size_t HopCandidates = 3;
@@ -2108,11 +2109,9 @@ float NavGraph::LinkSeconds(const NavLink &link, const NavAbility &ability) {
 }
 
 float NavGraph::LinkSecondsFrom(const NavNode &node, const NavLink &link, const NavAbility &ability) {
-    // A drop off crouch-only ground begins with a creep over the ledge.
-    const bool creeps = link.move == NavMove::Drop && (node.flags & NavCrouchOnly) != 0 && link.fall > LedgeDepth;
-    const float creep =
-        creeps ? LedgeCreepSeconds * MovementParams().maxSpeed / std::max(ability.walkSpeed, 1.0f) : 0.0f;
-    return LinkSeconds(link, ability) + creep;
+    // A drop off crouch-only ground begins with a hop off the ledge.
+    const bool hops = link.move == NavMove::Drop && (node.flags & NavCrouchOnly) != 0 && link.fall > LedgeDepth;
+    return LinkSeconds(link, ability) + (hops ? LedgeHopSeconds : 0.0f);
 }
 
 float NavGraph::RestSeconds(const NavLink &link, const NavAbility &ability) {

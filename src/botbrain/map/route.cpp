@@ -50,7 +50,7 @@ constexpr float LandingHeight = 20.0f;
 constexpr float MoveSeconds = 2.5f;
 constexpr float LadderSeconds = 8.0f;
 // A drop the bot stays ducked in takes longer: near a ledge friction all but
-// stops a ducked player, which creeps over the edge at a few units a second.
+// stops a ducked player, until it hops off.
 // This long at the default speed, in proportion longer for slower players,
 // up to a bound.
 constexpr float DuckedDropSeconds = 7.0f;
@@ -1892,6 +1892,7 @@ void Route::Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map
         // The ground under the feet changes at the edge, while the body is
         // still where standing does not fit.
         output.duck = CrouchOnly(graph, m_points[m_next].key.area);
+        output.jump = HopsOffEdge(input, map);
         if (input.onLadder && !input.onGround) {
             // Nobody falls past a ladder: down it instead.
             SlideDown(graph, input, landing, output);
@@ -2700,6 +2701,9 @@ void Route::SteerClimb(const NavGraph &graph, const RouteInput &input, const Bsp
         }
     } else if (onTheWay && std::fabs(asideOf()) > LineReached) {
         head(climb.across * asideOf(), 0.0f);
+    } else if (falls && !m_climbed && HasFloor(input.feet, takeoff.z - StepHeight, map)) {
+        // It hopped, and is not over the edge yet.
+        toward(before(OverEdge));
     } else if (falls) {
         // Into the ladder, looking down at it already: with a level view the
         // first touch would throw the bot up.
@@ -2738,6 +2742,7 @@ void Route::SteerClimb(const NavGraph &graph, const RouteInput &input, const Bsp
 
         // With no ground under its middle it does not get away from the face.
         output.jump = inFront && input.onLadder && input.onGround && IsOverEdge(input.feet, map);
+        output.jump = output.jump || HopsOffEdge(input, map);
     }
 
     if (!input.onLadder && !falls) {
@@ -2777,6 +2782,12 @@ void Route::SlideDown(const NavGraph &graph, const RouteInput &input, const Vec3
     Vec3 wanted = across * std::clamp(Dot(landing - input.feet, across) / step, -1.0f, 1.0f);
     wanted.z = -1.0f - LadderShare;
     output.moveYaw = KeysAlong(wanted, output.pitch, output.yaw, face, input.onGround, m_ladderKeys);
+}
+
+bool Route::HopsOffEdge(const RouteInput &input, const Bsp *map) const {
+    // The key has to be let go between two jumps.
+    return input.ducked && input.onGround && !m_askedJump && Length2D(input.velocity) < HeldSpeed
+        && IsOverEdge(input.feet, map);
 }
 
 void Route::LookOnLadder(const RouteInput &input, RouteOutput &output, float pitch, float yaw) const {

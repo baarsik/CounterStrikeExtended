@@ -185,9 +185,9 @@ jump height, as `World::BuildGraph` does for every world the server creates
   weapons and low jumps alike. How tired a player is right now belongs to the
   player, not to the ability: the route is told it.
 - **Paths.** `FindPath` is A* over areas by time. A drop off crouch-only
-  ground more than 52 units high costs 2 s more than the way across and the
-  fall, in proportion more for slower players: that is about how long a ducked
-  player creeps over the edge, so a ladder or a detour that is quicker wins. A jump
+  ground more than 52 units high costs 0.6 s more than the way across and the
+  fall: that is about how much longer the hop off the edge takes, so a ladder or a
+  detour that is quicker wins. A jump
   costs what the simulated player took. One soon after another costs the wait for
   legs that get the player up there again too (`NavGraph::RestSeconds`), besides the
   flight and the walk between the two: a crouch jump of 58 units needs over a second
@@ -224,8 +224,9 @@ has not landed after 2.5 s failed, a jump, crouch jump or gap after 5 s, and the
 around it for 20 s: planned again at once, a bot blocked at a takeoff on
 de_dust2 tried the same jump for 8 s and more. A ladder may take 8 s and a
 ducked drop 7 s, longer for a player slower than 250 units a second and at
-most 12 s, as friction near a ledge all but stops a ducked player. A ducked
-drop also fails as soon as the bot stands more than 20 units below its landing.
+most 12 s. Friction near a deep ledge takes more speed from a slow ducked player than
+its legs give it, so it would creep for two seconds and more; it hops off, also onto a
+ladder below. A ducked drop also fails as soon as the bot stands more than 20 units below its landing.
 
 A jump or crouch jump goes as a person does it. A bot that comes running at a low ledge
 jumps as it comes, and brakes in the air to come down on a narrow top. Any other lines

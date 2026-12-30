@@ -1632,23 +1632,22 @@ constexpr float ScopedSpeed = 150.0f;
 void TestDuckedDrop() {
     constexpr float LowTunnel = 40.0f;
     constexpr float HighTunnel = 80.0f;
-    constexpr float MoveLimit = 2.5f;
+    constexpr float MostSeconds = 2.0f;
     constexpr int MostFrames = 2000;
     const Vec3 goal(100.0f, -200.0f, 0.0f);
-    // High above the floor a ducked player all but stops at the edge: from a
-    // standstill near it, it takes longer than other moves may.
+    // High above the floor friction all but stops a ducked player at the edge: from a
+    // standstill near it, it would creep for two seconds and more. It hops off.
     const float usual = MovementParams().maxSpeed;
     const struct {
         float bottom;
         float startX;
         float maxSpeed;
-        bool slow;
     } cases[] = {
-        { LowTunnel, 300.0f, usual, false },
-        { HighTunnel, 300.0f, usual, false },
-        { HighTunnel, TunnelWest - 1.0f, usual, true },
-        { HighTunnel, TunnelWest - 1.0f, HeavySpeed, true },
-        { HighTunnel, TunnelWest + 1.0f, ScopedSpeed, true },
+        { LowTunnel, 300.0f, usual },
+        { HighTunnel, 300.0f, usual },
+        { HighTunnel, TunnelWest - 1.0f, usual },
+        { HighTunnel, TunnelWest - 1.0f, HeavySpeed },
+        { HighTunnel, TunnelWest + 1.0f, ScopedSpeed },
     };
     for (const auto &test : cases) {
         Walker walker(TunnelMap(test.bottom), Vec3(test.startX, 0.0f, test.bottom), true);
@@ -1675,7 +1674,7 @@ void TestDuckedDrop() {
         if (!walker.events.empty()) {
             CHECK(walker.events[0].kind == BB_ROUTE_EVENT_LANDED);
             CHECK(walker.events[0].move == static_cast<int>(NavMove::Drop));
-            CHECK((walker.events[0].seconds > MoveLimit) == test.slow);
+            CHECK(walker.events[0].seconds < MostSeconds);
         }
     }
 }
@@ -1755,13 +1754,14 @@ std::vector<std::uint8_t> VentMap(float bottom, bool shut) {
     return BoxesMap(boxes, { ceiling });
 }
 
-// A player at the end of a vent high above the floor is led back and out at
-// the other side, where it can stand: a longer way, but quicker than creeping
-// over the edge ducked. It drops out ducked where that is the only way, and where the
-// floor is so near that nothing slows it.
+// A player at the end of a vent high above the floor hops off its edge, or goes back and
+// out at the other side, where it can stand, if that is quicker. It drops out where that
+// is the only way, and where the floor is so near that nothing slows it.
 void TestDuckedDropCost() {
     constexpr float HighVent = 80.0f;
     constexpr float LowVent = 40.0f;
+    // The way round is a little longer than it is planned: two corners at a slow start.
+    constexpr float Slack = 0.5f;
     constexpr int MostFrames = 2000;
     const Vec3 goal(320.0f, -200.0f, 0.0f);
     // Seconds until it arrives, and whether it left the vent in the west.
@@ -1784,16 +1784,15 @@ void TestDuckedDropCost() {
     };
     for (const float maxSpeed : { MovementParams().maxSpeed, HeavySpeed }) {
         bool west = true;
-        const float around = leave(HighVent, false, maxSpeed, west);
-        CHECK(!west);
+        const float chosen = leave(HighVent, false, maxSpeed, west);
         const float over = leave(HighVent, true, maxSpeed, west);
         CHECK(west);
-        CHECK(around < over);
+        CHECK(chosen <= over + Slack);
         leave(LowVent, false, maxSpeed, west);
         CHECK(west);
     }
 
-    // The times to a goal area count the creep as the paths do.
+    // The times to a goal area count the hop as the paths do.
     const auto fromVent = [&goal](float bottom) {
         Bsp map;
         std::string error;
@@ -1807,10 +1806,10 @@ void TestDuckedDropCost() {
         CHECK(inside >= 0 && static_cast<std::size_t>(inside) < seconds.size());
         return inside >= 0 ? seconds[static_cast<std::size_t>(inside)] : 0.0f;
     };
-    constexpr float LeastCreep = 1.5f;
-    constexpr float MostCreep = 3.0f;
-    const float creep = fromVent(HighVent) - fromVent(LowVent);
-    CHECK(creep > LeastCreep && creep < MostCreep);
+    constexpr float LeastHop = 0.4f;
+    constexpr float MostHop = 1.0f;
+    const float hop = fromVent(HighVent) - fromVent(LowVent);
+    CHECK(hop > LeastHop && hop < MostHop);
 }
 
 // A box too high to jump onto with a ladder at its west side.
@@ -2018,6 +2017,38 @@ void TestLadders() {
             }
 
             CHECK((ladderLinks > 0) == (one.front != 0));
+        }
+    }
+}
+
+// Where only ducking fits a player comes over the edge above a ladder by a hop: the friction
+// there would have it creep.
+void TestDuckedLadderEdge() {
+    constexpr float Top = 168.0f;
+    constexpr float MostSeconds = 2.5f;
+    constexpr float Side = 24.0f;
+    const TestBrush ladder { { TunnelWest - 4.0f, -HullHalfWidth, 0.0f }, { TunnelWest, HullHalfWidth, Top },
+        "func_ladder", "" };
+    const TestBrush ceiling { { TunnelWest - 60.0f, -Side, Top + TunnelHeadroom }, { 350.0f, Side, RoomHeight },
+        "func_wall", "" };
+    const std::vector<TestBox> boxes = {
+        { TunnelWest, -Side, 350.0f, Side, Top },
+        { TunnelWest, -60.0f, 350.0f, -Side, RoomHeight },
+        { TunnelWest, Side, 350.0f, 60.0f, RoomHeight },
+    };
+    for (const float from : { TunnelWest + 4.0f, TunnelWest + 40.0f }) {
+        Walker walker(BoxesMap(boxes, { ladder, ceiling }), Vec3(from, 0.0f, Top), true);
+        walker.route.SetGoal(Vec3(0.0f, 0.0f, 0.0f));
+        const float end = walker.time + 2.0f * MostSeconds;
+        while (walker.events.empty() && walker.time < end) {
+            walker.Frame();
+        }
+
+        CHECK(walker.events.size() == 1);
+        if (!walker.events.empty()) {
+            CHECK(walker.events[0].kind == BB_ROUTE_EVENT_LANDED);
+            CHECK(walker.events[0].move == static_cast<int>(NavMove::Ladder));
+            CHECK(walker.events[0].seconds < MostSeconds);
         }
     }
 }
@@ -8534,6 +8565,7 @@ int main() {
     TestDuckedDropCost();
     TestAttemptClimbs();
     TestLadders();
+    TestDuckedLadderEdge();
     TestLadderLimits();
     TestClimbing();
     TestHangsStill();
