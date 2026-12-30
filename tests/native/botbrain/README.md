@@ -92,6 +92,9 @@ anew when hostages begin or cease to follow.
 Between turned walls no way cuts a corner, and a player that is led along it is on
 time.
 
+A gap that takes a run-up is crossed from anywhere near its takeoff, and not tried where
+there is no room to run.
+
 Learned ways are checked over a gap that lies in none of the generator's
 directions: without the way nothing leads over it, with it a simulated player
 that a route leads lands from eight directions, standing and running, runs

@@ -11,6 +11,8 @@
 #include <tuple>
 #include <utility>
 
+#include "map/gaps.h"
+
 namespace cse::botbrain {
 
 namespace {
@@ -92,6 +94,9 @@ constexpr float LedgeCreepSeconds = 2.0f;
 // rise in steps of this from the least first.
 constexpr std::size_t HopCandidates = 3;
 constexpr float HopRiseStep = 4.0f;
+// The same for gaps and what they span. Trying those takes more frames.
+constexpr float GapSpanStep = 8.0f;
+constexpr int GapFrameShare = 4;
 // Whoever hops this near the line of a learned way gets in the way of one that comes
 // running up to that: more than two bodies side by side are wide.
 constexpr float HopWayDistance = 48.0f;
@@ -280,9 +285,9 @@ bool IsJump(NavMove move) {
     return IsHop(move) || move == NavMove::Gap;
 }
 
-// Whether a link is a hop that no simulated player landed.
+// Whether a link is a jump that no simulated player landed.
 bool IsUnfit(const NavLink &link) {
-    return IsHop(link.move) && link.seconds >= HopUnfitSeconds;
+    return IsJump(link.move) && link.seconds >= HopUnfitSeconds;
 }
 
 bool Standable(const Cell &cell) {
@@ -1718,7 +1723,8 @@ class HopTester {
 public:
     HopTester(const Bsp &map, const NavBuildParams &params)
         : m_map(map), m_ways(params.ways), m_params(params.movement),
-          m_framesLeft(std::max(params.hopFrameBudget, 0)), m_ability(NavAbility::From(MovementParams())),
+          m_framesLeft(std::max(params.hopFrameBudget, 0)), m_gapFramesLeft(m_framesLeft * GapFrameShare),
+          m_ability(NavAbility::From(MovementParams())),
           m_usual(IsUsual(m_params.gravity, MovementParams().gravity)
               && IsUsual(m_params.jumpSpeed, MovementParams().jumpSpeed)) {
     }
@@ -1767,6 +1773,47 @@ public:
         return m_framesLeft > 0;
     }
 
+    // The same for gaps, of which candidates that land from every start are not known
+    // before: those that ask for the shortest leaps first, then those by the middle.
+    bool ChooseGap(const CellLink *first, const CellLink *last, const CellLink &usual, HopChoice &choice) {
+        if (!m_usual || NamesAny(usual.breaks) || !IsGapInReach(usual)) {
+            return false;
+        }
+
+        Vec3 middle;
+        for (const CellLink *link = first; link != last; link++) {
+            middle = middle + link->toFeet * (1.0f / static_cast<float>(last - first));
+        }
+
+        m_candidates.clear();
+        for (const CellLink *link = first; link != last; link++) {
+            if (IsGapInReach(*link)) {
+                m_candidates.push_back({ std::floor((link->span - usual.span) / GapSpanStep), IsInAnyWay(*link), false,
+                    Length2D(link->toFeet - middle), link });
+            }
+        }
+
+        std::stable_sort(m_candidates.begin(), m_candidates.end(), [](const Candidate &left, const Candidate &right) {
+            return std::tie(left.riseStep, left.inWay, left.away)
+                < std::tie(right.riseStep, right.inWay, right.away);
+        });
+        choice = HopChoice();
+        choice.link = usual;
+        const std::size_t count = std::min(m_candidates.size(), HopCandidates);
+        for (std::size_t index = 0; index < count && choice.share < 1.0f; index++) {
+            const CellLink &link = *m_candidates[index].link;
+            float seconds = 0.0f;
+            const float share = TestGap(m_map, link.fromFeet, link.toFeet, m_params, seconds, m_gapFramesLeft);
+            if (share > choice.share) {
+                choice.link = link;
+                choice.seconds = seconds;
+                choice.share = share;
+            }
+        }
+
+        return m_gapFramesLeft > 0;
+    }
+
     int FramesLeft() const {
         return m_framesLeft;
     }
@@ -1791,6 +1838,12 @@ private:
         return link.rise <= m_ability.JumpRise() + duck;
     }
 
+    bool IsGapInReach(const CellLink &link) const {
+        const float air = ArcSeconds(m_ability, link.fall - link.rise);
+        return air > 0.0f && link.fall <= m_ability.maxFall && link.span <= m_ability.runSpeed * air
+            && link.rise <= m_ability.JumpRise() + DuckLift;
+    }
+
     // Keeps the start of a sample link that more players land from than choice.
     void Try(const CellLink &link, HopChoice &choice) {
         for (const HopStart start : { HopStart::RunUp, HopStart::AtWall, HopStart::ShortRunUp }) {
@@ -1812,6 +1865,7 @@ private:
     const std::vector<NavWay> &m_ways;
     MovementParams m_params;
     int m_framesLeft = 0;
+    int m_gapFramesLeft = 0;
     NavAbility m_ability;
     bool m_usual = false;
     std::vector<Candidate> m_candidates;
@@ -2372,7 +2426,9 @@ void NavGraph::Build(const Bsp &map, const NavBuildParams &params) {
             hop.link.move = move;
             hop.seconds += CrouchJumpExtraSeconds;
             tried = true;
-        } else if (hops.Choose(crossing.data() + begin, crossing.data() + end, crossing[chosen], diagonal, hop)) {
+        } else if (move == NavMove::Gap
+                ? hops.ChooseGap(crossing.data() + begin, crossing.data() + end, crossing[chosen], hop)
+                : hops.Choose(crossing.data() + begin, crossing.data() + end, crossing[chosen], diagonal, hop)) {
             tried = true;
             int &count = hop.share >= 1.0f ? m_hopCounts.always
                                            : (hop.share > 0.0f ? m_hopCounts.sometimes : m_hopCounts.never);

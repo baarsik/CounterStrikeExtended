@@ -15,6 +15,7 @@
 
 #include "ladder_climber.h"
 #include "map/bsp.h"
+#include "map/gaps.h"
 #include "map/hops.h"
 #include "map/ladders.h"
 #include "map/movement.h"
@@ -1512,6 +1513,49 @@ void TestWalksThroughBroken() {
     CHECK(crosses(North, &brushes));
     CHECK(!crosses(South, &brushes));
     CHECK(crosses(0.0f, &brushes));
+}
+
+// A gap that takes a run-up, for players that stand anywhere near its takeoff: they run
+// up from where there is room for that. Nobody is sent over one that no run-up is enough for.
+void TestGapRunUp() {
+    constexpr float Top = 100.0f;
+    constexpr float West = 60.0f;
+    constexpr float Edge = 240.0f;
+    constexpr float South = 150.0f;
+    constexpr float North = 350.0f;
+    constexpr float FarEast = 500.0f;
+    constexpr float Middle = (South + North) * 0.5f;
+    constexpr float Wide = 150.0f;
+    constexpr float MostSeconds = 6.0f;
+    const std::vector<std::uint8_t> file =
+        BoxesMap({ { West, South, Edge, North, Top }, { Edge + Wide, South, FarEast, North, Top } });
+    const Vec3 goal(460.0f, Middle, Top);
+    for (const Vec3 &from : { Vec3(Edge - 4.0f, Middle, Top), Vec3(Edge - 20.0f, Middle + 60.0f, Top),
+             Vec3(Edge, South + 20.0f, Top), Vec3(Edge - 60.0f, Middle - 30.0f, Top), Vec3(90.0f, Middle, Top) }) {
+        Walker walker(file, from);
+        walker.route.SetGoal(goal);
+        const float end = walker.time + MostSeconds;
+        while (!walker.At(goal) && walker.time < end) {
+            walker.Frame();
+        }
+
+        CHECK(walker.At(goal));
+        CHECK(walker.events.size() == 1 && walker.events[0].kind == BB_ROUTE_EVENT_LANDED);
+        CHECK(!walker.events.empty() && walker.events[0].move == static_cast<int>(NavMove::Gap));
+    }
+
+    // From a stand at the edge it goes back first; where there is no room to, it does not try.
+    const Vec3 takeoff(Edge + 8.0f, Middle, Top);
+    const Vec3 landing(Edge + Wide - 8.0f, Middle, Top);
+    const Vec3 stand(Edge - 4.0f, Middle, Top);
+    GapPlan plan;
+    GapProgress progress;
+    Walker wide(file, stand);
+    CHECK(ChooseGap(wide.map, wide.state, wide.params, takeoff, landing, plan, progress));
+    CHECK(progress.phase == GapPhase::LineUp && plan.start.x < Edge - 20.0f);
+    Walker narrow(BoxesMap({ { Edge - 10.0f, South, Edge, North, Top }, { Edge + Wide, South, FarEast, North, Top } }),
+        stand);
+    CHECK(!ChooseGap(narrow.map, narrow.state, narrow.params, takeoff, landing, plan, progress));
 }
 
 // Two platforms with a pit too deep to climb out of between them, the far one
@@ -8484,6 +8528,7 @@ int main() {
     TestWalksStraight();
     TestWalksThroughBroken();
     TestGapUp();
+    TestGapRunUp();
     TestDuckedDrop();
     TestDuckedDropEnds();
     TestDuckedDropCost();

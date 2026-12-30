@@ -12,6 +12,7 @@ set(CSE_BOTBRAIN_SOURCES
   "${CSE_SDK_DIR}/botbrain/map/blocks.cpp"
   "${CSE_SDK_DIR}/botbrain/map/brushes.cpp"
   "${CSE_SDK_DIR}/botbrain/map/bsp.cpp"
+  "${CSE_SDK_DIR}/botbrain/map/gaps.cpp"
   "${CSE_SDK_DIR}/botbrain/map/hops.cpp"
   "${CSE_SDK_DIR}/botbrain/map/ladders.cpp"
   "${CSE_SDK_DIR}/botbrain/map/nav.cpp"

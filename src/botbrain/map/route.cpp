@@ -346,6 +346,11 @@ bool Special(NavMove move) {
     return move != NavMove::Walk && move != NavMove::Crouch;
 }
 
+// Whether a move is a jump the route steers from its run-up on.
+bool Leaps(NavMove move) {
+    return IsHop(move) || move == NavMove::Gap;
+}
+
 constexpr float Never = std::numeric_limits<float>::infinity();
 
 // Where the ray from start along the unit vector direction enters a box, in
@@ -1157,7 +1162,7 @@ void Route::FollowFlight(const RouteInput &input) {
 
 void Route::FollowAttempt() {
     // Stepping off an edge as it lines up for a hop is no try of it.
-    const bool hop = IsHop(m_points[m_next].move);
+    const bool hop = Leaps(m_points[m_next].move);
     if (m_flight.open && m_flight.seen && !m_flight.counts && (m_flight.asked || !hop)) {
         m_flight.counts = true;
         m_tries.count++;
@@ -1387,7 +1392,7 @@ void Route::Advance(const NavGraph &graph, const RouteInput &input, const Bsp *m
         const bool startsWay = m_next + 1 < m_points.size()
             && (m_points[m_next + 1].move == NavMove::Way || m_points[m_next + 1].move == NavMove::Ride);
         // A jump begins from the floor of its takeoff, not from steps below that.
-        const bool startsHop = m_next + 1 < m_points.size() && IsHop(m_points[m_next + 1].move);
+        const bool startsHop = m_next + 1 < m_points.size() && Leaps(m_points[m_next + 1].move);
         if (startsHop && input.feet.z < to.z - StepHeight) {
             if (StandsUnder(input, to)) {
                 Avoid(m_points[m_next + 1].key, input.time);
@@ -1725,14 +1730,14 @@ void Route::Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map
 
         // Nor does a hop from below its takeoff's floor, where the bot fell off that. It
         // may do so again.
-        if (IsHop(move) && input.feet.z < takeoff.z - StepHeight) {
+        if (Leaps(move) && input.feet.z < takeoff.z - StepHeight) {
             Avoid(m_points[m_next].key, input.time);
             return;
         }
 
         // Nor does it line up in the air.
-        const bool jumped = IsHop(move) && HasJumped(PlayerOf(input), input.movement);
-        if (IsHop(move) && !input.onGround && !jumped) {
+        const bool jumped = Leaps(move) && HasJumped(PlayerOf(input), input.movement);
+        if (Leaps(move) && !input.onGround && !jumped) {
             return;
         }
 
@@ -1745,6 +1750,14 @@ void Route::Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map
         // may be: a new way leads round it.
         if (move == NavMove::Ladder && !input.onLadder && Length2D(input.feet - takeoff) > ArriveDistance
             && IsWayFree(input.feet, input.feet, map) && !IsWayFree(input.feet, takeoff, map)) {
+            m_plannedAt = std::min(m_plannedAt, input.time - ReplanSeconds);
+            return;
+        }
+
+        // Nor over a gap that it would not cross from here, with any run-up there is room for.
+        if (move == NavMove::Gap && map != nullptr
+            && !ChooseGap(*map, PlayerOf(input), input.movement, takeoff, landing, m_gap, m_gapProgress)) {
+            Shut(graph, m_points[m_next].key, input.time, FailureSeconds);
             m_plannedAt = std::min(m_plannedAt, input.time - ReplanSeconds);
             return;
         }
@@ -1774,6 +1787,11 @@ void Route::Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map
     FollowAttempt();
     if (IsHop(move)) {
         TakeHop(graph, input, map, live, output);
+        return;
+    }
+
+    if (move == NavMove::Gap && map != nullptr) {
+        TakeGap(graph, input, *map, live, output);
         return;
     }
 
@@ -1990,6 +2008,30 @@ void Route::TakeHop(const NavGraph &graph, const RouteInput &input, const Bsp *m
             HopTries, m_hopProgress, steps);
     }
 
+    FollowSteps(graph, input, live, outcome, steps, output);
+}
+
+void Route::TakeGap(const NavGraph &graph, const RouteInput &input, const Bsp &map, NavLive *live,
+    RouteOutput &output) {
+    const float elapsed = input.time - m_hopSeenAt;
+    m_hopSeenAt = input.time;
+    HopSteps steps;
+    HopOutcome outcome = HopOutcome::Failed;
+    // Something else moved the bot for a while: it crosses from where it is now, if it can.
+    const bool known = elapsed >= 0.0f && elapsed <= HopGapSeconds;
+    const bool places = known
+        || ChooseGap(map, PlayerOf(input), input.movement, m_points[m_next - 1].point, m_points[m_next].point, m_gap,
+            m_gapProgress);
+    if (places && input.time - m_specialSince <= GapSeconds) {
+        outcome = SteerGap(
+            m_gap, PlayerOf(input), input.movement, known ? elapsed : 0.0f, m_gapProgress, steps);
+    }
+
+    FollowSteps(graph, input, live, outcome, steps, output);
+}
+
+void Route::FollowSteps(const NavGraph &graph, const RouteInput &input, NavLive *live, HopOutcome outcome,
+    const HopSteps &steps, RouteOutput &output) {
     if (outcome == HopOutcome::Failed) {
         FailMove(graph, input, live, BB_ROUTE_CAUSE_TIME, output.event);
         return;
@@ -3489,7 +3531,7 @@ void Route::Lead(const NavGraph &graph, const RouteInput &input, RouteOutput &ou
     // it was checked, it may fall short. On a lift the ground is that of the pit.
     const bool climbs = m_special && input.onLadder && m_points[m_next].move == NavMove::Ladder;
     const bool onWay = m_special && m_next < m_points.size()
-        && (IsHop(m_points[m_next].move) || m_points[m_next].move == NavMove::Way
+        && (Leaps(m_points[m_next].move) || m_points[m_next].move == NavMove::Way
             || m_points[m_next].move == NavMove::Ride);
     if (!output.duck && !climbs && !onWay) {
         const NavBrushes *brushes = live != nullptr ? &live->brushes : nullptr;

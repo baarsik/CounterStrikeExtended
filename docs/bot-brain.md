@@ -128,6 +128,13 @@ jump height, as `World::BuildGraph` does for every world the server creates
   Bots are as easy to tell from people as before: the detector described under
   [Learned ways](#learned-ways) gives 0.836 on de_dust2 and 0.856 on de_nuke, against
   0.829 and 0.851, with 0.01 to 0.02 between games of the same build.
+- **Gaps are tried** in the same way, with the steering of
+  [`map/gaps.h`](../src/botbrain/map/gaps.h): from a stand at the takeoff and 24
+  units around it. Of the places two areas have for one, those that ask for the shortest
+  leap come first. A gap that never lands is left out where there is another way.
+  On the 25 stock maps this leaves 3,566 of 4,050 links, and simulated players that begin
+  them from anywhere near land 91 times in 100, against 18 before, when the route
+  jumped from where it was.
 - **Areas.** Samples that walk to each other both ways on one plane merge
   into rectangles of up to 16 by 16 cells; ground no player reaches from a
   spawn (roofs, sealed spaces) is dropped. An area link keeps the boundary
@@ -213,7 +220,7 @@ through a jump, crouch jump, gap, drop, ladder, lift or teleport the route moves
 itself, from the takeoff to the landing, jumping at the edge and ducking in
 the air where the move needs it, and aims the view on ladders. A drop off
 crouch-only ground keeps the bot ducked until it lands. A move that
-has not landed after 2.5 s failed, a jump or crouch jump after 5 s, and the route plans
+has not landed after 2.5 s failed, a jump, crouch jump or gap after 5 s, and the route plans
 around it for 20 s: planned again at once, a bot blocked at a takeoff on
 de_dust2 tried the same jump for 8 s and more. A ladder may take 8 s and a
 ducked drop 7 s, longer for a player slower than 250 units a second and at
@@ -236,6 +243,12 @@ stands a little in from the edge, or hangs on a ladder there. After two jumps th
 missed, or 2 s without getting to the start, it has failed. A jump that did not get it
 off the ground is no try, and it lines up again: while a bot throws a grenade the host
 takes its jumps away, for a second or more. The view stays the policy's.
+
+Over a gap a bot goes at once if it comes running fast enough along it. Any other steps
+back first, 24 to 96 units as there is ground for, runs up and jumps at the edge, ducks
+in the air where only that gets it up there, and brakes to come down where it should.
+The route tries by the game's rules which of these lands from where the bot is; if none
+does, it takes another way for 20 s without a jump.
 
 - **Breaking.** With `BB_MOVEMENT_BREAKS` a route leads through breakables where
   that is quicker, and has the bot break them (`BB_ROUTE_BREAK`): turn the view

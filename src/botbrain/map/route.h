@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "map/bsp.h"
+#include "map/gaps.h"
 #include "map/hops.h"
 #include "map/live.h"
 #include "map/navgraph.h"
@@ -260,6 +261,11 @@ private:
     // Leads the bot over a jump or crouch jump under way, until it stands on top
     // or fails.
     void TakeHop(const NavGraph &graph, const RouteInput &input, const Bsp *map, NavLive *live, RouteOutput &output);
+    // The same over a gap, until it stands on the other side.
+    void TakeGap(const NavGraph &graph, const RouteInput &input, const Bsp &map, NavLive *live, RouteOutput &output);
+    // Has the bot do what a hop or a gap asks next, or ends that.
+    void FollowSteps(const NavGraph &graph, const RouteInput &input, NavLive *live, HopOutcome outcome,
+        const HopSteps &steps, RouteOutput &output);
     // Places the hop under way, for a bot that stands from where that is now.
     void PlaceHop(const NavGraph &graph, const RouteInput &input, const Bsp *map);
     // Leads the bot over a learned way under way, until it lands or fails.
@@ -480,6 +486,9 @@ private:
     // far the bot is on it, and when it was last led.
     HopPlan m_hop;
     HopProgress m_hopProgress;
+    // The same for a gap.
+    GapPlan m_gap;
+    GapProgress m_gapProgress;
     float m_hopSeenAt = 0.0f;
     // The run at the ledge the hop was last placed for, by number.
     int m_hopRun = NoHopRun;
