@@ -929,7 +929,7 @@ void Passes() {
                 // resolves it unless the draws of the scene did.
                 const bool resolves = samples > 1 && output == SceneOutput::Deferred;
                 CHECK(after.passes - before.passes == (resolves ? 5 : 4));
-                CHECK(after.copies - before.copies == (samples == 1 ? 1 : 0));
+                CHECK(after.copies - before.copies == (samples == 1 ? 1u : 0u));
                 CHECK(after.effects - before.effects == 1);
                 pictures.push_back(ReadPicture(session));
             }
@@ -1407,8 +1407,8 @@ void Lifetime() {
         const unsigned pipelines = failures([](unsigned call) { pipelinesUntilFailure = call; });
         const unsigned shaders = failures([](unsigned call) { shadersUntilFailure = call; });
         std::printf("%u samples: %u textures, %u pipelines, %u shaders\n", samples, textures, pipelines, shaders);
-        CHECK(textures == (samples == 1 ? 5 : 4));
-        CHECK(pipelines == (samples == 1 ? 6 : 8));
+        CHECK(textures == (samples == 1 ? 5u : 4u));
+        CHECK(pipelines == (samples == 1 ? 6u : 8u));
         CHECK(shaders == 2 * pipelines);
     }
 

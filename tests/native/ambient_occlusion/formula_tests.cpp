@@ -470,7 +470,7 @@ void TestNoise(Checks& checks) {
         weights[static_cast<std::size_t>(offset + BlurRadius)] = weight;
         total += weight;
     }
-    const auto indexOf = [](int x, int y) { return static_cast<std::size_t>(y) * Side + static_cast<std::size_t>(x); };
+    const auto indexOf = [&](int x, int y) { return static_cast<std::size_t>(y) * Side + static_cast<std::size_t>(x); };
     // Mean size of the error after the blur.
     const auto seenError = [&](const std::vector<double>& errors) {
         std::vector<double> rows(errors.size());

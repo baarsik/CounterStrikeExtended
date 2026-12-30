@@ -661,12 +661,12 @@ void R_DrawViewModel() {
     AddEvent("weapon");
     constexpr double kWeaponDepth = 0.3;
     qglDepthRange(gldepthmin, gldepthmin + kWeaponDepth * (gldepthmax - gldepthmin));
-    Corner near;
+    Corner center;
     for (int axis = 0; axis < 3; ++axis) {
-        near[axis] = r_origin[axis] + vpn[axis] * 20.0f + vright[axis] * 8.0f - vup[axis] * 8.0f;
+        center[axis] = r_origin[axis] + vpn[axis] * 20.0f + vright[axis] * 8.0f - vup[axis] * 8.0f;
     }
     const Color color = LateColor({70, 80, 90, 255});
-    DrawBox({{near[0] - 3, near[1] - 3, near[2] - 3}, {near[0] + 3, near[1] + 3, near[2] + 3}}, color);
+    DrawBox({{center[0] - 3, center[1] - 3, center[2] - 3}, {center[0] + 3, center[1] + 3, center[2] + 3}}, color);
     qglDepthRange(gldepthmin, gldepthmax);
 }
 
