@@ -143,7 +143,8 @@ StoredMap MakeWall(const std::vector<Piece>& pieces, const WallLight& light) {
             surface.projection[axis][3] = projection[axis][2];
         }
         if (piece.hasLight) {
-            std::copy(piece.styles.begin(), piece.styles.end(), surface.styles.begin());
+            std::transform(piece.styles.begin(), piece.styles.end(), surface.styles.begin(),
+                [](int style) { return static_cast<std::uint8_t>(style); });
             surface.firstLight = static_cast<int>(map.light.size());
             const light_test::LuxelGrid grid = GridOf(map, surface);
             for (const int style : piece.styles) {

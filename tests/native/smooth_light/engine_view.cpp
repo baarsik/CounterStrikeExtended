@@ -872,7 +872,7 @@ std::vector<std::uint32_t> LightOf(int surface) {
 
 std::vector<cse::smoothlight::Luxel> LightAround(int surface) {
     using cse::smoothlight::Luxel;
-    constexpr int Scale = 338; // As in R_BuildLightMap without the shaders of OpenGL.
+    static constexpr int Scale = 338; // As in R_BuildLightMap without the shaders of OpenGL.
     if (map->borders.firstSource.empty()) {
         map->borders = cse::smoothlight::FindBorders(map->world);
     }

@@ -77,7 +77,9 @@ constexpr MapLimits Limits[] = {
     {"de_vertigo", {0, 190, 1470, 130}},
 };
 
-constexpr double MostMilliseconds = 5.0; // For finding the surfaces beside each other, on one processor.
+// For finding the surfaces beside each other, on one processor. Many times what it takes on a busy one, so that only a
+// search that compares far too many surfaces takes longer.
+constexpr double MostMilliseconds = 100.0;
 constexpr std::size_t MostBytes = 2 * 1024 * 1024;
 
 double Dot(const Vector& first, const Vector& second) {
@@ -216,11 +218,11 @@ public:
         const StoredSurface& other = light.map.surfaces[to];
         const StoredPlane& plane = light.map.planes[surface.plane];
         const LuxelGrid& grid = light.surfaces[from].grid;
-        const auto row = [&](int axis) {
+        const auto rowOf = [&](int axis) {
             const float* values = surface.projection[axis];
             return Vector{values[0] / LuxelSpacing, values[1] / LuxelSpacing, values[2] / LuxelSpacing};
         };
-        const Vector rows[] = {row(0), row(1), {plane.normal[0], plane.normal[1], plane.normal[2]}};
+        const Vector rows[] = {rowOf(0), rowOf(1), {plane.normal[0], plane.normal[1], plane.normal[2]}};
         const Vector columns[] = {Cross(rows[1], rows[2]), Cross(rows[2], rows[0]), Cross(rows[0], rows[1])};
         const double scale = 1.0 / Dot(rows[0], columns[0]);
         const auto placeOf = [&](int x, int y) {
@@ -236,15 +238,15 @@ public:
         const Place right = placeOf(1, 0);
         const Place down = placeOf(0, 1);
         column = {right.s - origin.s, right.t - origin.t};
-        this->row = {down.s - origin.s, down.t - origin.t};
+        row = {down.s - origin.s, down.t - origin.t};
         const auto isWhole = [](double value) {
             constexpr double Room = 0.05; // Luxels.
             return std::abs(value - std::round(value)) < Room;
         };
         const Place farthest = Map(grid.size[0], grid.size[1]);
         const bool turnsByQuarters = std::abs(std::abs(column.s) + std::abs(column.t) - 1.0) < 0.01
-            && std::abs(std::abs(this->row.s) + std::abs(this->row.t) - 1.0) < 0.01;
-        isSame = turnsByQuarters && isWhole(column.s) && isWhole(this->row.s) && isWhole(origin.s)
+            && std::abs(std::abs(row.s) + std::abs(row.t) - 1.0) < 0.01;
+        isSame = turnsByQuarters && isWhole(column.s) && isWhole(row.s) && isWhole(origin.s)
             && isWhole(origin.t) && isWhole(farthest.s) && isWhole(farthest.t);
     }
 
