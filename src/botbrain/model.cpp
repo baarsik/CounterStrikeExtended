@@ -377,6 +377,7 @@ Action SampleAction(const Outputs &outputs, Random &random, float temperature, c
     assert(bias.yawOnset > 0.0f && bias.forward > 0.0f && bias.attackOnset > 0.0f && bias.forwardRelease > 0.0f
         && bias.look > 0.0f && bias.lookSeconds > 0.0f && bias.lookPitchHold > 0.0f && bias.spin > 0.0f
         && bias.pitchMove > 0.0f && bias.fastPitch > 0.0f);
+    assert(bias.stopBegin > 0.0f && bias.stopLeave > 0.0f);
     assert(bias.lookPassing > 0.0f && bias.lookPassing <= ModelOnset);
     assert(bias.rein > 0.0f && bias.rein <= ModelOnset);
     Outputs logits = outputs;
@@ -417,6 +418,12 @@ Action SampleAction(const Outputs &outputs, Random &random, float temperature, c
 
         if (previous->side == MoveNone) {
             scaleStarts(OutputSide, MoveClassCount, MoveNone, bias.onset);
+            if (previous->forward == MoveNone) {
+                scaleStarts(OutputForward, MoveClassCount, MoveNone, bias.stopLeave);
+                scaleStarts(OutputSide, MoveClassCount, MoveNone, bias.stopLeave);
+            } else if (bias.stopBegin != ModelOnset) {
+                scale(OutputForward + MoveNone, bias.stopBegin);
+            }
         }
     }
 
@@ -543,6 +550,12 @@ Action SampleAction(const Outputs &outputs, Random &random, float temperature, c
     action.yawRate = SampleRate(logits.data() + OutputYaw, temperature, random, previousYaw, yawBin);
     action.pitchRate = SampleRate(logits.data() + OutputPitch, temperature, random, previousPitch, pitchBin);
     action.forward = SampleSoftmax(logits.data() + OutputForward, MoveClassCount, temperature, random);
+    // The side key is the last one held once the draw holds neither forward nor back.
+    if (previous != nullptr && previous->side != MoveNone && action.forward == MoveNone
+        && bias.stopBegin != ModelOnset) {
+        scale(OutputSide + MoveNone, bias.stopBegin);
+    }
+
     action.side = SampleSoftmax(logits.data() + OutputSide, MoveClassCount, temperature, random);
     action.walk = SampleLogistic(outputs[OutputWalk], temperature, random);
     const bool firing = previous == nullptr || (previous->buttons & (1u << ActionAttack)) != 0;

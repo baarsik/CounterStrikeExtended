@@ -6230,6 +6230,14 @@ void TestReplay(const std::string &directory) {
     }
 
     std::remove((mapBase + ".bbplaces").c_str());
+    // Where bots stop is told by a file of the map and one beside the policy.
+    CHECK(again.stops == 0);
+    for (const std::string &stopsPath : { mapBase + ".bbopen", directory + "/stops.bbstops" }) {
+        CHECK(WriteFile(stopsPath, garbage));
+        CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
+        std::remove(stopsPath.c_str());
+    }
+
     CHECK(WriteFile(teamPath, garbage));
     CHECK(!ReplayRecording(input, secondPath, again, error) && !error.empty());
     std::remove(teamPath.c_str());

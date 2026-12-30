@@ -205,6 +205,7 @@ void Bot::Overrule(std::uint32_t parts) {
         m_record.overruled = static_cast<std::uint8_t>(m_record.overruled | parts);
     }
 
+    m_moveOverruled = m_moveOverruled || (parts & BB_PART_MOVE) != 0;
     if ((parts & BB_PART_VIEW) != 0) {
         m_glide.Reset();
         // Turned back to it afterwards, the bot would seem not to know where to look.
@@ -280,6 +281,7 @@ void Bot::Forget() {
     m_habits = NoHabits;
     m_hasRun = false;
     m_viewOverruled = false;
+    m_moveOverruled = false;
     m_hasDecision = false;
     m_decisionTime = 0.0f;
     m_turns.fill(0.0f);
@@ -555,6 +557,26 @@ bb_command Bot::ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snap
     m_runTime = snapshot.time;
     m_hasRun = true;
     return m_run;
+}
+
+void Bot::BiasStops(const bb_player_state &self, float time, float roundStart, bool ownMoves, Bias &bias) {
+    // People stand where few enemies would see them, and there for longer. The factors were found
+    // for players that had seen no enemy for so long.
+    constexpr float QuietSeconds = 3.0f;
+    if (!m_stops || !ownMoves || roundStart < 0.0f || KnowsEnemy(m_features)
+        || m_observer.SawEnemyWithin(time, QuietSeconds) || (self.flags & BB_PLAYER_ON_LADDER) != 0
+        || IsGrenade(self.weapon_id)) {
+        return;
+    }
+
+    const StopFactors factors = m_world.StopsAt(self.team, FeetPosition(self), time - roundStart);
+    if (factors.begin == ModelOnset && factors.leave == ModelOnset) {
+        return;
+    }
+
+    m_basis |= BB_BASIS_STOPS;
+    bias.stopBegin = factors.begin;
+    bias.stopLeave = factors.leave;
 }
 
 bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Callout> *callouts, float roundStart) {
@@ -843,6 +865,8 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
             bias.spinYaw = turned;
         }
 
+        BiasStops(self, snapshot.time, roundStart, !m_moveOverruled, bias);
+        m_moveOverruled = false;
         if (looks) {
             m_basis |= BB_BASIS_LOOK;
             if (m_looks.mode == BB_LOOKS_REIN) {

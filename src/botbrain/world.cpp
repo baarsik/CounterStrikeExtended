@@ -111,6 +111,7 @@ bool World::LoadMap(const std::uint8_t *bsp, std::size_t bspSize, const std::uin
     m_threats.Clear();
     m_presence.Clear();
     m_nadePlaces.Clear();
+    m_openPlaces.Clear();
     m_places.Clear();
     m_ways.clear();
     if (!m_bsp.Load(bsp, bspSize, error)) {
@@ -195,6 +196,16 @@ bool World::LoadNadePlaces(const std::uint8_t *data, std::size_t size, std::stri
     }
 
     return m_nadePlaces.Load(data, size, m_mapCrc, error);
+}
+
+bool World::LoadOpenPlaces(const std::uint8_t *data, std::size_t size, std::string &error) {
+    if (!m_hasMap) {
+        m_openPlaces.Clear();
+        error = "open places need map data";
+        return false;
+    }
+
+    return m_openPlaces.Load(data, size, m_mapCrc, error);
 }
 
 bool World::LoadPlaces(const std::uint8_t *data, std::size_t size, std::string &error) {
