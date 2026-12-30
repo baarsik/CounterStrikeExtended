@@ -284,6 +284,23 @@ foreach(case single multisample passes random-views players floors sample-counts
   cse_add_driver_test(smoke-${case} COMMAND gpu_smoke_tests ${case})
 endforeach()
 
+# Ambient occlusion with the reference of ../ambient_occlusion.
+set(occlusion_reference "${CSE_ROOT}/tests/native/ambient_occlusion")
+add_library(ambient_occlusion STATIC "${native}/ambient_occlusion_renderer.cpp")
+target_link_libraries(ambient_occlusion PUBLIC gpu_session)
+cse_fixture_policy(ambient_occlusion)
+cse_add_fixture(gpu_occlusion_tests SOURCES occlusion_tests.cpp sdl_probe.cpp
+  "${occlusion_reference}/occlusion_reference.cpp" "${occlusion_reference}/scene.cpp"
+  LIBRARIES ambient_occlusion Threads::Threads)
+target_include_directories(gpu_occlusion_tests PRIVATE "${occlusion_reference}" "${smoke_reference}")
+if(APPLE)
+  cse_add_fixture_metal(gpu_occlusion_tests "${CMAKE_CURRENT_SOURCE_DIR}/shaders/metal/depth_read.metal"
+    kMetalDepthRead)
+endif()
+foreach(case single multisample sample-counts sizes depth-ranges gradient scene-continues passes lifetime)
+  cse_add_driver_test(occlusion-${case} COMMAND gpu_occlusion_tests ${case})
+endforeach()
+
 # Draws in volumetric fog and the passes that fill its grid, with the reference of ../volumetric_fog.
 cse_add_fixture(gpu_fog_shader_tests SOURCES fog_shader_tests.cpp sdl_probe.cpp "${fog_reference}/fog_reference.cpp"
   LIBRARIES gpu_session)
