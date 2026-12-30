@@ -7,6 +7,7 @@
 #include "night_vision.h"
 #include "render.h"
 #include "smooth_light.h"
+#include "smooth_light_border.h"
 #include "vid.h"
 #include "volumetric_fog.h"
 #include "render/backend.h"
@@ -16,6 +17,7 @@
 #include "engine_view.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -62,6 +64,7 @@ bool wallsMissed = false;
 bool lookingAway = false;
 int searches = 0;
 int worldDraws = 0;
+int borderSearches = 0;
 bool overview = false;
 std::vector<cl_entity_t> boxes;
 cse::render::GpuSession* session = nullptr;
@@ -453,145 +456,208 @@ void R_RenderScene() {
 
 namespace {
 
-constexpr int Corners = 4;
 constexpr int LuxelUnits = 16;
-constexpr int WallsInRow = 8;
-constexpr int WallSpacing = 256;
-constexpr float WallPlane = 200.0f;
-constexpr int MostWallLuxels = 17 * 17;
 
+// The engine's structures for a map.
 struct Map {
     model_t world = {};
-    model_t box = {};
-    mplane_t wallPlane = {};
+    model_t box = {}; // The first brush model.
     texture_t texture = {};
     mnode_t nodes[2] = {}; // Of the world and of the box.
     mleaf_t open = {};
-    efrag_t entity = {};
     mleaf_t solid = {};
-    msurface_t surfaces[view_test::SurfaceCount] = {};
-    msurface_t* marked[view_test::WallCount] = {};
-    mtexinfo_t projections[view_test::SurfaceCount] = {};
-    mvertex_t corners[view_test::SurfaceCount * Corners] = {};
-    medge_t edges[view_test::SurfaceCount * Corners] = {};
-    int surfedges[view_test::SurfaceCount * Corners] = {};
-    color24 light[view_test::SurfaceCount * MostWallLuxels] = {};
+    efrag_t entity = {};
+    std::vector<mplane_t> planes;
+    std::vector<msurface_t> surfaces;
+    std::vector<msurface_t*> marked;
+    std::vector<mtexinfo_t> projections;
+    std::vector<mvertex_t> corners;
+    std::vector<medge_t> edges;
+    std::vector<int> surfedges;
+    std::vector<dmodel_t> models;
+    std::vector<byte> light;
+    cse::smoothlight::Borders borders; // For the tests, found when they need them.
 };
 std::unique_ptr<Map> map;
 
-// Sizes in luxels that differ from wall to wall.
-int LuxelsAlongY(int surface) {
-    return 17 - surface % 3;
+int Luxels(const msurface_t& surface, int axis) {
+    return surface.extents[axis] / LuxelUnits + 1;
 }
 
-int LuxelsAlongZ(int surface) {
-    return 17 - surface % 5;
-}
-
-int FirstY(int surface) {
-    return surface % WallsInRow * WallSpacing;
-}
-
-int FirstZ(int surface) {
-    return surface / WallsInRow * WallSpacing;
-}
-
-// Even light from wall to wall and a slope inside each, so that a wrong place or a wrong wall shows.
-void AddLight(int surface, int seed) {
-    color24* light = map->light + surface * MostWallLuxels;
-    const int width = LuxelsAlongY(surface);
-    for (int luxel = 0; luxel < width * LuxelsAlongZ(surface); ++luxel) {
-        const int slope = luxel % width + luxel / width;
-        light[luxel] = {byte(20 + (surface * 7 + seed) % 60 + slope), byte(30 + (surface * 3 + seed) % 50 + slope),
-            byte(25 + (surface * 11 + seed) % 40 + slope)};
-    }
-}
-
-void AddSurface(int number, int seed) {
+void AddSurface(const light_test::StoredMap& stored, int number) {
+    const light_test::StoredSurface& source = stored.surfaces[number];
     msurface_t& surface = map->surfaces[number];
     mtexinfo_t& projection = map->projections[number];
-    projection.vecs[0][1] = 1.0f;
-    projection.vecs[1][2] = 1.0f;
+    std::memcpy(projection.vecs, source.projection, sizeof(projection.vecs));
     projection.texture = &map->texture;
-    surface.plane = &map->wallPlane;
-    surface.flags = SURF_PLANEBACK; // The player stands below the plane.
+    projection.flags = source.textureFlags;
+    surface.plane = &map->planes[source.plane];
+    surface.flags = source.flags | (source.back ? SURF_PLANEBACK : 0);
     surface.texinfo = &projection;
-    surface.texturemins[0] = static_cast<short>(FirstY(number));
-    surface.texturemins[1] = static_cast<short>(FirstZ(number));
-    surface.extents[0] = static_cast<short>((LuxelsAlongY(number) - 1) * LuxelUnits);
-    surface.extents[1] = static_cast<short>((LuxelsAlongZ(number) - 1) * LuxelUnits);
-    std::fill(std::begin(surface.styles), std::end(surface.styles), byte(255));
-    surface.styles[0] = 0;
-    surface.samples = map->light + number * MostWallLuxels;
-    surface.firstedge = number * Corners;
-    surface.numedges = Corners;
-    for (int corner = 0; corner < Corners; ++corner) {
-        const int index = number * Corners + corner;
-        float* place = map->corners[index].position;
-        place[0] = WallPlane;
-        place[1] = static_cast<float>(FirstY(number) + (corner == 1 || corner == 2 ? surface.extents[0] : 0));
-        place[2] = static_cast<float>(FirstZ(number) + (corner >= 2 ? surface.extents[1] : 0));
-        map->edges[index].v[1] = static_cast<unsigned short>(index);
-        map->surfedges[index] = -index;
+    const light_test::LuxelGrid grid = GridOf(stored, source);
+    for (int axis = 0; axis < light_test::Axes; ++axis) {
+        surface.texturemins[axis] = static_cast<short>(grid.first[axis] * LuxelUnits);
+        surface.extents[axis] = static_cast<short>((grid.size[axis] - 1) * LuxelUnits);
     }
-    AddLight(number, seed);
+    std::copy(source.styles.begin(), source.styles.end(), surface.styles);
+    if (source.firstLight >= 0) {
+        surface.samples = reinterpret_cast<color24*>(map->light.data() + source.firstLight);
+    }
+    surface.firstedge = static_cast<int>(map->surfedges.size());
+    surface.numedges = static_cast<int>(source.corners.size());
+    for (const int corner : source.corners) {
+        // Two surfaces share an edge in opposite directions, so an edge is used both ways.
+        const int index = static_cast<int>(map->edges.size());
+        const bool turned = index % 2 != 0;
+        map->edges.push_back({});
+        map->edges.back().v[turned ? 1 : 0] = static_cast<unsigned short>(corner);
+        map->surfedges.push_back(turned ? -index : index);
+    }
 }
 
-void AddNode(mnode_t& node, int firstSurface, int surfaceCount) {
+void AddNode(mnode_t& node, const light_test::StoredModel& model) {
     node.visframe = r_visframecount;
-    node.plane = &map->wallPlane;
+    node.plane = map->planes.data();
     node.children[0] = reinterpret_cast<mnode_t*>(&map->solid);
     node.children[1] = reinterpret_cast<mnode_t*>(&map->open);
-    node.firstsurface = static_cast<unsigned short>(firstSurface);
-    node.numsurfaces = static_cast<unsigned short>(surfaceCount);
+    node.firstsurface = static_cast<unsigned short>(model.firstSurface);
+    node.numsurfaces = static_cast<unsigned short>(model.surfaceCount);
 }
 
-void LoadMap(int seed) {
+void LoadMap(const light_test::StoredMap& stored) {
     map = std::make_unique<Map>();
-    map->wallPlane.normal[0] = 1.0f;
-    map->wallPlane.dist = WallPlane;
-    map->wallPlane.type = PLANE_X;
+    for (const light_test::StoredPlane& source : stored.planes) {
+        mplane_t plane = {};
+        std::copy(source.normal.begin(), source.normal.end(), plane.normal);
+        plane.dist = source.distance;
+        plane.type = plane.normal[0] == 1.0f ? PLANE_X : PLANE_ANYZ;
+        map->planes.push_back(plane);
+    }
+    for (const light_test::Point& corner : stored.corners) {
+        map->corners.push_back({{corner[0], corner[1], corner[2]}});
+    }
     map->texture.width = 64;
     map->texture.height = 64;
     map->texture.gl_texturenum = GL_GenTexture();
-    for (int number = 0; number < view_test::SurfaceCount; ++number) {
-        AddSurface(number, seed);
+    map->light = stored.light;
+    const int surfaceCount = static_cast<int>(stored.surfaces.size());
+    map->surfaces.resize(stored.surfaces.size());
+    map->projections.resize(stored.surfaces.size());
+    for (int number = 0; number < surfaceCount; ++number) {
+        AddSurface(stored, number);
     }
-    for (int wall = 0; wall < view_test::WallCount; ++wall) {
-        map->marked[wall] = &map->surfaces[wall];
+    for (const light_test::StoredModel& source : stored.models) {
+        dmodel_t model = {};
+        model.firstface = source.firstSurface;
+        model.numfaces = source.surfaceCount;
+        map->models.push_back(model);
+    }
+    const light_test::StoredModel& worldModel = stored.models.front();
+    for (int wall = 0; wall < worldModel.surfaceCount; ++wall) {
+        map->marked.push_back(&map->surfaces[worldModel.firstSurface + wall]);
     }
     map->solid.contents = CONTENTS_SOLID;
     map->open.contents = CONTENTS_EMPTY;
     map->open.visframe = r_visframecount;
     map->open.efrags = &map->entity;
-    map->open.firstmarksurface = map->marked;
-    map->open.nummarksurfaces = view_test::WallCount;
-    AddNode(map->nodes[0], 0, view_test::WallCount);
-    AddNode(map->nodes[1], view_test::WallCount, view_test::BoxFaces);
+    map->open.firstmarksurface = map->marked.data();
+    map->open.nummarksurfaces = worldModel.surfaceCount;
+    AddNode(map->nodes[0], worldModel);
 
     model_t& world = map->world;
     std::strcpy(world.name, "maps/test.bsp");
-    world.numsurfaces = view_test::SurfaceCount;
-    world.surfaces = map->surfaces;
+    world.numsurfaces = surfaceCount;
+    world.surfaces = map->surfaces.data();
     world.nodes = map->nodes;
-    world.vertexes = map->corners;
-    world.edges = map->edges;
-    world.surfedges = map->surfedges;
-    world.lightdata = map->light;
-    model_t& box = map->box;
-    box = world;
-    std::strcpy(box.name, "*1");
-    box.firstmodelsurface = view_test::WallCount;
-    box.nummodelsurfaces = view_test::BoxFaces;
-    box.hulls[0].firstclipnode = 1;
-
+    world.numvertexes = static_cast<int>(map->corners.size());
+    world.vertexes = map->corners.data();
+    world.edges = map->edges.data();
+    world.surfedges = map->surfedges.data();
+    world.numsubmodels = static_cast<int>(map->models.size());
+    world.submodels = map->models.data();
+    world.lightdata = reinterpret_cast<color24*>(map->light.data());
     cl.worldmodel = &world;
     cl.model_precache[1] = &world;
-    cl.model_precache[2] = &box;
+    cl.model_precache[2] = nullptr;
     r_worldentity.model = &world;
+    if (stored.models.size() > 1) {
+        const light_test::StoredModel& boxModel = stored.models[1];
+        AddNode(map->nodes[1], boxModel);
+        model_t& box = map->box;
+        box = world;
+        std::strcpy(box.name, "*1");
+        box.firstmodelsurface = boxModel.firstSurface;
+        box.nummodelsurfaces = boxModel.surfaceCount;
+        box.hulls[0].firstclipnode = 1;
+        cl.model_precache[2] = &box;
+    }
+}
+
+// Walls in rows in the plane x = 200, with the box behind them. No two of them share a corner, so none finds light in
+// another one. Each has a size of its own, and even light with a slope, so that a wrong place or a wrong wall shows.
+light_test::StoredMap WallsAndBox(int seed) {
+    constexpr int WallsInRow = 8;
+    constexpr int WallSpacing = 256;
+    constexpr float WallPlane = 200.0f;
+    light_test::StoredMap stored;
+    stored.planes = {{{1.0f, 0.0f, 0.0f}, WallPlane}};
+    stored.models = {{0, view_test::WallCount}, {view_test::WallCount, view_test::BoxFaces}};
+    for (int number = 0; number < view_test::SurfaceCount; ++number) {
+        const int width = 17 - number % 3; // Luxels.
+        const int height = 17 - number % 5;
+        const float left = static_cast<float>(number % WallsInRow * WallSpacing);
+        const float top = static_cast<float>(number / WallsInRow * WallSpacing);
+        const float right = left + static_cast<float>((width - 1) * LuxelUnits);
+        const float bottom = top + static_cast<float>((height - 1) * LuxelUnits);
+        light_test::StoredSurface surface;
+        surface.back = true; // The player stands below the plane.
+        surface.projection[0][1] = 1.0f;
+        surface.projection[1][2] = 1.0f;
+        for (const light_test::Point& corner : {light_test::Point{WallPlane, left, top}, {WallPlane, right, top},
+                 {WallPlane, right, bottom}, {WallPlane, left, bottom}}) {
+            surface.corners.push_back(static_cast<int>(stored.corners.size()));
+            stored.corners.push_back(corner);
+        }
+        surface.styles[0] = 0;
+        surface.firstLight = static_cast<int>(stored.light.size());
+        for (int luxel = 0; luxel < width * height; ++luxel) {
+            const int slope = luxel % width + luxel / width;
+            for (const int even : {20 + (number * 7 + seed) % 60, 30 + (number * 3 + seed) % 50,
+                     25 + (number * 11 + seed) % 40}) {
+                stored.light.push_back(static_cast<std::uint8_t>(even + slope));
+            }
+        }
+        stored.surfaces.push_back(surface);
+    }
+    return stored;
+}
+
+// The texels of a surface in its page.
+std::vector<std::uint32_t> BlockOf(const msurface_t& surface, const Texture& page) {
+    const int texelsPerLuxel = page.width / BLOCK_WIDTH;
+    std::vector<std::uint32_t> texels;
+    for (int y = 0; y < Luxels(surface, 1) * texelsPerLuxel; ++y) {
+        const auto row = page.texels.begin()
+            + static_cast<std::ptrdiff_t>(surface.light_t * texelsPerLuxel + y) * page.width
+            + surface.light_s * texelsPerLuxel;
+        texels.insert(texels.end(), row, row + Luxels(surface, 0) * texelsPerLuxel);
+    }
+    return texels;
 }
 
 } // namespace
+
+namespace cse {
+namespace smoothlight {
+
+// smooth_light.cpp calls this in the place of FindBorders.
+Borders CountedFindBorders(const model_t& model) {
+    ++borderSearches;
+    return FindBorders(model);
+}
+
+} // namespace smoothlight
+} // namespace cse
 
 qboolean R_CullBox(vec_t* mins, vec_t*) {
     searches += mins == map->nodes[0].minmaxs;
@@ -607,16 +673,7 @@ bool SubmitBackendSurface(const void* identity, const float*, std::size_t, std::
         ++number;
     }
     const msurface_t& surface = map->surfaces[number];
-    const Texture& page = textures[boundTextures[LightUnit]];
-    Draw draw = {"surface", mark, number, {}};
-    const int texelsPerLuxel = page.width / BLOCK_WIDTH;
-    for (int y = 0; y < LuxelsAlongZ(number) * texelsPerLuxel; ++y) {
-        const auto row = page.texels.begin()
-            + static_cast<std::ptrdiff_t>(surface.light_t * texelsPerLuxel + y) * page.width
-            + surface.light_s * texelsPerLuxel;
-        draw.light.insert(draw.light.end(), row, row + LuxelsAlongY(number) * texelsPerLuxel);
-    }
-    draws.push_back(std::move(draw));
+    draws.push_back({"surface", mark, number, BlockOf(surface, textures[boundTextures[LightUnit]])});
     return true;
 }
 
@@ -628,6 +685,10 @@ bool SubmitBackendSurface(const void* identity, const float*, std::size_t, std::
 namespace view_test {
 
 void Start(bool withRenderer, bool tenBits, const Settings& settings, int seed) {
+    Start(withRenderer, tenBits, settings, WallsAndBox(seed));
+}
+
+void Start(bool withRenderer, bool tenBits, const Settings& settings, const light_test::StoredMap& stored) {
     static cse::render::GpuSession onlySession;
     static cse::render::RenderThread onlyThread;
     session = &onlySession;
@@ -646,7 +707,7 @@ void Start(bool withRenderer, bool tenBits, const Settings& settings, int seed) 
     HideWalls(false);
     MissWalls(false);
     LookAway(false);
-    LoadMap(seed);
+    LoadMap(stored);
     Change(settings);
     GL_BuildLightmaps();
     boxes.clear();
@@ -654,12 +715,13 @@ void Start(bool withRenderer, bool tenBits, const Settings& settings, int seed) 
     TakeUploads();
     TakeMarkCalls();
     TakePreparations();
+    TakeBorderSearches();
 }
 
 void ChangeMap(int seed) {
     boxes.clear();
     SetLightStyle(NormalStyle);
-    LoadMap(seed);
+    LoadMap(WallsAndBox(seed));
     GL_BuildLightmaps();
 }
 
@@ -692,11 +754,19 @@ void BuildWithoutMap() {
 }
 
 Place WallCenter(int wall) {
-    return {WallPlane, FirstY(wall) + map->surfaces[wall].extents[0] / 2.0f,
-        FirstZ(wall) + map->surfaces[wall].extents[1] / 2.0f};
+    const msurface_t& surface = map->surfaces[wall];
+    Place center = {};
+    for (int side = 0; side < surface.numedges; ++side) {
+        const int edge = map->surfedges[surface.firstedge + side];
+        const float* corner = map->corners[edge >= 0 ? map->edges[edge].v[0] : map->edges[-edge].v[1]].position;
+        center.x += corner[0] / static_cast<float>(surface.numedges);
+        center.y += corner[1] / static_cast<float>(surface.numedges);
+        center.z += corner[2] / static_cast<float>(surface.numedges);
+    }
+    return center;
 }
 
-void SetMovingLight(bool on, Place place) {
+void SetMovingLight(bool on, Place place, float radius) {
     dlight_t& light = cl_dlights[0];
     light = {};
     r_dlightactive = on ? 1 : 0;
@@ -704,7 +774,7 @@ void SetMovingLight(bool on, Place place) {
         light.origin[0] = place.x;
         light.origin[1] = place.y;
         light.origin[2] = place.z;
-        light.radius = 150.0f;
+        light.radius = radius;
         light.color = {250, 180, 90};
         light.die = 1.0f;
     }
@@ -712,6 +782,10 @@ void SetMovingLight(bool on, Place place) {
 
 void SetLightStyle(int brightness) {
     std::fill(std::begin(d_lightstylevalue), std::end(d_lightstylevalue), brightness);
+}
+
+void SetOneLightStyle(int style, int brightness) {
+    d_lightstylevalue[style] = brightness;
 }
 
 void HideWalls(bool hidden) {
@@ -787,6 +861,82 @@ std::vector<Texture> Pages() {
     return pages;
 }
 
+std::vector<std::uint32_t> LightOf(int surface) {
+    const msurface_t& wanted = map->surfaces[surface];
+    if ((wanted.flags & (SURF_DRAWSKY | SURF_DRAWTURB))
+        || ((wanted.flags & SURF_DRAWTILED) && (wanted.texinfo->flags & TEX_SPECIAL))) {
+        return {};
+    }
+    return BlockOf(wanted, textures[lightmap_textures[wanted.lightmaptexturenum]]);
+}
+
+std::vector<cse::smoothlight::Luxel> LightAround(int surface) {
+    using cse::smoothlight::Luxel;
+    constexpr int Scale = 338; // As in R_BuildLightMap without the shaders of OpenGL.
+    if (map->borders.firstSource.empty()) {
+        map->borders = cse::smoothlight::FindBorders(map->world);
+    }
+    const cse::smoothlight::Borders& borders = map->borders;
+    const auto tableValues = [](const msurface_t& owner, int luxel) {
+        unsigned sums[3] = {};
+        const int size = Luxels(owner, 0) * Luxels(owner, 1);
+        for (int style = 0; style < MAXLIGHTMAPS && owner.styles[style] != 255 && owner.samples; ++style) {
+            const color24& stored = owner.samples[style * size + luxel];
+            const int brightness = d_lightstylevalue[owner.styles[style]];
+            sums[0] += brightness * stored.r;
+            sums[1] += brightness * stored.g;
+            sums[2] += brightness * stored.b;
+        }
+        Luxel values;
+        for (int channel = 0; channel < 3; ++channel) {
+            values.color[channel] = static_cast<std::uint16_t>(LightTableValue(sums[channel], Scale));
+        }
+        return values;
+    };
+    const msurface_t& own = map->surfaces[surface];
+    const int width = Luxels(own, 0);
+    const int height = Luxels(own, 1);
+    std::vector<Luxel> light;
+    for (int y = -1; y <= height; ++y) {
+        for (int x = -1; x <= width; ++x) {
+            if (x >= 0 && x < width && y >= 0 && y < height) {
+                light.push_back(tableValues(own, y * width + x));
+                continue;
+            }
+            light.push_back(cse::smoothlight::UnknownLuxel);
+            for (int index = borders.firstSource[surface]; index < borders.firstSource[surface + 1]; ++index) {
+                const cse::smoothlight::BorderSource& source = borders.sources[index];
+                if (x >= source.left && x <= source.right && y >= source.top && y <= source.bottom) {
+                    const int luxel = source.firstLuxel + x * source.columnStep + y * source.rowStep;
+                    light.back() = tableValues(map->surfaces[source.surface], luxel);
+                    break;
+                }
+            }
+        }
+    }
+    return light;
+}
+
+BorderCost MeasureBorders() {
+    constexpr int Times = 10;
+    BorderCost cost = {1e9, 0, 0};
+    for (int time = 0; time < Times; ++time) {
+        const auto start = std::chrono::steady_clock::now();
+        const cse::smoothlight::Borders borders = cse::smoothlight::FindBorders(map->world);
+        const std::chrono::duration<double, std::milli> passed = std::chrono::steady_clock::now() - start;
+        cost.milliseconds = std::min(cost.milliseconds, passed.count());
+        cost.bytes = borders.firstSource.capacity() * sizeof(borders.firstSource[0])
+            + borders.sources.capacity() * sizeof(borders.sources[0])
+            + borders.styles.capacity() * sizeof(borders.styles[0]);
+        cost.sources = static_cast<int>(borders.sources.size());
+    }
+    return cost;
+}
+
+int TakeBorderSearches() {
+    return std::exchange(borderSearches, 0);
+}
+
 Uploads TakeUploads() {
     partsOfPages.clear();
     return std::exchange(uploads, {});
@@ -813,7 +963,7 @@ std::vector<float> LightCoordinates() {
 }
 
 int WidthOf(int surface) {
-    return LuxelsAlongY(surface);
+    return Luxels(map->surfaces[surface], 0);
 }
 
 bool OptionSupported() {

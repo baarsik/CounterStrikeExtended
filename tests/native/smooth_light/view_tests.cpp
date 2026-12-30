@@ -3,6 +3,7 @@
 
 #include "check.h"
 #include "engine_view.h"
+#include "reference.h"
 #include "smooth_light_page.h"
 
 #include <algorithm>
@@ -75,7 +76,8 @@ double WorstDifference(const Draw& smooth, const Draw& old, bool tenBits) {
     if (smooth.surface != old.surface || smooth.light.size() != expected.size()) {
         return 255.0;
     }
-    WriteBlock(luxels.data(), width, height, tenBits ? PageFormat::RGB10A2 : PageFormat::RGBA8, expected.data(),
+    const std::vector<Luxel> bordered = light_test::WithoutNeighbors(luxels, width, height);
+    WriteBlock(bordered.data(), width, height, tenBits ? PageFormat::RGB10A2 : PageFormat::RGBA8, expected.data(),
         TexelsPerLuxel * width);
     double worst = 0.0;
     for (std::size_t index = 0; index < expected.size(); ++index) {

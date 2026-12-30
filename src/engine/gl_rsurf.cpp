@@ -1644,10 +1644,10 @@ extern int lightgammatable[1024];
 extern cvar_t v_lightgamma;
 extern cvar_t gl_keeptjunctions;
 extern float filterColorRed, filterColorGreen, filterColorBlue, filterBrightness;
-void R_AddDynamicLights( msurface_t* surface );
+void R_AddDynamicLights( msurface_t* surface, colorVec* light, int border );
 void BuildSurfaceDisplayList( msurface_t* surface );
 
-static int LightTableValue( unsigned int color, unsigned int scale )
+int LightTableValue( unsigned int color, unsigned int scale )
 {
 	unsigned int index;
 
@@ -1673,6 +1673,7 @@ void R_BuildLightMap( msurface_t* psurf, byte* dest, int stride )
 	int maps;
 	unsigned int r, g, b;
 	byte red, green, blue;
+	bool fromMap = false;
 
 	scale = 256;
 	if ( !R_UsingShaders() && ( !gl_overbright.value || !gl_texsort ) )
@@ -1702,6 +1703,7 @@ void R_BuildLightMap( msurface_t* psurf, byte* dest, int stride )
 	}
 	else if ( !r_fullbright.value && cl.worldmodel->lightdata )
 	{
+		fromMap = true;
 		// clear to no light
 		for ( i = 0; i < size; i++ )
 			blocklights[i].r = blocklights[i].g = blocklights[i].b = 0;
@@ -1724,9 +1726,9 @@ void R_BuildLightMap( msurface_t* psurf, byte* dest, int stride )
 			}
 		}
 
-		// add all the dynamic lights
-		if ( psurf->dlightframe == r_framecount )
-			R_AddDynamicLights( psurf );
+		// add all the dynamic lights; a page adds them itself, also to the luxels around the surface
+		if ( psurf->dlightframe == r_framecount && !SmoothLight_HasPages() )
+			R_AddDynamicLights( psurf, blocklights, 0 );
 	}
 	else
 	{
@@ -1740,13 +1742,7 @@ void R_BuildLightMap( msurface_t* psurf, byte* dest, int stride )
             // A light that has moved on stays marked as long as it burns, but the page no longer holds it.
             psurf->cached_dlight = FALSE;
         }
-        cse::smoothlight::Luxel luxels[MAX_BLOCK_LIGHTS];
-        for (i = 0; i < size; i++) {
-            luxels[i].color[0] = static_cast<std::uint16_t>(LightTableValue(blocklights[i].r, scale));
-            luxels[i].color[1] = static_cast<std::uint16_t>(LightTableValue(blocklights[i].g, scale));
-            luxels[i].color[2] = static_cast<std::uint16_t>(LightTableValue(blocklights[i].b, scale));
-        }
-        SmoothLight_Store(*psurf, luxels);
+        SmoothLight_Store(*psurf, blocklights, scale, fromMap);
         return;
     }
 
@@ -1965,7 +1961,8 @@ void GL_BuildLightmaps()
 R_AddDynamicLights
 ===============
 */
-void R_AddDynamicLights( msurface_t* surf )
+// Adds to one value for each luxel of the surface, row by row, and for a border of luxels around it.
+void R_AddDynamicLights( msurface_t* surf, colorVec* light, int border )
 {
 	int lnum;
 	int sd, td;
@@ -1999,11 +1996,11 @@ void R_AddDynamicLights( msurface_t* surf )
 		s = DotProduct( impact, tex->vecs[0] ) + tex->vecs[0][3] - surf->texturemins[0];
 		t = DotProduct( impact, tex->vecs[1] ) + tex->vecs[1][3] - surf->texturemins[1];
 
-		bl = blocklights;
-		for ( y = 0; y < tmax; y++ )
+		bl = light;
+		for ( y = -border; y < tmax + border; y++ )
 		{
 			td = abs( (int)( t - (float)( y * 16 ) ) );
-			for ( x = 0; x < smax; x++, bl++ )
+			for ( x = -border; x < smax + border; x++, bl++ )
 			{
 				sd = abs( (int)( s - (float)( x * 16 ) ) );
 				if ( sd > td )

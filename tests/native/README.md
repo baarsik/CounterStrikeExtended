@@ -61,15 +61,26 @@ first view of a map, water, waiting, failures, and leaving a map or the game whi
 `smooth_light` compares the engine's gamma tables and light pages with values that were recorded before smooth light
 existed, for five gamma settings, light styles, moving lights, the color filter and `gl_monolights`. It checks the
 writer of the smooth light pages (`smooth_light_page.*`) against formulas in double precision, with even light, at the
-edges of a surface and beside other surfaces. The cases `smooth-light-view-*` draw a small map with the engine's own
-functions and check which draws are marked for smooth colors and what each wall's light is: with the setting off and on,
-after switching, a new gamma, a new map or a failure, and with lights that move or flicker. They also check that each
-page is uploaded at most once for the world and once for each brush model in a view, also when the light has changed
-while its walls were hidden, that views without new light do not search the map for it, and that the shaders are created
-on the render thread together with the light of the map. Its case `smooth-light-maps` measures how
-much brighter or darker the walls of the 25 stock maps get, also behind a player, and compares that with fixed limits.
-It looks for the maps in the usual Steam folder, or in the folder that `CSE_LIGHT_MAPS` names, and is skipped without
-them.
+edges of a surface, and with the light of the surfaces beside it known, known in part and unknown. The cases
+`smooth-light-view-*` draw a small map with the engine's own functions and check which draws are marked for smooth
+colors and what each wall's light is: with the setting off and on, after switching, a new gamma, a new map or a failure,
+and with lights that move or flicker. They also check that each page is uploaded at most once for the world and once for
+each brush model in a view, also when the light has changed while its walls were hidden, that views without new light do
+not search the map for it, and that the shaders are created on the render thread together with the light of the map.
+
+The cases `smooth-light-seam-*` light walls that are cut into pieces, as the map compiler cuts them. The two pieces must
+have the same light on their shared edge beside a hard shadow, with mirrored and turned textures, under a moving light,
+and after a lamp that only one of them has is switched, also while the wall is hidden. They check which surfaces a piece
+takes no light from, that nothing is searched with the setting off, and that a damaged map with all its surfaces at one
+place stays within its limits of memory and time.
+
+Two cases use the 25 stock maps, with the light that the engine's functions give them. They look for the maps in the
+usual Steam folder, or in the folder that `CSE_LIGHT_MAPS` names, and are skipped without them. `smooth-light-maps`
+measures how much brighter or darker the walls get, also behind a player, and compares that with fixed limits.
+`smooth-light-map-seams` follows every edge that two surfaces share in one plane and compares the step of the light
+across it with the setting off and on. No step may grow by more than 2 levels, except on the counted units of edge where
+the light grids differ, where the map file holds two values for one place, or where no surface has the light. It also
+limits the memory and the time for finding the surfaces beside each other.
 
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the

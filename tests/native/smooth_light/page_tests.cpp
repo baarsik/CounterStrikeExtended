@@ -10,7 +10,9 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -53,7 +55,11 @@ struct Page {
     }
 
     void Write(const std::vector<Luxel>& luxels, PageFormat format) {
-        cse::smoothlight::WriteBlock(luxels.data(), size.width, size.height, format, First(), stride);
+        WriteBordered(WithoutNeighbors(luxels, size.width, size.height), format);
+    }
+
+    void WriteBordered(const std::vector<Luxel>& bordered, PageFormat format) {
+        cse::smoothlight::WriteBlock(bordered.data(), size.width, size.height, format, First(), stride);
     }
 
     std::uint32_t* First() {
@@ -151,6 +157,127 @@ void Writer(Checks& checks) {
         checks.True(name + ", opaque", opaque);
         checks.True(name + ", texels of other surfaces stay", othersUntouched);
     }
+}
+
+// The luxels with others around them, of which the given share is known.
+std::vector<Luxel> WithNeighbors(const std::vector<Luxel>& luxels, Size size, double knownShare, Random& random) {
+    std::vector<Luxel> bordered = WithoutNeighbors(luxels, size.width, size.height);
+    const std::vector<Luxel> others = RandomLuxels({size.width + 2, size.height + 2}, random, 0, LargestLightValue);
+    for (std::size_t luxel = 0; luxel < bordered.size(); ++luxel) {
+        const bool isOutside = bordered[luxel].color[0] == cse::smoothlight::UnknownLight;
+        if (isOutside && random.Between(0.0, 1.0) < knownShare) {
+            bordered[luxel] = others[luxel];
+        }
+    }
+    return bordered;
+}
+
+Image AroundOf(const std::vector<Luxel>& bordered, Size size, int channel) {
+    Image around = {size.width + 2, size.height + 2, {}};
+    for (const Luxel& luxel : bordered) {
+        const bool isKnown = luxel.color[channel] != cse::smoothlight::UnknownLight;
+        around.values.push_back(isKnown ? Light(luxel.color[channel]) : std::numeric_limits<double>::quiet_NaN());
+    }
+    return around;
+}
+
+// The light of other surfaces around a block goes into its outer texels, wherever it is known.
+void Neighbors(Checks& checks) {
+    constexpr double RoundingRoom = 1e-9; // Of the reference.
+    Random random(6);
+    for (const Format& format : Formats) {
+        for (const double knownShare : {1.0, 0.7, 0.2}) {
+            double worst = 0.0;
+            for (const Size size : Sizes()) {
+                for (const auto& luxels :
+                    {RandomLuxels(size, random, 0, LargestLightValue), HardLuxels(size, random)}) {
+                    const std::vector<Luxel> bordered = WithNeighbors(luxels, size, knownShare, random);
+                    Page page(size, random);
+                    page.WriteBordered(bordered, format.format);
+                    for (int channel = 0; channel < ColorChannels; ++channel) {
+                        const Image block = page.Block(format.format, channel);
+                        const Image around = AroundOf(bordered, size, channel);
+                        const Image expected = ReferenceBlock(LightOf(luxels, size, channel), &around);
+                        for (std::size_t texel = 0; texel < block.values.size(); ++texel) {
+                            const double error = std::abs(block.values[texel] - expected.values[texel]);
+                            worst = std::max(worst, error * format.full);
+                        }
+                    }
+                }
+            }
+            char name[64];
+            std::snprintf(name, sizeof(name), "%s, %.0f %% of the neighbors known", format.name, knownShare * 100.0);
+            checks.AtMost(std::string(name) + ", difference from the reference in steps of the page", worst,
+                0.5 + RoundingRoom);
+        }
+    }
+}
+
+// Two pieces of one wall that know each other's light have the same light on their shared edge, whatever it is.
+void SharedEdge(Checks& checks) {
+    constexpr int Walls = 300;
+    constexpr int PlacesPerLuxel = 5;
+    Random random(7);
+    double worstTexel = 0.0;
+    double worstLow = 0.0;
+    double worstHigh = 0.0;
+    double worstAlone = 0.0;
+    for (int number = 0; number < Walls; ++number) {
+        // The pieces share the column of luxels on their edge. A luxel of the wall lies around both of them.
+        const Size left = {2 + random.Below(LongestSide - 1), 1 + random.Below(LongestSide)};
+        const Size right = {2 + random.Below(LongestSide - 1), left.height};
+        const Size wall = {left.width + right.width + 1, left.height + 2};
+        const std::vector<Luxel> light = HardLuxels(wall, random);
+        const auto part = [&](Size size, int firstColumn) {
+            std::vector<Luxel> bordered;
+            for (int y = 0; y < size.height + 2; ++y) {
+                const auto row = light.begin() + static_cast<std::ptrdiff_t>(y) * wall.width + firstColumn;
+                bordered.insert(bordered.end(), row, row + size.width + 2);
+            }
+            return bordered;
+        };
+        const auto inside = [](const std::vector<Luxel>& bordered, Size size) {
+            std::vector<Luxel> luxels;
+            for (int y = 1; y <= size.height; ++y) {
+                const auto row = bordered.begin() + static_cast<std::ptrdiff_t>(y) * (size.width + 2) + 1;
+                luxels.insert(luxels.end(), row, row + size.width);
+            }
+            return luxels;
+        };
+        const std::vector<Luxel> leftLight = part(left, 0);
+        const std::vector<Luxel> rightLight = part(right, left.width - 1);
+        Page leftPage(left, random);
+        Page rightPage(right, random);
+        const auto compare = [&](double& low, double& high) {
+            const Image leftBlock = leftPage.Block(PageFormat::RGB10A2, 0);
+            const Image rightBlock = rightPage.Block(PageFormat::RGB10A2, 0);
+            for (int place = 0; place <= (left.height - 1) * PlacesPerLuxel; ++place) {
+                const double t = static_cast<double>(place) / PlacesPerLuxel;
+                const double edge = left.width - 1;
+                low = std::max(low, std::abs(ReadLow(leftBlock, edge, t) - ReadLow(rightBlock, 0.0, t)));
+                high = std::max(high, std::abs(ReadHigh(leftBlock, edge, t) - ReadHigh(rightBlock, 0.0, t)));
+            }
+            return std::pair(leftBlock, rightBlock);
+        };
+        leftPage.WriteBordered(leftLight, PageFormat::RGB10A2);
+        rightPage.WriteBordered(rightLight, PageFormat::RGB10A2);
+        const auto [leftBlock, rightBlock] = compare(worstLow, worstHigh);
+        for (int y = 0; y < leftBlock.height; ++y) {
+            for (int side = 0; side < TexelsPerLuxel; ++side) {
+                const int column = leftBlock.width - TexelsPerLuxel + side;
+                worstTexel = std::max(worstTexel, std::abs(leftBlock.At(column, y) - rightBlock.At(side, y)));
+            }
+        }
+        double unused = 0.0;
+        leftPage.Write(inside(leftLight, left), PageFormat::RGB10A2);
+        rightPage.Write(inside(rightLight, right), PageFormat::RGB10A2);
+        compare(unused, worstAlone);
+    }
+    constexpr double Levels = 255.0;
+    checks.AtMost("difference between the texels that both have", worstTexel, 0.0);
+    checks.AtMost("Low: step on the edge in levels", worstLow * Levels, 1e-9);
+    checks.AtMost("High: step on the edge in levels", worstHigh * Levels, 1e-9);
+    checks.AtLeast("High: step without the light of the other piece", worstAlone * Levels, 10.0);
 }
 
 // A surface with the same light everywhere looks as before, for each value of a map file.
@@ -271,19 +398,28 @@ void SmoothCurve(Checks& checks) {
     constexpr double High = 0.7;
     Random random(5);
     double worst = 0.0;
+    double worstWithNeighbors = 0.0;
     for (int number = 0; number < Blocks; ++number) {
         Image light = {1 + random.Below(LongestSide), 1 + random.Below(LongestSide), {}};
         for (int luxel = 0; luxel < light.width * light.height; ++luxel) {
             light.values.push_back(random.Between(Low, High));
         }
+        Image around = {light.width + 2, light.height + 2, {}};
+        for (int luxel = 0; luxel < around.width * around.height; ++luxel) {
+            around.values.push_back(random.Between(Low, High));
+        }
         const Image block = ReferenceBlock(light);
+        const Image blockWithNeighbors = ReferenceBlock(light, &around);
         for (int read = 0; read < Reads; ++read) {
             const double s = random.Between(0.0, light.width - 1.0);
             const double t = random.Between(0.0, light.height - 1.0);
             worst = std::max(worst, std::abs(ReadHigh(block, s, t) - Spline(light, s, t)));
+            worstWithNeighbors = std::max(worstWithNeighbors,
+                std::abs(ReadHigh(blockWithNeighbors, s, t) - Spline(light, s, t, &around)));
         }
     }
     checks.AtMost("difference between four reads and the curve", worst, 1e-9);
+    checks.AtMost("the same with light around the surface", worstWithNeighbors, 1e-9);
 }
 
 } // namespace
@@ -291,6 +427,8 @@ void SmoothCurve(Checks& checks) {
 int main(int argumentCount, char** arguments) {
     return smoke_test::RunCase(argumentCount, arguments, {
         {"writer", Writer},
+        {"neighbors", Neighbors},
+        {"shared-edge", SharedEdge},
         {"even-light", EvenLight},
         {"edges", Edges},
         {"other-surfaces", OtherSurfaces},

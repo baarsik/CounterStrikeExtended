@@ -6,6 +6,7 @@
 #include "gl_model.h"
 #include "glquake.h"
 #include "smooth_light.h"
+#include "smooth_light_border.h"
 #endif
 #include "common.h"
 #include "client.h"
@@ -46,6 +47,7 @@ constexpr const char* MapName = "maps/fuzz.bsp";
 constexpr const char* GameFolder = "valve";
 // Stores the planes and the entities in each other's place.
 constexpr const char* BlueShiftFolder = "bshift";
+constexpr int LightmapUnits = 16; // Between two values of a light map.
 constexpr std::size_t HunkBytes = 16 * 1024 * 1024;
 
 std::vector<std::unique_ptr<byte[]>> hunk;
@@ -527,6 +529,26 @@ void See(model_t* map, const std::vector<Point>& places) {
 }
 
 #if !defined(CSE_DEDICATED_ENGINE)
+// Reads all light that smooth light takes from other faces.
+void ReadBorders(const model_t& map) {
+    const cse::smoothlight::Borders borders = cse::smoothlight::FindBorders(map);
+    for (const cse::smoothlight::BorderSource& source : borders.sources) {
+        const msurface_t& face = map.surfaces[source.surface];
+        const int size = (face.extents[0] / LightmapUnits + 1) * (face.extents[1] / LightmapUnits + 1);
+        for (int y = source.top; y <= source.bottom; ++y) {
+            for (int x = source.left; x <= source.right; ++x) {
+                const int luxel = source.firstLuxel + x * source.columnStep + y * source.rowStep;
+                if (luxel < 0 || luxel >= size) {
+                    std::abort();
+                }
+                for (int style = 0; style < MAXLIGHTMAPS && face.styles[style] != UINT8_MAX; ++style) {
+                    readBytes = readBytes + face.samples[style * size + luxel].r;
+                }
+            }
+        }
+    }
+}
+
 void Draw(model_t* map, const std::vector<Point>& places) {
     constexpr int FirstModel = 1;
     std::fill(std::begin(d_lightstylevalue), std::end(d_lightstylevalue), NormalLight);
@@ -542,6 +564,7 @@ void Draw(model_t* map, const std::vector<Point>& places) {
     skychain = nullptr;
     waterchain = nullptr;
     GL_BuildLightmaps();
+    ReadBorders(*map);
     for (int index = 0; index < map->numtextures; ++index) {
         if (map->textures[index]) {
             map->textures[index]->texturechain = nullptr;

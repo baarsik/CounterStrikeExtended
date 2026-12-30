@@ -17,9 +17,6 @@ constexpr int OwnParts = 3;
 constexpr int AllParts = (OwnParts + 1) * (OwnParts + 1);
 constexpr int FullSum = FullLight * AllParts;
 
-// The luxels with one more on each side. A single row or column needs the most room.
-constexpr int MostBorderedLuxels = (MostLuxels + 2) * (1 + 2);
-
 struct PackedFormat {
     int bits; // Of each color.
     std::uint32_t opaque;
@@ -29,13 +26,25 @@ constexpr PackedFormat Packed(PageFormat format) {
     return format == PageFormat::RGB10A2 ? PackedFormat{10, 3u << 30} : PackedFormat{8, 255u << 24};
 }
 
-// Continues the light in a straight line past both ends of a row or column of count values. A single value is repeated.
+// No light that is known has this value, and a straight line past the edge does not reach it.
+constexpr int Unknown = 1 << 20;
+
+int LightUnits(std::uint16_t tableValue) {
+    return tableValue == UnknownLight ? Unknown : std::clamp(tableValue * UnitsPerStep - CutUnits, 0, FullLight);
+}
+
+// Continues the light in a straight line past the end of a row or column, unless it is known there or not known before.
+// A single value is repeated. The step leads out of the surface.
+void ExtendEnd(int* last, int count, int step) {
+    const int before = count > 1 ? last[-step] : last[0];
+    if (last[step] == Unknown && last[0] != Unknown && before != Unknown) {
+        last[step] = 2 * last[0] - before;
+    }
+}
+
 void ExtendLine(int* first, int count, int step) {
-    int* last = first + (count - 1) * step;
-    const int before = count > 1 ? 2 * first[0] - first[step] : first[0];
-    const int after = count > 1 ? 2 * last[0] - last[-step] : last[0];
-    first[-step] = before;
-    last[step] = after;
+    ExtendEnd(first, count, -step);
+    ExtendEnd(first + (count - 1) * step, count, step);
 }
 
 int Texel(int sum, int fullTexel) {
@@ -57,13 +66,13 @@ void WriteBlock(const Luxel* luxels, int width, int height, PageFormat format, s
         std::fill_n(texels + y * stride, width * TexelsPerLuxel, packed.opaque);
     }
     for (int channel = 0; channel < ColorChannels; ++channel) {
-        for (int y = 0; y < height; ++y) {
-            int* row = firstLuxel + y * lightStride;
-            for (int x = 0; x < width; ++x) {
-                const int value = luxels[y * width + x].color[channel];
-                row[x] = std::clamp(value * UnitsPerStep - CutUnits, 0, FullLight);
-            }
-            ExtendLine(row, width, 1);
+        for (int luxel = 0; luxel < lightStride * (height + 2); ++luxel) {
+            light[luxel] = LightUnits(luxels[luxel].color[channel]);
+        }
+        // The rows just outside come first too. Where a surface above or below is known, a corner continues its light,
+        // as that surface does itself.
+        for (int y = -1; y <= height; ++y) {
+            ExtendLine(firstLuxel + y * lightStride, width, 1);
         }
         for (int x = -1; x <= width; ++x) {
             ExtendLine(firstLuxel + x, height, lightStride);

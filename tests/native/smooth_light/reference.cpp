@@ -7,21 +7,28 @@ namespace light_test {
 namespace {
 
 // Light at whole luxels, also one luxel outside.
-double Continued(const Image& light, int x, int y) {
-    const auto alongRow = [&](int row) {
-        if (light.width == 1) {
-            return light.At(0, row);
-        }
-        const int inside = std::clamp(x, 0, light.width - 1);
-        const int next = x < 0 ? 1 : light.width - 2;
-        return inside == x ? light.At(x, row) : 2.0 * light.At(inside, row) - light.At(next, row);
-    };
-    if (light.height == 1) {
-        return alongRow(0);
+double Continued(const Image& light, const Image* around, int x, int y) {
+    const bool isInside = x >= 0 && x < light.width && y >= 0 && y < light.height;
+    if (around && !isInside && !std::isnan(around->At(x + 1, y + 1))) {
+        return around->At(x + 1, y + 1);
     }
-    const int inside = std::clamp(y, 0, light.height - 1);
-    const int next = y < 0 ? 1 : light.height - 2;
-    return inside == y ? alongRow(y) : 2.0 * alongRow(inside) - alongRow(next);
+    const bool isInRow = y >= 0 && y < light.height;
+    const int edgeColumn = std::clamp(x, 0, light.width - 1);
+    const int nextColumn = light.width == 1 ? 0 : x < 0 ? 1 : light.width - 2;
+    if (!isInRow && x != edgeColumn && around && !std::isnan(around->At(edgeColumn + 1, y + 1))
+        && !std::isnan(around->At(nextColumn + 1, y + 1))) {
+        // A corner beside a row that is known.
+        return 2.0 * around->At(edgeColumn + 1, y + 1) - around->At(nextColumn + 1, y + 1);
+    }
+    if (!isInRow && light.height == 1) {
+        return Continued(light, around, x, 0);
+    }
+    if (!isInRow) {
+        const int edge = y < 0 ? 0 : light.height - 1;
+        const int next = y < 0 ? 1 : light.height - 2;
+        return 2.0 * Continued(light, around, x, edge) - Continued(light, around, x, next);
+    }
+    return isInside ? light.At(x, y) : 2.0 * light.At(edgeColumn, y) - light.At(nextColumn, y);
 }
 
 double TexelPosition(double luxels) {
@@ -66,7 +73,19 @@ double Light(int tableValue) {
     return std::clamp((tableValue - 1.5) / (255.0 * 4.0), 0.0, 1.0);
 }
 
-Image ReferenceBlock(const Image& light) {
+std::vector<cse::smoothlight::Luxel> WithoutNeighbors(const std::vector<cse::smoothlight::Luxel>& luxels, int width,
+    int height) {
+    const int stride = width + 2;
+    std::vector<cse::smoothlight::Luxel> bordered(static_cast<std::size_t>(stride) * (height + 2),
+        cse::smoothlight::UnknownLuxel);
+    for (int y = 0; y < height; ++y) {
+        std::copy_n(luxels.begin() + static_cast<std::ptrdiff_t>(y) * width, width,
+            bordered.begin() + static_cast<std::ptrdiff_t>(y + 1) * stride + 1);
+    }
+    return bordered;
+}
+
+Image ReferenceBlock(const Image& light, const Image* around) {
     using cse::smoothlight::TexelsPerLuxel;
     Image block = {light.width * TexelsPerLuxel, light.height * TexelsPerLuxel, {}};
     for (int y = 0; y < block.height; ++y) {
@@ -78,10 +97,10 @@ Image ReferenceBlock(const Image& light) {
             const int row = static_cast<int>(std::floor(t));
             const double right = s - column;
             const double down = t - row;
-            const double value = (Continued(light, column, row) * (1.0 - right)
-                                     + Continued(light, column + 1, row) * right) * (1.0 - down)
-                + (Continued(light, column, row + 1) * (1.0 - right)
-                      + Continued(light, column + 1, row + 1) * right) * down;
+            const double value = (Continued(light, around, column, row) * (1.0 - right)
+                                     + Continued(light, around, column + 1, row) * right) * (1.0 - down)
+                + (Continued(light, around, column, row + 1) * (1.0 - right)
+                      + Continued(light, around, column + 1, row + 1) * right) * down;
             block.values.push_back(std::clamp(value, 0.0, 1.0));
         }
     }
@@ -123,14 +142,14 @@ double ReadHigh(const Image& block, double s, double t, Weights weights) {
                + ReadStraight(block, x + right, y + down, weights)) / 4.0;
 }
 
-double Spline(const Image& light, double s, double t) {
+double Spline(const Image& light, double s, double t, const Image* around) {
     const SplineWeights columns = WeightsAt(s);
     const SplineWeights rows = WeightsAt(t);
     double sum = 0.0;
     for (int row = 0; row < 3; ++row) {
         for (int column = 0; column < 3; ++column) {
             sum += columns.weights[column] * rows.weights[row]
-                * Continued(light, columns.nearest + column - 1, rows.nearest + row - 1);
+                * Continued(light, around, columns.nearest + column - 1, rows.nearest + row - 1);
         }
     }
     return sum;

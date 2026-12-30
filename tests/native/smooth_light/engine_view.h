@@ -1,10 +1,13 @@
 #pragma once
 
-// The engine functions that light and draw a map, unchanged, with a small map and without a graphics card. The names of
-// the graphics API go to stand-ins that keep the textures.
+// The engine functions that light and draw a map, unchanged and without a graphics card. The names of the graphics API
+// go to stand-ins that keep the textures.
 
+#include "map_light.h"
 #include "render/smooth_color.h"
+#include "smooth_light_page.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -14,6 +17,7 @@ namespace view_test {
 using cse::render::SmoothColor;
 
 constexpr int LuxelsPerPage = 128; // Along each axis.
+// The small map of the tests that do not bring one.
 constexpr int WallCount = 60;      // Of the world, all in one plane and more than one page can hold.
 constexpr int BoxFaces = 3;        // Of the brush model behind them.
 constexpr int SurfaceCount = WallCount + BoxFaces;
@@ -56,6 +60,8 @@ struct Settings {
 
 // Starts a renderer with a map whose stored light depends on the seed. Without a renderer the engine uses OpenGL.
 void Start(bool withRenderer, bool tenBits, const Settings& settings, int seed = 0);
+// Can draw a map only if all surfaces lie in its first plane.
+void Start(bool withRenderer, bool tenBits, const Settings& settings, const light_test::StoredMap& stored);
 // A new map is lit with the normal light style, like in the engine.
 void ChangeMap(int seed);
 void Change(const Settings& settings);
@@ -70,8 +76,9 @@ void BuildWithoutMap();
 
 // Where the walls are. Wall 0 has its first luxel at the lowest y and z.
 Place WallCenter(int wall);
-void SetMovingLight(bool on, Place place = {});
+void SetMovingLight(bool on, Place place = {}, float radius = 150.0f);
 void SetLightStyle(int brightness);
+void SetOneLightStyle(int style, int brightness);
 // A hidden wall is behind something and not drawn.
 void HideWalls(bool hidden);
 // Turns the player, so that the walls are outside the picture.
@@ -102,6 +109,20 @@ bool UpdateWorldOnlyReads();
 
 // The light pages on the graphics card, only those in use.
 std::vector<Texture> Pages();
+// The part of its page that a surface has. Empty for sky, water and other surfaces without a place in a page.
+std::vector<std::uint32_t> LightOf(int surface);
+// What the page writer should get for a surface with the light styles of this moment and without moving lights: also
+// the luxels just outside it, from the surfaces that the engine finds beside it.
+std::vector<cse::smoothlight::Luxel> LightAround(int surface);
+// What finding the surfaces beside each other costs for the map.
+struct BorderCost {
+    double milliseconds; // The best of several times.
+    std::size_t bytes;
+    int sources; // Parts of borders that other surfaces have.
+};
+BorderCost MeasureBorders();
+// How often the engine has looked for them.
+int TakeBorderSearches();
 struct Uploads {
     int whole = 0;
     int parts = 0;

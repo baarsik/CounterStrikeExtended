@@ -29,7 +29,7 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${CMAKE_CURRENT_BI
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${CMAKE_CURRENT_BINARY_DIR}/view_picture.inc"
     "${CSE_SRC}/engine/gl_rmain.cpp" R_ForceCVars R_RenderView COMMAND_ERROR_IS_FATAL ANY)
 
-add_library(engine_light STATIC engine_light.cpp map_light.cpp)
+add_library(engine_light STATIC engine_light.cpp)
 target_include_directories(engine_light PUBLIC "${CMAKE_CURRENT_LIST_DIR}")
 target_include_directories(engine_light PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 set(engine_headers "${CSE_SRC}/engine" "${CSE_SRC}/common" "${CSE_SRC}/cl_dll" "${CSE_SRC}/public"
@@ -40,10 +40,13 @@ add_library(smooth_light_page STATIC "${CSE_SRC}/engine/smooth_light_page.cpp" r
 target_include_directories(smooth_light_page PUBLIC "${CMAKE_CURRENT_LIST_DIR}" "${CSE_SRC}/engine")
 add_executable(engine_light_tests engine_light_tests.cpp)
 add_executable(smooth_light_page_tests page_tests.cpp)
-add_executable(smooth_light_map_report map_report.cpp)
 # The setting and its pages, with the engine functions that light and draw a map.
-add_library(engine_view STATIC engine_view.cpp "${CSE_SRC}/engine/mathlib.cpp" "${CSE_SRC}/engine/smooth_light.cpp"
+add_library(engine_view STATIC engine_view.cpp map_light.cpp "${CSE_SRC}/engine/mathlib.cpp"
+    "${CSE_SRC}/engine/smooth_light.cpp" "${CSE_SRC}/engine/smooth_light_border.cpp"
     "${CSE_SRC}/engine/render/native/render_thread.cpp")
+# Counts how often the engine looks for the surfaces beside each other.
+set_source_files_properties("${CSE_SRC}/engine/smooth_light.cpp" PROPERTIES
+    COMPILE_DEFINITIONS FindBorders=CountedFindBorders)
 if(APPLE)
     # The render thread empties an autorelease pool.
     target_link_libraries(engine_view PRIVATE objc)
@@ -52,9 +55,14 @@ target_include_directories(engine_view PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(engine_view SYSTEM PRIVATE ${engine_headers})
 target_compile_definitions(engine_view PRIVATE HL25_HW_ENGINE CSE_ENABLE_GPU_RENDERER=1)
 add_executable(smooth_light_view_tests view_tests.cpp)
+add_executable(smooth_light_seam_tests seam_tests.cpp)
+# The stock maps.
+add_library(map_pages STATIC map_pages.cpp)
+add_executable(smooth_light_map_report map_report.cpp)
+add_executable(smooth_light_seam_report seam_report.cpp)
 
-foreach(target engine_light engine_view smooth_light_page engine_light_tests smooth_light_page_tests
-        smooth_light_map_report smooth_light_view_tests)
+foreach(target engine_light engine_view smooth_light_page map_pages engine_light_tests smooth_light_page_tests
+        smooth_light_map_report smooth_light_seam_report smooth_light_seam_tests smooth_light_view_tests)
     target_compile_features(${target} PRIVATE cxx_std_17)
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../soft_smoke")
     if(MSVC)
@@ -74,21 +82,31 @@ else()
     target_compile_options(engine_light PRIVATE -w -include "${CSE_SRC}/public/cse_posix_crt.h")
     target_compile_options(engine_view PRIVATE -w -include "${CSE_SRC}/public/cse_posix_crt.h")
 endif()
-foreach(target engine_light_tests smooth_light_page_tests smooth_light_map_report)
+foreach(target engine_light_tests smooth_light_page_tests)
     target_link_libraries(${target} PRIVATE engine_light smooth_light_page Threads::Threads)
 endforeach()
-target_link_libraries(smooth_light_view_tests PRIVATE engine_view smooth_light_page Threads::Threads)
+foreach(target smooth_light_seam_tests smooth_light_view_tests)
+    target_link_libraries(${target} PRIVATE engine_view smooth_light_page Threads::Threads)
+endforeach()
+target_link_libraries(map_pages PUBLIC engine_view smooth_light_page)
+foreach(target smooth_light_map_report smooth_light_seam_report)
+    target_link_libraries(${target} PRIVATE map_pages Threads::Threads)
+endforeach()
 
 foreach(case gamma-tables light-bytes light-sources whole-light)
     add_test(NAME smooth-light-today-${case} COMMAND engine_light_tests ${case})
 endforeach()
-foreach(case writer even-light edges other-surfaces smooth-curve)
+foreach(case writer neighbors shared-edge even-light edges other-surfaces smooth-curve)
     add_test(NAME smooth-light-page-${case} COMMAND smooth_light_page_tests ${case})
 endforeach()
 foreach(case setting-off marks new-pages switching switching-while-lit preparation failure gamma map-change
         moving-light flicker several-views fewest-uploads changes-unseen fewest-searches early-update)
     add_test(NAME smooth-light-view-${case} COMMAND smooth_light_view_tests ${case})
 endforeach()
-# Needs the maps of an installed Counter-Strike.
+foreach(case shadow other-surfaces moving-light light-styles setting-off crowded-map)
+    add_test(NAME smooth-light-seam-${case} COMMAND smooth_light_seam_tests ${case})
+endforeach()
+# These need the maps of an installed Counter-Strike.
 add_test(NAME smooth-light-maps COMMAND smooth_light_map_report)
-set_tests_properties(smooth-light-maps PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME smooth-light-map-seams COMMAND smooth_light_seam_report)
+set_tests_properties(smooth-light-maps smooth-light-map-seams PROPERTIES SKIP_RETURN_CODE 77)

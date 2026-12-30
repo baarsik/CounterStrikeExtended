@@ -352,7 +352,8 @@ Wall MakeWall(int width, int height, const std::function<int(int, int, int)>& li
     constexpr std::uint32_t kOther = 0xffff00ffu;
     std::vector<std::uint32_t> texels(static_cast<std::size_t>(kPageTexels) * kPageTexels, kOther);
     auto* block = texels.data() + kBlockRow * kPageTexels + kBlockColumn;
-    cse::smoothlight::WriteBlock(luxels.data(), width, height, format, block, kPageTexels);
+    const auto bordered = light_test::WithoutNeighbors(luxels, width, height);
+    cse::smoothlight::WriteBlock(bordered.data(), width, height, format, block, kPageTexels);
 
     Wall wall;
     wall.width = width;

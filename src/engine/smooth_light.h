@@ -4,7 +4,8 @@
 // size of the lightmaps, and the draws of a view are marked for noise and smooth light. gl_rsurf.cpp calculates the
 // light and decides when a page changes.
 
-#include "smooth_light_page.h"
+#include "mathlib.h"
+#include "../common/const.h"
 
 struct model_s;
 struct msurface_s;
@@ -18,13 +19,15 @@ void SmoothLight_Init();
 void SmoothLight_BeginView();
 void SmoothLight_EndView();
 
-// Before all light is built. Creates the shaders if the setting is on, decides whether the light goes into pages, and
-// empties the pages.
+// Before all light is built. Creates the shaders if the setting is on, decides whether the light goes into pages,
+// empties the pages, and finds the surfaces of the map that lie beside each other.
 void SmoothLight_BeginPages();
 // Whether the light goes into pages. The lightmaps are not kept up to date then.
 bool SmoothLight_HasPages();
-// Writes the light of a surface into its page, from one value for each luxel.
-void SmoothLight_Store(const msurface_s& surface, const cse::smoothlight::Luxel* luxels);
+// Writes the light of a surface into its page, from one value for each luxel before the light table with its scale. If
+// the light comes from the map, this adds the moving lights, and takes the luxels just outside the surface from the
+// surfaces beside it. Other light is the same everywhere.
+void SmoothLight_Store(msurface_s& surface, const colorVec* light, int scale, bool fromMap);
 // Gives the bound texture a whole page, or the rows of a page that have changed, counted in luxels. Returns false, and
 // does nothing, without pages.
 bool SmoothLight_CreateTexture(int page);
@@ -57,7 +60,7 @@ inline bool SmoothLight_HasPages() {
     return false;
 }
 
-inline void SmoothLight_Store(const msurface_s&, const cse::smoothlight::Luxel*) {
+inline void SmoothLight_Store(msurface_s&, const colorVec*, int, bool) {
 }
 
 inline bool SmoothLight_CreateTexture(int) {
