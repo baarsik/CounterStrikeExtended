@@ -1109,10 +1109,10 @@ void TestToldTurns(bb_world *world) {
 void TestToldWhatRan(bb_world *world) {
     constexpr int Drawn = RateZeroBin + 9;
     constexpr float Start = 100.0f;
-    constexpr float CommandSeconds = 0.01f;
-    constexpr int CommandsADecision = 4;
-    constexpr float PushedRate = -100.0f;
-    constexpr std::uint16_t InDuck = 1u << 2;
+    static constexpr float CommandSeconds = 0.01f;
+    static constexpr int CommandsADecision = 4;
+    static constexpr float PushedRate = -100.0f;
+    static constexpr std::uint16_t InDuck = 1u << 2;
     constexpr std::uint16_t InReload = 1u << 13;
     // As the features' names have them.
     constexpr std::uint32_t PreviousSide = PreviousActionOffset + 5;
@@ -1368,8 +1368,8 @@ void TestToldAngles(const World &world) {
     constexpr int After = 40;
     constexpr int Phases = 7;
     // The rates and the sums are told in half precision.
-    constexpr float Share = 0.002f;
-    constexpr float Degrees = 0.01f;
+    static constexpr float Share = 0.002f;
+    static constexpr float Degrees = 0.01f;
     Model model;
     LoadModel(RestlessNetwork(), model);
     const auto near = [](float told, float went) {

@@ -824,9 +824,9 @@ void TestJson() {
     }
 
     if (routes.size() == data.routes.size()) {
-        constexpr double HopSeconds = 0.6;
+        constexpr double HopCost = 0.6;
         const double straight = Length(west - vent) / movement.maxSpeed;
-        CHECK(routes[0]["found"].boolean && routes[0]["cost"].number > straight + HopSeconds);
+        CHECK(routes[0]["found"].boolean && routes[0]["cost"].number > straight + HopCost);
         CHECK(routes[0]["length"].number >= Length2D(west - vent));
         CHECK(!routes[1]["found"].boolean && !routes[2]["found"].boolean);
         CHECK(routes[2]["toArea"].number >= 0.0);

@@ -517,6 +517,17 @@ Climb FaceLadder(const LadderShape &ladder, const Vec3 &takeoff, const Vec3 &lan
     return climb;
 }
 
+// Whether place, a player's middle, is before the face of a ladder that leans away from its
+// climbers. Higher up they are inside its box, and at its top above that, but not on it.
+bool IsBeforeLean(const LadderShape &ladder, const Climb &climb, const Vec3 &place) {
+    if (ladder.lean <= 0.0f) {
+        return false;
+    }
+
+    const float share = std::clamp((place.z - ladder.mins.z) / (ladder.maxs.z - ladder.mins.z), 0.0f, 1.0f);
+    return Dot(place - climb.middle, climb.out) > climb.halfDepth - ladder.lean * share;
+}
+
 // Whether a player at feet touches a ladder's box, standing or ducked, or is no
 // more than slack from it.
 constexpr float TouchSlack = 1.0f;
@@ -2721,7 +2732,7 @@ void Route::SteerClimb(const NavGraph &graph, const RouteInput &input, const Bsp
     const bool rises = above < lowest;
     // Where the forward key alone would move a bot that looked there. On the
     // ladder it looks elsewhere, and presses what comes nearest to that.
-    const Vec3 face = FaceOf(ladder, MiddleOf(input));
+    const Vec3 face = IsBeforeLean(ladder, climb, MiddleOf(input)) ? climb.out : FaceOf(ladder, MiddleOf(input));
     Vec3 wanted;
     const auto head = [&output, &input, &face, &wanted](const Vec3 &direction, float pitch) {
         output.moveYaw = YawTo(Vec3(), direction);
@@ -2770,6 +2781,19 @@ void Route::SteerClimb(const NavGraph &graph, const RouteInput &input, const Bsp
     };
     const auto before = [&climb](float distance) {
         return climb.middle + climb.out * (climb.halfDepth + distance);
+    };
+    // At the foot. A ladder that leans away is touched only some way inside its box: one
+    // that has come to its place before the box and touches nothing goes on into the face.
+    // Turned back to that place it would touch the ladder with its keys away from it, which
+    // throws a player off, again and again.
+    const auto mount = [&] {
+        const Vec3 place = before(MountInset);
+        const bool isBeforeFace = std::fabs(Dot(input.feet - climb.middle, climb.across)) <= climb.halfWidth;
+        if (isBeforeFace && Dot(input.feet - place, climb.out) <= LineReached) {
+            head(climb.out * -1.0f, 0.0f);
+        } else {
+            toward(place);
+        }
     };
     // Before the ladder, not over its top.
     const bool below = inFront && input.feet.z < climb.top - LadderFloorGap;
@@ -2856,10 +2880,10 @@ void Route::SteerClimb(const NavGraph &graph, const RouteInput &input, const Bsp
             // the ground.
             head(SideOf(ladder, input.feet) * -1.0f, -LadderPitch);
         } else {
-            toward(before(MountInset));
+            mount();
         }
     } else if (below) {
-        toward(before(MountInset));
+        mount();
     } else {
         const Vec3 edge = before(OverEdge);
         toward(edge);

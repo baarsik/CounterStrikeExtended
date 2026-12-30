@@ -340,7 +340,10 @@ another way that is quicker than waiting would be, and the same one where there 
   the face at 270 units a second, so in the air the bot brakes for a narrow
   ledge. On the way down it slows before the edge and begins to look down as it
   steps off. A bot that
-  comes to a ladder round a corner goes by the takeoff. At the foot of a ladder a
+  comes to a ladder round a corner goes by the takeoff. A ladder that leans away from
+  its climbers (`LadderShape::lean`; on de_inferno and cs_estate) is touched only some
+  units inside its box: a bot at the foot that touches nothing yet goes on into the face,
+  and higher up it is before the face though inside the box. At the foot of a ladder a
   climb has not failed, the bot goes up again, unless it is cut off from the
   ladder there: then it fails at once. After a climb the route moves the bot on
   for 48 units and has it look level again, for a second at most, so that it does

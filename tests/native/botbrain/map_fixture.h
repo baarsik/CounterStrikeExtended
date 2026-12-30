@@ -326,7 +326,8 @@ inline int AddBox(MapBuilder &builder, std::vector<TestNode> &nodes, const TestB
 // A brush entity: a box from lo to hi. keys are further lines of the entity,
 // each as "\"health\" \"20\"\n". With a gap the box is open in the middle, that
 // wide along the y axis, and its bounds stay those of the whole. With parts it is
-// solid only in those boxes, as a cage is.
+// solid only in those boxes, as a cage is. With a lean its east side is that much farther
+// west at the top than at the bottom, as that of a ladder can be.
 struct TestPart {
     float lo[3];
     float hi[3];
@@ -339,6 +340,7 @@ struct TestBrush {
     std::string keys;
     float gap = 0.0f;
     std::vector<TestPart> parts = {};
+    float lean = 0.0f;
 };
 
 // Appends a brush model's box, grown to the sides and up and down by a hull:
@@ -349,7 +351,20 @@ inline int AddWholeBrush(MapBuilder &builder, std::vector<TestNode> &nodes, cons
     for (int axis = 0; axis < 3; axis++) {
         const float margin = axis == 2 ? lift : grow;
         const int node = static_cast<int>(nodes.size());
-        nodes.push_back({ builder.Plane(axis, brush.hi[axis] + margin), outside, node + 1 });
+        int high = 0;
+        if (axis == 0 && brush.lean > 0.0f) {
+            // Grown to the side only, as in the maps: a standing hull at the foot of the
+            // ladder on de_inferno touches it 4.5 units later than its box.
+            const float height = brush.hi[2] - brush.lo[2];
+            const float length = std::sqrt(height * height + brush.lean * brush.lean);
+            const float x = height / length;
+            const float z = brush.lean / length;
+            high = builder.SlopedPlane(x, 0.0f, z, brush.hi[0] * x + brush.lo[2] * z + grow * x);
+        } else {
+            high = builder.Plane(axis, brush.hi[axis] + margin);
+        }
+
+        nodes.push_back({ high, outside, node + 1 });
         nodes.push_back({ builder.Plane(axis, brush.lo[axis] - margin), axis == 2 ? inside : node + 2, outside });
     }
 
