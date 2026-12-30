@@ -67,6 +67,13 @@ const int* LightTable() {
     return lightgammatable;
 }
 
+int LightValue(int stored) {
+    // As in R_BuildLightMap, which brightens all light when it draws without the shaders of OpenGL.
+    constexpr int Scale = 338;
+    constexpr int IndexShift = 14;
+    return lightgammatable[std::min((Scale * NormalStyle * stored) >> IndexShift, LightValues - 1)];
+}
+
 void BuildLightmap(const Surface& surface, std::uint8_t* pixels, int stride) {
     static_assert(sizeof(Color) == sizeof(color24), "Colors have the layout of the map file");
     static model_t map;

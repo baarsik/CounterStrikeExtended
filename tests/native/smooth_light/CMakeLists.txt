@@ -17,16 +17,20 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${CMAKE_CURRENT_BI
     "${CSE_SRC}/engine/gl_rsurf.cpp" "line:^#define MAX_BLOCK_LIGHTS" "line:^colorVec blocklights" LightmapColor
     R_AddDynamicLights R_BuildLightMap COMMAND_ERROR_IS_FATAL ANY)
 
-add_library(engine_light STATIC engine_light.cpp)
+add_library(engine_light STATIC engine_light.cpp map_light.cpp)
 target_include_directories(engine_light PUBLIC "${CMAKE_CURRENT_LIST_DIR}")
 target_include_directories(engine_light PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(engine_light SYSTEM PRIVATE "${CSE_SRC}/engine" "${CSE_SRC}/common" "${CSE_SRC}/cl_dll"
     "${CSE_SRC}/public" "${CSE_SRC}/pm_shared" "${CSE_SRC}/external/SDL3/include" "${CSE_SRC}/external"
     "${CSE_SRC}/utils/vgui/include")
 target_compile_definitions(engine_light PRIVATE HL25_HW_ENGINE)
+add_library(smooth_light_page STATIC "${CSE_SRC}/engine/smooth_light_page.cpp" reference.cpp)
+target_include_directories(smooth_light_page PUBLIC "${CMAKE_CURRENT_LIST_DIR}" "${CSE_SRC}/engine")
 add_executable(engine_light_tests engine_light_tests.cpp)
+add_executable(smooth_light_page_tests page_tests.cpp)
+add_executable(smooth_light_map_report map_report.cpp)
 
-foreach(target engine_light engine_light_tests)
+foreach(target engine_light smooth_light_page engine_light_tests smooth_light_page_tests smooth_light_map_report)
     target_compile_features(${target} PRIVATE cxx_std_17)
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../soft_smoke")
     if(MSVC)
@@ -44,8 +48,16 @@ if(MSVC)
 else()
     target_compile_options(engine_light PRIVATE -w -include "${CSE_SRC}/public/cse_posix_crt.h")
 endif()
-target_link_libraries(engine_light_tests PRIVATE engine_light Threads::Threads)
+foreach(target engine_light_tests smooth_light_page_tests smooth_light_map_report)
+    target_link_libraries(${target} PRIVATE engine_light smooth_light_page Threads::Threads)
+endforeach()
 
 foreach(case gamma-tables light-bytes light-sources whole-light)
     add_test(NAME smooth-light-today-${case} COMMAND engine_light_tests ${case})
 endforeach()
+foreach(case writer even-light edges other-surfaces smooth-curve)
+    add_test(NAME smooth-light-page-${case} COMMAND smooth_light_page_tests ${case})
+endforeach()
+# Needs the maps of an installed Counter-Strike.
+add_test(NAME smooth-light-maps COMMAND smooth_light_map_report)
+set_tests_properties(smooth-light-maps PROPERTIES SKIP_RETURN_CODE 77)

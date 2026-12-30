@@ -59,7 +59,11 @@ call it) with stand-ins for the renderer and for the work on a map's light: whic
 first view of a map, water, waiting, failures, and leaving a map or the game while the light is being worked out.
 
 `smooth_light` compares the engine's gamma tables and light pages with values that were recorded before smooth light
-existed, for five gamma settings, light styles, moving lights, the color filter and `gl_monolights`.
+existed, for five gamma settings, light styles, moving lights, the color filter and `gl_monolights`. It checks the
+writer of the smooth light pages (`smooth_light_page.*`) against formulas in double precision, with even light, at the
+edges of a surface and beside other surfaces. Its case `smooth-light-maps` measures how much brighter or darker the
+walls of the 25 stock maps get, also behind a player, and compares that with fixed limits. It looks for the maps in the
+usual Steam folder, or in the folder that `CSE_LIGHT_MAPS` names, and is skipped without them.
 
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the

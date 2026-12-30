@@ -9,9 +9,8 @@ namespace light_test {
 
 constexpr int TextureValues = 256;
 constexpr int LightValues = 1024;
-constexpr int LuxelSpacing = 16;  // Units between two luxels.
-constexpr int NormalStyle = 264;  // Brightness of a light that does not flicker.
-constexpr int NormalScale = 338;  // How R_BuildLightMap scales all light when it draws without its own shaders.
+constexpr int LuxelSpacing = 16; // Units between two luxels.
+constexpr int NormalStyle = 264; // Brightness of a light that does not flicker.
 
 // Values of the console variables gamma and brightness.
 struct GammaSetting {
@@ -46,6 +45,8 @@ struct Surface {
 void SetGamma(const GammaSetting& setting);
 const std::uint8_t* TextureTable();
 const int* LightTable();
+// The value of the light table that a surface uses for a byte of the map file.
+int LightValue(int stored);
 
 // Writes four bytes for each luxel, as R_BuildLightMap does for a light page.
 void BuildLightmap(const Surface& surface, std::uint8_t* pixels, int stride);
