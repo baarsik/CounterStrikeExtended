@@ -1568,6 +1568,21 @@ struct Portal {
     Vec3 right;
 };
 
+// Whether a ducked body on its way from start to end comes near a breakable.
+bool ComesNear(const Vec3 &start, const Vec3 &end, const Breakable &breakable) {
+    // More than a trace asks for, so that this leaves out nothing which one would meet.
+    constexpr float Slack = 1.0f;
+    const Vec3 reach(HullHalfWidth + Slack, HullHalfWidth + Slack, DuckingHalfHeight + Slack);
+    for (int axis = 0; axis < 3; axis++) {
+        if (std::max(start[axis], end[axis]) + reach[axis] < breakable.mins[axis]
+            || std::min(start[axis], end[axis]) - reach[axis] > breakable.maxs[axis]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // Moves a ducked body through a map in which some of what players can break may be gone.
 TraceResult TraceBody(const Bsp &map, const Vec3 &start, const Vec3 &end, const NavBrushes *brushes) {
     const TraceResult whole = map.Trace(start, end, Hull::Ducking, TraceMask::Navigation);
@@ -1575,9 +1590,11 @@ TraceResult TraceBody(const Bsp &map, const Vec3 &start, const Vec3 &end, const 
         return whole;
     }
 
+    // Every trace goes through the whole map, which may have a hundred breakables: only those
+    // by the way are tried.
     TraceResult nearest = map.Trace(start, end, Hull::Ducking, TraceMask::Broken);
     for (const Breakable &breakable : map.Breakables()) {
-        if (brushes->Gone(breakable.model)) {
+        if (!ComesNear(start, end, breakable) || brushes->Gone(breakable.model)) {
             continue;
         }
 
@@ -1969,6 +1986,8 @@ bool WalksStraight(const Bsp &map, const Vec3 &feet, const Vec3 &place, float mo
     constexpr float LandingReach = 72.0f;
     // Ways run along walls where a body just fits, and bodies touch those.
     constexpr float Graze = 1.0f;
+    // Farther apart than two places of a map, whose bounds are 16-bit numbers.
+    constexpr float LongestWalk = 65536.0f;
     const float step = MovementParams().stepSize;
     const Vec3 half(0.0f, 0.0f, DuckingHalfHeight);
     const Vec3 lift(0.0f, 0.0f, step);
@@ -1988,7 +2007,12 @@ bool WalksStraight(const Bsp &map, const Vec3 &feet, const Vec3 &place, float mo
     at = ground.end;
     const Vec3 way(place.x - feet.x, place.y - feet.y, 0.0f);
     const float length = Length2D(way);
-    const float reach = std::min(length, most);
+    if (!std::isfinite(length)) {
+        return false;
+    }
+
+    const float wanted = std::min(length, most);
+    const float reach = std::min(wanted, LongestWalk);
     // Moves it on to a place this far along its way, if nothing is in the way there.
     const auto move = [&](float gone) {
         const Vec3 next = feet + way * (gone / length);
@@ -2037,7 +2061,7 @@ bool WalksStraight(const Bsp &map, const Vec3 &feet, const Vec3 &place, float mo
         }
     }
 
-    return true;
+    return reach >= wanted;
 }
 
 bool IsWalkClear(const Bsp &map, const Vec3 &feet, const Vec3 &place, const NavBrushes *brushes) {

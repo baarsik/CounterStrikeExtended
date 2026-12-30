@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -1513,6 +1514,94 @@ void TestWalksThroughBroken() {
     CHECK(crosses(North, &brushes));
     CHECK(!crosses(South, &brushes));
     CHECK(crosses(0.0f, &brushes));
+}
+
+// Only breakables by the way cost anything: a body that a wall stops is moved as fast on a
+// map with many of them, one of which is gone, as while all are whole.
+void TestBrokenAreCheap() {
+    constexpr int Rows = 10;
+    constexpr int Columns = 9;
+    constexpr float Spacing = 30.0f;
+    constexpr float Size = 8.0f;
+    constexpr float FirstX = -480.0f;
+    constexpr float FirstY = -480.0f;
+    constexpr int Rounds = 20;
+    constexpr int Walks = 200;
+    // Far less than one more trace for each of them, and more than chance makes of two.
+    constexpr double MostTimes = 10.0;
+    std::vector<TestBrush> brushes;
+    for (int row = 0; row < Rows; row++) {
+        for (int column = 0; column < Columns; column++) {
+            const float x = FirstX + static_cast<float>(column) * Spacing;
+            const float y = FirstY + static_cast<float>(row) * Spacing;
+            brushes.push_back({ { x, y, 0.0f }, { x + Size, y + Size, Size }, "func_breakable", Key("health", "20") });
+        }
+    }
+
+    const std::vector<std::uint8_t> file = BoxesMap({ { 200.0f, 100.0f, 300.0f, 300.0f, RoomHeight } }, brushes);
+    Bsp map;
+    std::string error;
+    CHECK(map.Load(file.data(), file.size(), error));
+    CHECK(map.Breakables().size() == brushes.size());
+    if (map.Breakables().size() != brushes.size()) {
+        return;
+    }
+
+    std::vector<int> models;
+    for (const Breakable &breakable : map.Breakables()) {
+        models.push_back(breakable.model);
+    }
+
+    NavBrushes brushStates;
+    brushStates.Track(models);
+    const auto least = [&map, &brushStates] {
+        double best = std::numeric_limits<double>::infinity();
+        for (int round = 0; round < Rounds; round++) {
+            const auto start = std::chrono::steady_clock::now();
+            bool clear = false;
+            for (int walk = 0; walk < Walks; walk++) {
+                clear = clear || IsWalkClear(map, Vec3(160.0f, 200.0f, 0.0f), Vec3(400.0f, 200.0f, 0.0f), &brushStates);
+            }
+
+            CHECK(!clear);
+            best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        }
+
+        return best;
+    };
+    const double whole = least();
+    NavBrushState gone;
+    gone.gone = true;
+    brushStates.Set(models.back(), gone);
+    const double broken = least();
+    CHECK(broken < whole * MostTimes);
+}
+
+// A walk to nowhere ends: to a place past all bounds, or to none at all.
+void TestWalksNowhere() {
+    constexpr float Infinite = std::numeric_limits<float>::infinity();
+    constexpr float NotANumber = std::numeric_limits<float>::quiet_NaN();
+    constexpr float Huge = std::numeric_limits<float>::max();
+    constexpr float Near = 64.0f;
+    const std::vector<std::uint8_t> file = BoxesMap({});
+    Bsp map;
+    std::string error;
+    CHECK(map.Load(file.data(), file.size(), error));
+    for (const float far : { Infinite, -Infinite, NotANumber, Huge, -Huge, 1.0e18f, 1.0e30f }) {
+        for (const Vec3 &place : { Vec3(far, 0.0f, 0.0f), Vec3(0.0f, far, 0.0f), Vec3(far, far, far),
+                 Vec3(WestStart.x, WestStart.y, far) }) {
+            CHECK(!IsWalkClear(map, WestStart, place));
+            CHECK(!IsWalkClear(map, place, WestStart));
+            Vec3 end;
+            WalksStraight(map, WestStart, place, Near, end);
+            CHECK(std::isfinite(end.x) && std::isfinite(end.y) && std::isfinite(end.z));
+            CHECK(Length2D(end - WestStart) <= Near + 2.0f);
+        }
+    }
+
+    // As far as it looks, nothing is in the way to a place far beyond the walls.
+    Vec3 end;
+    CHECK(WalksStraight(map, WestStart, Vec3(WestStart.x, 1.0e6f, 0.0f), Near, end));
 }
 
 // A gap that takes a run-up, for players that stand anywhere near its takeoff: they run
@@ -8611,6 +8700,8 @@ int main() {
     TestCorners();
     TestWalksStraight();
     TestWalksThroughBroken();
+    TestBrokenAreCheap();
+    TestWalksNowhere();
     TestGapUp();
     TestGapRunUp();
     TestDuckedDrop();
