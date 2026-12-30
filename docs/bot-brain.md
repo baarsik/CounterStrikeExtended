@@ -5440,10 +5440,14 @@ holds only
 - while it knows of no enemy, from 10 s into a round on, and not when the age of the round is not known;
 - off ladders and without a grenade in hand.
 
-The 3 % come from people. In 260 HLTV recordings those who stand with no enemy about turn from a wall to a free
+The 3 % come from people. In 198 HLTV recordings those who stand with no enemy about turn from a wall to a free
 side 0.48 times a second. Bots did so 0.23 times, with a share of 50 % 0.29, with 10 % 0.40 and with 3 % 0.49 times.
-On a map whose sights the looks do not know only the view and the draws are weighed, not the best other place. With
-`bot_brain_wall_looks 0` a bot sends the same commands as before, to the last bit.
+With `bot_brain_wall_looks 0` a bot sends the same commands as before, to the last bit.
+
+On a map whose sights the looks do not know, the network that knows no map says where enemies come into sight, and the
+same share counts there. In 36 simulated games of 6 minutes on the same three maps, without their sights, stretches in
+the open or facing something within 150 units went from 27.1 to 20.8 % (−6.2 ± 3.0), and turns of 90 degrees or more
+within 1 s from 1.7 to 2.3 a minute of standing (+0.6 ± 0.2).
 
 In 54 simulated games of 6 minutes on de_dust2, de_inferno and de_nuke, against the same games without it, none of
 which the share was fitted to:

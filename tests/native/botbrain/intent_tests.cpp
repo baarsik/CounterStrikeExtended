@@ -615,8 +615,10 @@ void TestUse() {
 }
 
 // How many of many looks that nobody would leave are left within a decision when an enemy is certain to come out at a
-// place of the outputs. A candidate's lies so many degrees to the left. With sure one comes at all by an even chance.
-int LeftForPlace(int place, float pull, float degrees, float duration, float sure = 0.0f) {
+// place of the outputs. A candidate's lies so many degrees to the left and down. With sure one comes at all by an even
+// chance.
+int LeftForPlace(int place, float pull, float degrees, float duration, float sure = 0.0f,
+    const WallsAround *walls = nullptr, float down = 0.0f) {
     constexpr float Never = -12.0f;
     constexpr int Looks = 2000;
     LookUse use;
@@ -631,7 +633,7 @@ int LeftForPlace(int place, float pull, float degrees, float duration, float sur
     CHECK(model.Load(file.data(), file.size(), error));
     Features features {};
     if (place >= LookYawBinCount) {
-        PutCandidate(features, place - LookYawBinCount, degrees, 0.0f);
+        PutCandidate(features, place - LookYawBinCount, degrees, down);
     }
 
     Random random(3);
@@ -640,7 +642,7 @@ int LeftForPlace(int place, float pull, float degrees, float duration, float sur
         LookState state = LookState::At({});
         state.elapsed = 1.0f;
         state.duration = duration;
-        left += model.Advance(features, {}, {}, DecisionSeconds, {}, random, state).left ? 1 : 0;
+        left += model.Advance(features, {}, {}, DecisionSeconds, {}, random, state, nullptr, walls).left ? 1 : 0;
     }
 
     return left;
@@ -671,6 +673,34 @@ void TestPull() {
     constexpr int Ahead = 17;
     CHECK(pulled(LeftForPlace(Aside, Pull, 0.0f, Done)));
     CHECK(LeftForPlace(Ahead, Pull, 0.0f, Done) == 0);
+}
+
+// Nor does a likelier place behind a wall next to the bot draw it, on a map whose sights the looks do not know.
+void TestNoPullToWallsAnywhere() {
+    constexpr float Pull = 12.0f;
+    constexpr float Done = 0.5f;
+    constexpr float Behind = 60.0f;
+    constexpr float Free = 120.0f;
+    constexpr float ToFloor = 45.0f;
+    // Of 2000 looks, where a place without a wall draws 625.
+    constexpr int Hardly = 40;
+    constexpr int Often = 550;
+    const EyeAtWall at;
+    const WallsAround walls { &at.room, at.eye };
+    for (int candidate = LookThreat; candidate < LookWay; candidate++) {
+        const int place = LookYawBinCount + candidate;
+        CHECK(LeftForPlace(place, Pull, Behind, Done) > Often);
+        CHECK(LeftForPlace(place, Pull, Behind, Done, 0.0f, &walls) < Hardly);
+        CHECK(LeftForPlace(place, Pull, Free, Done, 0.0f, &walls) == LeftForPlace(place, Pull, Free, Done));
+        CHECK(LeftForPlace(place, Pull, Free, Done, 0.0f, &walls, ToFloor) < Hardly);
+    }
+
+    // Bare directions, 20 to 30 degrees to the left and 90 to 100.
+    constexpr int BehindBin = 20;
+    constexpr int FreeBin = 27;
+    CHECK(LeftForPlace(BehindBin, Pull, 0.0f, Done) > Often);
+    CHECK(LeftForPlace(BehindBin, Pull, 0.0f, Done, 0.0f, &walls) < Hardly);
+    CHECK(LeftForPlace(FreeBin, Pull, 0.0f, Done, 0.0f, &walls) == LeftForPlace(FreeBin, Pull, 0.0f, Done));
 }
 
 // Of looks alike in all but their height, those at the height of the enemy expected are taken.
@@ -1366,6 +1396,7 @@ int main() {
     TestPlacesAsTheTool();
     TestUse();
     TestPull();
+    TestNoPullToWallsAnywhere();
     TestHeights();
     TestOwnHeight();
     TestNarrowWindow();

@@ -337,13 +337,23 @@ HeightShares SharesOfHeight(const std::array<float, LookPitchBinCount> &pitchSha
 
 // How much likelier than here, where the view is, an enemy comes into sight at the
 // likeliest of the threat places, the enemies out of sight and the middle of the likeliest bin.
-float BetterElsewhere(const Shares &expected, const Candidates &candidates, float here) {
+// shareAt tells how much a direction counts, by its yaw from the view and its pitch in the world.
+template <typename ShareAt>
+float BetterElsewhere(const Shares &expected, const Candidates &candidates, float here, const ShareAt &shareAt) {
+    float best = here;
+    const auto weigh = [&](float yaw, float pitch) {
+        const float near = ShareNear(expected, candidates, yaw, ViewDegrees);
+        // Where it would not count more even with nothing before it, it need not be asked.
+        if (near > best) {
+            best = std::max(best, near * shareAt(yaw, pitch));
+        }
+    };
     const auto likeliest = std::max_element(expected.begin(), expected.begin() + LookYawBinCount) - expected.begin();
-    float best = std::max(here, ShareNear(expected, candidates, MiddleOf(static_cast<int>(likeliest)), ViewDegrees));
+    weigh(MiddleOf(static_cast<int>(likeliest)), 0.0f);
     for (int candidate = LookThreat; candidate < LookWay; candidate++) {
         const auto index = static_cast<std::size_t>(candidate);
         if (candidates.present[index]) {
-            best = std::max(best, ShareNear(expected, candidates, candidates.yaw[index], ViewDegrees));
+            weigh(candidates.yaw[index], candidates.pitch[index]);
         }
     }
 
@@ -747,7 +757,10 @@ LookStep IntentModel::Advance(const Features &features, const LookDirection &vie
             });
             rate += m_sightUse.pull * counts * better * SetIn(state.age, m_sightUse.patience);
         } else if (m_use.pull > 0.0f) {
-            rate += m_use.pull * counts * BetterElsewhere(expected, candidates, here);
+            const float better = BetterElsewhere(expected, candidates, here, [&](float yaw, float pitch) {
+                return shareAt({ view.yaw + yaw, pitch });
+            });
+            rate += m_use.pull * counts * better;
         }
     }
 
