@@ -411,6 +411,12 @@ void TestPipelines() {
         GpuShaderId::OcclusionCompositeFirstSampleFog}) {
         pipelines.Create(occlusion, fragment, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, SDL_GPU_SAMPLECOUNT_4);
     }
+    const VertexLayout bloom{GpuShaderId::BloomVertex, {}};
+    for (const auto fragment : {GpuShaderId::BloomFindLamps, GpuShaderId::BloomKeepVisible, GpuShaderId::BloomReduce,
+        GpuShaderId::BloomMix, GpuShaderId::BloomGlow}) {
+        pipelines.Create(bloom, fragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
+    }
+    pipelines.Create(bloom, GpuShaderId::BloomComposite);
     if (pipelines.Has(GpuShaderId::BlitVertex)) {
         pipelines.Create({GpuShaderId::BlitVertex, {}}, GpuShaderId::BlitFragment);
     }

@@ -48,7 +48,7 @@ function(cse_add_metal_shaders target)
     foreach(shader legacy_vertex:LegacyVertex legacy_fragment:LegacyFragment effect_vertex:EffectVertex
             radar_primitive:RadarPrimitive radar_mask:RadarMask radar_map:RadarMap blur:Blur
             night_vision:NightVision glass:Glass soft_smoke:SoftSmoke volumetric_fog:VolumetricFog
-            ambient_occlusion:AmbientOcclusion)
+            ambient_occlusion:AmbientOcclusion bloom:Bloom)
         string(REPLACE ":" ";" shader "${shader}")
         list(GET shader 0 name)
         list(GET shader 1 symbol)

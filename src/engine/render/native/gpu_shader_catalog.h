@@ -84,6 +84,13 @@ enum class GpuShaderId : std::uint8_t {
     OcclusionCompositeUsualSamplesFog,
     OcclusionCompositeFirstSampleFog,
     OcclusionCompositeSingleFog,
+    BloomVertex,
+    BloomFindLamps,
+    BloomKeepVisible,
+    BloomReduce,
+    BloomMix,
+    BloomGlow,
+    BloomComposite,
     // Not built for Metal, which uses SDL's blit.
     BlitVertex,
     BlitFragment,

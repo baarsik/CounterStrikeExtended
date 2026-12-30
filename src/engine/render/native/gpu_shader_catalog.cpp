@@ -3,6 +3,7 @@
 
 #ifdef CSE_GPU_SHADERS_METAL
 #include "metal_ambient_occlusion.h"
+#include "metal_bloom.h"
 #include "metal_blur.h"
 #include "metal_effect_vertex.h"
 #include "metal_glass.h"
@@ -19,6 +20,7 @@
 #ifdef CSE_GPU_SHADERS_DXBC
 #include "dxbc_ambient_occlusion.h"
 #include "dxbc_blit.h"
+#include "dxbc_bloom.h"
 #include "dxbc_blur.h"
 #include "dxbc_effect_vertex.h"
 #include "dxbc_glass.h"
@@ -35,6 +37,7 @@
 #ifdef CSE_GPU_SHADERS_SPIRV
 #include "spirv_ambient_occlusion.h"
 #include "spirv_blit.h"
+#include "spirv_bloom.h"
 #include "spirv_blur.h"
 #include "spirv_effect_vertex.h"
 #include "spirv_glass.h"
@@ -121,7 +124,14 @@
     SHADER(OcclusionCompositeSingle, AmbientOcclusion, FRAGMENT, 4, 1) \
     SHADER(OcclusionCompositeUsualSamplesFog, AmbientOcclusion, FRAGMENT, 5, 2) \
     SHADER(OcclusionCompositeFirstSampleFog, AmbientOcclusion, FRAGMENT, 5, 2) \
-    SHADER(OcclusionCompositeSingleFog, AmbientOcclusion, FRAGMENT, 5, 2)
+    SHADER(OcclusionCompositeSingleFog, AmbientOcclusion, FRAGMENT, 5, 2) \
+    SHADER(BloomVertex, Bloom, VERTEX, 0, 0) \
+    SHADER(BloomFindLamps, Bloom, FRAGMENT, 1, 1) \
+    SHADER(BloomKeepVisible, Bloom, FRAGMENT, 2, 1) \
+    SHADER(BloomReduce, Bloom, FRAGMENT, 1, 1) \
+    SHADER(BloomMix, Bloom, FRAGMENT, 2, 1) \
+    SHADER(BloomGlow, Bloom, FRAGMENT, 2, 1) \
+    SHADER(BloomComposite, Bloom, FRAGMENT, 1, 1)
 
 // Metal has no code for these because it uses SDL's blit.
 #define CSE_BLIT_SHADERS(SHADER) \
