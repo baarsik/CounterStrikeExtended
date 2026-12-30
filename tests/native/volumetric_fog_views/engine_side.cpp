@@ -1,5 +1,6 @@
 #include "quakedef.h"
 #include "client.h"
+#include "ambient_occlusion.h"
 #include "conprint.h"
 #include "cmd.h"
 #include "cse_client_features.h"
@@ -339,6 +340,23 @@ void Cvar_RegisterVariable(cvar_t* variable) {
 }
 
 void Cmd_AddCommand(char*, xcommand_t) {
+}
+
+// Views with ambient occlusion have tests of their own.
+void AmbientOcclusion_StartRenderer(cse::render::GpuSession&, cse::render::RenderThread&) {
+}
+
+void AmbientOcclusion_StopRenderer() {
+}
+
+void AmbientOcclusion_BeginView() {
+}
+
+bool AmbientOcclusion_InView() {
+    return false;
+}
+
+void R_DrawRestWithShade() {
 }
 
 SoftSmokeSupport SoftSmoke_Support() {

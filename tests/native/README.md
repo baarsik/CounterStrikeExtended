@@ -121,6 +121,15 @@ limit fails, lower the strength of the effect, not the limit: 0.4 is the highest
 drawn. `figure_test.h` holds the measurement for every effect that changes the picture around players: the mean
 difference along the outline of a figure, and the difference between its outline and the ring around it.
 
+`ambient_occlusion_views` draws whole views of a small map with the engine's own functions, `ambient_occlusion.cpp` and
+the real recorder of graphics calls, but without a graphics card. The cases check the order of drawing with and without
+the shade for every mix of entities, the color that water leaves for the view under water, which views get shade, the
+fog that the shade has to know, the marks of volumetric fog and smooth colors on every draw, that a failure turns the
+shade off until the next map with one line in the console, which renderers can draw it, the quality, and that queued
+work keeps the values of its own view. `engine_view.*` is shared with `gpu_renderer`, whose cases `occlusion-view-*`
+compare the pictures. `ambient_occlusion_views_tests print-calls` writes every graphics call of a view without shade, to
+compare two versions of the engine by hand.
+
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the
 same through the actual dialog and its controls on macOS.

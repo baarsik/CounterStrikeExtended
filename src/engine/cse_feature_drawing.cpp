@@ -1,5 +1,6 @@
 #include "cse_feature_drawing.h"
 
+#include "ambient_occlusion.h"
 #include "cse_client_features.h"
 #include "cvar.h"
 #include "render/backend.h"
@@ -8,6 +9,7 @@
 
 namespace {
 
+constexpr char kAmbientOcclusion[] = "ambient_occlusion";
 constexpr char kSoftSmoke[] = "soft_smoke";
 constexpr char kVolumetricFog[] = "volumetric_fog";
 
@@ -46,6 +48,7 @@ Drawing DrawingOfVolumetricFog(const cse::fog::Fog* fog, bool mayCreate) {
 
 #if defined(CSE_ENABLE_GPU_RENDERER)
 void StopDrawing() {
+    AmbientOcclusion_StopRenderer();
     VolumetricFog_StopRenderer();
     SoftSmoke_StopRenderer();
 }
@@ -65,6 +68,7 @@ void CL_StartCseFeatureDrawing() {
     cse::render::GpuSession& session = *cse::render::BackendGpuSession();
     cse::render::RenderThread& thread = *cse::render::BackendRenderThread();
     cse::render::SetBackendShutdownCallback(StopDrawing);
+    AmbientOcclusion_StartRenderer(session, thread);
     SoftSmoke_StartRenderer(session, thread);
     VolumetricFog_StartRenderer(session, thread);
 #endif
@@ -72,6 +76,10 @@ void CL_StartCseFeatureDrawing() {
 
 bool CL_HighEffectQuality() {
     return cl_effect_quality.value != 0.0f;
+}
+
+bool AmbientOcclusion_Allowed() {
+    return CL_CseFeatureVersion(kAmbientOcclusion) != 0;
 }
 
 bool SoftSmoke_Allowed() {

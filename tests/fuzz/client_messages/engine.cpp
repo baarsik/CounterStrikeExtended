@@ -1,4 +1,5 @@
 // Stand-ins for the renderer, sound, voice, network, files, menus and client library around the message handlers.
+#include "ambient_occlusion.h"
 #include "cse_client_features.h"
 #include "engine_state.h"
 #include "logo.h"

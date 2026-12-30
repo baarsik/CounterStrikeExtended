@@ -3,6 +3,7 @@
 #include "quakedef.h"
 #include "client.h"
 #include "conprint.h"
+#include "render.h"
 #include "shake.h"
 #include "sys.h"
 #include "view.h"
@@ -20,7 +21,6 @@ render::NightVisionGl renderer;
 RequestSlot slot;
 AdaptationClock adaptationClock;
 FadeHoldClock fadeHoldClock;
-bool mainView = false;
 // Set by the first failure and kept until Shutdown, so a failing renderer is not retried every frame.
 bool unavailable = false;
 
@@ -86,13 +86,9 @@ EXPOSE_INTERFACE_FN(CreateNightVision, NightVisionApi, NightVisionInterface);
 
 } // namespace
 
-void SetMainView(bool isMainView) {
-    mainView = isMainView;
-}
-
 void ApplyToView(int x, int y, int width, int height) {
     // Secondary views keep the clock so they do not restart the main view's adaptation every frame.
-    if (!mainView) {
+    if (!R_IsMainView()) {
         return;
     }
     const std::uint64_t frameNumber = FrameNumber();

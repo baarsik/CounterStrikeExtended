@@ -1,0 +1,61 @@
+#pragma once
+
+// Stand-ins for the backend, the session and the renderer of ambient occlusion. The recorder of the draws is the
+// production one, so the engine reads real state from it.
+
+#include "render/native/ambient_occlusion_renderer.h"
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+namespace occlusion_views {
+
+constexpr int kWidth = 640;
+constexpr int kHeight = 360;
+
+enum class Threading {
+    Inline,
+    Threaded,
+};
+
+// Whether the shader can read the depth of the scene.
+enum class DepthReads {
+    Yes,
+    OnlyWithoutAntialiasing,
+    No,
+};
+
+// Connects the graphics API, sets the map up and starts the renderer.
+void Start(Threading threading = Threading::Inline, DepthReads depth = DepthReads::Yes);
+void Stop();
+// A renderer that restarts, as after a new window.
+void Restart(DepthReads depth);
+// A scene without a size, as before the first frame.
+void SetSceneSize(int width, int height);
+
+// Every call of the graphics API since the last time, with its values, and the events between them.
+std::vector<std::string> TakeCalls();
+std::string TakeConsoleText();
+
+// How many draws use the grid of volumetric fog, and smooth colors.
+struct DrawMarks {
+    std::size_t draws = 0;
+    std::size_t withFogGrid = 0;
+    std::size_t withSmoothColor = 0;
+};
+// One for the draws before each shade, and one for those since the last. Without shade there is only one.
+std::vector<DrawMarks> TakeMarks();
+
+// What the renderer was asked to draw.
+std::vector<cse::occlusion::OcclusionFrame> TakeFrames();
+void FailPreparing(bool fails);
+void FailDrawing(bool fails);
+// Renderers with resources on the graphics card.
+int ReadyRenderers();
+// With a render thread, its work waits between the two calls.
+void HoldRenderThread();
+void ReleaseRenderThread();
+void WaitForRenderThread();
+
+} // namespace occlusion_views

@@ -65,6 +65,13 @@ struct ViewSpread {
 ViewRectangle R_ViewRectangle();
 ViewSpread R_ViewSpread();
 
+#if !defined( CSE_DEDICATED_ENGINE )
+// Marks whether R_RenderView is drawing the first (main) view of the frame. The others are insets and views for the
+// client library.
+void R_SetMainView(bool isMainView);
+bool R_IsMainView();
+#endif
+
 extern int r_dointerp;
 extern int r_visframecount;
 

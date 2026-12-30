@@ -2,6 +2,7 @@
 // feature table and the real client code. The renderer is a stand-in.
 #include "cse_feature_drawing.h"
 
+#include "ambient_occlusion.h"
 #include "client.h"
 #include "cmd.h"
 #include "conprint.h"
@@ -301,10 +302,19 @@ void TestFogWithoutServer() {
 void TestRendererLifetime() {
     calls.clear();
     CL_StartCseFeatureDrawing();
-    assert((calls == std::vector<std::string>{"start", "start fog"}) && shutdownCallback != nullptr);
+    assert((calls == std::vector<std::string>{"start shade", "start", "start fog"}) && shutdownCallback != nullptr);
     shutdownCallback();
-    assert((calls == std::vector<std::string>{"start", "start fog", "stop fog", "stop"}));
+    assert((calls == std::vector<std::string>{"start shade", "start", "start fog", "stop shade", "stop fog", "stop"}));
 }
+}
+
+void AmbientOcclusion_StartRenderer(cse::render::GpuSession& session, cse::render::RenderThread& thread) {
+    assert(&session == kSession && &thread == kThread);
+    calls.push_back("start shade");
+}
+
+void AmbientOcclusion_StopRenderer() {
+    calls.push_back("stop shade");
 }
 
 SoftSmokeSupport SoftSmoke_Support() {
