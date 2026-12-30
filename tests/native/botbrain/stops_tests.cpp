@@ -280,6 +280,7 @@ std::vector<std::uint8_t> EvenModel() {
 
 constexpr float RoundStart = 1.0f;
 constexpr float LateInRound = 40.0f;
+constexpr int Decisions = 600;
 
 // One bot on the ground by itself, or with an enemy behind the pillar or in sight, over some seconds.
 struct Game {
@@ -293,6 +294,12 @@ struct Game {
     int weapon = 0;
     bool ruled = false;
     bool enemy = false;
+    // The bots look along x.
+    float enemyAhead = -100.0f;
+    // For how many decisions the host moves the bot, and after how many the enemy dies or is gone unseen.
+    int ruledDecisions = Decisions;
+    int enemyDecisions = Decisions;
+    bool enemyDies = false;
 };
 
 struct Played {
@@ -302,7 +309,6 @@ struct Played {
 };
 
 Played Play(const Game &game) {
-    constexpr int Decisions = 600;
     Bot bot(*game.world, BB_POLICY_LEARNED, game.model, 5);
     bot.SetStops(game.stops);
     Played played;
@@ -320,19 +326,25 @@ Played Play(const Game &game) {
         players[0].flags |= game.flags;
         players[1].entity_index = 2;
         players[1].team = BB_TEAM_CT;
-        players[1].origin.x -= 100.0f;
+        players[1].origin.x += game.enemyAhead;
+        const bool enemyThere = decision < game.enemyDecisions;
+        if (!enemyThere) {
+            players[1].flags = 0;
+            players[1].health = 0;
+        }
+
         bb_snapshot snapshot {};
         // Far enough past each decision that the next is due, and never so far that its clock starts again.
         snapshot.time = RoundStart + game.seconds + DecisionSeconds * static_cast<float>(decision);
         snapshot.players = players.data();
-        snapshot.player_count = game.enemy ? 2 : 1;
+        snapshot.player_count = game.enemy && (enemyThere || game.enemyDies) ? 2 : 1;
         bb_command command {};
         CHECK(bot.Think(snapshot, command, nullptr, game.roundStart) == BB_OK);
         played.commands.push_back({ command.view_angles.x, command.view_angles.y, command.forward_move,
             command.side_move, static_cast<float>(command.buttons) });
         played.shifted += (bot.DecisionBasis() & BB_BASIS_STOPS) != 0 ? 1 : 0;
         played.standing += command.forward_move == 0.0f && command.side_move == 0.0f ? 1 : 0;
-        if (game.ruled) {
+        if (game.ruled && decision < game.ruledDecisions) {
             bot.Overrule(BB_PART_MOVE);
         }
     }
@@ -411,6 +423,20 @@ void TestBots() {
     other = game;
     other.ruled = true;
     CHECK(Play(other).shifted == 1);
+    // It applies again once the bot moves by its own keys.
+    constexpr int RuledDecisions = 100;
+    other.ruledDecisions = RuledDecisions;
+    CHECK(Play(other).shifted == Decisions - RuledDecisions);
+    // Nor for 5 s, 160 decisions, after the bot saw an enemy, but at once when that one is dead.
+    other = game;
+    other.enemy = true;
+    other.enemyAhead = 100.0f;
+    constexpr int EnemyDecisions = 100;
+    constexpr int MemoryDecisions = 160;
+    other.enemyDecisions = EnemyDecisions;
+    CHECK(std::abs(Play(other).shifted - (Decisions - EnemyDecisions - MemoryDecisions)) <= 1);
+    other.enemyDies = true;
+    CHECK(Play(other).shifted == Decisions - EnemyDecisions);
 
     // Another map has places of its own.
     CHECK(world.LoadMap(bsp.data(), bsp.size(), nav.data(), nav.size(), error));

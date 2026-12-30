@@ -327,7 +327,8 @@ of the round, that broken files and those of another map are refused, how much m
 even odds end in a stand or end one, and bots that play in the room. With factors of 1, with the setting off, with
 one of the two files, in a round of unknown age and on a map loaded anew they send the same commands as without
 any of it, to the bit. The rule stays out of the first 10 s, and off ladders, grenades, moves of the host's,
-places nobody was at and enemies the bot knows of.
+places nobody was at and enemies the bot knows of. It comes back after a move of the host's, once an enemy is dead
+and 5 s after the bot lost sight of one.
 
 `skill_tests` compiles `src/cstrike/regamedll/bbot_skill.cpp`, which reads the lines that say
 how good learned bots are at each difficulty, without GameDLL code. It checks the four

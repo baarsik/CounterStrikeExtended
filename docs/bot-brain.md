@@ -3149,7 +3149,8 @@ scales the odds of letting go of the last movement key, the second those of pres
 the bot's own keys, and not:
 
 - in the first 10 s of a round, or when its age is not known;
-- while the bot knows of an enemy, or for 3 s after it saw one;
+- while the bot knows of an enemy, which it does for 5 s after it saw or heard one or was told of it, and no
+  longer once that one is dead;
 - on a ladder, with a grenade in hand, or after a decision whose movement keys the server replaced, as
   where the route leads, or while it plants or defuses;
 - where nobody was in the recordings.

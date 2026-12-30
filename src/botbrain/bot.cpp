@@ -560,12 +560,12 @@ bb_command Bot::ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snap
 }
 
 void Bot::BiasStops(const bb_player_state &self, float time, float roundStart, bool ownMoves, Bias &bias) {
-    // People stand where few enemies would see them, and there for longer. The factors were found
-    // for players that had seen no enemy for so long.
-    constexpr float QuietSeconds = 3.0f;
+    // People stand where few enemies would see them, and there for longer. The factors were found for
+    // players with no enemy about. A bot knows of one for 5 s after it saw or heard it, but no longer
+    // once it is dead: the simulated games that the factors were judged by were played like that. Waiting
+    // 3 s after the last sight of a dead one too left the stands in the open as they were in 54 such games.
     if (!m_stops || !ownMoves || roundStart < 0.0f || KnowsEnemy(m_features)
-        || m_observer.SawEnemyWithin(time, QuietSeconds) || (self.flags & BB_PLAYER_ON_LADDER) != 0
-        || IsGrenade(self.weapon_id)) {
+        || (self.flags & BB_PLAYER_ON_LADDER) != 0 || IsGrenade(self.weapon_id)) {
         return;
     }
 
