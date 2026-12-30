@@ -1,0 +1,563 @@
+// How much ambient occlusion changes how well a player stands out, in generated rooms. The limits come from section 9
+// of the design; do not widen them to make a change pass.
+
+#include "check.h"
+#include "figure_test.h"
+#include "gamma.h"
+#include "occlusion_reference.h"
+#include "rooms.h"
+#include "scene.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace occlusion_test;
+using figure_test::Compare;
+using figure_test::Contrast;
+using figure_test::Limits;
+using figure_test::Passes;
+using figure_test::Result;
+using smoke_test::Checks;
+using smoke_test::Dot;
+using smoke_test::Random;
+
+constexpr int Width = 1920;
+constexpr int Height = 1080;
+constexpr int Samples = 4;
+constexpr double White = 255.0;
+
+constexpr int Maps = 8;
+constexpr int RoomsPerMap = 5;
+constexpr int PlacesPerRoom = 10; // 400 views for each sighting.
+constexpr double WallTextures[] = {0.25, 0.45, 0.7};
+constexpr double FigureTextures[] = {0.25, 0.45, 0.75};
+constexpr std::array<Quality, 2> Qualities = {Quality::High, Quality::Low};
+constexpr const char* QualityNames[] = {"High", "Low"};
+
+constexpr double Crouching = 0.65;
+constexpr double UsualField = 90.0;
+constexpr Sighting Anywhere = {200.0, 2500.0, false, 1.0, UsualField};
+constexpr Sighting Corner = {200.0, 2500.0, true, 1.0, UsualField};
+constexpr Sighting CrouchingInCorner = {200.0, 2500.0, true, Crouching, UsualField};
+constexpr Sighting Zoomed = {600.0, 2500.0, true, 1.0, 40.0};
+
+// At which moment the shade is calculated and applied.
+enum class Order { BeforePlayers, AfterPlayers };
+
+struct Setup {
+    Sighting sighting = Anywhere;
+    Constants constants;
+    Order order = Order::BeforePlayers;
+    int maps = Maps;
+};
+
+// The contrasts of all figures, one number of Contrast, without and with the shade.
+struct Series {
+    std::vector<float> before;
+    std::vector<float> after;
+};
+
+struct Measured {
+    std::array<Series, Maps> edge;
+    std::array<Series, Maps> ring;
+    double mostLost = 0.0;       // Levels of a pixel below the darkest that the limit on the shade allows.
+    double mostGained = 0.0;     // Levels.
+    long changedByFigure = 0;    // Pixels beside a figure that differ from the picture without it.
+};
+
+struct Study {
+    std::array<Measured, Qualities.size()> qualities;
+    int views = 0;
+    // Means over the samples around the figures, to compare the rooms with real maps.
+    double light = 0.0;
+    double level = 0.0;
+    double samples = 0.0;
+};
+
+// A box figure as tall and as wide as a player. Its own coordinates have the feet at 0 and look along x.
+class FigureShape {
+public:
+    FigureShape(Vec feet, double yaw, double height) : feet(feet), cosYaw(std::cos(yaw)), sinYaw(std::sin(yaw)),
+        height(height) {
+        solids.Add(MakeBox({-5.0, -9.0, 0.0}, {4.0, -2.0, 32.0}));
+        solids.Add(MakeBox({-5.0, 2.0, 0.0}, {4.0, 9.0, 32.0}));
+        solids.Add(MakeBox({-6.0, -10.0, 32.0}, {6.0, 10.0, 58.0}));
+        solids.Add(MakeBox({-4.0, -15.0, 34.0}, {5.0, -10.0, 57.0}));
+        solids.Add(MakeBox({-4.0, 10.0, 34.0}, {5.0, 15.0, 57.0}));
+        solids.Add(MakeBox({-5.0, -5.0, 59.0}, {5.0, 5.0, 71.0}));
+    }
+
+    Hit Trace(Vec eye, Vec direction) const {
+        return solids.Trace(ToShape(eye - feet), ToShape(direction));
+    }
+
+    // How much of its light a side shows.
+    static double Shading(Vec normal) {
+        return 0.72 + 0.28 * normal.z + 0.1 * normal.x;
+    }
+
+    // The part of the screen that can show the figure.
+    Area Bounds(const Camera& camera) const {
+        constexpr double Side = 16.0;
+        constexpr double Top = 71.0;
+        double left = Width;
+        double top = Height;
+        double right = 0.0;
+        double bottom = 0.0;
+        for (int corner = 0; corner < 8; ++corner) {
+            const Vec place = feet + Vec{(corner & 1) != 0 ? Side : -Side, (corner & 2) != 0 ? Side : -Side,
+                (corner & 4) != 0 ? Top * height : 0.0};
+            const Vec line = place - camera.eye;
+            const double depth = std::max(Dot(line, camera.axes.forward), 1.0);
+            const double x = (Dot(line, camera.axes.right) / depth / camera.view.tanHalfWidth + 1.0) / 2.0 * Width;
+            const double y = (1.0 - Dot(line, camera.axes.up) / depth / camera.view.tanHalfHeight) / 2.0 * Height;
+            left = std::min(left, x);
+            right = std::max(right, x);
+            top = std::min(top, y);
+            bottom = std::max(bottom, y);
+        }
+        return {static_cast<int>(left), static_cast<int>(top), static_cast<int>(right) + 1,
+            static_cast<int>(bottom) + 1};
+    }
+
+private:
+    Vec ToShape(Vec line) const {
+        return {line.x * cosYaw + line.y * sinYaw, line.y * cosYaw - line.x * sinYaw, line.z / height};
+    }
+
+    Vec feet;
+    double cosYaw;
+    double sinYaw;
+    double height;
+    Solids solids;
+};
+
+struct SceneSample {
+    double depth = FarPlane;
+    Color texture{};
+    double light = 0.0;
+    bool isFigure = false;
+    double figureDepth = FarPlane;
+    double figureShading = 0.0;
+};
+
+// The part of one view around the figure.
+class Window {
+public:
+    Window(const Room& room, const Place& place, const Sighting& sighting)
+        : room(room), camera(Look(place.eye, place.feet + Vec{0.0, 0.0, MiddleOfPlayer * sighting.height}, Width,
+              Height, sighting.fieldOfView, Samples)),
+          shape(place.feet, std::atan2(camera.axes.forward.y, camera.axes.forward.x) + SidewaysTurn, sighting.height) {
+        const Area bounds = shape.Bounds(camera);
+        const int margin = figure_test::RingReach(bounds.bottom - bounds.top) + figure_test::EdgeStep;
+        area = {std::max(bounds.left - margin, 0), std::max(bounds.top - margin, 0),
+            std::min(bounds.right + margin, Width), std::min(bounds.bottom + margin, Height)};
+        columns = area.right - area.left;
+        rows = area.bottom - area.top;
+        ReadSamples();
+        floorLight = LightLevel(room.Light(place.feet, {0.0, 0.0, 1.0}));
+    }
+
+    const figure_test::Figure& Figure() const {
+        return figure;
+    }
+
+    int Pixels() const {
+        return columns * rows;
+    }
+
+    // Without textures, in levels.
+    double SumOfLight() const {
+        double sum = 0.0;
+        for (const SceneSample& sample : samples) {
+            sum += sample.light * White;
+        }
+        return sum;
+    }
+
+    // Pixels without any part of the figure that differ between two pictures.
+    long CountChangesOutside(const std::vector<std::uint8_t>& one, const std::vector<std::uint8_t>& other) const {
+        long changes = 0;
+        for (std::size_t pixel = 0; pixel < coverage.size(); ++pixel) {
+            const auto first = one.begin() + static_cast<std::ptrdiff_t>(pixel * figure_test::Channels);
+            const auto second = other.begin() + static_cast<std::ptrdiff_t>(pixel * figure_test::Channels);
+            const bool isSame = std::equal(first, first + figure_test::Channels, second);
+            changes += coverage[pixel] == 0 && !isSame ? 1 : 0;
+        }
+        return changes;
+    }
+
+    // The levels of the samples before the shade, with the noise that the walls have.
+    std::vector<Color> Walls(double brightness) const {
+        constexpr double Noise = 0.48;
+        std::vector<Color> levels(samples.size());
+        for (std::size_t index = 0; index < samples.size(); ++index) {
+            const double noise = Noise * PixelNoise(static_cast<int>(index / Samples));
+            for (std::size_t channel = 0; channel < levels[index].size(); ++channel) {
+                const double texture = TextureLevel(std::min(samples[index].texture[channel] * brightness, 1.0));
+                levels[index][channel] = Round(texture * samples[index].light * White + noise);
+            }
+        }
+        return levels;
+    }
+
+    // Players take their light from the floor below them.
+    void AddFigure(std::vector<Color>& levels, double texture) const {
+        for (std::size_t index = 0; index < samples.size(); ++index) {
+            if (samples[index].isFigure) {
+                for (double& channel : levels[index]) {
+                    channel = Round(floorLight * TextureLevel(texture) * samples[index].figureShading * White);
+                }
+            }
+        }
+    }
+
+    Occlusion MakeShade(Quality quality, const Constants& constants, Order order) const {
+        const auto depth = [this, order](int x, int y, int sample) {
+            const bool isInside = x >= area.left && x < area.right && y >= area.top && y < area.bottom;
+            if (isInside) {
+                const SceneSample& read = samples[static_cast<std::size_t>(PixelOf(x, y)) * Samples + sample];
+                return order == Order::AfterPlayers ? std::min(read.depth, read.figureDepth) : read.depth;
+            }
+            // The window holds the whole figure.
+            const SamplePlace place = PlaceOf(sample, Samples);
+            return StoredDepth(room.solids.Trace(camera.eye, camera.Direction(x + place.x, y + place.y)).distance);
+        };
+        return Occlusion(camera.view, quality, constants, depth, area);
+    }
+
+    // Shades all samples as the last pass does.
+    void Shade(const Occlusion& occlusion, std::vector<Color>& levels, Measured& measured, bool isWithoutFigure) const {
+        for (int pixel = 0; pixel < Pixels(); ++pixel) {
+            Color mean{};
+            Color* values = &levels[static_cast<std::size_t>(pixel) * Samples];
+            for (std::size_t channel = 0; channel < mean.size(); ++channel) {
+                double sum = 0.0;
+                for (int sample = 0; sample < Samples; ++sample) {
+                    sum += values[sample][channel];
+                }
+                mean[channel] = Round(sum / Samples);
+            }
+            const Cover cover = occlusion.Composite(area.left + pixel % columns, area.top + pixel / columns, mean);
+            for (int sample = 0; sample < Samples; ++sample) {
+                for (std::size_t channel = 0; channel < mean.size(); ++channel) {
+                    const double before = values[sample][channel];
+                    const double after = Blend(before, cover, static_cast<int>(channel));
+                    values[sample][channel] = after;
+                    if (isWithoutFigure) {
+                        constexpr double DarkestShare = 0.65;
+                        measured.mostLost = std::max(measured.mostLost, before * DarkestShare - after);
+                        measured.mostGained = std::max(measured.mostGained, after - before);
+                    }
+                }
+            }
+        }
+    }
+
+    std::vector<std::uint8_t> Resolve(const std::vector<Color>& levels) const {
+        std::vector<std::uint8_t> picture(static_cast<std::size_t>(Pixels()) * figure_test::Channels, 255);
+        for (int pixel = 0; pixel < Pixels(); ++pixel) {
+            for (std::size_t channel = 0; channel < Color().size(); ++channel) {
+                double sum = 0.0;
+                for (int sample = 0; sample < Samples; ++sample) {
+                    sum += levels[static_cast<std::size_t>(pixel) * Samples + sample][channel];
+                }
+                picture[static_cast<std::size_t>(pixel) * figure_test::Channels + channel] =
+                    static_cast<std::uint8_t>(Round(sum / Samples));
+            }
+        }
+        return picture;
+    }
+
+private:
+    static constexpr double MiddleOfPlayer = 36.0;
+    static constexpr double SidewaysTurn = 0.7; // The figure shows its front and one side.
+
+    static double Round(double level) {
+        return std::floor(std::clamp(level, 0.0, White) + 0.5);
+    }
+
+    int PixelOf(int x, int y) const {
+        return (y - area.top) * columns + x - area.left;
+    }
+
+    double PixelNoise(int pixel) const {
+        return ColorNoise(area.left + pixel % columns + 0.5, area.top + pixel / columns + 0.5);
+    }
+
+    void ReadSamples() {
+        samples.resize(static_cast<std::size_t>(Pixels()) * Samples);
+        coverage.resize(static_cast<std::size_t>(Pixels()));
+        for (int pixel = 0; pixel < Pixels(); ++pixel) {
+            int covered = 0;
+            Hit first;
+            double firstLight = 0.0;
+            for (int sample = 0; sample < Samples; ++sample) {
+                const SamplePlace place = PlaceOf(sample, Samples);
+                const Vec direction = camera.Direction(area.left + pixel % columns + place.x,
+                    area.top + pixel / columns + place.y);
+                SceneSample& read = samples[static_cast<std::size_t>(pixel) * Samples + sample];
+                const Hit hit = room.solids.Trace(camera.eye, direction);
+                if (hit.brush != NoBrush) {
+                    const Vec surface = camera.eye + direction * hit.distance;
+                    read.texture = room.Texture(hit.brush, surface);
+                    // The light of a map changes slowly, so the samples of a pixel on one surface share it.
+                    const bool isSameSurface = sample > 0 && hit.brush == first.brush &&
+                        Dot(hit.normal, first.normal) > 0.5;
+                    if (isSameSurface) {
+                        read.light = firstLight;
+                    } else {
+                        read.light = LightLevel(room.Light(surface, hit.normal));
+                    }
+                    if (sample == 0) {
+                        first = hit;
+                        firstLight = read.light;
+                    }
+                }
+                read.depth = StoredDepth(hit.distance);
+                const Hit figureHit = shape.Trace(camera.eye, direction);
+                if (figureHit.brush != NoBrush && figureHit.distance < hit.distance) {
+                    read.isFigure = true;
+                    read.figureDepth = StoredDepth(figureHit.distance);
+                    read.figureShading = FigureShape::Shading(figureHit.normal);
+                    ++covered;
+                }
+            }
+            coverage[static_cast<std::size_t>(pixel)] = static_cast<std::uint8_t>(covered * 255 / Samples);
+        }
+        figure = figure_test::FindFigure(coverage, columns, rows);
+    }
+
+    const Room& room;
+    Camera camera;
+    FigureShape shape;
+    Area area;
+    int columns = 0;
+    int rows = 0;
+    std::vector<SceneSample> samples;
+    std::vector<std::uint8_t> coverage;
+    figure_test::Figure figure;
+    double floorLight = 0.0;
+};
+
+// Three walls, three figures and both qualities in one view.
+void MeasureView(const Window& window, const Setup& setup, int map, Study& study) {
+    std::vector<Occlusion> shades;
+    std::vector<Occlusion> shadesWithoutFigure;
+    for (const Quality quality : Qualities) {
+        shades.push_back(window.MakeShade(quality, setup.constants, setup.order));
+        shadesWithoutFigure.push_back(window.MakeShade(quality, setup.constants, Order::BeforePlayers));
+    }
+    for (const double wallTexture : WallTextures) {
+        const std::vector<Color> walls = window.Walls(wallTexture);
+        for (const Color& level : walls) {
+            study.level += (level[0] + level[1] + level[2]) / 3.0;
+        }
+        study.light += window.SumOfLight();
+        study.samples += static_cast<double>(walls.size());
+        for (std::size_t quality = 0; quality < Qualities.size(); ++quality) {
+            Measured& measured = study.qualities[quality];
+            std::vector<Color> alone = walls;
+            window.Shade(shadesWithoutFigure[quality], alone, measured, true);
+            const std::vector<std::uint8_t> withoutFigure = window.Resolve(alone);
+            for (const double figureTexture : FigureTextures) {
+                std::vector<Color> plain = walls;
+                window.AddFigure(plain, figureTexture);
+                std::vector<Color> shaded = setup.order == Order::BeforePlayers ? alone : plain;
+                if (setup.order == Order::BeforePlayers) {
+                    window.AddFigure(shaded, figureTexture);
+                } else {
+                    window.Shade(shades[quality], shaded, measured, false);
+                }
+                const std::vector<std::uint8_t> picture = window.Resolve(shaded);
+                measured.changedByFigure += window.CountChangesOutside(picture, withoutFigure);
+                const Contrast before = figure_test::Measure(window.Resolve(plain), window.Figure());
+                const Contrast after = figure_test::Measure(picture, window.Figure());
+                const auto index = static_cast<std::size_t>(map);
+                measured.edge[index].before.push_back(before.edge);
+                measured.edge[index].after.push_back(after.edge);
+                measured.ring[index].before.push_back(before.ring);
+                measured.ring[index].after.push_back(after.ring);
+            }
+        }
+    }
+    ++study.views;
+}
+
+void Append(Series& all, const Series& more) {
+    all.before.insert(all.before.end(), more.before.begin(), more.before.end());
+    all.after.insert(all.after.end(), more.after.begin(), more.after.end());
+}
+
+void Merge(Study& all, const Study& more) {
+    for (std::size_t quality = 0; quality < Qualities.size(); ++quality) {
+        Measured& into = all.qualities[quality];
+        const Measured& from = more.qualities[quality];
+        for (std::size_t map = 0; map < from.edge.size(); ++map) {
+            Append(into.edge[map], from.edge[map]);
+            Append(into.ring[map], from.ring[map]);
+        }
+        into.mostLost = std::max(into.mostLost, from.mostLost);
+        into.mostGained = std::max(into.mostGained, from.mostGained);
+        into.changedByFigure += from.changedByFigure;
+    }
+    all.views += more.views;
+    all.light += more.light;
+    all.level += more.level;
+    all.samples += more.samples;
+}
+
+Study Run(const Setup& setup) {
+    const int rooms = setup.maps * RoomsPerMap;
+    std::vector<Study> parts(static_cast<std::size_t>(rooms));
+    const auto measureRoom = [&](int number) {
+        constexpr std::uint64_t Seed = 20261230;
+        const int map = number / RoomsPerMap;
+        const Room room = MakeRoom(map, number % RoomsPerMap);
+        Random random(Seed + static_cast<std::uint64_t>(number));
+        for (const Place& place : FindPlaces(room, setup.sighting, PlacesPerRoom, random)) {
+            const Window window(room, place, setup.sighting);
+            if (window.Figure().Usable()) {
+                MeasureView(window, setup, map, parts[static_cast<std::size_t>(number)]);
+            }
+        }
+    };
+    // Other suites run at the same time, so this one leaves some processors free.
+    constexpr int Workers = 6;
+    smoke_test::InParallel(Workers, [&](int worker) {
+        for (int number = worker; number < rooms; number += Workers) {
+            measureRoom(number);
+        }
+    });
+    Study study;
+    for (const Study& part : parts) {
+        Merge(study, part);
+    }
+    return study;
+}
+
+// Limits ----------------------------------------------------------------------
+
+struct FairLimits {
+    Limits all;
+    Limits map; // For the views of one map.
+};
+
+FairLimits UsualLimits() {
+    FairLimits limits;
+    limits.all.lowestMean = -1.2;
+    limits.all.highestMean = 0.3;
+    limits.all.largestChange = 16.0;
+    limits.all.crossingShare = 0.005;
+    limits.map.lowestMean = -2.5;
+    limits.map.highestMean = 0.5;
+    return limits;
+}
+
+void Print(const std::string& name, const Result& result, double lowestMap, double highestMap) {
+    std::printf("     %s: %zu figures, contrast %.2f to %.2f, mean %+.3f, by map %+.2f to %+.2f, 99 %% within %.2f, "
+                "%.2f %% beyond the limit, extremes %+.1f / %+.1f, weak %.2f to %.2f %%, lost %.2f %%, "
+                "gained %.2f %%\n",
+        name.c_str(), result.figures, result.before, result.after, result.mean, lowestMap, highestMap, result.size99,
+        100.0 * result.largeShare, result.lowest, result.highest, 100.0 * result.weakBefore, 100.0 * result.weakAfter,
+        100.0 * result.lost, 100.0 * result.gained);
+}
+
+bool IsFair(const std::string& name, const std::array<Series, Maps>& maps, const FairLimits& limits) {
+    Series all;
+    double lowest = 0.0;
+    double highest = 0.0;
+    for (const Series& map : maps) {
+        Append(all, map);
+        const Result result = Compare(map.before, map.after, limits.all.largeChange);
+        lowest = std::min(lowest, result.mean);
+        highest = std::max(highest, result.mean);
+    }
+    const Result result = Compare(all.before, all.after, limits.all.largeChange);
+    Print(name, result, lowest, highest);
+    return Passes(result, limits.all) && lowest >= limits.map.lowestMean && highest <= limits.map.highestMean;
+}
+
+void CheckStudy(Checks& checks, const Study& study, const FairLimits& limits) {
+    constexpr int FewestViews = 360;
+    checks.AtLeast("views", study.views, FewestViews);
+    std::printf("     mean light on the walls %.1f levels, with textures %.1f\n", study.light / study.samples,
+        study.level / study.samples);
+    for (std::size_t quality = 0; quality < Qualities.size(); ++quality) {
+        const std::string name = QualityNames[quality];
+        const Measured& measured = study.qualities[quality];
+        checks.True(name + ", contrast along the edge", IsFair("edge", measured.edge, limits));
+        checks.True(name + ", contrast with the ring", IsFair("ring", measured.ring, limits));
+        checks.AtMost(name + ", pixels beside a figure that it changes",
+            static_cast<double>(measured.changedByFigure), 0.0);
+        checks.AtMost(name + ", levels below 65 % of the pixel", measured.mostLost, 1.0);
+        checks.AtMost(name + ", levels that a pixel gains", measured.mostGained, 0.0);
+    }
+}
+
+void TestSighting(Checks& checks, const Sighting& sighting) {
+    SetGamma(2.2f, 0.0f);
+    Setup setup;
+    setup.sighting = sighting;
+    CheckStudy(checks, Run(setup), UsualLimits());
+}
+
+void TestBrightest(Checks& checks) {
+    SetGamma(3.0f, 2.0f);
+    Setup setup;
+    setup.sighting = CrouchingInCorner;
+    FairLimits limits = UsualLimits();
+    limits.all.lowestMean = -2.0;
+    limits.all.largeShare = 0.03;
+    // The design has no other limits for this setting.
+    limits.all.largestChange = White;
+    limits.all.moreWeakShare = 1.0;
+    limits.all.crossingShare = 1.0;
+    limits.map.lowestMean = -White;
+    limits.map.highestMean = White;
+    CheckStudy(checks, Run(setup), limits);
+}
+
+// The checks have to notice the mistakes that would make the effect unfair.
+void TestMistakes(Checks& checks) {
+    SetGamma(2.2f, 0.0f);
+    Setup setup;
+    setup.sighting = CrouchingInCorner;
+    setup.maps = 2;
+    setup.constants.strength = 1.0;
+    setup.constants.largestShade = 1.0;
+    const Study unlimited = Run(setup);
+    setup.constants = {};
+    setup.order = Order::AfterPlayers;
+    const Study late = Run(setup);
+    for (std::size_t quality = 0; quality < Qualities.size(); ++quality) {
+        const std::string name = QualityNames[quality];
+        const Measured& deep = unlimited.qualities[quality];
+        checks.AtLeast(name + ", levels below 65 % of the pixel without a limit on the shade", deep.mostLost, 2.0);
+        checks.True(name + ", the contrast along the edge is unfair then",
+            !IsFair("edge", deep.edge, UsualLimits()));
+        checks.True(name + ", the contrast with the ring too", !IsFair("ring", deep.ring, UsualLimits()));
+        checks.AtLeast(name + ", pixels beside a figure that it changes when players shade",
+            static_cast<double>(late.qualities[quality].changedByFigure), 1000.0);
+    }
+}
+
+} // namespace
+
+int main(int argumentCount, char** arguments) {
+    return smoke_test::RunCase(argumentCount, arguments, {
+        {"standing", [](Checks& checks) { TestSighting(checks, Anywhere); }},
+        {"standing-in-corner", [](Checks& checks) { TestSighting(checks, Corner); }},
+        {"crouching-in-corner", [](Checks& checks) { TestSighting(checks, CrouchingInCorner); }},
+        {"zoomed", [](Checks& checks) { TestSighting(checks, Zoomed); }},
+        {"brightest", TestBrightest},
+        {"mistakes", TestMistakes},
+    });
+}

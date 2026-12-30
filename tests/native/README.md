@@ -103,6 +103,23 @@ the next surface makes the step larger than it is without that light.
 
 A limit that shrinks where the light at the edge is dark gives more units with a larger step, also on dark walls.
 
+`ambient_occlusion` holds the formulas of ambient occlusion in double precision (`occlusion_reference.*`) for the tests
+of the GPU. The cases `ambient-occlusion-*` check them against values that follow from the shape of a scene: a flat wall
+loses nothing at any angle and distance, the shade grows evenly toward the edge of two walls and is deepest where three
+meet, and a railing leaves the wall far behind it alone. They also check the sizes of the small pictures, the darkest
+shade, the fade with the distance, the shade behind flat, matched and free fog (with the fog of
+`../volumetric_fog/fog_reference.*`), and that the noise hides the steps of a dark wall under shade without making a
+pixel brighter.
+
+The cases `ambient-occlusion-fairness-*` draw a box figure at 400 places in 40 generated rooms with niches, crates and
+stairs, with three wall and three figure brightnesses, at High and at Low, and compare how well it stands out with and
+without the shade. The rooms are matched to the stock maps in how well figures stand out without the shade, how many are
+hard to see, and how much darker a map's light is near corners. The limits come from the design; when one fails, lower
+the strength of the effect, not the limit. `mistakes` makes sure that the checks notice shade without its limits and
+shade that is calculated after the players are drawn. `figure_test.h` holds the measurement for every effect that changes
+the picture around players: the mean difference along the outline of a figure, and the difference between its outline and
+the ring around it.
+
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the
 same through the actual dialog and its controls on macOS.
