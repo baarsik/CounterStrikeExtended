@@ -21,7 +21,8 @@ add_executable(occlusion_formula_tests formula_tests.cpp
 target_include_directories(occlusion_formula_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../volumetric_fog"
     "${CSE_SRC}/engine" "${CSE_SRC}/public")
 add_executable(occlusion_fairness_tests fairness_tests.cpp gamma.cpp rooms.cpp)
-target_include_directories(occlusion_fairness_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(occlusion_fairness_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CSE_SRC}/engine"
+    "${CSE_SRC}/public")
 
 foreach(target occlusion_reference occlusion_formula_tests occlusion_fairness_tests)
     target_compile_features(${target} PRIVATE cxx_std_17)
@@ -40,6 +41,6 @@ endforeach()
 foreach(case pattern flat-wall edge-of-two-walls corner railing limits fog noise)
     add_test(NAME ambient-occlusion-${case} COMMAND occlusion_formula_tests ${case})
 endforeach()
-foreach(case standing standing-in-corner crouching-in-corner zoomed brightest mistakes)
+foreach(case standing standing-in-corner crouching-in-corner zoomed brightest mistakes night-vision)
     add_test(NAME ambient-occlusion-fairness-${case} COMMAND occlusion_fairness_tests ${case})
 endforeach()

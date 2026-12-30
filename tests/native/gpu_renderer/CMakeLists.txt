@@ -309,11 +309,13 @@ endforeach()
 include("${CSE_ROOT}/tests/native/ambient_occlusion_views/engine_view.cmake")
 cse_add_occlusion_engine_view(occlusion_engine_view)
 cse_add_fixture(gpu_occlusion_view_tests SOURCES occlusion_view_tests.cpp "${native}/../backend.cpp"
-  "${native}/legacy_dispatch.cpp" "${native}/frame_stream.cpp" LIBRARIES occlusion_engine_view ambient_occlusion)
-target_include_directories(gpu_occlusion_view_tests PRIVATE "${native}/.." "${CSE_ROOT}/src/engine")
+  "${native}/legacy_dispatch.cpp" "${native}/frame_stream.cpp" "${CSE_ROOT}/src/engine/night_vision_gpu.cpp"
+  LIBRARIES occlusion_engine_view ambient_occlusion)
+target_include_directories(gpu_occlusion_view_tests PRIVATE "${native}/.." "${CSE_ROOT}/src/engine"
+  "${CSE_ROOT}/src/public")
 target_compile_definitions(gpu_occlusion_view_tests PRIVATE CSE_ENABLE_GPU_RENDERER=1
   "CSE_GPU_DEBUG_DEVICE=$<IF:$<CONFIG:Debug>,1,0>")
-foreach(case strength-zero later-things passes)
+foreach(case strength-zero later-things passes night-vision)
   cse_add_driver_test(occlusion-view-${case} COMMAND gpu_occlusion_view_tests ${case})
 endforeach()
 

@@ -179,6 +179,7 @@ struct Result {
     double largeShare = 0.0;
     double weakBefore = 0.0;
     double weakAfter = 0.0;
+    double becameWeak = 0.0; // However little they changed. weakAfter - weakBefore also counts those that stopped.
     double lost = 0.0;       // From clear to clearly weak.
     double gained = 0.0;     // From weak to clearly clear.
 };
@@ -204,12 +205,13 @@ inline Result Compare(const std::vector<float>& before, const std::vector<float>
         add(result.largeShare, std::fabs(change) > largeChange);
         add(result.weakBefore, before[i] < WeakContrast);
         add(result.weakAfter, after[i] < WeakContrast);
+        add(result.becameWeak, before[i] >= WeakContrast && after[i] < WeakContrast);
         add(result.lost, before[i] >= WeakContrast && after[i] < WeakContrast * (1.0f - Clearly));
         add(result.gained, before[i] < WeakContrast && after[i] > WeakContrast * (1.0f + Clearly));
     }
     const double count = static_cast<double>(before.size());
     for (double* sum : {&result.before, &result.after, &result.mean, &result.largeShare, &result.weakBefore,
-             &result.weakAfter, &result.lost, &result.gained}) {
+             &result.weakAfter, &result.becameWeak, &result.lost, &result.gained}) {
         *sum /= count;
     }
     std::sort(sizes.begin(), sizes.end());

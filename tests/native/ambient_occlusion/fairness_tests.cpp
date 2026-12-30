@@ -1,9 +1,10 @@
-// How much ambient occlusion changes how well a player stands out, in generated rooms. The limits come from the design;
-// do not widen them to make a change pass.
+// How much ambient occlusion changes how well a player stands out in generated rooms, and how much darker it makes them
+// for night vision. The limits come from the design; do not widen them to make a change pass.
 
 #include "check.h"
 #include "figure_test.h"
 #include "gamma.h"
+#include "night_vision_policy.h"
 #include "occlusion_reference.h"
 #include "rooms.h"
 #include "scene.h"
@@ -15,6 +16,7 @@
 #include <limits>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -43,6 +45,7 @@ constexpr std::array<Quality, 2> Qualities = {Quality::High, Quality::Low};
 constexpr const char* QualityNames[] = {"High", "Low"};
 
 constexpr double Crouching = 0.65;
+constexpr double MiddleOfPlayer = 36.0; // Units above the feet of a standing one.
 constexpr double UsualField = 90.0;
 constexpr Sighting Anywhere = {200.0, 2500.0, false, 1.0, UsualField};
 constexpr Sighting Corner = {200.0, 2500.0, true, 1.0, UsualField};
@@ -278,7 +281,6 @@ public:
     }
 
 private:
-    static constexpr double MiddleOfPlayer = 36.0;
     static constexpr double SidewaysTurn = 0.7; // The figure shows its front and one side.
 
     static double Round(double level) {
@@ -471,11 +473,11 @@ FairLimits UsualLimits() {
 
 void Print(const std::string& name, const Result& result, double lowestMap, double highestMap) {
     std::printf("     %s: %zu figures, contrast %.2f to %.2f, mean %+.3f, by map %+.2f to %+.2f, 99 %% within %.2f, "
-                "%.2f %% beyond the limit, extremes %+.1f / %+.1f, weak %.2f to %.2f %%, lost %.2f %%, "
-                "gained %.2f %%\n",
+                "%.2f %% beyond the limit, extremes %+.1f / %+.1f, weak %.2f to %.2f %%, became weak %.2f %%, "
+                "lost %.2f %%, gained %.2f %%\n",
         name.c_str(), result.figures, result.before, result.after, result.mean, lowestMap, highestMap, result.size99,
         100.0 * result.largeShare, result.lowest, result.highest, 100.0 * result.weakBefore, 100.0 * result.weakAfter,
-        100.0 * result.lost, 100.0 * result.gained);
+        100.0 * result.becameWeak, 100.0 * result.lost, 100.0 * result.gained);
 }
 
 // limits holds those of one number of Contrast.
@@ -550,6 +552,151 @@ void TestBrightest(Checks& checks) {
     CheckStudy(checks, Run(setup), limits);
 }
 
+// The mean brightness of a whole view as night vision weighs it, in levels.
+struct ViewBrightness {
+    double usual = 0.0;
+    std::array<double, Qualities.size()> shaded{};
+};
+// One for each brightness of the walls.
+using WholeView = std::array<ViewBrightness, std::size(WallTextures)>;
+
+double BrightnessOf(const Color& color) {
+    const auto channel = [&color](std::size_t index) { return static_cast<float>(color[index]); };
+    return cse::nightvision::Luminance({channel(0), channel(1), channel(2)});
+}
+
+// Without the other player. Reads only some pixels, evenly spread, which is enough for a mean.
+WholeView MeasureWholeView(const Room& room, const Place& place, const Constants& constants) {
+    constexpr int Step = 8;
+    constexpr double Middle = 0.5;
+    const Camera camera = Look(place.eye, place.feet + Vec{0.0, 0.0, MiddleOfPlayer}, Width, Height, UsualField,
+        Samples);
+    const auto depth = [&](int x, int y, int sample) {
+        const SamplePlace at = PlaceOf(sample, Samples);
+        return StoredDepth(room.solids.Trace(camera.eye, camera.Direction(x + at.x, y + at.y)).distance);
+    };
+    std::vector<Occlusion> shades;
+    for (const Quality quality : Qualities) {
+        shades.emplace_back(camera.view, quality, constants, depth, Area{0, 0, Width, Height});
+    }
+    WholeView views{};
+    int pixels = 0;
+    for (int y = Step / 2; y < Height; y += Step) {
+        for (int x = Step / 2; x < Width; x += Step) {
+            ++pixels;
+            const Vec direction = camera.Direction(x + Middle, y + Middle);
+            const Hit hit = room.solids.Trace(camera.eye, direction);
+            if (hit.brush == NoBrush) {
+                continue;
+            }
+            const Vec surface = camera.eye + direction * hit.distance;
+            const Color texture = room.Texture(hit.brush, surface);
+            const double light = LightLevel(room.Light(surface, hit.normal));
+            for (std::size_t wall = 0; wall < views.size(); ++wall) {
+                Color scene;
+                for (std::size_t channel = 0; channel < scene.size(); ++channel) {
+                    const double level = TextureLevel(std::min(texture[channel] * WallTextures[wall], 1.0)) * light;
+                    scene[channel] = std::round(level * White);
+                }
+                views[wall].usual += BrightnessOf(scene);
+                for (std::size_t quality = 0; quality < shades.size(); ++quality) {
+                    const Cover cover = shades[quality].Composite(x, y, scene);
+                    Color shaded;
+                    for (std::size_t channel = 0; channel < shaded.size(); ++channel) {
+                        shaded[channel] = Blend(scene[channel], cover, static_cast<int>(channel));
+                    }
+                    views[wall].shaded[quality] += BrightnessOf(shaded);
+                }
+            }
+        }
+    }
+    for (ViewBrightness& view : views) {
+        view.usual /= pixels;
+        for (double& shaded : view.shaded) {
+            shaded /= pixels;
+        }
+    }
+    return views;
+}
+
+// One view in each room.
+std::vector<WholeView> MeasureWholeViews(const Sighting& sighting, const Constants& constants) {
+    constexpr int Rooms = Maps * RoomsPerMap;
+    std::vector<WholeView> views(Rooms);
+    std::vector<char> found(Rooms);
+    smoke_test::InParallel(Rooms, [&](int number) {
+        constexpr std::uint64_t Seed = 20261230;
+        const auto index = static_cast<std::size_t>(number);
+        const Room room = MakeRoom(number / RoomsPerMap, number % RoomsPerMap);
+        Random random(Seed + static_cast<std::uint64_t>(number));
+        const std::vector<Place> places = FindPlaces(room, sighting, 1, random);
+        if (!places.empty()) {
+            views[index] = MeasureWholeView(room, places[0], constants);
+            found[index] = 1;
+        }
+    });
+    std::vector<WholeView> result;
+    for (std::size_t index = 0; index < views.size(); ++index) {
+        if (found[index] != 0) {
+            result.push_back(views[index]);
+        }
+    }
+    return result;
+}
+
+// How much darker the shade makes whole views.
+struct Fall {
+    double usual = 0.0;        // Mean brightness without the shade, in levels.
+    double mean = 0.0;         // Levels.
+    double largest = 0.0;      // Levels, of one view.
+    double largestShare = 0.0; // Of the brightness of that view.
+};
+
+Fall FallOf(const std::vector<WholeView>& views, std::size_t wall, std::size_t quality) {
+    Fall fall;
+    for (const WholeView& view : views) {
+        const double change = view[wall].usual - view[wall].shaded[quality];
+        fall.usual += view[wall].usual;
+        fall.mean += change;
+        fall.largest = std::max(fall.largest, change);
+        fall.largestShare = std::max(fall.largestShare, change / view[wall].usual);
+    }
+    fall.usual /= static_cast<double>(views.size());
+    fall.mean /= static_cast<double>(views.size());
+    return fall;
+}
+
+// Night vision amplifies by a number divided by the brightness that it measures, so it undoes a part of the shade.
+void TestNightVision(Checks& checks) {
+    SetGamma(2.2f, 0.0f);
+    constexpr int FewestViews = 36;
+    constexpr double LeastFall = 0.1; // Levels. Shows that the views have shade.
+    bool hasShade = true;
+    double mean = 0.0;
+    double largest = 0.0;
+    double largestShare = 0.0;
+    for (const auto& [place, sighting] : {std::pair{"anywhere", Anywhere}, {"at a corner", Corner}}) {
+        const std::vector<WholeView> views = MeasureWholeViews(sighting, {});
+        checks.AtLeast(std::string("views of a player ") + place, static_cast<double>(views.size()), FewestViews);
+        for (std::size_t quality = 0; quality < Qualities.size(); ++quality) {
+            for (std::size_t wall = 0; wall < std::size(WallTextures); ++wall) {
+                const Fall fall = FallOf(views, wall, quality);
+                std::printf("     %s, %s, walls %.2f: %.2f levels, %.3f less with shade, at most %.3f or %.2f %%\n",
+                    place, QualityNames[quality], WallTextures[wall], fall.usual, fall.mean, fall.largest,
+                    100.0 * fall.largestShare);
+                hasShade = hasShade && fall.mean > LeastFall;
+                mean = std::max(mean, fall.mean);
+                largest = std::max(largest, fall.largest);
+                largestShare = std::max(largestShare, fall.largestShare);
+            }
+        }
+    }
+    checks.True("the shade makes every kind of view darker", hasShade);
+    checks.AtMost("levels that the brightness falls on average", mean, 1.0);
+    checks.AtMost("levels that it falls in one view", largest, 2.0);
+    checks.AtMost("the same as a share of the brightness", largestShare, 0.0125);
+}
+
 // The checks have to notice the mistakes that would make the effect unfair.
 void TestMistakes(Checks& checks) {
     SetGamma(2.2f, 0.0f);
@@ -583,5 +730,6 @@ int main(int argumentCount, char** arguments) {
         {"zoomed", [](Checks& checks) { TestSighting(checks, Zoomed); }},
         {"brightest", TestBrightest},
         {"mistakes", TestMistakes},
+        {"night-vision", TestNightVision},
     });
 }

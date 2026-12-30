@@ -1,12 +1,15 @@
 // Ambient occlusion in whole views, which the engine's own functions draw through the real backend: without strength
-// the other order of drawing shows the same picture, the shade falls only on the solid parts of the map, and it costs
-// no more passes than it needs.
+// the other order of drawing shows the same picture, the shade falls only on the solid parts of the map, it costs no
+// more passes than it needs, and night vision measures nearly the same brightness.
 #include "ambient_occlusion.h"
 #include "backend.h"
 #include "engine_view.h"
 #include "gpu_session.h"
+#include "legacy_dispatch.h"
+#include "night_vision.h"
 #include "session_fixture.h"
 
+#include <cmath>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -24,6 +27,18 @@ std::string error;
 std::string console;
 
 }
+
+extern decltype(&glClear) qglClear;
+extern decltype(&glClearColor) qglClearColor;
+
+namespace cse::radar {
+
+// The backend keeps its device in these tests.
+std::uint64_t GraphicsGeneration() {
+    return 1;
+}
+
+} // namespace cse::radar
 
 [[noreturn]] void Sys_Error(const char* format, ...) {
     va_list arguments;
@@ -245,6 +260,126 @@ void Passes() {
     }
 }
 
+// One step of night vision without grain. The first one forgets everything and adapts to the picture at once, the later
+// ones keep that.
+void ApplyNightVision(bool first, int x, int y, int width, int height) {
+    cse::nightvision::Frame frame{};
+    frame.style = cse::nightvision::Style::GreenPhosphor;
+    frame.exposureEv = cse::nightvision::kMaximumExposureEv;
+    frame.resetAdaptation = first;
+    CHECK(cse::nightvision::ApplyGpuNightVision(frame, x, y, width, height) == cse::nightvision::GpuPass::Applied);
+}
+
+void AdaptToView(int x, int y, int width, int height) {
+    ApplyNightVision(true, x, y, width, height);
+}
+
+void ClearPicture(int grey) {
+    const float level = static_cast<float>(grey) / cse::nightvision::kChannelMaximum;
+    qglClearColor(level, level, level, 1.0f);
+    qglClear(GL_COLOR_BUFFER_BIT);
+}
+
+// The brightness that night vision has adapted to, in levels. Only its shaders know that number, but the gain depends
+// on nothing else, so the middle of some grey pictures tells it. Each of them is off by up to half a level of the
+// screen, their mean by much less.
+double AdaptedBrightness() {
+    constexpr int kDarkest = 16;
+    constexpr int kBrightest = 80;
+    constexpr int kFewestPictures = 10;
+    // Where the color depends on the gain the most, and without a halo.
+    constexpr double kLowestTone = 0.3;
+    constexpr double kHighestTone = 0.58;
+    constexpr int kGreen = 1;
+    using namespace cse::nightvision;
+    double sum = 0.0;
+    int count = 0;
+    for (int grey = kDarkest; grey <= kBrightest; ++grey) {
+        ClearPicture(grey);
+        ApplyNightVision(false, 0, 0, kWidth, kHeight);
+        std::uint8_t pixel[kChannels];
+        CHECK(BackendReadPixels(false, kWidth / 2, kHeight / 2, 1, 1, kChannels, 1, pixel));
+        const double tone = (pixel[kGreen] / kChannelMaximum - kGreenShadow.g) / (kGreenMid.g - kGreenShadow.g) *
+            kRampMidpoint;
+        if (tone < kLowestTone || tone > kHighestTone) {
+            continue;
+        }
+        const double gain = -std::log(1.0 - tone) / kToneShoulder / (grey / kChannelMaximum);
+        CHECK(gain > kMinimumGain && gain < kMaximumGain);
+        sum += kTargetBrightness * std::exp2(kMaximumExposureEv) / gain * kChannelMaximum;
+        ++count;
+    }
+    CHECK(count >= kFewestPictures);
+    return sum / count;
+}
+
+// In levels.
+struct Brightness {
+    double view;     // The mean of the finished view.
+    double measured; // What night vision has adapted to.
+};
+double viewBrightness = 0.0;
+
+void MeasureAndAdaptToView(int x, int y, int width, int height) {
+    CHECK(x == 0 && y == 0 && width == kWidth && height == kHeight);
+    Picture picture(kPixels * kChannels);
+    CHECK(BackendReadPixels(false, x, y, width, height, kChannels, 1, picture.data()));
+    double sum = 0.0;
+    for (int pixel = 0; pixel < kPixels; ++pixel) {
+        const std::uint8_t* color = &picture[pixel * kChannels];
+        sum += cse::nightvision::Luminance({static_cast<float>(color[0]), static_cast<float>(color[1]),
+            static_cast<float>(color[2])});
+    }
+    viewBrightness = sum / kPixels;
+    AdaptToView(x, y, width, height);
+}
+
+Brightness MeasureView(bool allowed, float strength) {
+    settings.allowed = allowed;
+    settings.strength = strength;
+    settings.nightVision = MeasureAndAdaptToView;
+    BeginBackendFrame(kWidth, kHeight);
+    DrawView();
+    const Brightness brightness = {viewBrightness, AdaptedBrightness()};
+    PresentBackendFrame(false, true);
+    CHECK(console.empty() && AmbientOcclusion_MayDraw());
+    return brightness;
+}
+
+// Night vision amplifies by a number divided by the brightness of the finished view, so it sees the shade.
+void NightVision() {
+    constexpr float kGameStrength = -1.0f;
+    // Of AdaptedBrightness.
+    constexpr double kLargestError = 0.3;
+    // Each of the passes that find the mean rounds to whole levels, mostly in the same direction.
+    constexpr double kLargestRounding = 3.0;
+    // So the result falls by whole levels too.
+    constexpr double kStep = 1.0;
+    constexpr double kLeastFall = 0.2;
+    constexpr double kLargestFall = 0.7;
+    const Engine engine(kDefaultSceneSamples);
+    for (const int grey : {60, 100, 140}) {
+        BeginBackendFrame(kWidth, kHeight);
+        ClearPicture(grey);
+        AdaptToView(0, 0, kWidth, kHeight);
+        const double measured = AdaptedBrightness();
+        PresentBackendFrame(false, true);
+        std::printf("a grey picture of %d levels: measured %.2f\n", grey, measured);
+        CHECK(std::fabs(measured - grey) < kLargestError);
+    }
+    for (const bool highQuality : {true, false}) {
+        settings.highQuality = highQuality;
+        const Brightness usual = MeasureView(false, kGameStrength);
+        const Brightness shaded = MeasureView(true, kGameStrength);
+        std::printf("%s quality: %.2f levels, %.2f with shade; measured %.2f and %.2f\n",
+            highQuality ? "high" : "low", usual.view, shaded.view, usual.measured, shaded.measured);
+        const double fall = usual.view - shaded.view;
+        CHECK(fall > kLeastFall && fall < kLargestFall);
+        CHECK(std::fabs(usual.measured - usual.view) < kLargestRounding);
+        CHECK(std::fabs(usual.measured - shaded.measured - fall) < kStep + kLargestError);
+    }
+}
+
 struct Case {
     const char* name;
     void (*run)();
@@ -254,6 +389,7 @@ constexpr Case kCases[] = {
     {"strength-zero", StrengthZero},
     {"later-things", LaterThings},
     {"passes", Passes},
+    {"night-vision", NightVision},
 };
 
 } // namespace
