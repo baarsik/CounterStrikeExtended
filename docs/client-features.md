@@ -212,7 +212,7 @@ water, which see the fog of the water instead.
 - OpenGL shows free fog as a denser and darker flat fog. If the server requires the feature, a map with free fog cannot
   be joined with OpenGL, and the message says to choose another renderer.
 - Matched fog is flat until the light of the map has been worked out, at most a few seconds after the map starts.
-- Free fog makes the map load longer instead. After 10 seconds the game starts with the flat replacement and changes to
+- Free fog can make the map load longer instead. After 10 seconds the game starts with the flat replacement and changes to
   free fog when it is ready.
 - If the light of a map cannot be worked out, or the graphics card runs out of memory, the fog stays flat for that map
   and the console says so. If this happens during the map, nobody has to leave.
@@ -226,10 +226,10 @@ water, which see the fog of the water instead.
 Fog that can be turned off also stops in waist-deep water, as in the game. Fog that cannot be turned off stays there.
 
 **Memory and loading.** On maps with fog the feature needs about 9 MB of graphics memory at High and 4 MB at Low. The
-sun and sky of the map take another 0.2 to 2 MB, or up to 13 MB with free fog at High. Working them out takes 0.2 to 1.7
-seconds for matched and 0.5 to 4 seconds for free fog on one core of an Apple M5 Max. The game uses up to eight
-cores, so only free fog on a slow processor takes noticeably longer to load. Without fog nothing is worked out and no
-memory is used.
+sun and sky of the map take up to 2 MB more, or up to 13 MB with free fog at High. Working them out takes up to 1.1
+seconds for matched and up to 5 seconds for free fog on one core of an Apple M5 Max. The game uses up to eight cores and
+needed at most 0.7 seconds there, so only free fog on a slow processor can take noticeably longer to load. Without fog
+nothing is worked out and no memory is used.
 
 **Effect quality** makes the fog cheaper as well. With Low the edges between light and shade are coarser, above all in
 free fog. A change applies at once, except for the detail of the sunlight in free fog, which changes with the next map.
