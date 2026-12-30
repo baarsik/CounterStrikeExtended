@@ -14,7 +14,8 @@ function(cse_add_occlusion_engine_view target)
         WaterSinIndex WaterVertex D_SetFadeColor EmitWireFrameWaterPolys EmitWaterPolys)
     set(draw_functions GL_SelectTexture GL_Bind)
     set(surface_functions GL_DisableMultitexture GL_EnableMultitexture R_DrawWaterChain DrawTextureChains
-        DrawGLPoly R_SetRenderMode R_DrawSequentialPoly R_RecursiveWorldNode R_DrawWorld R_DrawSkyAndWater R_DrawBrushModel)
+        DrawGLPoly R_SetRenderMode R_DrawSequentialPoly R_RecursiveWorldNode R_DrawWorld
+        R_DrawSkyAndWater R_DrawBrushModel)
     set(triangle_functions R_RenderFinalFog)
     set(main_functions R_RotateForEntity R_IsSolidBrushEntity R_DrawOtherEntity R_DrawSpriteEntities
         R_DrawEntitiesOnList R_DrawSolidBrushEntities R_DrawOtherEntities R_DrawSkyAndWaterAfterBrushes

@@ -1,7 +1,7 @@
 #pragma once
 
-// How the work of the render thread for one map went. The game's thread asks before each view. Work that is still queued
-// when the map ends keeps the object of its own map.
+// How the work of the render thread for one map went. The game's thread asks before each view. Work that is still
+// queued when the map ends keeps the object of its own map.
 
 #include <atomic>
 #include <mutex>

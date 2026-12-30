@@ -117,9 +117,9 @@ bool ViewShowsShade() {
         cl.waterlevel <= kDeepestLevelWithShade && !gl_texsort && !mirror;
 }
 
-// The game decides about the fog of the next view while it draws a view, but switches it on only after the world. So the
-// first view with fog has a world without it, and the first one without fog can still have it in the world. False if the
-// world has a fog that is not known, which the shade would darken.
+// The game decides about the fog of the next view while it draws a view, but switches it on only after the world. So
+// the first view with fog has a world without it, and the first one without fog can still have it in the world. False
+// if the world has a fog that is not known, which the shade would darken.
 bool MatchFogOfWorld(render::EffectFog& fog) {
     const render::RasterState& raster = render::BackendRecorder()->State().raster;
     if (!raster.enabled[static_cast<std::size_t>(render::Capability::Fog)]) {
@@ -222,7 +222,8 @@ void AmbientOcclusion_DrawView() {
     if (!view.shaded) {
         return;
     }
-    // The shader reads the color of the scene without its samples. Resolving that at the end of these draws saves a pass.
+    // The shader reads the color of the scene without its samples. Resolving that at the end of these draws saves a
+    // pass.
     constexpr bool kResolve = true;
     cse::render::FlushBackend(kResolve);
     target.thread->Post([to = target, outcome = map.outcome, frame = view.frame]() {
