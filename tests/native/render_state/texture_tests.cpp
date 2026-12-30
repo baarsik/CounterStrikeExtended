@@ -270,7 +270,8 @@ void PackedTexels() {
     Check(store.Upload(state, TextureTarget::Texture2D, part, rows, true) == Status::Ok, "part of a packed page");
     auto expected = page.bytes;
     for (const std::size_t texel : {5, 6, 9, 10}) {
-        std::fill_n(expected.begin() + static_cast<std::ptrdiff_t>(texel * kTexelBytes), kTexelBytes, 0xa5);
+        std::fill_n(expected.begin() + static_cast<std::ptrdiff_t>(texel * kTexelBytes), kTexelBytes,
+            static_cast<unsigned char>(0xa5));
     }
     const auto second = current();
     Check(second->levels.at(0)->pixels == expected && second->levels.at(0)->internal == InternalFormat::RGB10A2,
