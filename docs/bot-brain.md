@@ -97,9 +97,11 @@ jump height, as `World::BuildGraph` does for every world the server creates
   way down, as out of a vent; jumps and crouch jumps with their rise, where the
   hull fits through the arc; gaps, found by simulating a running jump with
   `PlayerMover` frame by frame, with the slowest run-up that still lands;
-  and ladders, joining every floor along a `func_ladder` that sees it. Each
+  and ladders, joining every floor along a `func_ladder` that sees it, or from
+  which a body gets to touch it, but below its top none behind it. Each
   ladder link names its ladder (`NavLink::record` in `NavGraph::Ladders()`):
-  the box, and the side of it that has room for a climber.
+  the box, and the side of it that has room for a climber; of a box as thick as it
+  is wide, the side where a climber has room to touch it.
 - **Jumps are tried.** Of the places two areas have for a jump or crouch jump, the
   graph takes one that works. A simulated player tries up to four of them, the lowest
   rise first, from the takeoff, from 16 and 8 units before it and from the side,
@@ -128,6 +130,13 @@ jump height, as `World::BuildGraph` does for every world the server creates
   Bots are as easy to tell from people as before: the detector described under
   [Learned ways](#learned-ways) gives 0.836 on de_dust2 and 0.856 on de_nuke, against
   0.829 and 0.851, with 0.01 to 0.02 between games of the same build.
+- **Gaps are tried** in the same way, with the steering of
+  [`map/gaps.h`](../src/botbrain/map/gaps.h): from a stand at the takeoff and 24
+  units around it. Of the places two areas have for one, those that ask for the shortest
+  leap come first. A gap that never lands is left out where there is another way.
+  On the 25 stock maps this leaves 3,619 of 4,050 links, and simulated players that begin
+  them from anywhere near land about nine times in ten, against 18 in 100 before, when the
+  route jumped from where it was.
 - **Areas.** Samples that walk to each other both ways on one plane merge
   into rectangles of up to 16 by 16 cells; ground no player reaches from a
   spawn (roofs, sealed spaces) is dropped. An area link keeps the boundary
@@ -178,9 +187,9 @@ jump height, as `World::BuildGraph` does for every world the server creates
   weapons and low jumps alike. How tired a player is right now belongs to the
   player, not to the ability: the route is told it.
 - **Paths.** `FindPath` is A* over areas by time. A drop off crouch-only
-  ground more than 52 units high costs 2 s more than the way across and the
-  fall, in proportion more for slower players: that is about how long a ducked
-  player creeps over the edge, so a ladder or a detour that is quicker wins. A jump
+  ground more than 52 units high costs 0.6 s more than the way across and the
+  fall: that is about how much longer the hop off the edge takes, so a ladder or a
+  detour that is quicker wins. A jump
   costs what the simulated player took. One soon after another costs the wait for
   legs that get the player up there again too (`NavGraph::RestSeconds`), besides the
   flight and the walk between the two: a crouch jump of 58 units needs over a second
@@ -196,22 +205,36 @@ jump height, as `World::BuildGraph` does for every world the server creates
   that explodes and one the world was not told of are walls until they are
   gone. `Smooth` pulls a path
   tight through the area boundaries (the simple stupid funnel algorithm),
-  keeping each special move's takeoff and landing.
+  keeping each special move's takeoff and landing. The boundaries are where the
+  middles of bodies were tried, 16 units apart, so a tight line may still cut a
+  wall's corner. Given the map, `Smooth` moves a ducked body along each line
+  (`WalksStraight`) and has the way go round what is hit: up to 40 units aside, or
+  through the middles of the boundaries.
+  Where something breakable is gone, only the breakables by the line are tried one by one.
 
 [`map/route.h`](../src/botbrain/map/route.h) leads one bot along such a path
 (`bb_route_*` in the interface): it plans for the bot's movement, replans when
 the destination moves, the bot strays or falls, and every three seconds, and
-gives the goal a distance ahead along the way. Walking stays the policy's;
+gives the goal a distance ahead along the way. Before a corner the bot heads for that
+until the way behind it is clear. Beside its line, with a wall between it and the next
+point, it is led back onto the line, and if a wall hides all of that it gets a new way
+after half a second. Along a wall to a doorway it presses into the wall too for the last 40
+units, and so slides in: one that turned only once it was there ran past by all it runs
+until it reacts, turned back and ran past again, for good. At rest against the edge of an opening
+it steps aside by as much as it takes. A bot that runs for 1.25 s and does not come 32 units
+nearer to its goal is led straight from point to point for 2 s, unless the goal itself moved
+on, as a teammate does that it follows. Walking stays the policy's;
 through a jump, crouch jump, gap, drop, ladder, lift or teleport the route moves the bot
 itself, from the takeoff to the landing, jumping at the edge and ducking in
 the air where the move needs it, and aims the view on ladders. A drop off
 crouch-only ground keeps the bot ducked until it lands. A move that
-has not landed after 2.5 s failed, a jump or crouch jump after 5 s, and the route plans
+has not landed after 2.5 s failed, a jump, crouch jump or gap after 5 s, and the route plans
 around it for 20 s: planned again at once, a bot blocked at a takeoff on
 de_dust2 tried the same jump for 8 s and more. A ladder may take 8 s and a
 ducked drop 7 s, longer for a player slower than 250 units a second and at
-most 12 s, as friction near a ledge all but stops a ducked player. A ducked
-drop also fails as soon as the bot stands more than 20 units below its landing.
+most 12 s. Friction near a deep ledge takes more speed from a slow ducked player than
+its legs give it, so it would creep for two seconds and more; it hops off, also onto a
+ladder below. A ducked drop also fails as soon as the bot stands more than 20 units below its landing.
 
 A jump or crouch jump goes as a person does it. A bot that comes running at a low ledge
 jumps as it comes, and brakes in the air to come down on a narrow top. Any other lines
@@ -229,6 +252,17 @@ stands a little in from the edge, or hangs on a ladder there. After two jumps th
 missed, or 2 s without getting to the start, it has failed. A jump that did not get it
 off the ground is no try, and it lines up again: while a bot throws a grenade the host
 takes its jumps away, for a second or more. The view stays the policy's.
+
+Over a gap a bot goes at once if it comes running fast enough along it. Any other steps
+back first, 24 to 96 units as there is ground for, runs up and jumps at the edge, or from a
+stand where only that lands. It ducks in the air where only that gets it up there, and
+brakes to come down where it should.
+The route tries by the game's rules which of these lands from where the bot is; if none
+does, it takes another way for 20 s without a jump.
+
+A move that landed twice within 15 s leads to where the bot falls off again. For the next 20 s
+plans count it as open only after those, with moves up to 48 units beside it: the bot takes
+another way that is quicker than waiting would be, and the same one where there is no other.
 
 - **Breaking.** With `BB_MOVEMENT_BREAKS` a route leads through breakables where
   that is quicker, and has the bot break them (`BB_ROUTE_BREAK`): turn the view
@@ -301,7 +335,8 @@ takes its jumps away, for a second or more. The view stays the policy's.
   player climbs at a third of the speed and does not get off the ground at the
   foot; into a crouch-only place it stays ducked until it stands there. At the
   height of its landing it moves along the face, goes over the top,
-  lowers itself onto the floor or jumps off, whichever leads there; a jump leaves
+  lowers itself onto the floor or jumps off, whichever leads there; one that sank onto
+  the ladder's top, where no key moves it, jumps up from there. A jump leaves
   the face at 270 units a second, so in the air the bot brakes for a narrow
   ledge. On the way down it slows before the edge and begins to look down as it
   steps off. A bot that
@@ -437,7 +472,7 @@ nothing of the engine, decides what to tell of and writes the text:
 
 ```
 bot_brain: map de_dust2 crc 451b6da9 ways 77 graph 673d9294
-bot_brain: settings de_dust2 log 2 brain 2 type bbot model bc81af88 model-t 0 temperature 1 onset 1 odds-off 15 pace 1 team 1 nav 1 lookout 0 hurry 0 sidestep 0 senses 1 any-weapon 0 break 1 blocks 0 ladders 1 ways 1 ride 0 nade-presence 1 nade-places 0 nade-lead 1 looks 2 looks-rein 0.3 looks-model 9db74dd8
+bot_brain: settings de_dust2 log 2 brain 2 type bbot model bc81af88 model-t 0 temperature 1 onset 1 odds-off 15 pace 1 team 1 nav 1 lookout 0 hurry 0 sidestep 0 senses 1 any-weapon 0 break 1 blocks 0 ladders 1 ways 1 ride 0 nade-presence 1 nade-places 0 nade-lead 1 nade-run 1 looks 2 looks-rein 0.3 looks-model 9db74dd8
 bot_brain: skill de_dust2 3 team ct reaction 0.268 settle 0.331 preaim-cut 0.73
 bot_brain: failed de_dust2 (1158 2587 96) -> (1294 2595 129) way time after 2.5 s enemy no tries 1 took-off (1181 2589 96) speed 157 rest 9.9 rose 45/33 touched (1216 2597 96) at (1248 2598 96)
 bot_brain: landed de_dust2 (-1368 2568 10) -> (-1368 2584 64) crouchjump after 1.4 s enemy no tries 1 took-off (-1371 2567 10) speed 154 rest 1.5 rose 54/54 touched (-1367 2576 64) at (-1368 2583 64)
@@ -466,15 +501,16 @@ should pass over keys it does not know.
   models' files, `0` for none. `type` is the [type](#zbot-or-bbot) of the bots in the
   game and `brain` how they play, which is always `2` for `bbot`, whatever `bot_brain`
   says. A new such cvar belongs in the table of `BrainSettings` in the adapter.
-  `looks`, `looks-rein` and `looks-model` are there only with `bot_brain_looks` on.
+  `looks`, `looks-rein` and `looks-model` are there only with `bot_brain_looks` on. `stops` is `1` where
+  bots [stop where people stop](#stops) and `0` with `bot_brain_stops 0` or without the files for it.
   `model-version`, `model-t-version` (`0` for no such model) and `decision-rate`, how often
   a second the model decides, are there only when one is a [model that draws
   turns](#models-that-draw-turns), and `seed` only then and with `bot_brain_seed` set. Without it the
   line `start` has the seed. Where the terrorists have a model of their own, theirs is
   `decision-rate-t` and the first the CTs'. `places` is there only when one is told of
   [places](#places): `table`, or `shape` on a map without a table. `course-plan` is there, as `1`, only
-  when a coordinator goes by [where its bots went](#where-its-bots-went). Bots of a model that draws turns leave out `looks`, `odds-off`, `pace`, `onset`,
-  `hurry`, `sidestep` and `lookout`.
+  when a coordinator goes by [where its bots went](#where-its-bots-went). Bots of a model that draws
+  turns leave out `looks`, `stops`, `odds-off`, `pace`, `onset`, `hurry`, `sidestep` and `lookout`.
 - `start` comes once a map, after `settings`, where a model [draws turns](#models-that-draw-turns) and
   `bot_brain_seed` is `0`. `seed` is the number that the server took from the clock as it started: given to
   `bot_brain_seed`, it brings back the habits of the bots' first lives. Only the log tells it.
@@ -568,7 +604,8 @@ should pass over keys it does not know.
   - `route`, which steers over a jump, a ladder and the like;
   - `fetch` (to a dropped bomb), `regroup` (waits for its team or for hostages), `errand`
     (the last stretch to a hostage or into the zone) and `talk` (to a hostage);
-  - `task`, ZBot to finish what it is about, and `zbot`, which runs the bot outright.
+  - `task`, ZBot to finish what it is about, and `zbot`, which runs the bot outright;
+  - `throw`, `bot_brain_grenade_run` while the bot throws a grenade.
 - `senses`, after `round` at the start of a round and at the end of a map, counts what
   smoke and flashes did to learned bots in the last round: the flashes that hit them and
   the time they were blind, and the most clouds at once. They were `hidden` from an
@@ -906,15 +943,17 @@ How to choose:
 
 ##### What bbot is made of
 
-The game comes with one bbot, tested as a whole in 12 games at Expert:
+The game comes with one bbot, tested as a whole in 12 games at Expert, all but its stops, which came later:
 
 | Part | File or setting |
 | --- | --- |
 | The policy: movement, fire, and the view in fights | `botbrain/policy.bbmodel` |
 | [Held looks](#looks): where bots look while no enemy is about, and how they turn there | `botbrain/looks.bbintent`, `bot_brain_looks 2` |
+| [Stops](#stops): where bots stand still while no enemy is about, for de_dust2, de_inferno, de_nuke and de_train | `maps/<map>.bbopen`, `botbrain/stops.bbstops`, `bot_brain_stops 1` |
 | Where a team goes | `botbrain/coordinator.bbteam`, `bot_brain_team 1` |
 | Where enemies [show up](#threats), and [likely are](#presence) at a time of the round, for de_dust2, de_inferno, de_nuke and de_train | `maps/<map>.bbthreat`, `maps/<map>.bbpresence` |
 | Grenades only at places where enemies are likely, planned from where the bot will be | `bot_brain_grenade_presence 1`, `bot_brain_grenade_lead 1` |
+| Runs on while it throws, and puts the grenade away once it sees an enemy | `bot_brain_grenade_run 1` |
 | How often a still bot starts to act: as the policy learned, in self-play that held it to people's chances | `bot_brain_onset 1` |
 | Rules that this policy learned to do without | `bot_brain_odds_off 15`, `bot_brain_sidestep 0` |
 
@@ -945,8 +984,10 @@ bot_brain_sidestep 1
 bot_brain_hurry 1
 bot_brain_lookout 1
 bot_brain_looks 0
+bot_brain_stops 0
 bot_brain_grenade_presence 0
 bot_brain_grenade_lead 0
+bot_brain_grenade_run 0
 ```
 
 A configuration that already names one of these settings keeps its value. The server cannot tell whether a policy
@@ -954,7 +995,8 @@ wants the old settings or the new ones and says nothing about it: an older polic
 starts to turn and move far more often than people do. A policy file
 of another version is refused, no bbot joins, and the console says so.
 Without `looks.bbintent` bots play on and the policy turns their view; the console says that once a map. Without
-a map's `.bbpresence` grenades go by the other conditions alone.
+a map's `.bbpresence` grenades go by the other conditions alone. Without its `.bbopen`, or without
+`stops.bbstops`, bots stop as the policy learned. The console names a file that is broken or does not fit the map.
 
 ZBot, `bot_type zbot`, is still the default and is not touched by any of this.
 
@@ -1114,8 +1156,8 @@ The adapter keeps some of ZBot's judgement over the policy:
   gravity, bounces and hops along the floor, bursts nearest the spot: a sweep
   of pitches toward it, then nearby views. Traces pass through sky, in which
   a real grenade stalls, so a flight entering sky is no throw. The flight
-  carries the thrower's velocity, as the game's does, and the policy keeps
-  moving the bot: players stood a quarter of the time they held a grenade
+  carries the thrower's velocity, as the game's does, and the bot keeps
+  moving: players stood a quarter of the time they held a grenade
   and ran two fifths of it, while bots that stood to throw stood four
   fifths. The bot takes the grenade out, turns to the view, closing the gap
   by a factor of e every 0.15 s, and pulls the pin; with the pin out it aims
@@ -1130,7 +1172,7 @@ The adapter keeps some of ZBot's judgement over the policy:
   hunted (`cse.patch` lets it keep one the adapter planned). ZBot takes a
   grenade out in the early part of the round; a learned bot puts it away.
 
-  Four settings change or watch this. The first and the third are 1 by default, the others 0:
+  Five settings change or watch this. Presence, lead and run are 1 by default, the others 0:
   - `bot_brain_grenade_presence 1` with `maps/<map>.bbpresence`
     ([presence](#presence)): the throws ahead and the smokes also need an enemy likely
     near. In half or more of people's games a living enemy was within 1000 units of the
@@ -1152,6 +1194,8 @@ The adapter keeps some of ZBot's judgement over the policy:
     `bot_brain_grenade_presence 1`: alone it lets through many throws that used to be given
     up, and wasted ones rise from 0.22 to 0.39 a minute in the replay below (0.41 before
     bots kept off their own explosives).
+  - `bot_brain_grenade_run 1`: a bot on its way runs on while it throws, and one whose pin is
+    still in puts the grenade away once it sees an enemy (below).
   - `bot_brain_grenade_log 1` writes the [log](#grenade-log).
 
   With any of the first three on, three faults go too. A throw given up is none: the
@@ -1250,6 +1294,41 @@ The adapter keeps some of ZBot's judgement over the policy:
   but of the bots' flashes, 250 and 183, the thrower saw no smaller share. The games with it
   also had other looks (`bot_brain_looks 2`), so not every difference is its own, and they were
   played before bots kept off their own explosives and dropped old plans.
+
+  `bot_brain_grenade_run 1` minds a bot's feet and eyes while it throws:
+  - *Feet.* The policy's self-play had no grenades, and it lets go of its movement keys while it holds
+    one. In 997 throws of 18 games 21 % of the bots stood as the grenade came to hand and 44 % as it
+    left, four in five of them without a key; of 5331 throws by professionals 18 % were made standing,
+    17 to 18 % of every kind. So from the plan until the throw is over (0.8 s after the grenade left)
+    a bot on its way is led at full speed: along its route, or on the way it runs where the route ends
+    within 325 units, is missing or leads back and the map leaves that way free, until a wall ends it. One
+    that stands stays until its policy sets it out, also in the middle of the throw. (Held on its place
+    against its policy's keys, it passed for a stuck bot: in the four games below ZBot walked 42 of 69 such
+    bots away for a second.) A rule that frees a stuck bot,
+    keeps it off a pit or steers it over a jump still comes first, and a bot that gets nowhere for
+    0.3 s is left to its other rules. The forecast above then takes its full speed along that way.
+  - *Eyes.* A throw is given up for an enemy by ZBot's word, and ZBot takes no enemy while it holds
+    a grenade: of 111 throws in two games an enemy had a clear line to the bot in the last second of
+    24, and ZBot knew of none. The bot's own sight knew of 22. With the setting it
+    decides until the pin is out, after which a grenade can only be thrown, and no throw is planned while
+    it sees an enemy.
+  - *ZBot's throws.* ZBot lined up a throw of its own, and moved the bot, with a grenade that was out
+    for a planned one, when it recognized an enemy or its safe time ended. Now it leaves that one alone
+    (`cse.patch`).
+
+  Four games of 20 minutes with it and four without, on de_dust2 (twice), de_inferno and de_nuke, ± two
+  standard errors over games. They are few: only the first row differs by more than that. They were played
+  before a standing bot set out in the middle of a throw.
+
+  | | Without | With |
+  | --- | --- | --- |
+  | Stands (under 50 units/s) as the grenade leaves | 36.9 ± 13.0 % | 21.0 ± 3.0 % |
+  | An enemy has a clear line to the thrower in the last second | 19.4 ± 11.2 % | 9.5 ± 4.0 % |
+  | Throws a minute | 0.46 ± 0.06 | 0.44 ± 0.04 |
+  | Given up an hour, for an enemy | 5.9 ± 2.2 | 10.4 ± 3.4 |
+  | Given up an hour, for all else | 12.2 ± 3.5 | 11.4 ± 4.5 |
+  | Went off over 150 units from where it was aimed | 10.2 ± 4.2 % | 11.0 ± 4.3 % |
+  | Median distance from the place it was for | 88 units | 101 units |
 - **Knife.** Players hold their knife about half the time where enemies
   seldom show up (under one first sighting in two minutes there), one time in
   ten where they show up four or more times a minute and almost never once
@@ -1586,6 +1665,9 @@ under [Looks](#looks); games with the changed looks are told of there too.
 Changing them restarts every bot's brain. While bots have looks, the server's log
 names `looks`, `looks-rein` and the file's checksum `looks-model` in its settings. On an Apple
 processor a look takes about 20 microseconds of a decision and the hand 3, against 13 for the policy's network.
+
+`bot_brain_stops` (default `1`) lets learned bots [stop where people stop](#stops); `0` leaves it to the
+policy, which stops everywhere alike. Changing it restarts every bot's brain.
 
 `bot_brain_pace` (default `1`) is the share of six seconds of running that a
 learned bot's goal leads it along ZBot's path. Players cover less than half
@@ -3124,6 +3206,78 @@ terrorists and then for counter-terrorists. A cell has a byte per bin, the share
 last bin holds everything from 100 s on. Files of another CRC, area count or size are
 refused.
 
+### Stops
+
+People stop where few enemies would see them. The policy stops everywhere alike, and its bots stood
+too often and too long in the open. With `bot_brain_stops 1` a bot of a version 1 model that knows of no enemy
+stops at people's places, and as often in all as before.
+
+A file of open places, `maps/<map>.bbopen`, tells how open each place is. For either team it takes 300
+places of enemies under way (faster than 100 units a second, 8 to 100 s into a round, alike many from every
+recording) and counts from how many of them there is a clear line to the eyes of a man who stands at the
+place. The least open places, at which people do 40 % of their walking, are covered, the 20 % most open ones are
+open, and the rest is between. The file has cells of 100 × 100 units and 90 in height, by a player's feet.
+
+`botbrain/stops.bbstops`, one for every map, has 12 factors: for beginning to stand and for going
+on, from 10 to 30 s into a round and later, under cover, between and in the open. The first
+scales the odds of letting go of the last movement key, the second those of pressing one again. They apply only to
+the bot's own keys, and not:
+
+- in the first 10 s of a round, or when its age is not known;
+- while the bot knows of an enemy, which it does for 5 s after it saw or heard one or was told of it, and no
+  longer once that one is dead;
+- on a ladder, with a grenade in hand, or after a decision whose movement keys the server replaced, as
+  where the route leads, or while it plants or defuses;
+- where nobody was in the recordings.
+
+With factors of 1 or `bot_brain_stops 0` a bot sends the same commands as before, to the last bit.
+
+[`tools/botbrain_stops.py`](../tools/botbrain_stops.py) makes both files, from recordings of HLTV or
+spectators and from play records:
+
+```sh
+python3 tools/botbrain_stops.py open --maps maps/ --output maps/ hltv/*.bbsnap
+python3 tools/botbrain_stops.py count --maps maps/ --output people.json hltv/*.bbsnap
+python3 tools/botbrain_stops.py count --maps maps/ --output before.json before/*.bbplay
+python3 tools/botbrain_stops.py factors people.json before.json stops.bbstops
+```
+
+`count` counts stands: slower than 20 units a second for at least 1 s, with no enemy in a clear line in the last
+3 s or the next one. `factors` takes people's rates of beginning and leaving, scaled so that the bots
+would begin and leave as many stands as they did, and divides them by the bots' own. A key
+let go of is no stand yet, so play with the file, count again, and correct it:
+
+```sh
+python3 tools/botbrain_stops.py factors people.json before.json next.bbstops --played after.json --from stops.bbstops
+```
+
+The shipped files come from 61 to 69 HLTV recordings a map and three rounds of simulated games on de_dust2,
+de_inferno and de_nuke. In 54 other simulated games of 6 minutes, against the same games without them:
+
+| | Without | With | People |
+| --- | --- | --- | --- |
+| 20 s stretches with 2 s or more of standing in the open | 16.3 % | 11.6 % (−4.6 ± 1.8) | 5.1 % |
+| Of the time standing, in the open | 35.0 % | 22.9 % (−11.7 ± 3.7) | 4.0 % |
+| Standing, of the time with no enemy about | 16.5 % | 16.7 % (+0.1 ± 1.1) | 37.7 % |
+| Mean length of a stand | 2.7 s | 2.7 s | 5.7 s |
+
+The first two rows go by enemy places from other recordings than those of the files. Hits, kills, planted bombs and
+bots in each other's way did not change. No games on a server were played with them yet.
+
+Bots still stand half as long at a time as people. The factors hold for 38 % of their quiet standing from 10 to
+30 s into a round and 56 % of it later, since bots often still know of an enemy they heard or were told of, and a
+third of their stands ends when the server frees a bot that gets nowhere.
+
+Both files are little-endian. Files of another version, size or map, or with a factor below 0.25 or above 4, are
+refused, the console says so, and bots stop as they learned.
+
+| File | Bytes | Layout |
+| --- | --- | --- |
+| `.bbopen` | 64 | The magic "BBOPENPL" (0), then u32: version (8: 1), map CRC (12), places of enemies (16: 300), units a cell (20: 100) and in height (24: 90); i32[3] the grid's first cell (28), u32[3] its cells each way (40), at most 1024; u32: the most places that see a covered cell (52) and one between (56), recordings (60) |
+| | 1 a cell | For terrorists and then for counter-terrorists, x first, then y and z: how many of the 300 places see the cell, the mean over up to 6 spots in it; 255 where nobody was |
+| `.bbstops` | 32 | The magic "BBSTOPS\0" (0), then u32: version (8: 1), ages of the round (12: 2), classes (16: 3) |
+| | 48 | f32 factors: of beginning, then of going on; for each the earlier age first, and in it covered, between, open |
+
 ### Places
 
 Where to look depends on the place, and walls alone do not tell it. A table of places holds what
@@ -3213,6 +3367,9 @@ stands for no living enemy:
   <units> later <units> mates <n> self <0|1>`: the nearest living enemy's distance as it went
   off, the least within the next 6 s and the one after 6 s; for a flash, the teammates it went
   off in sight of, within 1500 units and 60° of their view, and whether the thrower was one;
+- `landed <map> <plan> <kind> <T|CT> at <time> speed <units/s> off-plan <units> off-place
+  <units>`: with each burst, how fast the thrower was as it let go, and how far the grenade
+  went off from where it was aimed and from the place the throw was for;
 - `given-up <map> <plan> <kind> <T|CT> at <time> after <seconds> pin <0|1> reason <reason>`:
   a throw begun and not made: `blocked` (no flight from where it was by then), `enemy`,
   `too-long`, `ladder`, `bomb`, `died` or `round-over`;
@@ -4337,17 +4494,18 @@ last bit. Compare the [rollout](#rollout-file) too: the text shows only what the
 bot did, and a small change of the odds seldom changes that, while the rollout
 has what the bot saw at each decision and how its rules shifted the odds. It is
 about 40 MB for a match, and recording it changes nothing of what the bot does.
-The bot has the temperature, the onset, the rules left out and the mode of looks that servers give it by default,
-and its route their default movement flags. The maps directory is the one `--train` takes. The coordinators use
-the model `coordinator.bbteam` in the policy's folder, and the bot the looks in `looks.bbintent` there. To replay an
-older policy without looks, keep it in a folder without that file. A model that is told of [places](#places)
+The bot has the temperature, the onset, the rules left out, the mode of looks and the stops that servers give it
+by default, and its route their default movement flags. The maps directory is the one `--train` takes. The
+coordinators use the model `coordinator.bbteam` in the policy's folder, and the bot the looks in `looks.bbintent` and the
+[stops](#stops) in `stops.bbstops` there, with `<map>.bbopen` from the maps directory. To replay an
+older policy without them, keep it in a folder without those files. A model that is told of [places](#places)
 gets the map's table, `<map>.bbplaces`, from the maps directory if it is there; one that does not fit the map
 ends the replay. For other models that file is not read. The tool says whether it
 found those and the map's threats, whether the model was told of places `by table` or `by shape` (or `not
 used`), and for how many decisions the bot had a
 threat place to watch, an enemy in sight, one it had just lost, one it knew of,
 a lookout point, a way to where the coordinator sent it, a teammate to support
-and a bomb site to rotate to: files that are equal
+and a bomb site to rotate to, or was where people stop more or less often: files that are equal
 say nothing about a rule whose count is 0. `--seed` changes the bot's seed, 1.
 
 Each frame is one line:

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "map/bsp.h"
+#include "map/gaps.h"
 #include "map/hops.h"
 #include "map/live.h"
 #include "map/navgraph.h"
@@ -260,6 +261,11 @@ private:
     // Leads the bot over a jump or crouch jump under way, until it stands on top
     // or fails.
     void TakeHop(const NavGraph &graph, const RouteInput &input, const Bsp *map, NavLive *live, RouteOutput &output);
+    // The same over a gap, until it stands on the other side.
+    void TakeGap(const NavGraph &graph, const RouteInput &input, const Bsp &map, NavLive *live, RouteOutput &output);
+    // Has the bot do what a hop or a gap asks next, or ends that.
+    void FollowSteps(const NavGraph &graph, const RouteInput &input, NavLive *live, HopOutcome outcome,
+        const HopSteps &steps, RouteOutput &output);
     // Places the hop under way, for a bot that stands from where that is now.
     void PlaceHop(const NavGraph &graph, const RouteInput &input, const Bsp *map);
     // Leads the bot over a learned way under way, until it lands or fails.
@@ -358,6 +364,9 @@ private:
     void SteerClimb(const NavGraph &graph, const RouteInput &input, const Bsp *map, RouteOutput &output);
     // Leads a bot that fell onto a ladder down it, to its landing.
     void SlideDown(const NavGraph &graph, const RouteInput &input, const Vec3 &landing, RouteOutput &output);
+    // Whether the bot gets off a ledge by a hop. Ducked it is too slow for the friction
+    // there, which all but stops it, and in the air there is none.
+    bool HopsOffEdge(const RouteInput &input, const Bsp *map) const;
     // Aims the view on a ladder: from where the bot looks toward these angles
     // (degrees), as fast as people turn there.
     void LookOnLadder(const RouteInput &input, RouteOutput &output, float pitch, float yaw) const;
@@ -371,8 +380,12 @@ private:
     void LeaveLadder(const NavGraph &graph, const RouteInput &input, const Bsp *map, RouteOutput &output);
     // Update without that.
     void Lead(const NavGraph &graph, const RouteInput &input, RouteOutput &output, const Bsp *map, NavLive *live);
+    // Whether the bot goes straight from point to point for some time, as it got nowhere before.
+    bool IsLedPlainly(float time) const;
+    // Watches whether a bot that walks gets on along its way, remaining units long.
+    void FollowHeadway(const RouteInput &input, float remaining, float elapsed);
     // Toward the next point of the way (degrees).
-    float WayYaw(const Vec3 &feet) const;
+    float WayYaw(const RouteInput &input, const Bsp *map, const NavLive *live);
     // Finds the step of the path the bot has to take next, from the area it
     // stands in. The walks it has taken since are not blocked.
     void FollowPath(const NavGraph &graph, const RouteInput &input, NavLive &live);
@@ -442,9 +455,22 @@ private:
     void FailMove(const NavGraph &graph, const RouteInput &input, NavLive *live, bb_route_cause cause,
         bb_route_event &event);
     // Leaves the special link key names out of plans for some seconds from
-    // time, with the area's others between the same places: a jump and a
-    // crouch jump from one takeoff fail together.
-    void Shut(const NavGraph &graph, const NavKey &key, float time, float seconds);
+    // time, with the area's others between places no farther aside: a jump and a
+    // crouch jump from one takeoff fail together. With shut false they only count as open
+    // after that time.
+    void Shut(const NavGraph &graph, const NavKey &key, float time, float seconds, float aside, bool shut);
+    // A special move that landed, and how often in a row: each time soon after the one before.
+    struct Landing {
+        NavKey key;
+        Vec3 from;
+        Vec3 to;
+        int count = 0;
+        float lastAt = 0.0f;
+    };
+    // Notes that the special move the bot heads for landed.
+    void CountLanding(float time);
+    // Puts off the moves that landed again and again: the bot falls off where they lead.
+    void ShutVainMoves(const NavGraph &graph, float time);
     // What the route avoids by itself until a time. Shut: not in a plan at
     // all until then; else a plan may wait for it.
     struct Closure {
@@ -480,6 +506,9 @@ private:
     // far the bot is on it, and when it was last led.
     HopPlan m_hop;
     HopProgress m_hopProgress;
+    // The same for a gap.
+    GapPlan m_gap;
+    GapProgress m_gapProgress;
     float m_hopSeenAt = 0.0f;
     // The run at the ledge the hop was last placed for, by number.
     int m_hopRun = NoHopRun;
@@ -524,8 +553,7 @@ private:
     // The climb under way only gets the bot off a ladder; it is no part of a
     // way to the goal.
     bool m_getsOff = false;
-    // The special move is a drop that began ducked: the bot may creep over the
-    // edge.
+    // The special move is a drop that began ducked: the edge may hold the bot up.
     bool m_creeps = false;
     // The special move is a climb and the bot on its ladder, or off the ground
     // since it was, or a ride and the bot on the lift: it outlives the goal.
@@ -564,6 +592,7 @@ private:
     float m_waitedAt = 0.0f;
     std::vector<Closure> m_closures;
     std::vector<StuckClock> m_clocks;
+    std::vector<Landing> m_landings;
     // The last push; long ago before the first one.
     float m_pushedAt = std::numeric_limits<float>::lowest();
     Break m_break;
@@ -583,6 +612,17 @@ private:
     // updates at the same time, before the first of them.
     float m_sinceUpdate = 0.0f;
     Vec3 m_feet;
+    // Where its way last led it, in degrees.
+    float m_wayYaw = 0.0f;
+    // Whether a wall keeps it from every place of its line.
+    bool m_wallAhead = false;
+    // The least that was left of its way since it last got on (infinite before), for how long
+    // it has walked since, and until when it is led without a look at walls.
+    float m_leastLeft = std::numeric_limits<float>::infinity();
+    float m_vainSeconds = 0.0f;
+    // Where its goal was when that began.
+    Vec3 m_headwayGoal;
+    float m_plainUntil = std::numeric_limits<float>::lowest();
     // For Flight: where the bot stood in the update before, whether on the ground and
     // since when (long ago when nobody saw it land), and whether the route had it jump.
     Vec3 m_lastFeet;

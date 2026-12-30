@@ -1,8 +1,9 @@
 """What ZBot does under a bbot with an enemy it has already and the bbot no longer notices.
 
-Compiles two pieces of ReGameDLL as the build patches it, a knife fight and a grenade in hand,
-with a bot that writes down what it is told to do."""
+Compiles pieces of ReGameDLL as the build patches it, a knife fight and what it does with a
+grenade in hand, with a bot that writes down what it is told to do."""
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,9 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_bbot_silence import SUBMODULE, patched_sources  # noqa: E402
 from test_zbot_build import function  # noqa: E402
+
+# The condition on which ZBot throws away the grenade it holds as its safe time ends.
+TOSS = re.compile(r'if \(IsEndOfSafeTime\(\) && IsUsingGrenade\(\).*?(?=\n\s*\{)', re.S)
 
 PROBE = r'''
 #include <cmath>
@@ -30,6 +34,7 @@ struct { const Vector *GetNearestNavArea(const Vector *pos) { return pos; } } Th
 enum RouteType { FASTEST_ROUTE };
 enum { NO_SPEED_CHANGE };
 bool g_overlooked;
+bool g_kept;
 std::string g_told;
 
 void Tell(const char *what, float where) {
@@ -70,10 +75,17 @@ struct CCSBot {
     void MoveTo(const Vector *pos) { Tell("move", pos->x); }
     void ThrowGrenade(const Vector *pos) { Tell("throw", pos->x); }
 
+    bool m_isWaitingToTossGrenade = false;
+    bool IsEndOfSafeTime() const { return true; }
+    bool IsWellPastSafe() const { return false; }
+    bool IsUsingHEGrenade() const { return false; }
+
     void Recognized(CBasePlayer *threat);
+    void EndSafeTime();
 };
 
 bool BotBrain_Overlooks(CCSBot *, CBasePlayer *) { return g_overlooked; }
+bool BotBrainGrenades_KeepsFromZBot(CCSBot *) { return g_kept; }
 
 void KnifeFight(CCSBot *me, CBasePlayer *pEnemy) {
     bool m_crouchAndHold = false;
@@ -86,14 +98,25 @@ void CCSBot::Recognized(CBasePlayer *threat) {
     @GRENADE@
 }
 
-// overlooked, seconds unseen, whether it has a path
+// With a flash in hand.
+void CCSBot::EndSafeTime() {
+    @TOSS@
+    {
+        Tell("toss", 0);
+    }
+}
+
+// overlooked, seconds unseen, whether it has a path, whether the grenade is out for a planned throw
 int main(int, char **argv) {
     entvars_t place { { 500 } };
     CBasePlayer enemy { &place };
     g_overlooked = std::atoi(argv[2]) != 0;
+    g_kept = std::atoi(argv[5]) != 0;
     CCSBot bot { static_cast<float>(std::atof(argv[3])), std::atoi(argv[4]) != 0 };
     if (std::strcmp(argv[1], "knife") == 0) {
         KnifeFight(&bot, &enemy);
+    } else if (std::strcmp(argv[1], "toss") == 0) {
+        bot.EndSafeTime();
     } else {
         bot.Recognized(&enemy);
     }
@@ -117,6 +140,7 @@ class BbotSightTests(unittest.TestCase):
         threat = function(update, 'if (threat)')
         source = PROBE.replace('@KNIFE@', function(fight, 'if (me->IsUsingKnife())'))
         source = source.replace('@GRENADE@', function(threat, 'if (IsUsingGrenade())'))
+        source = source.replace('@TOSS@', TOSS.search(update).group())
         (folder / 'probe.cpp').write_text(source)
         if sys.platform == 'win32':
             cls.probe = folder / 'probe.exe'
@@ -129,9 +153,9 @@ class BbotSightTests(unittest.TestCase):
         if built.returncode != 0:
             raise AssertionError(built.stdout + built.stderr)
 
-    def told(self, piece, overlooked, unseen=0.0, path=True):
+    def told(self, piece, overlooked, unseen=0.0, path=True, kept=False):
         """What the bot is told, with the enemy at 500 and last seen, and the path's end, at 200."""
-        arguments = [str(self.probe), piece, str(int(overlooked)), str(unseen), str(int(path))]
+        arguments = [str(self.probe), piece, str(int(overlooked)), str(unseen), str(int(path)), str(int(kept))]
         return subprocess.run(arguments, text=True, capture_output=True, check=True).stdout.strip()
 
     def test_a_knife_follows_whom_the_bot_does_not_overlook(self):
@@ -156,6 +180,11 @@ class BbotSightTests(unittest.TestCase):
     def test_no_grenade_flies_at_whom_the_bot_overlooks(self):
         self.assertEqual(self.told('grenade', False), 'throw 500;')
         self.assertEqual(self.told('grenade', True), '')
+
+    def test_zbot_leaves_the_grenade_of_a_planned_throw(self):
+        self.assertEqual(self.told('grenade', False, kept=True), '')
+        self.assertEqual(self.told('toss', False), 'toss 0;')
+        self.assertEqual(self.told('toss', False, kept=True), '')
 
 
 if __name__ == '__main__':

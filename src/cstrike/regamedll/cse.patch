@@ -322,19 +322,20 @@ index fbf6a1b..25513f7 100644
  		else
  			ConcatTransforms((*g_pBoneTransform)[pbones[j].parent], bonematrix, (*g_pBoneTransform)[j]);
 diff --git a/regamedll/dlls/bot/cs_bot.h b/regamedll/dlls/bot/cs_bot.h
-index 0ba2998..5b64537 100644
+index 0ba2998..093fb21 100644
 --- a/regamedll/dlls/bot/cs_bot.h
 +++ b/regamedll/dlls/bot/cs_bot.h
-@@ -45,6 +45,8 @@ enum
+@@ -45,6 +45,9 @@ enum
  class CCSBot;
  class BotChatterInterface;
  
 +bool BotBrainGrenades_Throwing(CCSBot *bot);	// CSE: whether a learned bot carries out a throw the adapter planned
++bool BotBrainGrenades_KeepsFromZBot(CCSBot *bot);	// CSE: whether ZBot must leave the grenade of that throw alone
 +
  class BotState
  {
  public:
-@@ -542,6 +544,9 @@ public:
+@@ -542,6 +545,9 @@ public:
  
  	// navigation
  	bool HasPath() const;
@@ -344,7 +345,7 @@ index 0ba2998..5b64537 100644
  	void DestroyPath();
  
  	float GetFeetZ() const;										// return Z of bottom of feet
-@@ -603,6 +608,8 @@ public:
+@@ -603,6 +609,8 @@ public:
  	void SetLookAt(const char *desc, const Vector *pos, PriorityType pri, float duration = -1.0f, bool clearIfClose = false, float angleTolerance = 5.0f);
  	void ClearLookAt();												// stop looking at a point in space and just look ahead
  	bool IsLookingAtSpot(PriorityType pri = PRIORITY_LOW) const;	// return true if we are looking at spot with equal or higher priority
@@ -353,7 +354,7 @@ index 0ba2998..5b64537 100644
  	bool IsViewMoving(float angleVelThreshold = 1.0f) const;		// returns true if bot's view angles are rotating (not still)
  
  	const Vector &GetEyePosition() const
-@@ -624,6 +631,7 @@ public:
+@@ -624,6 +632,7 @@ public:
  	// weapon query and equip
  	#define MUST_EQUIP true
  	void EquipBestWeapon(bool mustEquip = false);	// equip the best weapon we are carrying that has ammo
@@ -697,7 +698,7 @@ index 7bb31ed..4654ce3 100644
  	if (cv_bot_zombie.value != 0.0f)
  		return;
 diff --git a/regamedll/dlls/bot/cs_bot_update.cpp b/regamedll/dlls/bot/cs_bot_update.cpp
-index de75bf6..5d04d79 100644
+index de75bf6..d7308af 100644
 --- a/regamedll/dlls/bot/cs_bot_update.cpp
 +++ b/regamedll/dlls/bot/cs_bot_update.cpp
 @@ -27,6 +27,7 @@
@@ -713,8 +714,8 @@ index de75bf6..5d04d79 100644
  		if (IsUsingGrenade())
  		{
 -			ThrowGrenade(&threat->pev->origin);
-+			// CSE: a bbot does not know where one it no longer notices is
-+			if (!BotBrain_Overlooks(this, threat))
++			// CSE: a bbot does not know where one it no longer notices is, and keeps its own throw
++			if (!BotBrain_Overlooks(this, threat) && !BotBrainGrenades_KeepsFromZBot(this))
 +				ThrowGrenade(&threat->pev->origin);
  		}
  		else
@@ -728,7 +729,17 @@ index de75bf6..5d04d79 100644
  			{
  				m_isEnemyVisible = true;
  				m_lastSawEnemyTimestamp = gpGlobals->time;
-@@ -523,7 +526,7 @@ void CCSBot::Update()
+@@ -487,7 +490,8 @@ void CCSBot::Update()
+ 		FireWeaponAtEnemy();
+ 	}
+ 
+-	if (IsEndOfSafeTime() && IsUsingGrenade() && (IsWellPastSafe() || !IsUsingHEGrenade()) && !m_isWaitingToTossGrenade)
++	if (IsEndOfSafeTime() && IsUsingGrenade() && (IsWellPastSafe() || !IsUsingHEGrenade()) && !m_isWaitingToTossGrenade
++		&& !BotBrainGrenades_KeepsFromZBot(this))	// CSE: a bbot keeps its own throw
+ 	{
+ 		Vector target;
+ 		if (FindGrenadeTossPathTarget(&target))
+@@ -523,7 +527,7 @@ void CCSBot::Update()
  	}
  #endif
  

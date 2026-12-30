@@ -741,7 +741,7 @@ bool ReadMoves(LineReader &line, std::map<std::string, NavMoveTally> &moves) {
 // " policy 512.3 s 40, hurry 90.1 s 210", after the key.
 bool ReadMovers(LineReader &line, std::map<std::string, NavMoverTally> &movers) {
     static constexpr const char *Movers[] = { "policy", "hurry", "edge", "walk-on", "unstick", "route", "fetch",
-        "regroup", "errand", "talk", "task", "zbot" };
+        "regroup", "errand", "talk", "task", "zbot", "throw" };
     do {
         std::string mover;
         float seconds = 0.0f;

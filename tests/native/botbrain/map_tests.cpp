@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -15,6 +16,7 @@
 
 #include "ladder_climber.h"
 #include "map/bsp.h"
+#include "map/gaps.h"
 #include "map/hops.h"
 #include "map/ladders.h"
 #include "map/movement.h"
@@ -1351,6 +1353,507 @@ void TestRouteClosures() {
     }
 }
 
+// Walls the ways of a room bend round, some of them turned.
+std::vector<std::uint8_t> CornersMap() {
+    constexpr float WallTop = 200.0f;
+    return BoxesMap({
+        { 80.0f, -500.0f, 120.0f, -260.0f, WallTop },
+        { 180.0f, -380.0f, 320.0f, -340.0f, WallTop, 0.5f },
+        { 100.0f, -160.0f, 180.0f, 60.0f, WallTop },
+        { 260.0f, -220.0f, 300.0f, 100.0f, WallTop, -0.3f },
+        { 380.0f, -60.0f, 510.0f, -20.0f, WallTop },
+        { 160.0f, 180.0f, 300.0f, 260.0f, WallTop, 0.8f },
+        { 360.0f, 140.0f, 400.0f, 440.0f, WallTop },
+    });
+}
+
+// Whether a player can walk from each point of a way to the next, straight.
+bool IsWayClear(const Bsp &map, const std::vector<NavWaypoint> &points) {
+    bool clear = true;
+    for (std::size_t index = 1; index < points.size(); index++) {
+        const bool walks = points[index].move == NavMove::Walk || points[index].move == NavMove::Crouch;
+        clear = clear && (!walks || IsWalkClear(map, points[index - 1].point, points[index].point));
+    }
+
+    return clear;
+}
+
+// A way pulled tight leaves a body's width to the corners it bends round, and a player
+// that keeps to it, or presses a little off it, is never held up by one.
+void TestCorners() {
+    constexpr float Spacing = 90.0f;
+    constexpr float West = 30.0f;
+    constexpr float Edge = 480.0f;
+    constexpr float RunSpeed = 250.0f;
+    // To get going, and round the corners.
+    constexpr float SpareSeconds = 2.0f;
+    constexpr std::size_t PairStep = 7;
+    Walker walker(CornersMap(), WestStart);
+    walker.followsYaw = true;
+    std::vector<Vec3> places;
+    for (float x = West; x <= Edge; x += Spacing) {
+        for (float y = -Edge; y <= Edge; y += Spacing) {
+            const Vec3 middle(x, y, StandingHalfHeight + 1.0f);
+            if (!walker.map.Trace(middle, middle, Hull::Standing, TraceMask::Navigation).startSolid) {
+                places.push_back(Vec3(x, y, 0.0f));
+            }
+        }
+    }
+
+    const NavAbility ability = NavAbility::From(MovementParams());
+    int clipped = 0;
+    int cut = 0;
+    int late = 0;
+    std::size_t pair = 0;
+    for (const Vec3 &from : places) {
+        for (const Vec3 &to : places) {
+            std::vector<NavStep> path;
+            std::vector<NavWaypoint> blind;
+            std::vector<NavWaypoint> points;
+            if (pair++ % PairStep != 0 || SamePoint(from, to) || !walker.graph.FindPath(from, to, ability, path)) {
+                continue;
+            }
+
+            NavGraph::Smooth(from, to, path, blind);
+            NavGraph::Smooth(from, to, path, points, &walker.map);
+            clipped += IsWayClear(walker.map, blind) ? 0 : 1;
+            cut += IsWayClear(walker.map, points) ? 0 : 1;
+            float length = 0.0f;
+            for (std::size_t index = 1; index < points.size(); index++) {
+                length += Length2D(points[index].point - points[index - 1].point);
+            }
+
+            walker.Place(from);
+            walker.route = Route();
+            walker.route.SetGoal(to);
+            const float end = walker.time + length / RunSpeed + SpareSeconds;
+            while (!walker.At(to) && walker.time < end) {
+                walker.Frame();
+            }
+
+            late += walker.At(to) ? 0 : 1;
+        }
+    }
+
+    // Without the map the lines do cut corners here.
+    CHECK(clipped > 0);
+    CHECK(cut == 0);
+    CHECK(late == 0);
+}
+
+// What a body can walk straight over, and how far it gets.
+void TestWalksStraight() {
+    constexpr float Step = 18.0f;
+    constexpr float Endless = 10000.0f;
+    const std::vector<std::uint8_t> file = BoxesMap({
+        // A steep stair: two of its steps are less than a sample apart.
+        { 200.0f, 100.0f, 210.0f, 300.0f, Step },
+        { 210.0f, 100.0f, 220.0f, 300.0f, 2.0f * Step },
+        { 220.0f, 100.0f, 400.0f, 300.0f, 3.0f * Step },
+        // A ledge no body steps up.
+        { 200.0f, -300.0f, 300.0f, -200.0f, Step + 2.0f },
+    });
+    Bsp map;
+    std::string error;
+    CHECK(map.Load(file.data(), file.size(), error));
+    const Vec3 top(350.0f, 200.0f, 3.0f * Step);
+    const Vec3 foot(100.0f, 200.0f, 0.0f);
+    CHECK(IsWalkClear(map, WestStart, foot));
+    CHECK(IsWalkClear(map, foot, top));
+    // Down the stair again, but not off its side.
+    CHECK(IsWalkClear(map, top, foot));
+    Vec3 end;
+    CHECK(!WalksStraight(map, top, Vec3(350.0f, 450.0f, 0.0f), Endless, end));
+    CHECK(end.z > 2.0f * Step && end.y < 300.0f + HullHalfWidth + 1.0f);
+    const Vec3 below(250.0f, -400.0f, 0.0f);
+    const Vec3 onLedge(250.0f, -250.0f, Step + 2.0f);
+    CHECK(!WalksStraight(map, below, onLedge, Endless, end));
+    CHECK(end.y > below.y && end.y <= -300.0f - HullHalfWidth);
+    // Nothing is in the way as far as it looks.
+    constexpr float Near = 60.0f;
+    CHECK(WalksStraight(map, below, onLedge, Near, end));
+    // Along a wall it touches.
+    const Vec3 atWall(-RoomHalfWidth + HullHalfWidth, -300.0f, 0.0f);
+    CHECK(IsWalkClear(map, atWall, Vec3(atWall.x, 100.0f, 0.0f)));
+    // Another floor is not where it gets to.
+    CHECK(!IsWalkClear(map, WestStart, Vec3(foot.x, foot.y, 100.0f)));
+}
+
+// Through a grate a body walks once that is broken, but not through the one beside it that
+// is whole.
+void TestWalksThroughBroken() {
+    constexpr float North = 200.0f;
+    constexpr float South = -200.0f;
+    constexpr float HalfWidth = 60.0f;
+    constexpr float Near = 204.0f;
+    constexpr float Far = 212.0f;
+    const auto grate = [](float y) {
+        return TestBrush { { Near, y - HalfWidth, 0.0f }, { Far, y + HalfWidth, RoomHeight }, "func_breakable",
+            Key("health", "20") };
+    };
+    const std::vector<std::uint8_t> file = BoxesMap({}, { grate(North), grate(South) });
+    Bsp map;
+    std::string error;
+    CHECK(map.Load(file.data(), file.size(), error));
+    CHECK(map.Breakables().size() == 2);
+    if (map.Breakables().size() != 2) {
+        return;
+    }
+
+    const auto crosses = [&map](float y, const NavBrushes *brushes) {
+        return IsWalkClear(map, Vec3(100.0f, y, 0.0f), Vec3(400.0f, y, 0.0f), brushes);
+    };
+    const int northern = map.Breakables()[0].mins.y > 0.0f ? map.Breakables()[0].model : map.Breakables()[1].model;
+    NavBrushes brushes;
+    brushes.Track({ map.Breakables()[0].model, map.Breakables()[1].model });
+    CHECK(!crosses(North, nullptr) && !crosses(South, nullptr));
+    CHECK(!crosses(North, &brushes) && !crosses(South, &brushes));
+    NavBrushState gone;
+    gone.gone = true;
+    brushes.Set(northern, gone);
+    CHECK(crosses(North, &brushes));
+    CHECK(!crosses(South, &brushes));
+    CHECK(crosses(0.0f, &brushes));
+}
+
+// Only breakables by the way cost anything: a body that a wall stops is moved as fast on a
+// map with many of them, one of which is gone, as while all are whole.
+void TestBrokenAreCheap() {
+    constexpr int Rows = 10;
+    constexpr int Columns = 9;
+    constexpr float Spacing = 30.0f;
+    constexpr float Size = 8.0f;
+    constexpr float FirstX = -480.0f;
+    constexpr float FirstY = -480.0f;
+    constexpr int Rounds = 20;
+    constexpr int Walks = 200;
+    // Far less than one more trace for each of them, and more than chance makes of two.
+    constexpr double MostTimes = 10.0;
+    std::vector<TestBrush> brushes;
+    for (int row = 0; row < Rows; row++) {
+        for (int column = 0; column < Columns; column++) {
+            const float x = FirstX + static_cast<float>(column) * Spacing;
+            const float y = FirstY + static_cast<float>(row) * Spacing;
+            brushes.push_back({ { x, y, 0.0f }, { x + Size, y + Size, Size }, "func_breakable", Key("health", "20") });
+        }
+    }
+
+    const std::vector<std::uint8_t> file = BoxesMap({ { 200.0f, 100.0f, 300.0f, 300.0f, RoomHeight } }, brushes);
+    Bsp map;
+    std::string error;
+    CHECK(map.Load(file.data(), file.size(), error));
+    CHECK(map.Breakables().size() == brushes.size());
+    if (map.Breakables().size() != brushes.size()) {
+        return;
+    }
+
+    std::vector<int> models;
+    for (const Breakable &breakable : map.Breakables()) {
+        models.push_back(breakable.model);
+    }
+
+    NavBrushes brushStates;
+    brushStates.Track(models);
+    const auto least = [&map, &brushStates] {
+        double best = std::numeric_limits<double>::infinity();
+        for (int round = 0; round < Rounds; round++) {
+            const auto start = std::chrono::steady_clock::now();
+            bool clear = false;
+            for (int walk = 0; walk < Walks; walk++) {
+                clear = clear || IsWalkClear(map, Vec3(160.0f, 200.0f, 0.0f), Vec3(400.0f, 200.0f, 0.0f), &brushStates);
+            }
+
+            CHECK(!clear);
+            best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        }
+
+        return best;
+    };
+    const double whole = least();
+    NavBrushState gone;
+    gone.gone = true;
+    brushStates.Set(models.back(), gone);
+    const double broken = least();
+    CHECK(broken < whole * MostTimes);
+}
+
+// A walk to nowhere ends: to a place past all bounds, or to none at all.
+void TestWalksNowhere() {
+    constexpr float Infinite = std::numeric_limits<float>::infinity();
+    constexpr float NotANumber = std::numeric_limits<float>::quiet_NaN();
+    constexpr float Huge = std::numeric_limits<float>::max();
+    constexpr float Near = 64.0f;
+    const std::vector<std::uint8_t> file = BoxesMap({});
+    Bsp map;
+    std::string error;
+    CHECK(map.Load(file.data(), file.size(), error));
+    for (const float far : { Infinite, -Infinite, NotANumber, Huge, -Huge, 1.0e18f, 1.0e30f }) {
+        for (const Vec3 &place : { Vec3(far, 0.0f, 0.0f), Vec3(0.0f, far, 0.0f), Vec3(far, far, far),
+                 Vec3(WestStart.x, WestStart.y, far) }) {
+            CHECK(!IsWalkClear(map, WestStart, place));
+            CHECK(!IsWalkClear(map, place, WestStart));
+            Vec3 end;
+            WalksStraight(map, WestStart, place, Near, end);
+            CHECK(std::isfinite(end.x) && std::isfinite(end.y) && std::isfinite(end.z));
+            CHECK(Length2D(end - WestStart) <= Near + 2.0f);
+        }
+    }
+
+    // As far as it looks, nothing is in the way to a place far beyond the walls.
+    Vec3 end;
+    CHECK(WalksStraight(map, WestStart, Vec3(WestStart.x, 1.0e6f, 0.0f), Near, end));
+}
+
+// Players that see where their way leads only some frames later run along a wall to a doorway in
+// it. None runs past it, back and past it again for good.
+void TestLateThroughDoorway() {
+    constexpr float Wall = 100.0f;
+    constexpr float Thick = 16.0f;
+    constexpr float HalfDoor = 24.0f;
+    constexpr float Side = 500.0f;
+    constexpr float Top = 128.0f;
+    constexpr int UpdateFrames = 3;
+    constexpr float MostSeconds = 5.0f;
+    const std::vector<std::uint8_t> file = BoxesMap(
+        { { Wall, -Side, Wall + Thick, -HalfDoor, Top }, { Wall, HalfDoor, Wall + Thick, Side, Top } });
+    const Vec3 goal(Wall + Thick + 100.0f, 0.0f, 0.0f);
+    for (const std::size_t late : { 0, 3, 12 }) {
+        for (const Vec3 &from : { Vec3(80.0f, -160.0f, 0.0f), Vec3(80.0f, 100.0f, 0.0f), Vec3(60.0f, -100.0f, 0.0f),
+                 Vec3(60.0f, 160.0f, 0.0f) }) {
+            Walker walker(file, from);
+            walker.followsYaw = true;
+            walker.route.SetGoal(goal);
+            std::vector<float> yaws;
+            const float end = walker.time + MostSeconds;
+            for (int frame = 0; !walker.At(goal) && walker.time < end; frame++) {
+                if (frame % UpdateFrames == 0) {
+                    walker.Update();
+                }
+
+                yaws.push_back(walker.output.pathYaw);
+                const std::size_t seen = yaws.size() > late ? yaws.size() - 1 - late : 0;
+                walker.output.pathYaw = yaws[seen];
+                walker.Move();
+                walker.output.pathYaw = yaws.back();
+            }
+
+            CHECK(walker.At(goal));
+        }
+    }
+}
+
+// A player that gets up a ledge and falls off it again and again leaves that for the longer way.
+void TestFallsOffAgain() {
+    constexpr float Ledge = 45.0f;
+    constexpr float Top = 90.0f;
+    constexpr float South = -24.0f;
+    constexpr float North = 24.0f;
+    constexpr float FarEast = 350.0f;
+    constexpr float Step = 15.0f;
+    constexpr float Tread = 32.0f;
+    constexpr int Steps = 5;
+    constexpr float MostSeconds = 40.0f;
+    constexpr std::size_t MostLandings = 6;
+    std::vector<TestBox> boxes = { { 118.0f, South, 150.0f, North, Ledge }, { 150.0f, South, FarEast, North, Top } };
+    // Stairs go up along its north side to the far end.
+    for (int step = 0; step < Steps; step++) {
+        const float west = FarEast - Tread * static_cast<float>(Steps - step);
+        boxes.push_back({ west, North, west + Tread, North + 64.0f, Step * static_cast<float>(step + 1) });
+    }
+
+    const Vec3 foot(90.0f, 0.0f, 0.0f);
+    const Vec3 goal(170.0f, 0.0f, Top);
+    Walker walker(BoxesMap(boxes), foot);
+    walker.route.SetGoal(goal);
+    const float end = walker.time + MostSeconds;
+    std::size_t landings = 0;
+    while (!walker.At(goal) && walker.time < end) {
+        walker.Frame();
+        if (walker.events.size() > landings) {
+            landings = walker.events.size();
+            if (walker.Feet().z > 1.0f && walker.Feet().x < 160.0f) {
+                walker.Place(foot);
+            }
+        }
+    }
+
+    CHECK(walker.At(goal));
+    CHECK(landings >= 2 && landings <= MostLandings);
+}
+
+// The only way up a ledge stays one for a player that goes to and fro over it: however often it
+// landed there, it is never left without a way.
+void TestOnlyWayAgain() {
+    constexpr float Ledge = 45.0f;
+    constexpr float HalfWidth = 32.0f;
+    constexpr float Side = 500.0f;
+    constexpr float Entry = 80.0f;
+    constexpr float FarEast = 480.0f;
+    constexpr float WallTop = 200.0f;
+    constexpr float MostSeconds = 30.0f;
+    constexpr int EnoughLegs = 12;
+    const Vec3 below(140.0f, 0.0f, 0.0f);
+    const Vec3 above(340.0f, 0.0f, Ledge);
+    // A ledge at the end of a narrow passage.
+    const std::vector<std::uint8_t> file = BoxesMap({
+        { 240.0f, -HalfWidth, FarEast, HalfWidth, Ledge },
+        { Entry, -Side, FarEast, -HalfWidth, WallTop },
+        { Entry, HalfWidth, FarEast, Side, WallTop },
+        { FarEast, -Side, FarEast + 16.0f, Side, WallTop },
+    });
+    Walker walker(file, below);
+    walker.route.SetGoal(above);
+    const float end = walker.time + MostSeconds;
+    int legs = 0;
+    int astray = 0;
+    while (walker.time < end) {
+        const bool up = legs % 2 == 0;
+        if (walker.At(up ? above : below)) {
+            legs++;
+            walker.route.SetGoal(up ? below : above);
+        }
+
+        walker.Frame();
+        astray += walker.output.hasPath || walker.output.steering || !walker.state.onGround ? 0 : 1;
+    }
+
+    CHECK(legs >= EnoughLegs);
+    CHECK(astray == 0);
+}
+
+// Behind a teammate that runs as fast as itself a player gets no nearer, but that is no
+// running to and fro: it is still led round corners as one that has just begun its way.
+void TestFollowsRunner() {
+    constexpr float RunSpeed = 250.0f;
+    constexpr float Ahead = 150.0f;
+    constexpr float UpdateSeconds = 0.03f;
+    constexpr int Updates = 90;
+    constexpr float Spacing = 90.0f;
+    constexpr float Edge = 480.0f;
+    constexpr float Beside = 1.0f;
+    const std::vector<std::uint8_t> file = CornersMap();
+    Bsp map;
+    std::string error;
+    CHECK(map.Load(file.data(), file.size(), error));
+    NavGraph graph;
+    graph.Build(map, NavBuildParams());
+    RouteInput input;
+    input.feet = Vec3(-300.0f, -400.0f, 0.0f);
+    input.velocity = Vec3(0.0f, RunSpeed, 0.0f);
+    input.onGround = true;
+    input.time = 1.0f;
+    Route follower;
+    RouteOutput output;
+    for (int update = 0; update < Updates; update++) {
+        follower.SetGoal(input.feet + Vec3(0.0f, Ahead, 0.0f));
+        follower.Update(graph, input, output, &map);
+        CHECK(output.hasPath);
+        input.feet.y += RunSpeed * UpdateSeconds;
+        input.time += UpdateSeconds;
+    }
+
+    int ways = 0;
+    int others = 0;
+    for (float x = 30.0f; x <= Edge; x += Spacing) {
+        for (float y = -Edge; y <= Edge; y += Spacing) {
+            const Vec3 middle(x, y, StandingHalfHeight + 1.0f);
+            if (map.Trace(middle, middle, Hull::Standing, TraceMask::Navigation).startSolid) {
+                continue;
+            }
+
+            Route late = follower;
+            Route anew;
+            RouteOutput expected;
+            late.SetGoal(Vec3(x, y, 0.0f));
+            anew.SetGoal(Vec3(x, y, 0.0f));
+            late.Update(graph, input, output, &map);
+            anew.Update(graph, input, expected, &map);
+            ways += expected.hasPath ? 1 : 0;
+            others += output.hasPath == expected.hasPath && Length(output.next - expected.next) < Beside
+                    && std::fabs(output.remaining - expected.remaining) < Beside
+                ? 0
+                : 1;
+        }
+    }
+
+    CHECK(ways > 0);
+    CHECK(others == 0);
+}
+
+// A gap that takes a run-up, for players that stand anywhere near its takeoff: they run
+// up from where there is room for that. Nobody is sent over one that no run-up is enough for.
+void TestGapRunUp() {
+    constexpr float Top = 100.0f;
+    constexpr float West = 60.0f;
+    constexpr float Edge = 240.0f;
+    constexpr float South = 150.0f;
+    constexpr float North = 350.0f;
+    constexpr float FarEast = 500.0f;
+    constexpr float Middle = (South + North) * 0.5f;
+    constexpr float Wide = 150.0f;
+    constexpr float MostSeconds = 6.0f;
+    const std::vector<std::uint8_t> file =
+        BoxesMap({ { West, South, Edge, North, Top }, { Edge + Wide, South, FarEast, North, Top } });
+    const Vec3 goal(460.0f, Middle, Top);
+    for (const Vec3 &from : { Vec3(Edge - 4.0f, Middle, Top), Vec3(Edge - 20.0f, Middle + 60.0f, Top),
+             Vec3(Edge, South + 20.0f, Top), Vec3(Edge - 60.0f, Middle - 30.0f, Top), Vec3(90.0f, Middle, Top) }) {
+        Walker walker(file, from);
+        walker.route.SetGoal(goal);
+        const float end = walker.time + MostSeconds;
+        while (!walker.At(goal) && walker.time < end) {
+            walker.Frame();
+        }
+
+        CHECK(walker.At(goal));
+        CHECK(walker.events.size() == 1 && walker.events[0].kind == BB_ROUTE_EVENT_LANDED);
+        CHECK(!walker.events.empty() && walker.events[0].move == static_cast<int>(NavMove::Gap));
+    }
+
+    // From a stand at the edge it goes back first; where there is no room to, it does not try.
+    const Vec3 takeoff(Edge + 8.0f, Middle, Top);
+    const Vec3 landing(Edge + Wide - 8.0f, Middle, Top);
+    const Vec3 stand(Edge - 4.0f, Middle, Top);
+    GapPlan plan;
+    GapProgress progress;
+    Walker wide(file, stand);
+    CHECK(ChooseGap(wide.map, wide.state, wide.params, takeoff, landing, plan, progress));
+    CHECK(progress.phase == GapPhase::LineUp && plan.start.x < Edge - 20.0f);
+    Walker narrow(BoxesMap({ { Edge - 10.0f, South, Edge, North, Top }, { Edge + Wide, South, FarEast, North, Top } }),
+        stand);
+    CHECK(!ChooseGap(narrow.map, narrow.state, narrow.params, takeoff, landing, plan, progress));
+}
+
+// From a sill before a wall, where there is no room to run up, a player jumps down over a gap
+// from a stand.
+void TestGapFromSill() {
+    constexpr float SillTop = 150.0f;
+    constexpr float LandingTop = 80.0f;
+    constexpr float East = 200.0f;
+    constexpr float HalfWidth = 16.0f;
+    constexpr float Deep = 20.0f;
+    constexpr float WallTop = 230.0f;
+    constexpr float Wide = 44.0f;
+    constexpr float MostSeconds = 4.0f;
+    // A second spawn, so that the graph has places up there.
+    const std::string spawn = "{\n\"classname\" \"info_player_start\"\n\"origin\" \"200 0 187\"\n}\n";
+    const std::vector<TestBox> boxes = {
+        { East - Deep, -HalfWidth, East, HalfWidth, SillTop },
+        { East - 2.0f * Deep, -HalfWidth, East - Deep, HalfWidth, WallTop },
+        { East + Wide, -150.0f, 480.0f, 150.0f, LandingTop },
+    };
+    const Vec3 goal(400.0f, 0.0f, LandingTop);
+    Walker walker(BoxesMap(boxes, {}, spawn), Vec3(East, 0.0f, SillTop));
+    walker.route.SetGoal(goal);
+    const float end = walker.time + MostSeconds;
+    while (!walker.At(goal) && walker.time < end) {
+        walker.Frame();
+    }
+
+    CHECK(walker.At(goal));
+    CHECK(walker.events.size() == 1 && walker.events[0].kind == BB_ROUTE_EVENT_LANDED);
+    CHECK(!walker.events.empty() && walker.events[0].move == static_cast<int>(NavMove::Gap));
+}
+
 // Two platforms with a pit too deep to climb out of between them, the far one
 // higher than a jump lifts the feet: only a jump that lands ducked gets there.
 // The stair is a beam that leads straight to where that jump starts from.
@@ -1425,23 +1928,22 @@ constexpr float ScopedSpeed = 150.0f;
 void TestDuckedDrop() {
     constexpr float LowTunnel = 40.0f;
     constexpr float HighTunnel = 80.0f;
-    constexpr float MoveLimit = 2.5f;
+    constexpr float MostSeconds = 2.0f;
     constexpr int MostFrames = 2000;
     const Vec3 goal(100.0f, -200.0f, 0.0f);
-    // High above the floor a ducked player all but stops at the edge: from a
-    // standstill near it, it takes longer than other moves may.
+    // High above the floor friction all but stops a ducked player at the edge: from a
+    // standstill near it, it would creep for two seconds and more. It hops off.
     const float usual = MovementParams().maxSpeed;
     const struct {
         float bottom;
         float startX;
         float maxSpeed;
-        bool slow;
     } cases[] = {
-        { LowTunnel, 300.0f, usual, false },
-        { HighTunnel, 300.0f, usual, false },
-        { HighTunnel, TunnelWest - 1.0f, usual, true },
-        { HighTunnel, TunnelWest - 1.0f, HeavySpeed, true },
-        { HighTunnel, TunnelWest + 1.0f, ScopedSpeed, true },
+        { LowTunnel, 300.0f, usual },
+        { HighTunnel, 300.0f, usual },
+        { HighTunnel, TunnelWest - 1.0f, usual },
+        { HighTunnel, TunnelWest - 1.0f, HeavySpeed },
+        { HighTunnel, TunnelWest + 1.0f, ScopedSpeed },
     };
     for (const auto &test : cases) {
         Walker walker(TunnelMap(test.bottom), Vec3(test.startX, 0.0f, test.bottom), true);
@@ -1468,12 +1970,12 @@ void TestDuckedDrop() {
         if (!walker.events.empty()) {
             CHECK(walker.events[0].kind == BB_ROUTE_EVENT_LANDED);
             CHECK(walker.events[0].move == static_cast<int>(NavMove::Drop));
-            CHECK((walker.events[0].seconds > MoveLimit) == test.slow);
+            CHECK(walker.events[0].seconds < MostSeconds);
         }
     }
 }
 
-// A drop that began ducked gets the time to creep over the edge, also from where
+// A drop that began ducked gets the time to get over the edge, also from where
 // a player stands up on its way there, and is over as soon as the player stands
 // below its landing.
 void TestDuckedDropEnds() {
@@ -1548,13 +2050,14 @@ std::vector<std::uint8_t> VentMap(float bottom, bool shut) {
     return BoxesMap(boxes, { ceiling });
 }
 
-// A player at the end of a vent high above the floor is led back and out at
-// the other side, where it can stand: a longer way, but quicker than creeping
-// over the edge ducked. It drops out ducked where that is the only way, and where the
-// floor is so near that nothing slows it.
+// A player at the end of a vent high above the floor hops off its edge, or goes back and
+// out at the other side, where it can stand, if that is quicker. It drops out where that
+// is the only way, and where the floor is so near that nothing slows it.
 void TestDuckedDropCost() {
     constexpr float HighVent = 80.0f;
     constexpr float LowVent = 40.0f;
+    // The way round is a little longer than it is planned: two corners at a slow start.
+    constexpr float Slack = 0.5f;
     constexpr int MostFrames = 2000;
     const Vec3 goal(320.0f, -200.0f, 0.0f);
     // Seconds until it arrives, and whether it left the vent in the west.
@@ -1577,16 +2080,15 @@ void TestDuckedDropCost() {
     };
     for (const float maxSpeed : { MovementParams().maxSpeed, HeavySpeed }) {
         bool west = true;
-        const float around = leave(HighVent, false, maxSpeed, west);
-        CHECK(!west);
+        const float chosen = leave(HighVent, false, maxSpeed, west);
         const float over = leave(HighVent, true, maxSpeed, west);
         CHECK(west);
-        CHECK(around < over);
+        CHECK(chosen <= over + Slack);
         leave(LowVent, false, maxSpeed, west);
         CHECK(west);
     }
 
-    // The times to a goal area count the creep as the paths do.
+    // The times to a goal area count the hop as the paths do.
     const auto fromVent = [&goal](float bottom) {
         Bsp map;
         std::string error;
@@ -1600,10 +2102,10 @@ void TestDuckedDropCost() {
         CHECK(inside >= 0 && static_cast<std::size_t>(inside) < seconds.size());
         return inside >= 0 ? seconds[static_cast<std::size_t>(inside)] : 0.0f;
     };
-    constexpr float LeastCreep = 1.5f;
-    constexpr float MostCreep = 3.0f;
-    const float creep = fromVent(HighVent) - fromVent(LowVent);
-    CHECK(creep > LeastCreep && creep < MostCreep);
+    constexpr float LeastHop = 0.4f;
+    constexpr float MostHop = 1.0f;
+    const float hop = fromVent(HighVent) - fromVent(LowVent);
+    CHECK(hop > LeastHop && hop < MostHop);
 }
 
 // A box too high to jump onto with a ladder at its west side.
@@ -1812,6 +2314,91 @@ void TestLadders() {
 
             CHECK((ladderLinks > 0) == (one.front != 0));
         }
+    }
+}
+
+// Where only ducking fits a player comes over the edge above a ladder by a hop: the friction
+// there would have it creep.
+void TestDuckedLadderEdge() {
+    constexpr float Top = 168.0f;
+    constexpr float MostSeconds = 2.5f;
+    constexpr float Side = 24.0f;
+    const TestBrush ladder { { TunnelWest - 4.0f, -HullHalfWidth, 0.0f }, { TunnelWest, HullHalfWidth, Top },
+        "func_ladder", "" };
+    const TestBrush ceiling { { TunnelWest - 60.0f, -Side, Top + TunnelHeadroom }, { 350.0f, Side, RoomHeight },
+        "func_wall", "" };
+    const std::vector<TestBox> boxes = {
+        { TunnelWest, -Side, 350.0f, Side, Top },
+        { TunnelWest, -60.0f, 350.0f, -Side, RoomHeight },
+        { TunnelWest, Side, 350.0f, 60.0f, RoomHeight },
+    };
+    for (const float from : { TunnelWest + 4.0f, TunnelWest + 40.0f }) {
+        Walker walker(BoxesMap(boxes, { ladder, ceiling }), Vec3(from, 0.0f, Top), true);
+        walker.route.SetGoal(Vec3(0.0f, 0.0f, 0.0f));
+        const float end = walker.time + 2.0f * MostSeconds;
+        while (walker.events.empty() && walker.time < end) {
+            walker.Frame();
+        }
+
+        CHECK(walker.events.size() == 1);
+        if (!walker.events.empty()) {
+            CHECK(walker.events[0].kind == BB_ROUTE_EVENT_LANDED);
+            CHECK(walker.events[0].move == static_cast<int>(NavMove::Ladder));
+            CHECK(walker.events[0].seconds < MostSeconds);
+        }
+    }
+}
+
+// A ladder is got onto where a body touches it, not from behind; and one in a box as thick
+// as wide is climbed on the side that nothing covers.
+void TestLadderSides() {
+    constexpr float Top = 200.0f;
+    constexpr float Half = 16.0f;
+    constexpr float Face = 250.0f;
+    constexpr float HalfWay = 60.0f;
+    constexpr float Side = 100.0f;
+    struct Case {
+        std::vector<TestBox> boxes;
+        TestBrush ladder;
+        bool square;
+    };
+    // Sunk into a wall, of which only its east is free, and before one. A floor lies behind.
+    const TestBox floor { Face - 200.0f, -Side, Face - 40.0f, Side, HalfWay };
+    const Case cases[] = {
+        { { floor, { Face - 40.0f, -Side, Face, -Half - 1.0f, Top }, { Face - 40.0f, Half + 1.0f, Face, Side, Top },
+              { Face - 40.0f, -Half - 1.0f, Face - 34.0f, Half + 1.0f, Top } },
+            { { Face - 2.0f * Half, -Half, 0.0f }, { Face, Half, Top }, "func_ladder", "" }, true },
+        { { floor, { Face - 40.0f, -Side, Face - 36.0f, Side, Top } },
+            { { Face - 36.0f, -Half, 0.0f }, { Face - 32.0f, Half, Top }, "func_ladder", "" }, false },
+        // Free, up to a roof beside it.
+        { { floor, { Face - 36.0f, Half + 20.0f, Face + 100.0f, 2.0f * Side, Top } },
+            { { Face - 36.0f, -Half, 0.0f }, { Face - 32.0f, Half, Top }, "func_ladder", "" }, false },
+    };
+    for (const Case &one : cases) {
+        const std::vector<std::uint8_t> file = BoxesMap(one.boxes, { one.ladder });
+        Bsp map;
+        std::string error;
+        CHECK(map.Load(file.data(), file.size(), error));
+        NavGraph graph;
+        graph.Build(map, NavBuildParams());
+        CHECK(graph.Ladders().size() == 1);
+        if (graph.Ladders().size() != 1) {
+            continue;
+        }
+
+        const LadderShape &ladder = graph.Ladders()[0];
+        CHECK(ladder.IsSquare() == one.square && ladder.FacesX() && ladder.front == 1);
+        int below = 0;
+        for (const NavNode &area : graph.Areas()) {
+            for (const NavLink &link : area.links) {
+                if (link.move == NavMove::Ladder && link.from.z < Top - StandingHalfHeight) {
+                    below++;
+                    CHECK(link.from.x > ladder.maxs.x && link.from.z < 1.0f);
+                }
+            }
+        }
+
+        CHECK(below > 0);
     }
 }
 
@@ -3582,7 +4169,8 @@ void TestBreaking() {
 // A grate that does not break is given up in time, however often the plan is
 // made anew, and the player goes around.
 void TestBreakingGivenUp() {
-    constexpr float Slack = 0.05f;
+    // The way round is a little longer than it is planned: two corners at a slow start.
+    constexpr float Slack = 0.5f;
     Breaker player;
     player.shotDamage = 0.0f;
     CHECK(player.Reach(GateGoal, TripSeconds));
@@ -3733,7 +4321,8 @@ void TestBreakingRaisedGrate() {
 void TestBreakingWithoutView() {
     constexpr float HiddenLimit = 3.0f;
     constexpr float BusySeconds = 10.0f;
-    constexpr float Slack = 0.05f;
+    // The way round is a little longer than it is planned: two corners at a slow start.
+    constexpr float Slack = 0.5f;
     for (const bool knife : { false, true }) {
         Breaker player;
         player.knife = knife;
@@ -8315,12 +8904,25 @@ int main() {
     TestAttemptStays();
     TestNextPoint();
     TestRouteClosures();
+    TestCorners();
+    TestWalksStraight();
+    TestWalksThroughBroken();
+    TestBrokenAreCheap();
+    TestWalksNowhere();
+    TestLateThroughDoorway();
+    TestFallsOffAgain();
+    TestOnlyWayAgain();
+    TestFollowsRunner();
     TestGapUp();
+    TestGapRunUp();
+    TestGapFromSill();
     TestDuckedDrop();
     TestDuckedDropEnds();
     TestDuckedDropCost();
     TestAttemptClimbs();
     TestLadders();
+    TestDuckedLadderEdge();
+    TestLadderSides();
     TestLadderLimits();
     TestClimbing();
     TestHangsStill();

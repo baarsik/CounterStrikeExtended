@@ -134,6 +134,11 @@ struct Bias {
     float attackOnset = ModelOnset;
     // After a previous action that held forward: letting go of it (above 0).
     float forwardRelease = ModelOnset;
+    // After a previous action that held a movement key: letting go of the
+    // last one, to stand (above 0). After one that held none: pressing one
+    // again (above 0).
+    float stopBegin = ModelOnset;
+    float stopLeave = ModelOnset;
     // Turning toward a point this many degrees of yaw and pitch from the
     // crosshair, at a rate that would not pass it within lookSeconds; 0
     // leaves an axis as learned.
