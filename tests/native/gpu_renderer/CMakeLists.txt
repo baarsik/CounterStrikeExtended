@@ -307,7 +307,20 @@ foreach(case single multisample sample-counts sizes depth-ranges gradient scene-
   cse_add_driver_test(occlusion-${case} COMMAND gpu_occlusion_tests ${case})
 endforeach()
 
-# The same in the engine's own order of drawing, with the views of ../ambient_occlusion_views and the real backend.
+# Bloom with the reference of ../bloom.
+set(bloom_reference "${CSE_ROOT}/tests/native/bloom")
+add_library(bloom STATIC "${native}/bloom_renderer.cpp")
+target_link_libraries(bloom PUBLIC gpu_session)
+cse_fixture_policy(bloom)
+cse_add_fixture(gpu_bloom_tests SOURCES bloom_tests.cpp sdl_probe.cpp "${bloom_reference}/bloom_reference.cpp"
+  LIBRARIES bloom)
+target_include_directories(gpu_bloom_tests PRIVATE "${bloom_reference}")
+foreach(case single multisample sample-counts sizes unchanged scene-continues passes memory lifetime)
+  cse_add_driver_test(bloom-${case} COMMAND gpu_bloom_tests ${case})
+endforeach()
+
+# Ambient occlusion in the engine's own order of drawing, with the views of ../ambient_occlusion_views and the real
+# backend.
 include("${CSE_ROOT}/tests/native/ambient_occlusion_views/engine_view.cmake")
 cse_add_occlusion_engine_view(occlusion_engine_view)
 cse_add_fixture(gpu_occlusion_view_tests SOURCES occlusion_view_tests.cpp "${native}/../backend.cpp"
