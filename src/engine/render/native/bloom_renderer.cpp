@@ -1,5 +1,6 @@
 #include "bloom_renderer.h"
 #include "gpu_effect_access.h"
+#include "gpu_effect_fog.h"
 #include "gpu_effect_pass.h"
 #include "gpu_session.h"
 #include "gpu_shader_catalog.h"
@@ -20,28 +21,32 @@ using render::GpuShaderId;
 
 // The uniform block of shared/bloom.h, which explains the members.
 struct BloomConstants {
-    float view[4];
+    float scene[4];
     float bounds[4];
-    float target[4];
+    float depthRange[4];
+    float lamps[4];
     float texels[4];
     float values[4];
 };
-static_assert(sizeof(BloomConstants) == 80, "Bloom uniform layout");
+static_assert(sizeof(BloomConstants) == 96, "Bloom uniform layout");
 
 constexpr Uint32 kTriangleVertices = 3;
-constexpr Uint32 kMostTextures = 2;
 
+constexpr SDL_GPUTextureFormat kLampFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 constexpr SDL_GPUTextureFormat kLightFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+// Of a grid that no shader reads.
+constexpr SDL_GPUTextureFormat kUnreadFormat = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
 constexpr SDL_GPUTextureUsageFlags kTargetUsage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 
-// About the rows of the largest small pictures, which gives the glow nearly the same size in the view at every
-// resolution. Their texels cover whole pixels: otherwise the glow of a small lamp pulses while the view turns.
-constexpr int kRows = 270;
+// Each is half as large as the one before, the first half as large as the picture of the lamps.
 constexpr std::size_t kLevels = 5;
-// In each direction. Up to here a texel reads its pixels one by one, so that each is a lamp or none.
-constexpr int kMostSingleReads = 6;
-// Of the levels 1 to 3 in the glow. The first is the narrowest. shared/bloom.h adds the smallest level.
-constexpr std::array<float, 3> kShares{{0.05f, 0.20f, 0.30f}};
+// Of the levels 1 to 4 in the glow. The first is the narrowest.
+constexpr std::array<float, kLevels - 1> kShares{{0.22f, 0.29f, 0.27f, 0.22f}};
+// The glow of all levels is put together in the size of level 1.
+constexpr float kLampTexelsOfGlow = 4.0f;
+// Texels of the smallest level from a lamp to where its glow ends for sure.
+constexpr double kReach = 5.0;
+constexpr double kLampTexelsOfSmallest = 32.0;
 
 struct Extent {
     int columns = 0;
@@ -70,75 +75,79 @@ SDL_GPUShaderFormat ShaderFormat(SDL_GPUDevice* device) {
     return SDL_GPU_SHADERFORMAT_INVALID;
 }
 
-// The pixels of the view that a texel of the largest small pictures covers in each direction.
-int PixelsOfTexel(const render::EffectViewport& viewport) {
-    return std::max(1, static_cast<int>(std::lround(static_cast<double>(viewport.height) / kRows)));
-}
-
-// The largest small pictures of a view.
-Extent LargestLevel(const render::EffectViewport& viewport) {
-    const int rows = static_cast<int>(std::lround(static_cast<double>(viewport.height) / PixelsOfTexel(viewport)));
-    const double columns = static_cast<double>(rows) * viewport.width / viewport.height;
-    return {std::max(1, static_cast<int>(std::lround(columns))), rows};
-}
-
-// In each direction, for one texel of the largest level. A read between pixels takes the mean of 2x2.
-int ReadsOf(const render::EffectViewport& viewport) {
-    const int pixels = PixelsOfTexel(viewport);
-    return pixels <= kMostSingleReads ? pixels : (pixels + 1) / 2;
-}
-
 bool ValidFrame(const BloomFrame& frame, const render::GpuEffectAccess& access, std::string& error) {
-    const render::EffectViewport& viewport = frame.viewport;
-    if (viewport.x < 0 || viewport.y < 0 || viewport.width < BloomRenderer::kSmallestView ||
-        viewport.height < BloomRenderer::kSmallestView ||
+    const render::EffectView& view = frame.view;
+    const render::EffectViewport& viewport = view.viewport;
+    if (viewport.x < 0 || viewport.y < 0 || viewport.width <= 0 || viewport.height <= 0 ||
         static_cast<std::uint64_t>(viewport.x) + static_cast<unsigned>(viewport.width) > access.width ||
         static_cast<std::uint64_t>(viewport.y) + static_cast<unsigned>(viewport.height) > access.height) {
-        error = "the view of the bloom is too small or does not lie in the scene";
+        error = "the view of the bloom does not lie in the scene";
         return false;
     }
     // Written so that a value that is not a number fails.
+    if (!(view.tanHalfWidth > 0.0f && view.tanHalfHeight > 0.0f)) {
+        error = "the bloom has a view without a width or a height";
+        return false;
+    }
+    if (!(view.nearPlane > 0.0f && view.farPlane > view.nearPlane) || view.depthRange[0] == view.depthRange[1]) {
+        error = "the depths of the bloom's view are not usable";
+        return false;
+    }
     if (!(frame.strength >= 0.0f && frame.strength <= 1.0f)) {
         error = "the strength of the bloom is not usable";
+        return false;
+    }
+    if (!access.depth) {
+        error = "the depth of the scene cannot be read";
         return false;
     }
     return true;
 }
 
-// For a pass that covers a whole target.
-BloomConstants MakeConstants(Extent target) {
-    BloomConstants constants{};
-    constants.target[2] = 1.0f / static_cast<float>(target.columns);
-    constants.target[3] = 1.0f / static_cast<float>(target.rows);
-    return constants;
+bool IsTooSmall(const render::EffectViewport& viewport) {
+    return std::min(viewport.width, viewport.height) < BloomRenderer::kSmallestView;
 }
 
-void SetTexel(float* texel, Extent texture) {
-    texel[0] = 1.0f / static_cast<float>(texture.columns);
-    texel[1] = 1.0f / static_cast<float>(texture.rows);
+bool IsSameView(const render::EffectViewport& a, const render::EffectViewport& b) {
+    return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+}
+
+void SetTexels(BloomConstants& constants, Extent texture) {
+    constants.texels[0] = static_cast<float>(texture.columns);
+    constants.texels[1] = static_cast<float>(texture.rows);
+    constants.texels[2] = 1.0f / static_cast<float>(texture.columns);
+    constants.texels[3] = 1.0f / static_cast<float>(texture.rows);
 }
 
 // For the passes that read the scene.
-BloomConstants MakeSceneConstants(const BloomFrame& frame, const render::GpuEffectAccess& access, Extent target) {
+BloomConstants MakeSceneConstants(const BloomFrame& frame, const render::GpuEffectAccess& access,
+    const LampGrid& grid) {
     constexpr float kHalfPixel = 0.5f;
-    const render::EffectViewport& viewport = frame.viewport;
-    const float left = static_cast<float>(viewport.x);
-    const float top = static_cast<float>(viewport.y);
-    const float columns = static_cast<float>(viewport.width);
-    const float rows = static_cast<float>(viewport.height);
-    const float sceneColumns = static_cast<float>(access.width);
-    const float sceneRows = static_cast<float>(access.height);
-    BloomConstants constants = MakeConstants(target);
-    constants.view[0] = left / sceneColumns;
-    constants.view[1] = top / sceneRows;
-    constants.view[2] = columns / sceneColumns;
-    constants.view[3] = rows / sceneRows;
-    constants.bounds[0] = (left + kHalfPixel) / sceneColumns;
-    constants.bounds[1] = (top + kHalfPixel) / sceneRows;
-    constants.bounds[2] = (left + columns - kHalfPixel) / sceneColumns;
-    constants.bounds[3] = (top + rows - kHalfPixel) / sceneRows;
-    constants.values[0] = static_cast<float>(ReadsOf(viewport));
-    return constants;
+    const render::EffectView& view = frame.view;
+    const float left = static_cast<float>(view.viewport.x);
+    const float top = static_cast<float>(view.viewport.y);
+    // SDL_GPUSampleCount counts up in powers of two.
+    const float samples = static_cast<float>(1 << static_cast<int>(access.samples));
+    return {{left, top, 1.0f / static_cast<float>(access.width), 1.0f / static_cast<float>(access.height)},
+        {left + kHalfPixel, top + kHalfPixel, left + static_cast<float>(view.viewport.width) - kHalfPixel,
+            top + static_cast<float>(view.viewport.height) - kHalfPixel},
+        {view.depthRange[0], 1.0f / (view.depthRange[1] - view.depthRange[0]), view.nearPlane, view.farPlane},
+        {static_cast<float>(grid.pixels), samples, 0.0f, 0.0f},
+        {},
+        {0.0f, 0.0f, 0.0f, frame.strength}};
+}
+
+// Pixels of the scene that the glow of the lamps can reach.
+SDL_Rect ReachOf(const LampTriangles& triangles, const render::EffectViewport& viewport, const LampGrid& grid) {
+    const double reach = kReach * kLampTexelsOfSmallest * grid.pixels;
+    const auto inView = [](double pixel, int size) {
+        return static_cast<int>(std::clamp(pixel, 0.0, static_cast<double>(size)));
+    };
+    const int left = inView(std::floor(triangles.left - reach), viewport.width);
+    const int top = inView(std::floor(triangles.top - reach), viewport.height);
+    const int right = inView(std::ceil(triangles.right + reach), viewport.width);
+    const int bottom = inView(std::ceil(triangles.bottom + reach), viewport.height);
+    return {viewport.x + left, viewport.y + top, right - left, bottom - top};
 }
 
 } // namespace
@@ -151,37 +160,49 @@ struct BloomRenderer::Resources {
     Resources& operator=(const Resources&) = delete;
 
     bool CreateFixedParts(std::string& error);
-    bool CreateScenePipeline(SDL_GPUTextureFormat newFormat, SDL_GPUSampleCount newSamples, std::string& error);
+    bool CreateScenePipelines(SDL_GPUTextureFormat newFormat, SDL_GPUSampleCount newSamples, std::string& error);
     bool EnsurePictures(Extent largest, std::string& error);
-    bool HasLampsOf(Extent largest) const {
-        return hasLamps && lamps.size == largest;
-    }
     bool FindLamps(render::GpuSession& session, const BloomFrame& frame, std::string& error);
-    bool DrawPasses(render::GpuSession& session, const BloomFrame& frame, std::string& error);
+    bool DrawPasses(render::GpuSession& session, const BloomFrame& frame, const render::SceneFog& fog,
+        std::string& error);
 
     SDL_GPUDevice* device;
     SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_INVALID;
     SDL_GPUSampleCount samples = SDL_GPU_SAMPLECOUNT_1;
     // Set when every pipeline exists.
     bool ready = false;
-    // Whether lamps holds those of the view that is being drawn.
+
+    // The lamps of the view that is being drawn.
     bool hasLamps = false;
+    render::EffectViewport lampsOf;
+    LampGrid grid;
+    LampTriangles triangles;
 
 private:
     struct Picture {
         SDL_GPUTexture* texture = nullptr;
         Extent size;
     };
+    enum class Blend { None, Add, OverScene };
 
     SDL_GPUGraphicsPipeline* CreatePipeline(GpuShaderId fragment, SDL_GPUTextureFormat target,
-        SDL_GPUSampleCount targetSamples, bool overScene) const;
-    bool CreatePicture(Picture& picture, Extent size) const;
-    // Draws one triangle over a small picture. The second source is optional.
+        SDL_GPUSampleCount targetSamples, Blend blending) const;
+    SDL_GPUTexture* CreateTexture(SDL_GPUTextureFormat textureFormat, SDL_GPUTextureUsageFlags usage, Extent size,
+        SDL_GPUTextureType type = SDL_GPU_TEXTURETYPE_2D) const;
+    bool CreatePicture(Picture& picture, SDL_GPUTextureFormat pictureFormat, Extent size) const {
+        picture.size = size;
+        picture.texture = CreateTexture(pictureFormat, kTargetUsage, size);
+        return picture.texture != nullptr;
+    }
+    // Draws the first triangles of the lamps on black.
+    bool DrawLamps(render::GpuSession& session, SDL_GPUGraphicsPipeline* pipeline, const Picture& target,
+        std::size_t vertices, const SDL_GPUTextureSamplerBinding* textures, Uint32 textureCount,
+        const BloomConstants& constants, const render::EffectFogConstants* fog, std::string& error) const;
+    // Draws one triangle over a small picture. first is read smoothly; the second source is optional.
     bool DrawPicture(render::GpuSession& session, SDL_GPUGraphicsPipeline* pipeline, const Picture& target,
-        SDL_GPUTexture* first, SDL_GPUTexture* second, const BloomConstants& constants, std::string& error) const;
-    // The scene as it looks now, without its samples.
-    SDL_GPUTexture* ReadableScene(render::GpuSession& session, std::string& error) const;
+        const Picture& first, const Picture* second, BloomConstants constants, std::string& error) const;
     void ReleasePictures();
+    void ReleaseScenePipelines();
 
     template<typename Handle>
     void Release(void (*release)(SDL_GPUDevice*, Handle*), Handle*& handle) const {
@@ -192,61 +213,87 @@ private:
     }
 
     SDL_GPUSampler* smooth = nullptr;
+    // Takes the place of the grid in a view without one, whose shader has a slot for it and does not read it.
+    SDL_GPUTexture* noGrid = nullptr;
 
-    Picture lamps;
-    // The lamps that are still in view, and the same smaller and smaller.
+    // The color of the lamps before anything is drawn over them.
+    Picture found;
+    // The light of those that are still in view.
+    Picture shown;
+    // The same smaller and smaller.
     std::array<Picture, kLevels> levels;
-    // The levels 3 and 2 together, in the size of level 2, and then with level 1 in the size of that.
-    Picture mixedTwo;
-    Picture mixedOne;
-    Picture glow;
+    // The levels from this one on together, in its size. The first is that of level 1.
+    std::array<Picture, kLevels - 2> mixed;
 
     SDL_GPUGraphicsPipeline* findLamps = nullptr;
-    SDL_GPUGraphicsPipeline* keepVisible = nullptr;
+    SDL_GPUGraphicsPipeline* showLamps = nullptr;
     SDL_GPUGraphicsPipeline* reduce = nullptr;
     SDL_GPUGraphicsPipeline* mix = nullptr;
-    SDL_GPUGraphicsPipeline* makeGlow = nullptr;
     SDL_GPUGraphicsPipeline* composite = nullptr;
 };
 
 BloomRenderer::Resources::~Resources() {
     ReleasePictures();
-    for (SDL_GPUGraphicsPipeline** pipeline : {&findLamps, &keepVisible, &reduce, &mix, &makeGlow, &composite}) {
-        Release(SDL_ReleaseGPUGraphicsPipeline, *pipeline);
-    }
+    ReleaseScenePipelines();
+    Release(SDL_ReleaseGPUGraphicsPipeline, reduce);
+    Release(SDL_ReleaseGPUGraphicsPipeline, mix);
+    Release(SDL_ReleaseGPUTexture, noGrid);
     Release(SDL_ReleaseGPUSampler, smooth);
 }
 
 void BloomRenderer::Resources::ReleasePictures() {
-    hasLamps = false;
-    for (Picture* picture : {&lamps, &mixedTwo, &mixedOne, &glow}) {
+    for (Picture* picture : {&found, &shown}) {
         Release(SDL_ReleaseGPUTexture, picture->texture);
     }
     for (Picture& level : levels) {
         Release(SDL_ReleaseGPUTexture, level.texture);
     }
+    for (Picture& picture : mixed) {
+        Release(SDL_ReleaseGPUTexture, picture.texture);
+    }
+}
+
+void BloomRenderer::Resources::ReleaseScenePipelines() {
+    for (SDL_GPUGraphicsPipeline** pipeline : {&findLamps, &showLamps, &composite}) {
+        Release(SDL_ReleaseGPUGraphicsPipeline, *pipeline);
+    }
 }
 
 SDL_GPUGraphicsPipeline* BloomRenderer::Resources::CreatePipeline(GpuShaderId fragment, SDL_GPUTextureFormat target,
-    SDL_GPUSampleCount targetSamples, bool overScene) const {
+    SDL_GPUSampleCount targetSamples, Blend blending) const {
+    const bool drawsLamps = blending == Blend::Add;
     const SDL_GPUShaderFormat shaderFormat = ShaderFormat(device);
     SDL_GPUGraphicsPipelineCreateInfo info{};
-    info.vertex_shader = render::CreateGpuShader(device, shaderFormat, GpuShaderId::BloomVertex);
+    info.vertex_shader = render::CreateGpuShader(device, shaderFormat,
+        drawsLamps ? GpuShaderId::BloomLampVertex : GpuShaderId::BloomVertex);
     info.fragment_shader = info.vertex_shader ? render::CreateGpuShader(device, shaderFormat, fragment) : nullptr;
     SDL_GPUGraphicsPipeline* pipeline = nullptr;
     if (info.fragment_shader) {
         SDL_GPUColorTargetDescription description{};
         description.format = target;
-        if (overScene) {
+        auto& blend = description.blend_state;
+        blend.enable_blend = blending != Blend::None;
+        blend.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        blend.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        blend.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        blend.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        blend.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        blend.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        if (blending == Blend::OverScene) {
             // The glow takes its share of the way to white, so nothing passes white and nothing gets darker.
-            auto& blend = description.blend_state;
-            blend.enable_blend = true;
-            blend.color_blend_op = SDL_GPU_BLENDOP_ADD;
-            blend.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
             blend.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_COLOR;
-            blend.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
             blend.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-            blend.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        }
+        SDL_GPUVertexBufferDescription buffer{};
+        buffer.pitch = sizeof(LampVertex);
+        buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+        const std::array<SDL_GPUVertexAttribute, 4> attributes{{
+            {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(LampVertex, position)},
+            {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(LampVertex, edge)},
+            {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(LampVertex, plane)},
+            {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(LampVertex, most)}}};
+        if (drawsLamps) {
+            info.vertex_input_state = {&buffer, 1, attributes.data(), static_cast<Uint32>(attributes.size())};
         }
         info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
         info.rasterizer_state.enable_depth_clip = true;
@@ -262,6 +309,24 @@ SDL_GPUGraphicsPipeline* BloomRenderer::Resources::CreatePipeline(GpuShaderId fr
     return pipeline;
 }
 
+SDL_GPUTexture* BloomRenderer::Resources::CreateTexture(SDL_GPUTextureFormat textureFormat,
+    SDL_GPUTextureUsageFlags usage, Extent size, SDL_GPUTextureType type) const {
+    if (!SDL_GPUTextureSupportsFormat(device, textureFormat, type, usage)) {
+        SDL_SetError("the device does not support texture format %d", static_cast<int>(textureFormat));
+        return nullptr;
+    }
+    SDL_GPUTextureCreateInfo info{};
+    info.type = type;
+    info.format = textureFormat;
+    info.usage = usage;
+    info.width = static_cast<Uint32>(size.columns);
+    info.height = static_cast<Uint32>(size.rows);
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+    info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    return SDL_CreateGPUTexture(device, &info);
+}
+
 bool BloomRenderer::Resources::CreateFixedParts(std::string& error) {
     SDL_GPUSamplerCreateInfo info{};
     info.min_filter = SDL_GPU_FILTER_LINEAR;
@@ -273,69 +338,48 @@ bool BloomRenderer::Resources::CreateFixedParts(std::string& error) {
     if (!smooth) {
         return SdlFailure(error, "Create the bloom sampler");
     }
-    struct Part {
-        SDL_GPUGraphicsPipeline*& pipeline;
-        GpuShaderId fragment;
-    };
-    for (const Part& part : {Part{findLamps, GpuShaderId::BloomFindLamps},
-        Part{keepVisible, GpuShaderId::BloomKeepVisible}, Part{reduce, GpuShaderId::BloomReduce},
-        Part{mix, GpuShaderId::BloomMix}, Part{makeGlow, GpuShaderId::BloomGlow}}) {
-        part.pipeline = CreatePipeline(part.fragment, kLightFormat, SDL_GPU_SAMPLECOUNT_1, false);
-        if (!part.pipeline) {
-            return SdlFailure(error, "Create bloom pipelines");
-        }
+    noGrid = CreateTexture(kUnreadFormat, SDL_GPU_TEXTUREUSAGE_SAMPLER, {1, 1}, SDL_GPU_TEXTURETYPE_3D);
+    if (!noGrid) {
+        return SdlFailure(error, "Create the bloom texture for views without a grid");
     }
-    return true;
+    reduce = CreatePipeline(GpuShaderId::BloomReduce, kLightFormat, SDL_GPU_SAMPLECOUNT_1, Blend::None);
+    mix = reduce ? CreatePipeline(GpuShaderId::BloomMix, kLightFormat, SDL_GPU_SAMPLECOUNT_1, Blend::None) : nullptr;
+    return mix || SdlFailure(error, "Create bloom pipelines");
 }
 
-bool BloomRenderer::Resources::CreateScenePipeline(SDL_GPUTextureFormat newFormat, SDL_GPUSampleCount newSamples,
+bool BloomRenderer::Resources::CreateScenePipelines(SDL_GPUTextureFormat newFormat, SDL_GPUSampleCount newSamples,
     std::string& error) {
     if (composite && format == newFormat && samples == newSamples) {
         return true;
     }
-    Release(SDL_ReleaseGPUGraphicsPipeline, composite);
+    ReleaseScenePipelines();
     format = newFormat;
     samples = newSamples;
-    composite = CreatePipeline(GpuShaderId::BloomComposite, format, samples, true);
-    return composite || SdlFailure(error, "Create the bloom pipeline for the scene");
-}
-
-bool BloomRenderer::Resources::CreatePicture(Picture& picture, Extent size) const {
-    if (!SDL_GPUTextureSupportsFormat(device, kLightFormat, SDL_GPU_TEXTURETYPE_2D, kTargetUsage)) {
-        SDL_SetError("the device does not support texture format %d", static_cast<int>(kLightFormat));
-        return false;
-    }
-    SDL_GPUTextureCreateInfo info{};
-    info.type = SDL_GPU_TEXTURETYPE_2D;
-    info.format = kLightFormat;
-    info.usage = kTargetUsage;
-    info.width = static_cast<Uint32>(size.columns);
-    info.height = static_cast<Uint32>(size.rows);
-    info.layer_count_or_depth = 1;
-    info.num_levels = 1;
-    info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    picture.size = size;
-    picture.texture = SDL_CreateGPUTexture(device, &info);
-    return picture.texture != nullptr;
+    const bool single = samples == SDL_GPU_SAMPLECOUNT_1;
+    findLamps = CreatePipeline(single ? GpuShaderId::BloomFindLampsSingle : GpuShaderId::BloomFindLampsSamples,
+        kLampFormat, SDL_GPU_SAMPLECOUNT_1, Blend::Add);
+    showLamps = findLamps ? CreatePipeline(single ? GpuShaderId::BloomShowLampsSingle :
+        GpuShaderId::BloomShowLampsSamples, kLampFormat, SDL_GPU_SAMPLECOUNT_1, Blend::Add) : nullptr;
+    // Last, because its presence says that all are there.
+    composite = showLamps ? CreatePipeline(GpuShaderId::BloomComposite, format, samples, Blend::OverScene) : nullptr;
+    return composite || SdlFailure(error, "Create bloom pipelines for the scene");
 }
 
 bool BloomRenderer::Resources::EnsurePictures(Extent largest, std::string& error) {
-    // The glow is made last, so its presence says that all are there.
-    if (glow.texture && glow.size == largest) {
+    // The last one says that all are there.
+    if (mixed.back().texture && found.size == largest) {
         return true;
     }
     ReleasePictures();
-    const auto half = [](Extent size) {
-        return Extent{(size.columns + 1) / 2, (size.rows + 1) / 2};
-    };
-    bool complete = CreatePicture(lamps, largest);
+    bool complete = CreatePicture(found, kLampFormat, largest) && CreatePicture(shown, kLampFormat, largest);
     Extent size = largest;
-    for (std::size_t level = 0; complete && level < kLevels; ++level) {
-        complete = CreatePicture(levels[level], size);
-        size = half(size);
+    for (Picture& level : levels) {
+        size = {(size.columns + 1) / 2, (size.rows + 1) / 2};
+        complete = complete && CreatePicture(level, kLightFormat, size);
     }
-    complete = complete && CreatePicture(mixedTwo, levels[2].size) && CreatePicture(mixedOne, levels[1].size) &&
-        CreatePicture(glow, largest);
+    for (std::size_t index = 0; index < mixed.size(); ++index) {
+        complete = complete && CreatePicture(mixed[index], kLightFormat, levels[index + 1].size);
+    }
     if (complete) {
         return true;
     }
@@ -344,8 +388,41 @@ bool BloomRenderer::Resources::EnsurePictures(Extent largest, std::string& error
     return false;
 }
 
+bool BloomRenderer::Resources::DrawLamps(render::GpuSession& session, SDL_GPUGraphicsPipeline* pipeline,
+    const Picture& target, std::size_t vertices, const SDL_GPUTextureSamplerBinding* textures, Uint32 textureCount,
+    const BloomConstants& constants, const render::EffectFogConstants* fog, std::string& error) const {
+    SDL_GPUBufferBinding binding{};
+    if (!session.UploadEffectVertices(triangles.vertices.data(), vertices * sizeof(LampVertex), binding, error)) {
+        return false;
+    }
+    SDL_GPUCommandBuffer* command = session.Commands(error);
+    if (!command) {
+        return false;
+    }
+    SDL_GPUColorTargetInfo color{};
+    color.texture = target.texture;
+    color.load_op = SDL_GPU_LOADOP_CLEAR;
+    color.store_op = SDL_GPU_STOREOP_STORE;
+    GpuEffectPass pass;
+    if (!pass.Begin(command, &color, 1, nullptr, error)) {
+        return false;
+    }
+    session.CountRenderPass();
+    SDL_BindGPUGraphicsPipeline(pass.Handle(), pipeline);
+    if (!pass.BindFragmentTextures(0, textures, textureCount, error)) {
+        return false;
+    }
+    SDL_BindGPUVertexBuffers(pass.Handle(), 0, &binding, 1);
+    SDL_PushGPUFragmentUniformData(command, 0, &constants, sizeof(constants));
+    if (fog) {
+        SDL_PushGPUFragmentUniformData(command, 1, fog, sizeof(*fog));
+    }
+    SDL_DrawGPUPrimitives(pass.Handle(), static_cast<Uint32>(vertices), 1, 0, 0);
+    return true;
+}
+
 bool BloomRenderer::Resources::DrawPicture(render::GpuSession& session, SDL_GPUGraphicsPipeline* pipeline,
-    const Picture& target, SDL_GPUTexture* first, SDL_GPUTexture* second, const BloomConstants& constants,
+    const Picture& target, const Picture& first, const Picture* second, BloomConstants constants,
     std::string& error) const {
     SDL_GPUCommandBuffer* command = session.Commands(error);
     if (!command) {
@@ -361,63 +438,70 @@ bool BloomRenderer::Resources::DrawPicture(render::GpuSession& session, SDL_GPUG
     }
     session.CountRenderPass();
     SDL_BindGPUGraphicsPipeline(pass.Handle(), pipeline);
-    const std::array<SDL_GPUTextureSamplerBinding, kMostTextures> textures{{{first, smooth}, {second, smooth}}};
+    const std::array<SDL_GPUTextureSamplerBinding, 2> textures{{{first.texture, smooth},
+        {second ? second->texture : nullptr, smooth}}};
     if (!pass.BindFragmentTextures(0, textures.data(), second ? 2 : 1, error)) {
         return false;
     }
+    SetTexels(constants, first.size);
     SDL_PushGPUFragmentUniformData(command, 0, &constants, sizeof(constants));
     SDL_DrawGPUPrimitives(pass.Handle(), kTriangleVertices, 1, 0, 0);
     return true;
 }
 
-SDL_GPUTexture* BloomRenderer::Resources::ReadableScene(render::GpuSession& session, std::string& error) const {
-    return session.ResolveScene(error) ? session.EffectAccess().color : nullptr;
-}
-
 bool BloomRenderer::Resources::FindLamps(render::GpuSession& session, const BloomFrame& frame, std::string& error) {
-    hasLamps = false;
-    if (!EnsurePictures(LargestLevel(frame.viewport), error)) {
+    if (!EnsurePictures({grid.columns, grid.rows}, error)) {
         return false;
     }
-    SDL_GPUTexture* scene = ReadableScene(session, error);
-    hasLamps = scene && DrawPicture(session, findLamps, lamps, scene, nullptr,
-        MakeSceneConstants(frame, session.EffectAccess(), lamps.size), error);
-    return hasLamps;
+    if (triangles.earlyVertices == 0) {
+        return true;
+    }
+    const std::uint64_t start = session.EffectClock();
+    if (!session.ResolveScene(error)) {
+        return false;
+    }
+    const render::GpuEffectAccess access = session.EffectAccess();
+    const std::array<SDL_GPUTextureSamplerBinding, 2> textures{{{access.color, smooth}, {access.depth, smooth}}};
+    if (!DrawLamps(session, findLamps, found, triangles.earlyVertices, textures.data(),
+        static_cast<Uint32>(textures.size()), MakeSceneConstants(frame, access, grid), nullptr, error)) {
+        return false;
+    }
+    session.CountEffectDraw(start, false);
+    return true;
 }
 
-bool BloomRenderer::Resources::DrawPasses(render::GpuSession& session, const BloomFrame& frame, std::string& error) {
+bool BloomRenderer::Resources::DrawPasses(render::GpuSession& session, const BloomFrame& frame,
+    const render::SceneFog& fog, std::string& error) {
     const std::uint64_t start = session.EffectClock();
-    SDL_GPUTexture* scene = ReadableScene(session, error);
-    const render::GpuEffectAccess access = session.EffectAccess();
-    if (!scene || !DrawPicture(session, keepVisible, levels[0], scene, lamps.texture,
-        MakeSceneConstants(frame, access, levels[0].size), error)) {
+    if (!session.ResolveScene(error)) {
         return false;
     }
-    for (std::size_t level = 1; level < kLevels; ++level) {
-        const Picture& larger = levels[level - 1];
-        BloomConstants constants = MakeConstants(levels[level].size);
-        SetTexel(constants.texels, larger.size);
-        if (!DrawPicture(session, reduce, levels[level], larger.texture, nullptr, constants, error)) {
+    const render::GpuEffectAccess access = session.EffectAccess();
+    BloomConstants constants = MakeSceneConstants(frame, access, grid);
+    const std::array<SDL_GPUTextureSamplerBinding, 4> textures{{{access.color, smooth}, {access.depth, smooth},
+        {found.texture, smooth},
+        fog.grid ? SDL_GPUTextureSamplerBinding{fog.grid, fog.sampler} : SDL_GPUTextureSamplerBinding{noGrid, smooth}}};
+    const render::EffectFogConstants fogConstants = render::MakeEffectFogConstants(frame.view.fog, fog);
+    if (!DrawLamps(session, showLamps, shown, triangles.vertices.size(), textures.data(),
+        static_cast<Uint32>(textures.size()), constants, &fogConstants, error)) {
+        return false;
+    }
+    const Picture* larger = &shown;
+    for (const Picture& level : levels) {
+        if (!DrawPicture(session, reduce, level, *larger, nullptr, constants, error)) {
             return false;
         }
+        larger = &level;
     }
-    const auto drawMix = [&](const Picture& target, const Picture& smaller, float smallerShare, const Picture& same,
-        float sameShare) {
-        BloomConstants constants = MakeConstants(target.size);
-        SetTexel(constants.texels, smaller.size);
-        constants.values[1] = smallerShare;
-        constants.values[2] = sameShare;
-        return DrawPicture(session, mix, target, smaller.texture, same.texture, constants, error);
-    };
-    BloomConstants constants = MakeConstants(glow.size);
-    const Picture& smallest = levels[kLevels - 1];
-    SetTexel(constants.texels, mixedOne.size);
-    SetTexel(constants.texels + 2, smallest.size);
-    constants.values[3] = frame.strength;
-    if (!drawMix(mixedTwo, levels[3], kShares[2], levels[2], kShares[1]) ||
-        !drawMix(mixedOne, mixedTwo, 1.0f, levels[1], kShares[0]) ||
-        !DrawPicture(session, makeGlow, glow, mixedOne.texture, smallest.texture, constants, error)) {
-        return false;
+    const Picture* smaller = &levels.back();
+    constants.values[0] = kShares.back();
+    for (std::size_t index = mixed.size(); index-- > 0;) {
+        constants.values[1] = kShares[index];
+        if (!DrawPicture(session, mix, mixed[index], *smaller, &levels[index + 1], constants, error)) {
+            return false;
+        }
+        smaller = &mixed[index];
+        constants.values[0] = 1.0f;
     }
 
     SDL_GPUCommandBuffer* command = session.Commands(error);
@@ -433,17 +517,15 @@ bool BloomRenderer::Resources::DrawPasses(render::GpuSession& session, const Blo
         return false;
     }
     session.CountRenderPass();
-    const render::EffectViewport& viewport = frame.viewport;
-    const SDL_Rect scissor{viewport.x, viewport.y, viewport.width, viewport.height};
+    const SDL_Rect scissor = ReachOf(triangles, frame.view.viewport, grid);
     SDL_SetGPUScissor(pass.Handle(), &scissor);
     SDL_BindGPUGraphicsPipeline(pass.Handle(), composite);
-    const SDL_GPUTextureSamplerBinding texture{glow.texture, smooth};
+    const SDL_GPUTextureSamplerBinding texture{smaller->texture, smooth};
     if (!pass.BindFragmentTextures(0, &texture, 1, error)) {
         return false;
     }
-    constants = MakeConstants({viewport.width, viewport.height});
-    constants.target[0] = static_cast<float>(viewport.x);
-    constants.target[1] = static_cast<float>(viewport.y);
+    SetTexels(constants, smaller->size);
+    constants.values[2] = kLampTexelsOfGlow * static_cast<float>(grid.pixels);
     SDL_PushGPUFragmentUniformData(command, 0, &constants, sizeof(constants));
     SDL_DrawGPUPrimitives(pass.Handle(), kTriangleVertices, 1, 0, 0);
     session.CountEffectDraw(start);
@@ -469,7 +551,7 @@ bool BloomRenderer::Prepare(SDL_GPUDevice* device, SDL_GPUTextureFormat format, 
         resources_ = std::make_unique<Resources>(device);
     }
     if ((created && !resources_->CreateFixedParts(error)) ||
-        !resources_->CreateScenePipeline(format, samples, error)) {
+        !resources_->CreateScenePipelines(format, samples, error)) {
         Release();
         return false;
     }
@@ -482,19 +564,33 @@ bool BloomRenderer::Ready() const {
 }
 
 bool BloomRenderer::FindLamps(render::GpuSession& session, const render::GpuEffectAccess& access,
-    const BloomFrame& frame, std::string& error) {
+    const BloomFrame& frame, const BloomLamps& lamps, std::string& error) {
     if (!Ready()) {
         error = "bloom is not prepared";
         return false;
     }
     resources_->hasLamps = false;
+    if (!ValidFrame(frame, access, error)) {
+        return false;
+    }
+    resources_->lampsOf = frame.view.viewport;
+    resources_->triangles = {};
+    if (frame.strength > 0.0f && !IsTooSmall(frame.view.viewport)) {
+        resources_->grid = GridOf(frame.view.viewport);
+        resources_->triangles = MakeLampTriangles(lamps, frame.view, resources_->grid);
+    }
     // The scene may have another sample count since the last call.
-    return ValidFrame(frame, access, error) && Prepare(access.device, resources_->format, access.samples, error) &&
-        resources_->FindLamps(session, frame, error);
+    if (!resources_->triangles.vertices.empty() &&
+        (!Prepare(access.device, resources_->format, access.samples, error) ||
+            !resources_->FindLamps(session, frame, error))) {
+        return false;
+    }
+    resources_->hasLamps = true;
+    return true;
 }
 
 bool BloomRenderer::Draw(render::GpuSession& session, const render::GpuEffectAccess& access, const BloomFrame& frame,
-    std::string& error) {
+    const render::SceneFog& fog, std::string& error) {
     if (!Ready()) {
         error = "bloom is not prepared";
         return false;
@@ -502,14 +598,16 @@ bool BloomRenderer::Draw(render::GpuSession& session, const render::GpuEffectAcc
     if (!ValidFrame(frame, access, error)) {
         return false;
     }
-    const Extent largest = LargestLevel(frame.viewport);
-    if (!resources_->HasLampsOf(largest)) {
+    if (!resources_->hasLamps || !IsSameView(resources_->lampsOf, frame.view.viewport)) {
         error = "nobody has looked for the lamps of the view";
         return false;
     }
     resources_->hasLamps = false;
+    if (resources_->triangles.vertices.empty()) {
+        return true;
+    }
     return Prepare(access.device, resources_->format, access.samples, error) &&
-        resources_->DrawPasses(session, frame, error);
+        resources_->DrawPasses(session, frame, fog, error);
 }
 
 void BloomRenderer::Release() {

@@ -6,9 +6,9 @@ cbuffer BloomFragmentConstants : register(b0, space3) {
     BloomConstants u;
 };
 
-// The passes give them other names.
-CSE_TEXTURE(First, 0, space2);
-CSE_TEXTURE(Second, 1, space2);
+cbuffer BloomFogFragmentConstants : register(b1, space3) {
+    SmokeFogConstants fog;
+};
 
 // One triangle that covers the target; the scissor selects the part.
 float4 BloomVertex(uint index : SV_VertexID) : SV_Position {
@@ -16,86 +16,156 @@ float4 BloomVertex(uint index : SV_VertexID) : SV_Position {
     return float4(corner.x * 2.0f - 1.0f, 1.0f - corner.y * 2.0f, 0.0f, 1.0f);
 }
 
-float3 ReadFirst(float2 place) {
-    return First.SampleLevel(FirstSampler, place, 0.0f).xyz;
+// Lamps ---------------------------------------------------------------------------------------------------------------
+
+struct BloomLampVarying {
+    float4 position : SV_Position;
+    CSE_LOCATION(0) float4 edge : TEXCOORD0;
+    CSE_LOCATION(1) float4 plane : TEXCOORD1;
+    CSE_LOCATION(2) float4 most : TEXCOORD2;
+};
+
+BloomLampVarying BloomLampVertex(CSE_LOCATION(0) float2 position : TEXCOORD0,
+    CSE_LOCATION(1) float4 edge : TEXCOORD1, CSE_LOCATION(2) float4 plane : TEXCOORD2,
+    CSE_LOCATION(3) float4 most : TEXCOORD3) {
+    BloomLampVarying output;
+    output.position = float4(position, 0.0f, 1.0f);
+    output.edge = edge;
+    output.plane = plane;
+    output.most = most;
+    return output;
 }
 
-float3 ReadSecond(float2 place) {
-    return Second.SampleLevel(SecondSampler, place, 0.0f).xyz;
+CSE_TEXTURE(Scene, 0, space2);
+CSE_TEXTURE_TYPED(Texture2DMS<float>, SceneDepthSamples, 1, space2);
+CSE_TEXTURE_TYPED(Texture2D<float>, SceneDepth, 1, space2);
+CSE_TEXTURE(Found, 2, space2);
+CSE_TEXTURE_TYPED(Texture3D<float4>, FogGrid, 3, space2);
+
+BloomLamp LampOf(BloomLampVarying input) {
+    BloomLamp lamp;
+    lamp.edge = input.edge;
+    lamp.plane = input.plane;
+    lamp.most = input.most;
+    return lamp;
 }
 
-// Makes a picture smaller: the mean of four filtered reads around the place.
-float3 TentOfFirst(float2 place) {
-    const float2 spread = kBloomSpread * u.texels.xy;
-    return (ReadFirst(place - spread) + ReadFirst(place + float2(spread.x, -spread.y)) +
-        ReadFirst(place + float2(-spread.x, spread.y)) + ReadFirst(place + spread)) * 0.25f;
+float3 ReadScene(float2 place) {
+    return Scene.SampleLevel(SceneSampler, place * u.scene.zw, 0.0f).xyz;
 }
 
-// Both enlarge a picture.
-float3 SmoothFirst(float2 place) {
-    const BloomReads reads = BloomSmoothReads(place, u.texels.xy);
-    const float3 upper = lerp(ReadFirst(reads.first), ReadFirst(float2(reads.last.x, reads.first.y)), reads.weight.x);
-    const float3 lower = lerp(ReadFirst(float2(reads.first.x, reads.last.y)), ReadFirst(reads.last), reads.weight.x);
-    return lerp(upper, lower, reads.weight.y);
-}
-
-float3 SmoothSecond(float2 place) {
-    const BloomReads reads = BloomSmoothReads(place, u.texels.zw);
-    const float3 upper = lerp(ReadSecond(reads.first), ReadSecond(float2(reads.last.x, reads.first.y)),
-        reads.weight.x);
-    const float3 lower = lerp(ReadSecond(float2(reads.first.x, reads.last.y)), ReadSecond(reads.last),
-        reads.weight.x);
-    return lerp(upper, lower, reads.weight.y);
-}
-
-// Lamps of the world, before anything else is drawn over it. Reads the scene.
-float4 BloomFindLamps(float4 position : SV_Position) : SV_Target0 {
-    const int reads = int(u.values.x);
-    float3 light = float3(0.0f, 0.0f, 0.0f);
-    [loop] for (int y = 0; y < reads; ++y) {
-        [loop] for (int x = 0; x < reads; ++x) {
-            light += BloomLamp(ReadFirst(BloomScenePlace(position.xy, int2(x, y), u)));
+// The color of the scene where it shows the lamp, times how much of the lamp it shows. That is in w.
+float4 ReadLampSamples(float2 position, BloomLamp lamp) {
+    const float nearestShown = BloomNearestShown(lamp);
+    const int samples = int(u.lamps.y);
+    float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    float all = 0.0f;
+    [unroll] for (int y = 0; y < kBloomReads; ++y) {
+        [unroll] for (int x = 0; x < kBloomReads; ++x) {
+            const float2 place = BloomScenePlace(position, int2(x, y), lamp, u);
+            float shown = 0.0f;
+            [loop] for (int index = 0; index < samples; ++index) {
+                shown += BloomIsShown(SceneDepthSamples.Load(int2(place), index), nearestShown, u) ? 1.0f : 0.0f;
+            }
+            all += shown;
+            sum += shown * shown * float4(ReadScene(place), 1.0f);
         }
     }
-    return float4(light / float(reads * reads), 1.0f);
+    return BloomSeen(sum, all, float(kBloomReads * kBloomReads) * u.lamps.y);
 }
 
-// What the finished view still shows of them. Reads the scene and the lamps.
-float4 BloomKeepVisible(float4 position : SV_Position) : SV_Target0 {
-    const float3 lamp = Second.Load(int3(position.xy, 0)).xyz;
-    float3 light = float3(0.0f, 0.0f, 0.0f);
-    [branch] if (any(lamp > 0.0f)) {
-        const int reads = int(u.values.x);
-        [loop] for (int y = 0; y < reads; ++y) {
-            [loop] for (int x = 0; x < reads; ++x) {
-                light += BloomVisible(ReadFirst(BloomScenePlace(position.xy, int2(x, y), u)));
-            }
+float4 ReadLampSingle(float2 position, BloomLamp lamp) {
+    const float nearestShown = BloomNearestShown(lamp);
+    float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    float all = 0.0f;
+    [unroll] for (int y = 0; y < kBloomReads; ++y) {
+        [unroll] for (int x = 0; x < kBloomReads; ++x) {
+            const float2 place = BloomScenePlace(position, int2(x, y), lamp, u);
+            const float shown = BloomIsShown(SceneDepth.Load(int3(int2(place), 0)), nearestShown, u) ? 1.0f : 0.0f;
+            all += shown;
+            sum += shown * shown * float4(ReadScene(place), 1.0f);
         }
-        light = min(light / float(reads * reads), lamp);
+    }
+    return BloomSeen(sum, all, float(kBloomReads * kBloomReads));
+}
+
+// The color of the lamps before anything is drawn over them.
+float4 BloomFindLampsSamples(BloomLampVarying input) : SV_Target0 {
+    const BloomLamp lamp = LampOf(input);
+    return ReadLampSamples(input.position.xy, lamp) * BloomCoverage(lamp, u);
+}
+
+float4 BloomFindLampsSingle(BloomLampVarying input) : SV_Target0 {
+    const BloomLamp lamp = LampOf(input);
+    return ReadLampSingle(input.position.xy, lamp) * BloomCoverage(lamp, u);
+}
+
+float4 LightOf(float2 position, BloomLamp lamp, float4 finished) {
+    float3 light = float3(0.0f, 0.0f, 0.0f);
+    [branch] if (finished.w > 0.0f) {
+        const float3 color = finished.xyz / finished.w;
+        float3 early = min(color, lamp.most.xyz);
+        float clear = 1.0f;
+        [branch] if (lamp.most.w < 0.5f) {
+            const float4 found = Found.Load(int3(position, 0));
+            early = found.xyz / max(found.w, kBloomLeast);
+            clear = found.w > 0.0f ? BloomClear(early, color) : 0.0f;
+        }
+        const float depth = BloomDepth(lamp);
+        float4 grid = float4(0.0f, 0.0f, 0.0f, 1.0f);
+        [branch] if (fog.kind.x == kSmokeMatchedFog || fog.kind.x == kSmokeFreeFog) {
+            const float2 place = u.scene.xy + position * u.lamps.x;
+            grid = FogGrid.SampleLevel(FogGridSampler,
+                float3(FogViewPlace(place, fog.viewport), FogDepthCoordinate(depth)), 0.0f);
+        }
+        light = BloomLight(early, SmokeHazeAt(depth, grid, fog)) *
+            (clear * finished.w * BloomCoverage(lamp, u) * BloomInView(position, u) * lamp.plane.w);
     }
     return float4(light, 1.0f);
 }
 
-// Reads the level before.
+// The light of the lamps that the finished view still shows.
+float4 BloomShowLampsSamples(BloomLampVarying input) : SV_Target0 {
+    const BloomLamp lamp = LampOf(input);
+    return LightOf(input.position.xy, lamp, ReadLampSamples(input.position.xy, lamp));
+}
+
+float4 BloomShowLampsSingle(BloomLampVarying input) : SV_Target0 {
+    const BloomLamp lamp = LampOf(input);
+    return LightOf(input.position.xy, lamp, ReadLampSingle(input.position.xy, lamp));
+}
+
+// Smaller and larger pictures -----------------------------------------------------------------------------------------
+
+CSE_TEXTURE(Light, 0, space2);
+CSE_TEXTURE(Same, 1, space2);
+
+// place is in texels.
+float3 ReadLight(float2 place) {
+    return Light.SampleLevel(LightSampler, place * u.texels.zw, 0.0f).xyz * BloomInside(place, u.texels.xy);
+}
+
+float3 SmoothLight(float2 place) {
+    const BloomReads reads = BloomSmoothReads(place);
+    const float3 upper = lerp(ReadLight(reads.first), ReadLight(float2(reads.last.x, reads.first.y)), reads.weight.x);
+    const float3 lower = lerp(ReadLight(float2(reads.first.x, reads.last.y)), ReadLight(reads.last), reads.weight.x);
+    return lerp(upper, lower, reads.weight.y);
+}
+
 float4 BloomReduce(float4 position : SV_Position) : SV_Target0 {
-    return float4(TentOfFirst(BloomPlace(position.xy, u)), 1.0f);
+    const float2 place = position.xy * 2.0f;
+    return float4((ReadLight(place - kBloomSpread) + ReadLight(place + float2(kBloomSpread, -kBloomSpread)) +
+        ReadLight(place + float2(-kBloomSpread, kBloomSpread)) + ReadLight(place + kBloomSpread)) * 0.25f, 1.0f);
 }
 
-// Reads the smaller picture and the level that has the size of the target.
 float4 BloomMix(float4 position : SV_Position) : SV_Target0 {
-    return float4(u.values.y * SmoothFirst(BloomPlace(position.xy, u)) +
-        u.values.z * Second.Load(int3(position.xy, 0)).xyz, 1.0f);
+    return float4(u.values.x * SmoothLight(position.xy * 0.5f) +
+        u.values.y * Same.Load(int3(position.xy, 0)).xyz, 1.0f);
 }
 
-// Reads the mixed picture and the smallest level.
-float4 BloomGlow(float4 position : SV_Position) : SV_Target0 {
-    const float2 place = BloomPlace(position.xy, u);
-    return float4(BloomLight(SmoothFirst(place), SmoothSecond(place), u.values.w), 1.0f);
-}
-
-// Over the scene, which keeps the share that the glow leaves of white. Reads the glow.
+// Over the scene, which keeps the share that the glow leaves of white.
 float4 BloomComposite(float4 position : SV_Position) : SV_Target0 {
-    const float3 glow = ReadFirst(BloomPlace(position.xy, u));
+    const float3 glow = BloomGlow(SmoothLight((position.xy - u.scene.xy) / u.values.z), u.values.w);
     if (!BloomShows(glow)) {
         discard;
     }

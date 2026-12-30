@@ -56,8 +56,8 @@ FAMILIES = {
                           'OcclusionCompositeFirstSample', 'OcclusionCompositeSingle',
                           'OcclusionCompositeUsualSamplesFog', 'OcclusionCompositeFirstSampleFog',
                           'OcclusionCompositeSingleFog'],
-    'bloom': ['BloomVertex', 'BloomFindLamps', 'BloomKeepVisible', 'BloomReduce', 'BloomMix', 'BloomGlow',
-              'BloomComposite'],
+    'bloom': ['BloomVertex', 'BloomLampVertex', 'BloomFindLampsSamples', 'BloomFindLampsSingle',
+              'BloomShowLampsSamples', 'BloomShowLampsSingle', 'BloomReduce', 'BloomMix', 'BloomComposite'],
 }
 
 FORMATS = {

@@ -534,6 +534,7 @@ set(cse_gpu_renderer_sources)
 if(CSE_ENABLE_GPU_RENDERER)
   set(cse_gpu_renderer_sources
     "${CSE_SDK_DIR}/engine/render/native/ambient_occlusion_renderer.cpp"
+    "${CSE_SDK_DIR}/engine/render/native/bloom_lamps.cpp"
     "${CSE_SDK_DIR}/engine/render/native/bloom_renderer.cpp"
     "${CSE_SDK_DIR}/engine/render/native/scene_draw.cpp"
     "${CSE_SDK_DIR}/engine/render/native/gpu_device.cpp"

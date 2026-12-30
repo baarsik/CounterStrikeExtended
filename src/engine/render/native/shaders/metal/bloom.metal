@@ -2,7 +2,7 @@
 // hlsl/bloom.hlsl the same passes for the other backends.
 #include "../shared/bloom.h"
 
-static_assert(sizeof(BloomConstants) == 80, "Bloom uniform layout");
+static_assert(sizeof(BloomConstants) == 96, "Bloom uniform layout");
 
 struct BloomVarying {
     float4 position [[position]];
@@ -14,84 +14,171 @@ vertex BloomVarying BloomVertex(uint index [[vertex_id]]) {
     return {float4(corner.x * 2.0f - 1.0f, 1.0f - corner.y * 2.0f, 0.0f, 1.0f)};
 }
 
-static float3 Read(texture2d<float> source, sampler sampling, float2 place) {
-    return source.sample(sampling, place, level(0.0f)).xyz;
+// Lamps ---------------------------------------------------------------------------------------------------------------
+
+struct BloomLampInput {
+    float2 position [[attribute(0)]];
+    float4 edge [[attribute(1)]];
+    float4 plane [[attribute(2)]];
+    float4 most [[attribute(3)]];
+};
+
+struct BloomLampVarying {
+    float4 position [[position]];
+    float4 edge;
+    float4 plane;
+    float4 most;
+};
+
+vertex BloomLampVarying BloomLampVertex(BloomLampInput input [[stage_in]]) {
+    return {float4(input.position, 0.0f, 1.0f), input.edge, input.plane, input.most};
 }
 
-// Makes the picture smaller: the mean of four filtered reads around the place. texel is the size of one of the source.
-static float3 Tent(texture2d<float> source, sampler sampling, float2 place, float2 texel) {
-    const float2 spread = kBloomSpread * texel;
-    return (Read(source, sampling, place - spread) +
-        Read(source, sampling, place + float2(spread.x, -spread.y)) +
-        Read(source, sampling, place + float2(-spread.x, spread.y)) +
-        Read(source, sampling, place + spread)) * 0.25f;
-}
+struct BloomScene {
+    texture2d<float> color [[texture(0)]];
+    sampler sampling [[sampler(0)]];
+};
 
-// Enlarges the picture. texel is the size of one of the source.
-static float3 Smooth(texture2d<float> source, sampler sampling, float2 place, float2 texel) {
-    const BloomReads reads = BloomSmoothReads(place, texel);
-    const float3 upper = mix(Read(source, sampling, reads.first),
-        Read(source, sampling, float2(reads.last.x, reads.first.y)), reads.weight.x);
-    const float3 lower = mix(Read(source, sampling, float2(reads.first.x, reads.last.y)),
-        Read(source, sampling, reads.last), reads.weight.x);
-    return mix(upper, lower, reads.weight.y);
-}
+struct SampledDepth {
+    depth2d_ms<float> texture;
 
-// Lamps of the world, before anything else is drawn over it.
-fragment float4 BloomFindLamps(BloomVarying input [[stage_in]], constant BloomConstants& u [[buffer(0)]],
-    texture2d<float> scene [[texture(0)]], sampler sampling [[sampler(0)]]) {
-    const int reads = int(u.values.x);
-    float3 light = float3(0.0f);
-    for (int y = 0; y < reads; ++y) {
-        for (int x = 0; x < reads; ++x) {
-            light += BloomLamp(Read(scene, sampling, BloomScenePlace(input.position.xy, int2(x, y), u)));
+    // How many samples of a pixel show the lamp.
+    float Shown(uint2 pixel, float nearestShown, constant BloomConstants& u) const {
+        float shown = 0.0f;
+        for (int index = 0; index < int(u.lamps.y); ++index) {
+            shown += BloomIsShown(texture.read(pixel, uint(index)), nearestShown, u) ? 1.0f : 0.0f;
         }
+        return shown;
     }
-    return float4(light / float(reads * reads), 1.0f);
-}
+};
 
-// What the finished view still shows of them.
-fragment float4 BloomKeepVisible(BloomVarying input [[stage_in]], constant BloomConstants& u [[buffer(0)]],
-    texture2d<float> scene [[texture(0)]], sampler sampling [[sampler(0)]],
-    texture2d<float> lamps [[texture(1)]]) {
-    const float3 lamp = lamps.read(uint2(input.position.xy)).xyz;
-    float3 light = float3(0.0f);
-    if (any(lamp > 0.0f)) {
-        const int reads = int(u.values.x);
-        for (int y = 0; y < reads; ++y) {
-            for (int x = 0; x < reads; ++x) {
-                light += BloomVisible(Read(scene, sampling, BloomScenePlace(input.position.xy, int2(x, y), u)));
+struct SingleDepth {
+    depth2d<float> texture;
+
+    float Shown(uint2 pixel, float nearestShown, constant BloomConstants& u) const {
+        return BloomIsShown(texture.read(pixel), nearestShown, u) ? 1.0f : 0.0f;
+    }
+};
+
+// The color of the scene where it shows the lamp, times how much of the lamp it shows. That is in w.
+template<typename Depth>
+static float4 ReadLamp(float2 position, BloomLamp lamp, constant BloomConstants& u, BloomScene scene, Depth depth) {
+    const float nearestShown = BloomNearestShown(lamp);
+    float4 sum = float4(0.0f);
+    float all = 0.0f;
+    for (int y = 0; y < kBloomReads; ++y) {
+        for (int x = 0; x < kBloomReads; ++x) {
+            const float2 place = BloomScenePlace(position, int2(x, y), lamp, u);
+            const float shown = depth.Shown(uint2(place), nearestShown, u);
+            if (shown > 0.0f) {
+                all += shown;
+                const float3 color = scene.color.sample(scene.sampling, place * u.scene.zw, level(0.0f)).xyz;
+                sum += shown * shown * float4(color, 1.0f);
             }
         }
-        light = min(light / float(reads * reads), lamp);
     }
-    return float4(light, 1.0f);
+    return BloomSeen(sum, all, float(kBloomReads * kBloomReads) * u.lamps.y);
+}
+
+static BloomLamp LampOf(BloomLampVarying input) {
+    return {input.edge, input.plane, input.most};
+}
+
+// The color of the lamps before anything is drawn over them.
+fragment float4 BloomFindLampsSamples(BloomLampVarying input [[stage_in]], constant BloomConstants& u [[buffer(0)]],
+    BloomScene scene, depth2d_ms<float> sceneDepth [[texture(1)]]) {
+    const BloomLamp lamp = LampOf(input);
+    return ReadLamp(input.position.xy, lamp, u, scene, SampledDepth{sceneDepth}) * BloomCoverage(lamp, u);
+}
+
+fragment float4 BloomFindLampsSingle(BloomLampVarying input [[stage_in]], constant BloomConstants& u [[buffer(0)]],
+    BloomScene scene, depth2d<float> sceneDepth [[texture(1)]]) {
+    const BloomLamp lamp = LampOf(input);
+    return ReadLamp(input.position.xy, lamp, u, scene, SingleDepth{sceneDepth}) * BloomCoverage(lamp, u);
+}
+
+struct BloomBefore {
+    texture2d<float> found [[texture(2)]];
+    texture3d<float> grid [[texture(3)]];
+    sampler gridSampler [[sampler(3)]];
+};
+
+template<typename Depth>
+static float4 LightOf(float2 position, BloomLamp lamp, constant BloomConstants& u, constant SmokeFogConstants& fog,
+    BloomScene scene, Depth sceneDepth, BloomBefore before) {
+    const float4 finished = ReadLamp(position, lamp, u, scene, sceneDepth);
+    if (finished.w <= 0.0f) {
+        return float4(0.0f);
+    }
+    const float3 color = finished.xyz / finished.w;
+    float3 early = min(color, lamp.most.xyz);
+    float clear = 1.0f;
+    if (lamp.most.w < 0.5f) {
+        const float4 found = before.found.read(uint2(position));
+        early = found.xyz / max(found.w, kBloomLeast);
+        clear = found.w > 0.0f ? BloomClear(early, color) : 0.0f;
+    }
+    const float depth = BloomDepth(lamp);
+    float4 grid = float4(0.0f, 0.0f, 0.0f, 1.0f);
+    if (fog.kind.x == kSmokeMatchedFog || fog.kind.x == kSmokeFreeFog) {
+        const float2 place = u.scene.xy + position * u.lamps.x;
+        grid = before.grid.sample(before.gridSampler,
+            float3(FogViewPlace(place, fog.viewport), FogDepthCoordinate(depth)), level(0.0f));
+    }
+    const float share = clear * finished.w * BloomCoverage(lamp, u) * BloomInView(position, u) * lamp.plane.w;
+    return float4(BloomLight(early, SmokeHazeAt(depth, grid, fog)) * share, 1.0f);
+}
+
+// The light of the lamps that the finished view still shows.
+fragment float4 BloomShowLampsSamples(BloomLampVarying input [[stage_in]], constant BloomConstants& u [[buffer(0)]],
+    constant SmokeFogConstants& fog [[buffer(1)]], BloomScene scene, depth2d_ms<float> sceneDepth [[texture(1)]],
+    BloomBefore before) {
+    return LightOf(input.position.xy, LampOf(input), u, fog, scene, SampledDepth{sceneDepth}, before);
+}
+
+fragment float4 BloomShowLampsSingle(BloomLampVarying input [[stage_in]], constant BloomConstants& u [[buffer(0)]],
+    constant SmokeFogConstants& fog [[buffer(1)]], BloomScene scene, depth2d<float> sceneDepth [[texture(1)]],
+    BloomBefore before) {
+    return LightOf(input.position.xy, LampOf(input), u, fog, scene, SingleDepth{sceneDepth}, before);
+}
+
+// Smaller and larger pictures -----------------------------------------------------------------------------------------
+
+// place is in texels.
+static float3 Read(texture2d<float> source, sampler sampling, float2 place, constant BloomConstants& u) {
+    return source.sample(sampling, place * u.texels.zw, level(0.0f)).xyz * BloomInside(place, u.texels.xy);
+}
+
+static float3 Smooth(texture2d<float> source, sampler sampling, float2 place, constant BloomConstants& u) {
+    const BloomReads reads = BloomSmoothReads(place);
+    const float3 upper = mix(Read(source, sampling, reads.first, u),
+        Read(source, sampling, float2(reads.last.x, reads.first.y), u), reads.weight.x);
+    const float3 lower = mix(Read(source, sampling, float2(reads.first.x, reads.last.y), u),
+        Read(source, sampling, reads.last, u), reads.weight.x);
+    return mix(upper, lower, reads.weight.y);
 }
 
 fragment float4 BloomReduce(BloomVarying input [[stage_in]], constant BloomConstants& u [[buffer(0)]],
     texture2d<float> larger [[texture(0)]], sampler sampling [[sampler(0)]]) {
-    return float4(Tent(larger, sampling, BloomPlace(input.position.xy, u), u.texels.xy), 1.0f);
+    const float2 place = input.position.xy * 2.0f;
+    return float4((Read(larger, sampling, place - kBloomSpread, u) +
+        Read(larger, sampling, place + float2(kBloomSpread, -kBloomSpread), u) +
+        Read(larger, sampling, place + float2(-kBloomSpread, kBloomSpread), u) +
+        Read(larger, sampling, place + kBloomSpread, u)) * 0.25f, 1.0f);
 }
 
 fragment float4 BloomMix(BloomVarying input [[stage_in]], constant BloomConstants& u [[buffer(0)]],
     texture2d<float> smaller [[texture(0)]], sampler sampling [[sampler(0)]],
     texture2d<float> same [[texture(1)]]) {
-    return float4(u.values.y * Smooth(smaller, sampling, BloomPlace(input.position.xy, u), u.texels.xy) +
-        u.values.z * same.read(uint2(input.position.xy)).xyz, 1.0f);
-}
-
-fragment float4 BloomGlow(BloomVarying input [[stage_in]], constant BloomConstants& u [[buffer(0)]],
-    texture2d<float> mixed [[texture(0)]], sampler sampling [[sampler(0)]],
-    texture2d<float> smallest [[texture(1)]]) {
-    const float2 place = BloomPlace(input.position.xy, u);
-    return float4(BloomLight(Smooth(mixed, sampling, place, u.texels.xy),
-        Smooth(smallest, sampling, place, u.texels.zw), u.values.w), 1.0f);
+    return float4(u.values.x * Smooth(smaller, sampling, input.position.xy * 0.5f, u) +
+        u.values.y * same.read(uint2(input.position.xy)).xyz, 1.0f);
 }
 
 // Over the scene, which keeps the share that the glow leaves of white.
 fragment float4 BloomComposite(BloomVarying input [[stage_in]], constant BloomConstants& u [[buffer(0)]],
-    texture2d<float> glows [[texture(0)]], sampler sampling [[sampler(0)]]) {
-    const float3 glow = Read(glows, sampling, BloomPlace(input.position.xy, u));
+    texture2d<float> light [[texture(0)]], sampler sampling [[sampler(0)]]) {
+    const float2 place = (input.position.xy - u.scene.xy) / u.values.z;
+    const float3 glow = BloomGlow(Smooth(light, sampling, place, u), u.values.w);
     if (!BloomShows(glow)) {
         discard_fragment();
     }

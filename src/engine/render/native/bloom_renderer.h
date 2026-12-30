@@ -1,13 +1,20 @@
 #pragma once
 
-// Draws bloom into the scene: a soft glow around the lamps of the world. The engine describes each view on its own
-// thread and hands it to the rendering thread, where everything below runs.
+// Draws bloom into the scene: a tight glow around the lamps of the world. The engine knows the lamps from the map,
+// describes each view on its own thread and hands both to the rendering thread, where everything below runs.
 //
-// A view takes two steps. FindLamps remembers the lamps while the scene shows nothing but walls, floors and solid brush
-// models, so neither the sky nor a player, a weapon or a flash is ever taken for one. Draw lays their glow over the
-// finished view, as far as that still shows them: what hides a lamp hides its glow.
+// A view takes two steps. FindLamps reads the color of the lamps while the scene shows nothing but walls, floors and
+// solid brush models. Draw lays their glow over the finished view, as far as that still shows them: it compares the
+// depth of the scene with that of the lamp, so a player, a wall, a door or the weapon in front of a lamp takes its
+// share of the glow away, and the color with the one from before for what has no depth, such as smoke. Nothing but a
+// lamp ever feeds the glow.
+//
+// There is no cheaper variant for the low quality. Resolving the scene twice alone costs a quarter to half of the time,
+// and with fewer rows the glow of small lamps pulses while the view moves.
 
+#include "bloom_lamps.h"
 #include "gpu_effect_view.h"
+
 #include <SDL3/SDL_gpu.h>
 #include <memory>
 #include <string>
@@ -16,13 +23,14 @@ namespace cse {
 namespace render {
 class GpuSession;
 struct GpuEffectAccess;
+struct SceneFog;
 }
 
 namespace bloom {
 
-// Everything one view needs, by value.
+// The same for both steps of a view.
 struct BloomFrame {
-    render::EffectViewport viewport;
+    render::EffectView view;
     // Only tests ask for another one. 0 changes nothing.
     float strength = 1.0f;
 };
@@ -38,21 +46,23 @@ public:
     BloomRenderer& operator=(const BloomRenderer&) = delete;
 
     // Creates every pipeline for a scene of this format and sample count (GpuEffectAccess has them). Costs nothing if
-    // they exist already. The small pictures come with the first view of each shape.
+    // they exist already. The small pictures come with the first lamp in a view of each shape.
     bool Prepare(SDL_GPUDevice* device, SDL_GPUTextureFormat format, SDL_GPUSampleCount samples, std::string& error);
     // True after a successful Prepare until Release.
     bool Ready() const;
-    // Both read the resolved color of a multisampled scene. If the last draws of the scene did not leave one
-    // (SceneOutput::Resolved), that costs a pass of its own, and GpuEffectAccess can name another color texture
-    // afterwards. Call them outside any pass of the caller. After a false the error says why and the scene looks as
-    // before, so the caller can go on without the glow.
+    // Both steps draw nothing at all if the view has no lamp. Otherwise they read the depth of the scene and its
+    // resolved color. If the last draws of a multisampled scene did not leave that (SceneOutput::Resolved), it costs a
+    // pass of its own, and GpuEffectAccess can name another color texture afterwards. Call them outside any pass of the
+    // caller. After a false the error says why and the scene looks as before, so the caller can go on without the glow.
     //
-    // Leaves the scene as it is. Pixels that the view has not drawn yet must be dark.
+    // Leaves the scene as it is.
     bool FindLamps(render::GpuSession& session, const render::GpuEffectAccess& access, const BloomFrame& frame,
-        std::string& error);
-    // Needs the lamps of the same view and forgets them. No pixel gets darker, and depth and alpha stay as they are.
+        const BloomLamps& lamps, std::string& error);
+    // Needs the lamps of the same view and forgets them. fog is that of the view (VolumetricFogRenderer::Current),
+    // whose grid the session no longer has when the view is finished. No pixel gets darker, and depth and alpha stay
+    // as they are.
     bool Draw(render::GpuSession& session, const render::GpuEffectAccess& access, const BloomFrame& frame,
-        std::string& error);
+        const render::SceneFog& fog, std::string& error);
     // Call it while the device still exists, so before GpuSession::Shutdown.
     void Release();
 

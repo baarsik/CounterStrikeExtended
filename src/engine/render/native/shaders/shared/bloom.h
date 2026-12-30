@@ -1,63 +1,148 @@
-// The formulas of bloom: a soft glow around the lamps of the world. bloom_renderer.cpp runs the passes and writes
-// BloomConstants. Colors are display values, as in the scene, so the glow never passes white. The small pictures hold
-// the view alone, from their upper left corner on. Each level is half as large as the one before.
+// The formulas of bloom: a tight glow around the lamps of the world. bloom_lamps.cpp turns the lamps into triangles,
+// bloom_renderer.cpp runs the passes and writes BloomConstants. Colors are display values, as in the scene, so the glow
+// never passes white.
+//
+// The lamps are drawn into a small picture with square texels. Each following picture is exactly half as large; a place
+// x in it is the place 2x in the one before, counted in texels from the upper left corner. Around every picture it is
+// black. The rows of the first one are the same for all views, so the glow has the same size in each.
 #ifndef CSE_SHADER_BLOOM_H
 #define CSE_SHADER_BLOOM_H
 
 #include "shader_language.h"
 #include "smooth_light.h"
+#include "soft_smoke.h"
 
 struct BloomConstants {
-    float4 view;   // Upper left corner and size of the view, as shares of the size of the scene
-    float4 bounds; // The first and the last place where a filtered read of the scene stays inside the view
-    float4 target; // Upper left corner of what the pass draws, in pixels of its target, and 1 / the size of that
-    float4 texels; // 1 / the size of the first texture and of the second one
-    float4 values; // Reads of the scene in each direction, weights of the first and the second texture, strength
+    float4 scene;      // Upper left corner of the view, in pixels of the scene, and 1 / the size of the scene
+    float4 bounds;     // The first and the last place where a filtered read of the scene stays inside the view
+    float4 depthRange; // Stored depth of the near plane, 1/(far - near stored depth), near plane, far plane
+    float4 lamps;      // Pixels of the view along the edge of a texel of the first picture, samples of a pixel
+    float4 texels;     // Size of the picture that the pass reads smoothly, and 1 / that
+    float4 values;     // Shares of the smaller and of the larger picture, pixels of the view for each texel, strength
 };
 
 CSE_CONSTANT float3 kBloomBrightness = float3(0.299f, 0.587f, 0.114f);
 
-// The brightness where a color begins to be a lamp, and how much more makes it a full one. Sunlit walls, sand and
-// gravel stay below it, except for a few pixels.
-CSE_CONSTANT float kBloomLampStart = 0.90f;
-CSE_CONSTANT float kBloomLampRange = 0.08f;
-// The same for the lamps that things drawn after the world may hide. Lower, because shade in its corner or thin smoke
-// leaves a lamp in view.
-CSE_CONSTANT float kBloomVisibleStart = 0.60f;
-CSE_CONSTANT float kBloomVisibleRange = 0.20f;
+// The brightness where a lamp begins to glow, and how much more makes it a full one.
+CSE_CONSTANT float kBloomLampStart = 0.55f;
+CSE_CONSTANT float kBloomLampRange = 0.25f;
 
-CSE_CONSTANT float kBloomSpread = 0.5f; // Texels from a place to each of the reads that make a picture smaller.
-CSE_CONSTANT float kBloomGain = 8.0f;
-// The share of the smallest level in the glow. bloom_renderer.cpp has those of the others.
-CSE_CONSTANT float kBloomWide = 0.45f;
-// The glow stays below this share of white. With 0.07, dark figures before dark walls lose more contrast than they may.
-CSE_CONSTANT float kBloomMost = 0.06f;
-// How fast much light around a place takes its glow away: a third of the neighborhood is enough for none.
-CSE_CONSTANT float kBloomCrowd = 3.0f;
+// The share of its brightness that a lamp still has under something see-through: here it counts as hidden, and with so
+// much more as seen. Smoke is at most a grey of 0.7, so a white lamp behind thick smoke gives no light.
+CSE_CONSTANT float kBloomCoveredShare = 0.70f;
+CSE_CONSTANT float kBloomClearRange = 0.27f;
+
+CSE_CONSTANT float kBloomDepthTolerance = 1.0f; // Units that a surface may lie before a lamp and still belong to it.
+CSE_CONSTANT float kBloomFarthest = 65536.0f;   // Units
+CSE_CONSTANT int kBloomReads = 2;               // Of the scene for each texel, in each direction.
+CSE_CONSTANT float kBloomReadSpread = 0.25f;    // Texels from the place to each of them.
+// A lamp is read a pixel and this share of a texel from its edge, if it is wide enough. bloom_lamps.cpp repeats it.
+CSE_CONSTANT float kBloomInsideTexel = 0.5f;
+CSE_CONSTANT float kBloomBorder = 4.0f;         // Texels from the edge of the view to where a lamp counts fully.
+CSE_CONSTANT float kBloomThickHaze = 0.02f;     // Fog that lets less light through hides a lamp.
+
+// Texels from a place to each of the four reads that make a picture smaller. With less, the glow of a small lamp
+// pulses while the view turns.
+CSE_CONSTANT float kBloomSpread = 0.85f;
+CSE_CONSTANT float kBloomGain = 5.0f;
+CSE_CONSTANT float kBloomMost = 0.8f;            // The glow stays below this share of white.
 CSE_CONSTANT float kBloomLeast = 0.25f / 255.0f; // Less glow leaves a pixel as it is.
 
-// Where a read of the scene lies. The reads divide the part of the view that a texel covers evenly.
-float2 BloomScenePlace(float2 position, int2 read, BloomConstants u) {
-    const float2 texel = floor(position) + (float2(read) + 0.5f) / u.values.x;
-    return clamp(u.view.xy + u.view.zw * texel * u.target.zw, u.bounds.xy, u.bounds.zw);
+float BloomStrongest(float3 color) {
+    return max(color.x, max(color.y, color.z));
 }
 
-// The place of a pixel of the target in the picture that the pass draws.
-float2 BloomPlace(float2 position, BloomConstants u) {
-    return (position - u.target.xy) * u.target.zw;
+// Lamps ---------------------------------------------------------------------------------------------------------------
+
+// What a corner of a triangle knows about its lamp. All of it changes evenly over the picture.
+struct BloomLamp {
+    float4 edge;  // Pixels to the nearest edge of the lamp, direction away from that, and how far inside to read
+    float4 plane; // 1 / the depth of the lamp, its change for a pixel in that direction and for one in any, and the
+                  // share of the light that counts
+    float4 most;  // The lamp's own color and 1 for lamps that the scene shows only at the end, else 0
+};
+
+// How much of a texel the lamp covers.
+float BloomCoverage(BloomLamp lamp, BloomConstants u) {
+    return saturate(lamp.edge.x / u.lamps.x + 0.5f);
 }
 
-// Four filtered reads that enlarge a small picture without corners: a cubic B-spline. With less smoothness the glow of
-// a small lamp is a square.
+// The mean color of the lamp times the share of it that shows, and that share. sum holds the colors of the reads and 1,
+// each times the square of its samples that show the lamp: a pixel at the edge of something else also shows that, so
+// it counts less. shown is the number of all those samples and most what it can be.
+float4 BloomSeen(float4 sum, float shown, float most) {
+    return float4(sum.xyz / max(sum.w, 1.0f), 1.0f) * (shown / most);
+}
+
+// Lamps fade before the edge of the view, so that the glow of one that leaves it goes little by little. position is in
+// texels.
+float BloomInView(float2 position, BloomConstants u) {
+    const float2 size = (u.bounds.zw + 0.5f - u.scene.xy) / u.lamps.x;
+    const float2 inside = min(position, size - position);
+    return saturate(min(inside.x, inside.y) / kBloomBorder);
+}
+
+// Pixels from a texel at the edge of a lamp to where it shows the lamp and nothing beside it.
+float BloomInward(BloomLamp lamp) {
+    return max(lamp.edge.w - lamp.edge.x, 0.0f);
+}
+
+// Where a read of the scene lies, in pixels of the scene. position is the middle of a texel. In a narrow lamp only the
+// pixel under the place shows nothing beside it, so there all reads take that one.
+float2 BloomScenePlace(float2 position, int2 read, BloomLamp lamp, BloomConstants u) {
+    const float evenness = saturate((lamp.edge.w - 1.0f) / (kBloomInsideTexel * u.lamps.x));
+    const float2 middle = position * u.lamps.x + lamp.edge.yz * BloomInward(lamp);
+    const float2 place = middle + (float2(read) * 2.0f - 1.0f) * (kBloomReadSpread * u.lamps.x);
+    const float2 pixel = floor(middle) + 0.5f;
+    return clamp(u.scene.xy + lerp(pixel, place, evenness), u.bounds.xy, u.bounds.zw);
+}
+
+// 1 / the smallest depth at which a surface does not hide the lamp.
+float BloomNearestShown(BloomLamp lamp) {
+    const float inverse = lamp.plane.x + lamp.plane.y * BloomInward(lamp);
+    return inverse + lamp.plane.z + kBloomDepthTolerance * inverse * inverse;
+}
+
+bool BloomIsShown(float depth, float nearestShown, BloomConstants u) {
+    return SmokeEyeDepth(depth, u.depthRange) * nearestShown >= 1.0f;
+}
+
+float BloomDepth(BloomLamp lamp) {
+    return 1.0f / max(lamp.plane.x + lamp.plane.y * BloomInward(lamp), 1.0f / kBloomFarthest);
+}
+
+// How much of a lamp shows through what was drawn over it without a depth. Light on top of a lamp changes nothing.
+float BloomClear(float3 early, float3 finished) {
+    const float share = BloomStrongest(finished) / max(BloomStrongest(early), kBloomLeast);
+    return saturate((share - kBloomCoveredShare) / kBloomClearRange);
+}
+
+// The light that a lamp of this color in the scene gives. Its fog does not glow.
+float3 BloomLight(float3 color, SmokeHaze haze) {
+    const float3 behind = max(color - haze.color / kFogWhite * (1.0f - haze.share), 0.0f);
+    const float3 own = min(behind / max(haze.share, kBloomThickHaze), 1.0f);
+    const float share = saturate((dot(own, kBloomBrightness) - kBloomLampStart) / kBloomLampRange);
+    return haze.share > kBloomThickHaze ? min(behind, 1.0f) * share : float3(0.0f, 0.0f, 0.0f);
+}
+
+// Smaller and larger pictures -----------------------------------------------------------------------------------------
+
+// The share of a filtered read at a place, in texels, that lies in the picture. Outside it is black, so a lamp that
+// leaves the view takes its glow along evenly.
+float BloomInside(float2 place, float2 size) {
+    const float2 inside = saturate(place + 0.5f) * saturate(size - place + 0.5f);
+    return inside.x * inside.y;
+}
+
+// Four filtered reads that enlarge a small picture without corners: a cubic B-spline.
 struct BloomReads {
-    float2 first;  // Place of the upper left read
+    float2 first;  // Place of the upper left read, in texels
     float2 last;   // Place of the lower right one
     float2 weight; // Share of the last column and of the last row
 };
 
-// texel is 1 / the size of the picture.
-BloomReads BloomSmoothReads(float2 place, float2 texel) {
-    const float2 position = place / texel - 0.5f;
+BloomReads BloomSmoothReads(float2 place) {
+    const float2 position = place - 0.5f;
     const float2 texelBefore = floor(position);
     const float2 behind = position - texelBefore;
     const float2 ahead = 1.0f - behind;
@@ -67,31 +152,24 @@ BloomReads BloomSmoothReads(float2 place, float2 texel) {
     const float2 weight3 = behind * behind * behind / 6.0f;
     BloomReads reads;
     reads.weight = 1.0f - weight0 - weight1;
-    reads.first = (texelBefore - 0.5f + weight1 / (weight0 + weight1)) * texel;
-    reads.last = (texelBefore + 1.5f + weight3 / reads.weight) * texel;
+    reads.first = texelBefore - 0.5f + weight1 / (weight0 + weight1);
+    reads.last = texelBefore + 1.5f + weight3 / reads.weight;
     return reads;
 }
 
-// The light of a lamp, or none.
-float3 BloomLamp(float3 color) {
-    const float share = saturate((dot(color, kBloomBrightness) - kBloomLampStart) / kBloomLampRange);
-    return color * (share * share);
-}
+// Composite -----------------------------------------------------------------------------------------------------------
 
-// The light of a place that can show a lamp.
-float3 BloomVisible(float3 color) {
-    return color * saturate((dot(color, kBloomBrightness) - kBloomVisibleStart) / kBloomVisibleRange);
-}
-
-// around is the light of the levels 1 to 3 around a place, wide that of the smallest level.
-float3 BloomLight(float3 around, float3 wide, float strength) {
-    const float alone = saturate(1.0f - kBloomCrowd * max(wide.x, max(wide.y, wide.z)));
-    const float3 glow = (around + kBloomWide * wide) * (kBloomGain * alone);
-    return glow * (strength / (1.0f + max(glow.x, max(glow.y, glow.z)) / kBloomMost));
+// light is that of all pictures at a place. The shares of its channels are squared, which keeps the color of the lamp
+// as strong as on the lamp itself.
+float3 BloomGlow(float3 light, float strength) {
+    const float strongest = BloomStrongest(light);
+    const float3 shares = light / max(strongest, 1.0e-6f);
+    const float glow = kBloomGain * strongest;
+    return shares * shares * (strength * glow / (1.0f + glow / kBloomMost));
 }
 
 bool BloomShows(float3 glow) {
-    return max(glow.x, max(glow.y, glow.z)) >= kBloomLeast;
+    return BloomStrongest(glow) >= kBloomLeast;
 }
 
 // Hides the steps between two levels of the scene. The noise ends with the glow, so it draws no border itself.

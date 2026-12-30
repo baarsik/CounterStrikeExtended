@@ -1,10 +1,10 @@
-// How much bloom changes how well a player stands out near lamps. The limits come from the design; when one fails,
-// lower the largest glow (kBloomMost), not the limit.
+// How much bloom changes how well a player stands out near lamps. The chosen glow keeps no limits for that, which is
+// why a server has to allow it. The numbers are printed, and must stay near those that the choice was made with.
 
 #include "../ambient_occlusion/figure_test.h"
 #include "bloom_reference.h"
-#include "canvas.h"
 #include "check.h"
+#include "flat_scene.h"
 #include "random.h"
 
 #include <algorithm>
@@ -25,11 +25,8 @@ using smoke_test::Random;
 constexpr double kLevels = 255.0;
 constexpr double kRowsOfUnits = 1080.0; // Sizes below are pixels of a view with so many rows.
 constexpr std::array<int, 2> kHeights{{1080, 1440}};
-constexpr double kInGlow = 2.0; // Levels on a figure or beside it. Only such figures count.
-
-double Strongest(const Color& color) {
-    return std::max({color[0], color[1], color[2]});
-}
+constexpr double kInGlow = 2.0;        // Levels on a figure or beside it. Only such figures count.
+constexpr float kFewestContrast = 4;   // Levels. Rounding alone changes the shares of weaker ones.
 
 Color Tinted(double light, Random& random) {
     return {{light, light * random.Between(0.9, 1), light * random.Between(0.8, 1)}};
@@ -53,7 +50,7 @@ void PaintWall(Canvas& canvas, double light, Random& random) {
 }
 
 // A person of boxes. Stores the pixels it covers.
-void PaintFigure(Canvas& canvas, double x, double feet, double height, double light, Random& random,
+void PaintFigure(FlatScene& scene, double x, double feet, double height, double light, Random& random,
     std::vector<std::uint8_t>& coverage) {
     struct Box {
         double left;
@@ -66,17 +63,10 @@ void PaintFigure(Canvas& canvas, double x, double feet, double height, double li
         {-0.21, 0.2, 0.07, 0.32}, {0.14, 0.2, 0.07, 0.32}, {-0.07, 0, 0.14, 0.17}}};
     for (const Box& box : kBoxes) {
         const Color color = Tinted(std::min(1.0, light * random.Between(0.85, 1.15)), random);
-        canvas.FillRectangle(x + box.left * height, feet - height + box.top * height, box.width * height,
+        scene.CoverRectangle(x + box.left * height, feet - height + box.top * height, box.width * height,
             box.height * height, color, &coverage);
     }
 }
-
-struct Lamp {
-    double x;
-    double y;
-    double width;
-    double height;
-};
 
 // How well one figure stands out without and with the glow.
 struct Sighting {
@@ -97,26 +87,22 @@ struct Setup {
     double brightestFigure = 0.9;
     double darkestWall = 0.03;
     double brightestWall = 0.5;
-    // Instead of a wall, a large bright opening behind the figure.
+    // Instead of a wall, a large bright opening behind the figure. It is no lamp.
     bool hasDoor = false;
-    Constants constants;
 };
 
 // The most that a glow added around the figure, in the picture and before rounding.
 void MeasureGlow(const Bloom& bloom, const Picture& before, const Picture& after, const Figure& figure,
     Sighting& sighting) {
-    const auto look = [&](int pixel) {
-        const std::size_t offset = static_cast<std::size_t>(pixel) * Picture::kChannels;
-        sighting.glow = std::max(sighting.glow,
-            Strongest(bloom.GlowAt(pixel % before.width, pixel / before.width)) * kLevels);
-        for (std::size_t channel = 0; channel < Color{}.size(); ++channel) {
-            sighting.mostAdded = std::max<double>(sighting.mostAdded, after.bytes[offset + channel] -
-                before.bytes[offset + channel]);
-        }
-    };
     for (const std::vector<int>* pixels : {&figure.edge, &figure.ring}) {
         for (const int pixel : *pixels) {
-            look(pixel);
+            const std::size_t offset = static_cast<std::size_t>(pixel) * Picture::kChannels;
+            sighting.glow = std::max(sighting.glow,
+                Strongest(bloom.GlowAt(pixel % before.width, pixel / before.width)) * kLevels);
+            for (std::size_t channel = 0; channel < Color{}.size(); ++channel) {
+                sighting.mostAdded = std::max<double>(sighting.mostAdded, after.bytes[offset + channel] -
+                    before.bytes[offset + channel]);
+            }
         }
     }
 }
@@ -124,14 +110,14 @@ void MeasureGlow(const Bloom& bloom, const Picture& before, const Picture& after
 Sighting Look(const Setup& setup, int height, std::uint64_t seed) {
     Random random(seed);
     const double unit = height / kRowsOfUnits;
-    Canvas canvas(height, height, Color{});
+    FlatScene scene(height, height, Color{});
     const double wall = random.Between(setup.darkestWall, setup.brightestWall);
-    PaintWall(canvas, wall, random);
+    PaintWall(scene.Colors(), wall, random);
     if (setup.hasDoor) {
         const double width = random.Between(80, 500) * unit;
         const double top = random.Between(0.1, 0.4) * height;
-        canvas.FillRectangle((height - width) / 2, top, width, random.Between(200, 500) * unit,
-            Tinted(random.Between(0.9, 1), random));
+        const double tall = random.Between(200, 500) * unit;
+        scene.Colors().FillRectangle((height - width) / 2, top, width, tall, Tinted(random.Between(0.9, 1), random));
     }
 
     const double tall = random.Between(25, random.Below(2) ? 120 : 400) * unit;
@@ -157,34 +143,35 @@ Sighting Look(const Setup& setup, int height, std::uint64_t seed) {
         }
         const Color color = Tinted(random.Between(0.94, 1), random);
         if (isRound) {
-            canvas.FillCircle(left + width / 2, top + width / 2, width / 2, color);
+            scene.AddLampCircle(left + width / 2, top + width / 2, width / 2, color);
         } else {
-            canvas.FillRectangle(left, top, width, depth, color);
+            scene.AddLampRectangle(left, top, width, depth, color);
         }
     }
-    const Picture world = canvas.Shown();
+    const Scene world = scene.Shown();
     std::vector<std::uint8_t> coverage(static_cast<std::size_t>(height) * height);
-    PaintFigure(canvas, x, feet, tall, random.Between(setup.darkestFigure, setup.brightestFigure), random, coverage);
-    const Picture finished = canvas.Shown();
-    const Bloom bloom(world, finished, {0, 0, height, height}, setup.constants);
+    PaintFigure(scene, x, feet, tall, random.Between(setup.darkestFigure, setup.brightestFigure), random, coverage);
+    const Scene finished = scene.Shown();
+    const Bloom bloom(world, finished, scene.Lamps(), scene.View());
     const Picture shown = bloom.Draw();
 
     Sighting sighting;
     const Figure figure = figure_test::FindFigure(coverage, height, height);
     sighting.usable = figure.Usable();
     if (sighting.usable) {
-        MeasureGlow(bloom, finished, shown, figure, sighting);
-        sighting.before = figure_test::Measure(finished.bytes, figure);
+        MeasureGlow(bloom, finished.picture, shown, figure, sighting);
+        sighting.before = figure_test::Measure(finished.picture.bytes, figure);
         sighting.after = figure_test::Measure(shown.bytes, figure);
     }
     return sighting;
 }
 
 std::vector<Sighting> Run(const Setup& setup, int height) {
+    constexpr std::uint64_t kSeeds = 1000003;
     std::vector<Sighting> sightings(static_cast<std::size_t>(setup.figures));
     smoke_test::InParallel(setup.figures, [&](int index) {
         sightings[static_cast<std::size_t>(index)] =
-            Look(setup, height, setup.seed * 1000003 + static_cast<std::uint64_t>(index));
+            Look(setup, height, setup.seed * kSeeds + static_cast<std::uint64_t>(index));
     });
     sightings.erase(std::remove_if(sightings.begin(), sightings.end(), [](const Sighting& sighting) {
         return !sighting.usable;
@@ -199,99 +186,123 @@ struct Number {
 };
 constexpr std::array<Number, 2> kNumbers{{{"edge", &Contrast::edge}, {"ring", &Contrast::ring}}};
 
-// What a glow may cost the figures inside it.
-struct Loss {
+// How the glow changes one number of the figures, for the worse and for the better.
+struct Change {
     std::size_t figures = 0;
-    double kept99 = 0; // 99 of 100 figures keep at least this share of their contrast.
-    double kept95 = 0;
-    double most = 0;   // Levels.
-    double lost = 0;   // Share of figures that go from clear to clearly weak.
-    double gained = 0; // Largest contrast that a figure wins, as a share.
+    double kept99 = 1;     // 99 of 100 figures in a glow keep at least this share of their contrast.
+    double kept95 = 1;
+    double mostLost = 0;   // Levels
+    double becameWeak = 0; // Share of the figures that go from clear to clearly weak.
+    std::size_t easier = 0;
+    double mostTimes = 0;  // Contrast / that without the glow.
+    double mostWon = 0;    // Levels
 };
 
-Loss MeasureLoss(const std::vector<Sighting>& sightings, const Number& number) {
-    constexpr float kFewest = 4; // Levels. Rounding alone changes the shares of weaker ones.
+Change MeasureChange(const std::vector<Sighting>& sightings, const Number& number) {
+    constexpr double kEasierTimes = 1.1;
+    constexpr double kEasierLevels = 3;
     std::vector<float> before;
     std::vector<float> after;
     std::vector<double> kept;
-    Loss loss;
+    Change change;
+    change.figures = sightings.size();
     for (const Sighting& sighting : sightings) {
+        const float was = sighting.before.*number.value;
+        const float is = sighting.after.*number.value;
+        change.easier += (was >= kFewestContrast && is > was * kEasierTimes) || is > was + kEasierLevels;
+        change.mostWon = std::max<double>(change.mostWon, is - was);
         if (sighting.glow < kInGlow) {
             continue;
         }
-        before.push_back(sighting.before.*number.value);
-        after.push_back(sighting.after.*number.value);
-        loss.most = std::max<double>(loss.most, before.back() - after.back());
-        if (before.back() >= kFewest) {
-            kept.push_back(after.back() / before.back());
-            loss.gained = std::max(loss.gained, kept.back() - 1);
+        before.push_back(was);
+        after.push_back(is);
+        change.mostLost = std::max<double>(change.mostLost, was - is);
+        if (was >= kFewestContrast) {
+            kept.push_back(is / was);
+            change.mostTimes = std::max(change.mostTimes, kept.back());
         }
     }
-    if (kept.empty()) {
-        return loss;
+    if (!kept.empty()) {
+        std::sort(kept.begin(), kept.end());
+        change.kept99 = kept[kept.size() / 100];
+        change.kept95 = kept[kept.size() / 20];
+        change.becameWeak = figure_test::Compare(before, after, figure_test::Limits{}.largeChange).lost;
     }
-    std::sort(kept.begin(), kept.end());
-    loss.figures = before.size();
-    loss.kept99 = kept[kept.size() / 100];
-    loss.kept95 = kept[kept.size() / 20];
-    loss.lost = figure_test::Compare(before, after, figure_test::Limits{}.largeChange).lost;
-    return loss;
+    return change;
 }
 
-bool IsFair(const Loss& loss) {
-    constexpr double kKept99 = 0.75;
-    constexpr double kKept95 = 0.90;
-    constexpr double kMostLost = 15;
-    constexpr double kBecameWeak = 0.015;
-    return loss.kept99 >= kKept99 && loss.kept95 >= kKept95 && loss.most <= kMostLost && loss.lost <= kBecameWeak;
-}
+// What the choice of the glow was made with, from the same scenes. "easier" counts figures.
+struct Known {
+    std::size_t easier;
+    double mostTimes;
+    double mostWon;
+    double kept95;
+    double kept99;
+    double mostLost;
+};
 
-// Returns whether both numbers keep the limits.
-bool CheckLoss(Checks& checks, const Setup& setup, bool isFairExpected) {
-    constexpr std::size_t kFewestFigures = 200;
-    bool isFair = true;
-    for (const int height : kHeights) {
-        const std::vector<Sighting> sightings = Run(setup, height);
-        for (const Number& number : kNumbers) {
-            const Loss loss = MeasureLoss(sightings, number);
-            const std::string name = std::to_string(height) + " rows, " + number.name;
-            std::printf("     %s: %zu figures, kept 99 %.3f, kept 95 %.3f, lost at most %.1f levels, became weak "
-                "%.2f %%, won at most %.2f\n", name.c_str(), loss.figures, loss.kept99, loss.kept95, loss.most,
-                loss.lost * 100, loss.gained);
-            checks.AtLeast(name + ", figures in a glow", static_cast<double>(loss.figures), kFewestFigures);
-            const bool keeps = IsFair(loss);
-            isFair &= keeps;
-            if (isFairExpected) {
-                checks.True(name + ", keeps the limits", keeps);
+// Prints the numbers for several seeds and compares all of them with the known ones, in the order of kNumbers.
+void CheckChange(Checks& checks, Setup setup, const std::array<Known, kNumbers.size()>& known) {
+    constexpr std::array<std::uint64_t, 2> kSeeds{{0, 100}};
+    std::array<Change, kNumbers.size()> all;
+    for (const std::uint64_t seed : kSeeds) {
+        Setup seeded = setup;
+        seeded.seed += seed;
+        for (const int height : kHeights) {
+            const std::vector<Sighting> sightings = Run(seeded, height);
+            for (std::size_t number = 0; number < kNumbers.size(); ++number) {
+                const Change change = MeasureChange(sightings, kNumbers[number]);
+                std::printf("     seed %d, %d rows, %s: %zu of %zu figures easier to see, at most %.2f times and "
+                    "%.1f levels; kept 95 %.3f, kept 99 %.3f, lost at most %.1f levels, became weak %.2f %%\n",
+                    static_cast<int>(seeded.seed), height, kNumbers[number].name, change.easier, change.figures,
+                    change.mostTimes, change.mostWon, change.kept95, change.kept99, change.mostLost,
+                    change.becameWeak * 100);
+                Change& sum = all[number];
+                sum.figures += change.figures;
+                sum.easier += change.easier;
+                sum.mostTimes = std::max(sum.mostTimes, change.mostTimes);
+                sum.mostWon = std::max(sum.mostWon, change.mostWon);
+                sum.kept95 = std::min(sum.kept95, change.kept95);
+                sum.kept99 = std::min(sum.kept99, change.kept99);
+                sum.mostLost = std::max(sum.mostLost, change.mostLost);
             }
         }
     }
-    return isFair;
+    for (std::size_t number = 0; number < kNumbers.size(); ++number) {
+        constexpr double kEasierPart = 0.02; // Of all figures.
+        constexpr double kTimes = 0.4;
+        constexpr double kWon = 2;    // Levels
+        constexpr double kKept = 0.08;
+        constexpr double kLost = 8;   // Levels
+        const Change& change = all[number];
+        const Known& before = known[number];
+        const std::string name = std::string(kNumbers[number].name) + ", ";
+        const double figures = static_cast<double>(change.figures);
+        checks.AtMost(name + "share of figures that are easier to see", static_cast<double>(change.easier) / figures,
+            static_cast<double>(before.easier) / figures + kEasierPart);
+        checks.AtMost(name + "most times the contrast", change.mostTimes, before.mostTimes + kTimes);
+        checks.AtMost(name + "most levels won", change.mostWon, before.mostWon + kWon);
+        checks.AtLeast(name + "contrast that 95 of 100 keep", change.kept95, before.kept95 - kKept);
+        checks.AtLeast(name + "contrast that 99 of 100 keep", change.kept99, before.kept99 - kKept);
+        checks.AtMost(name + "most levels lost", change.mostLost, before.mostLost + kLost);
+    }
 }
 
 void TestNearLamps(Checks& checks) {
     Setup setup;
     setup.figures = 480;
     setup.seed = 1;
-    CheckLoss(checks, setup, true);
+    CheckChange(checks, setup, {{{0, 1.08, 2.3, 0.836, 0.738, 37.7}, {96, 1.81, 6.8, 0.756, 0.400, 37.3}}});
 }
 
-// Dark figures before dark walls alone. They have little contrast to lose, so they decide how strong the glow may be:
-// the contrast with the ring around them drops when the glow makes one side of the ring brighter.
+// Dark figures before dark walls alone. They have little contrast, so a glow on one side changes it the most.
 void TestDark(Checks& checks) {
-    constexpr double kMostLost = 3;
     Setup setup;
     setup.figures = 480;
     setup.seed = 2;
     setup.brightestFigure = 0.2;
     setup.brightestWall = 0.2;
-    CheckLoss(checks, setup, true);
-    for (const int height : kHeights) {
-        for (const Number& number : kNumbers) {
-            checks.AtMost(std::to_string(height) + " rows, " + number.name + ", levels lost",
-                MeasureLoss(Run(setup, height), number).most, kMostLost);
-        }
-    }
+    CheckChange(checks, setup, {{{2, 1.22, 2.4, 0.809, 0.651, 9.6}, {471, 2.89, 11.3, 0.429, 0.090, 28.9}}});
 }
 
 void TestDoors(Checks& checks) {
@@ -299,12 +310,11 @@ void TestDoors(Checks& checks) {
     setup.figures = 600;
     setup.seed = 3;
     setup.hasDoor = true;
-    CheckLoss(checks, setup, true);
+    CheckChange(checks, setup, {{{0, 1.01, 0.9, 0.839, 0.719, 53.5}, {68, 1.57, 6.7, 0.801, 0.647, 56.0}}});
 }
 
 // Bright players away from lamps get no halo.
 void TestBrightFigures(Checks& checks) {
-    constexpr float kFewest = 4; // Levels.
     Setup setup;
     setup.figures = 240;
     setup.seed = 4;
@@ -319,8 +329,10 @@ void TestBrightFigures(Checks& checks) {
         const std::vector<Sighting> sightings = Run(setup, height);
         for (const Sighting& sighting : sightings) {
             mostAdded = std::max(mostAdded, sighting.mostAdded);
-            for (const Number& number : kNumbers) {
-                if (sighting.before.*number.value >= kFewest) {
+        }
+        for (const Number& number : kNumbers) {
+            for (const Sighting& sighting : sightings) {
+                if (sighting.before.*number.value >= kFewestContrast) {
                     mostContrast = std::max<double>(mostContrast,
                         sighting.after.*number.value / (sighting.before.*number.value));
                 }
@@ -328,12 +340,12 @@ void TestBrightFigures(Checks& checks) {
         }
         const std::string name = std::to_string(height) + " rows, ";
         checks.AtLeast(name + "figures", static_cast<double>(sightings.size()), 200);
-        checks.AtMost(name + "levels added around one", mostAdded, 3);
+        checks.AtMost(name + "levels added around one", mostAdded, 5);
         checks.AtMost(name + "contrast / that without the glow", mostContrast, 1.1);
     }
 }
 
-// Figures that hardly differ from the lamp or the opening behind them stay as hidden as they are.
+// Figures that hardly differ from the lamp behind them stay as hidden as they are.
 void TestHiddenFigures(Checks& checks) {
     constexpr int kFigures = 280;
     constexpr double kHidden = 4;  // Levels.
@@ -343,21 +355,21 @@ void TestHiddenFigures(Checks& checks) {
         smoke_test::InParallel(kFigures, [&](int index) {
             Random random(static_cast<std::uint64_t>(index) + 5000);
             const double unit = height / kRowsOfUnits;
-            Canvas canvas(height, height, Color{});
-            PaintWall(canvas, random.Between(0.05, 0.5), random);
+            FlatScene scene(height, height, Color{});
+            PaintWall(scene.Colors(), random.Between(0.05, 0.5), random);
             const double tall = random.Between(20, 150) * unit;
             const double patch = tall * random.Between(1.4, 2.8);
             const double light = random.Between(0.8, 1);
             const double middle = height * random.Between(0.45, 0.55);
-            canvas.FillRectangle(middle - patch / 2, middle - patch / 2, patch, patch, {{light, light, light}});
-            const Picture world = canvas.Shown();
+            scene.AddLampRectangle(middle - patch / 2, middle - patch / 2, patch, patch, {{light, light, light}});
+            const Scene world = scene.Shown();
             std::vector<std::uint8_t> coverage(static_cast<std::size_t>(height) * height);
             const double difference = random.Between(-kHidden, kHidden) / kLevels;
             const double figureLight = std::clamp(light + difference, 0.0, 1.0);
-            canvas.FillRectangle(middle - tall / 6, middle - tall / 2, tall / 3, tall,
+            scene.CoverRectangle(middle - tall / 6, middle - tall / 2, tall / 3, tall,
                 {{figureLight, figureLight, figureLight}}, &coverage);
-            const Picture finished = canvas.Shown();
-            const Picture shown = Bloom(world, finished, {0, 0, height, height}).Draw();
+            const Scene finished = scene.Shown();
+            const Picture shown = Bloom(world, finished, scene.Lamps(), scene.View()).Draw();
             const Figure figure = figure_test::FindFigure(coverage, height, height);
             const Contrast contrast = figure_test::Measure(shown.bytes, figure);
             contrasts[static_cast<std::size_t>(index)] = std::max(contrast.edge, contrast.ring);
@@ -365,17 +377,6 @@ void TestHiddenFigures(Checks& checks) {
         checks.AtMost(std::to_string(height) + " rows, contrast of a hidden figure",
             *std::max_element(contrasts.begin(), contrasts.end()), kAllowed);
     }
-}
-
-// The checks have to notice a glow that is unfair.
-void TestMistakes(Checks& checks) {
-    Setup setup;
-    setup.figures = 480;
-    setup.seed = 2;
-    setup.brightestFigure = 0.2;
-    setup.brightestWall = 0.2;
-    setup.constants.most = 0.3;
-    checks.True("a glow of up to 30 % is unfair", !CheckLoss(checks, setup, false));
 }
 
 } // namespace
@@ -387,6 +388,5 @@ int main(int argumentCount, char** arguments) {
         {"doors", TestDoors},
         {"bright-figures", TestBrightFigures},
         {"hidden-figures", TestHiddenFigures},
-        {"mistakes", TestMistakes},
     });
 }

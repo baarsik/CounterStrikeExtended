@@ -1,14 +1,21 @@
-// The reference of bloom against values that follow from the picture, and the rules that the glow has to keep.
+// The reference of bloom against values that follow from the picture, and the rules that the glow has to keep: only
+// lamps glow, whatever covers them takes its share away, and the glow of a moving lamp changes without steps.
 
 #include "bloom_reference.h"
-#include "canvas.h"
 #include "check.h"
+#include "flat_scene.h"
 #include "random.h"
+#include "walk_scene.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -18,6 +25,8 @@ using smoke_test::Checks;
 using smoke_test::Random;
 
 constexpr double kLevels = 255.0;
+constexpr double kDesignRows = 1080.0; // Sizes of the design are pixels of a view with so many rows.
+constexpr double kMostStep = 2.5;      // Levels that the glow of a moving lamp may jump or pulse.
 const double kMost = Constants{}.most * kLevels; // Of a glow.
 constexpr Color kWhite{{1, 1, 1}};
 constexpr Color kBlack{};
@@ -26,150 +35,205 @@ Color Grey(double light) {
     return {{light, light, light}};
 }
 
-View Whole(const Picture& picture) {
-    return {0, 0, picture.width, picture.height};
+double LevelsAt(const Bloom& bloom, int column, int row) {
+    return Strongest(bloom.GlowAt(column, row)) * kLevels;
 }
 
-double Strongest(const Color& color) {
-    return std::max({color[0], color[1], color[2]});
+// Between the middles of the four pixels around the place, so that a measurement moves as smoothly as its lamp.
+double LevelsBetween(const Bloom& bloom, double x, double y) {
+    const int column = static_cast<int>(std::floor(x - 0.5));
+    const int row = static_cast<int>(std::floor(y - 0.5));
+    const double right = x - 0.5 - column;
+    const double down = y - 0.5 - row;
+    return (LevelsAt(bloom, column, row) * (1 - right) + LevelsAt(bloom, column + 1, row) * right) * (1 - down) +
+        (LevelsAt(bloom, column, row + 1) * (1 - right) + LevelsAt(bloom, column + 1, row + 1) * right) * down;
 }
 
-// Of all pixels, in levels.
-double StrongestGlow(const Bloom& bloom, const Picture& picture) {
+double StrongestAround(const Bloom& bloom, const EffectView& view, double x, double y) {
+    constexpr int kReach = 16; // Pixels
     double strongest = 0;
-    for (int row = 0; row < picture.height; ++row) {
-        for (int column = 0; column < picture.width; ++column) {
-            strongest = std::max(strongest, Strongest(bloom.GlowAt(column, row)));
+    for (int row = std::max(0, static_cast<int>(y) - kReach); row < std::min(view.viewport.height,
+        static_cast<int>(y) + kReach); ++row) {
+        for (int column = std::max(0, static_cast<int>(x) - kReach); column < std::min(view.viewport.width,
+            static_cast<int>(x) + kReach); ++column) {
+            strongest = std::max(strongest, LevelsAt(bloom, column, row));
         }
     }
-    return strongest * kLevels;
+    return strongest;
+}
+
+Bloom BloomOf(const FlatScene& scene, const Scene& shown) {
+    return Bloom(shown, shown, scene.Lamps(), scene.View());
+}
+
+// How far a row of measurements is from a smooth course: from the mean of the neighbors within the reach.
+double Roughness(const std::vector<double>& values, std::size_t reach) {
+    double most = 0;
+    for (std::size_t index = reach; index + reach < values.size(); ++index) {
+        double sum = 0;
+        for (std::size_t other = index - reach; other <= index + reach; ++other) {
+            sum += values[other];
+        }
+        most = std::max(most, std::fabs(values[index] - sum / static_cast<double>(2 * reach + 1)));
+    }
+    return most;
+}
+
+// How far a change from one value to the next is from the mean of those around it.
+double LargestJump(const std::vector<double>& values, std::size_t reach) {
+    double most = 0;
+    for (std::size_t index = reach + 1; index + reach < values.size(); ++index) {
+        const double mean = (values[index + reach] - values[index - reach - 1]) / static_cast<double>(2 * reach + 1);
+        most = std::max(most, std::fabs(values[index] - values[index - 1] - mean));
+    }
+    return most;
+}
+
+double LargestStep(const std::vector<double>& values) {
+    double most = 0;
+    for (std::size_t index = 1; index < values.size(); ++index) {
+        most = std::max(most, std::fabs(values[index] - values[index - 1]));
+    }
+    return most;
 }
 
 // Pictures that must not change at all.
 void TestUnchanged(Checks& checks) {
     constexpr int kWidth = 960;
     constexpr int kHeight = 540;
-    // Sunlit sand and plaster: noise up to the brightness where lamps begin.
-    Canvas wall(kWidth, kHeight, kBlack);
-    Random random(1);
-    for (int y = 0; y < kHeight; ++y) {
-        for (int x = 0; x < kWidth; ++x) {
-            const double light = random.Between(0.6, 0.93);
-            wall.At(x, y) = {{light, light * 0.94, light * 0.7}};
-        }
-    }
-    Canvas room(kWidth, kHeight, Grey(0.2));
-    Canvas lamps = room;
-    lamps.FillRectangle(200, 100, 80, 10, kWhite);
-    lamps.FillCircle(600, 300, 8, kWhite);
-    // The same lamps behind something dark.
-    Canvas hidden = lamps;
-    hidden.FillRectangle(180, 80, 120, 50, Grey(0.4));
-    hidden.FillCircle(600, 300, 12, Grey(0.1));
-    // Sky, players in the light, flashes and the weapon come after the world.
-    Canvas later = room;
-    later.FillRectangle(0, 0, 960, 200, kWhite);
-    later.FillRectangle(300, 250, 20, 60, kWhite);
-    later.FillCircle(700, 400, 5, kWhite);
-    const auto stays = [&](const std::string& name, const Picture& world, const Picture& finished,
-        const Constants& constants) {
-        checks.True(name + " stays as it is",
-            Bloom(world, finished, Whole(world), constants).Draw().bytes == finished.bytes);
+    const auto stays = [&](const std::string& name, const Scene& world, const Scene& finished,
+        const FlatScene& scene, const Constants& constants = {}) {
+        checks.True(name + " stays as it is", Bloom(world, finished, scene.Lamps(), scene.View(), {},
+            constants).Draw().bytes == finished.picture.bytes);
     };
+    FlatScene lamps(kWidth, kHeight, Grey(0.2));
+    lamps.AddLampRectangle(200, 100, 80, 10, kWhite);
+    lamps.AddLampCircle(600, 300, 8, kWhite);
+    const Scene shown = lamps.Shown();
     Constants off;
     off.strength = 0;
-    stays("a room with lamps at strength 0", lamps.Shown(), lamps.Shown(), off);
-    for (const double light : {0.0, 0.2, 0.8, 1.0}) {
-        const Picture even = Canvas(kWidth, kHeight, Grey(light)).Shown();
-        stays("a grey of " + std::to_string(light), even, even, {});
+    stays("a room with lamps at strength 0", shown, shown, lamps, off);
+
+    FlatScene bright(kWidth, kHeight, Grey(0.95));
+    bright.Colors().FillRectangle(200, 100, 80, 10, kWhite);
+    bright.CoverRectangle(300, 250, 20, 60, kWhite);
+    const Scene brightShown = bright.Shown();
+    stays("a bright room without lamps", brightShown, brightShown, bright);
+
+    FlatScene hidden = lamps;
+    hidden.CoverRectangle(180, 80, 120, 50, kWhite);
+    hidden.CoverCircle(600, 300, 14, Grey(0.1));
+    const Scene hiddenShown = hidden.Shown();
+    stays("a room with players before its lamps", shown, hiddenShown, lamps);
+    stays("a room with walls before its lamps", hiddenShown, hiddenShown, lamps);
+
+    FlatScene dark(kWidth, kHeight, Grey(0.2));
+    dark.AddLampRectangle(200, 100, 80, 10, Grey(0.54));
+    const Scene darkShown = dark.Shown();
+    stays("a room with lamps that are switched off", darkShown, darkShown, dark);
+
+    // No other bright thing changes what the lamps add.
+    FlatScene more = lamps;
+    more.Colors().FillRectangle(700, 100, 200, 100, kWhite);
+    more.CoverRectangle(650, 280, 30, 60, kWhite);
+    const Scene moreShown = more.Shown();
+    const Bloom few = BloomOf(lamps, shown);
+    const Bloom many(moreShown, moreShown, lamps.Lamps(), lamps.View());
+    double farthest = 0;
+    for (int row = 0; row < kHeight; ++row) {
+        for (int column = 0; column < kWidth; ++column) {
+            farthest = std::max(farthest, std::fabs(LevelsAt(few, column, row) - LevelsAt(many, column, row)));
+        }
     }
-    stays("a bright wall", wall.Shown(), wall.Shown(), {});
-    stays("a room with hidden lamps", lamps.Shown(), hidden.Shown(), {});
-    stays("a room with a sky, bright players and flashes", room.Shown(), later.Shown(), {});
-    checks.True("the same lamps glow when nothing hides them", Bloom(lamps.Shown(), lamps.Shown(),
-        Whole(lamps.Shown())).Draw().bytes != lamps.Shown().bytes);
+    checks.AtMost("levels that bright walls and players change the glow", farthest, 1e-9);
+    checks.True("the lamps glow when nothing hides them", few.Draw().bytes != shown.picture.bytes);
 }
 
-// Every smaller level holds the same light.
+double SumOf(const Light& light) {
+    double sum = 0;
+    for (int row = 0; row < light.Rows(); ++row) {
+        for (int column = 0; column < light.Columns(); ++column) {
+            sum += light.At(column, row)[0];
+        }
+    }
+    return sum;
+}
+
+// The picture of the lamps holds the light of their areas, and every smaller level the same.
 void TestEnergy(Checks& checks) {
-    for (const int height : {768, 1080, 2160}) {
-        Canvas canvas(height * 16 / 9, height, kBlack);
-        const double unit = height / 1080.0;
-        canvas.FillCircle(canvas.Width() * 0.4, height * 0.45, 12 * unit, kWhite);
-        canvas.FillRectangle(canvas.Width() * 0.6, height * 0.6, 90 * unit, 9 * unit, kWhite);
-        const Picture picture = canvas.Shown();
-        const Bloom bloom(picture, picture, Whole(picture));
-        double first = 0;
-        for (int level = 0; level < Bloom::kLevels; ++level) {
-            const Light& light = bloom.Level(level);
-            double mean = 0;
-            for (int row = 0; row < light.Rows(); ++row) {
-                for (int column = 0; column < light.Columns(); ++column) {
-                    mean += light.At(column, row)[0];
-                }
-            }
-            mean /= static_cast<double>(light.Columns()) * light.Rows();
-            if (level == 0) {
-                // The area of both lamps, which are smaller by the soft edge of the threshold.
-                constexpr double kPi = 3.14159265358979;
-                first = mean;
-                const double area = (kPi * 12 * 12 + 90 * 9) / (1920.0 * 1080);
-                checks.InRange(std::to_string(height) + " rows, light found / area of the lamps", mean / area, 0.85,
-                    1.0);
-            } else {
-                checks.InRange(std::to_string(height) + " rows, light of level " + std::to_string(level) +
-                    " / that of the first", mean / first, 0.985, 1.015);
-            }
-        }
-    }
-}
-
-// How far the glow of a lamp reaches, as a share of the height, and how strong it is.
-void TestSize(Checks& checks) {
-    constexpr double kSeen = 2; // Levels.
-    for (const int height : {768, 1080, 1440, 2160}) {
-        const double unit = height / 1080.0;
-        Canvas canvas(height, height, kBlack);
-        const double middle = height / 2.0;
-        const double radius = 12 * unit;
-        canvas.FillCircle(middle, middle, radius, kWhite);
-        const Picture picture = canvas.Shown();
-        const Bloom bloom(picture, picture, Whole(picture));
-        const auto glowBeside = [&](double distance) { // In pixels of 1080 rows, from the edge of the lamp.
-            return Strongest(bloom.GlowAt(static_cast<int>(middle + radius + distance * unit), height / 2)) *
-                kLevels;
-        };
+    constexpr double kPi = 3.14159265358979323846;
+    for (const int height : {720, 1080, 2160}) {
+        const double unit = height / kDesignRows;
+        const int width = height * 16 / 9;
+        FlatScene scene(width, height, kBlack);
+        scene.AddLampCircle(width * 0.4, height * 0.45, 12 * unit, kWhite);
+        scene.AddLampRectangle(width * 0.6, height * 0.6, 90 * unit, 9 * unit, kWhite);
+        const Scene shown = scene.Shown();
+        const Bloom bloom = BloomOf(scene, shown);
         const std::string name = std::to_string(height) + " rows, ";
-        checks.InRange(name + "levels at 5 pixels", glowBeside(5), 12, kMost);
-        checks.InRange(name + "levels at 20 pixels", glowBeside(20), 8, kMost);
-        checks.InRange(name + "levels at 60 pixels", glowBeside(60), 1, 10);
-        double reach = 0;
-        while (glowBeside(reach) >= kSeen) {
-            ++reach;
+        const double texel = static_cast<double>(height) / Constants{}.rows;
+        const double first = SumOf(bloom.Lamps());
+        checks.InRange(name + "light found / area of the lamps",
+            first * texel * texel / ((kPi * 12 * 12 + 90 * 9) * unit * unit), 0.97, 1.03);
+        double scale = 1;
+        for (int level = 0; level < Bloom::kLevels; ++level) {
+            scale *= 4;
+            checks.InRange(name + "light of level " + std::to_string(level) + " / that of the lamps",
+                SumOf(bloom.Level(level)) * scale / first, 0.98, 1.02);
         }
-        checks.InRange(name + "pixels with 2 levels beside the lamp", reach, 50, 120);
-        checks.AtMost(name + "levels at 200 pixels", glowBeside(200), 0.25);
     }
 }
 
-// The glow of a lamp must not pulse while the view turns.
+// How strong the glow is beside round lamps: the setting that the blind test chose, alike for every number of rows.
+void TestSize(Checks& checks) {
+    struct Place {
+        double away; // From the edge of the lamp in pixels of the design.
+        double small; // Levels of the chosen setting beside a lamp with a radius of 12 pixels,
+        double large; // and with one of 30.
+    };
+    constexpr std::array<Place, 8> kPlaces{{{1, 103, 134}, {5, 77, 117}, {10, 52, 94}, {20, 27, 58}, {30, 16, 35},
+        {40, 10, 21}, {60, 3, 7}, {80, 1, 2}}};
+    constexpr double kAllowed = 10; // Levels
+    constexpr double kFar = 200;
+    for (const int height : {720, 768, 900, 960, 1080, 1440, 2160}) {
+        for (const bool isLarge : {false, true}) {
+            const double unit = height / kDesignRows;
+            const double radius = isLarge ? 30 : 12;
+            const double middle = height / 2.0;
+            FlatScene scene(height, height, kBlack);
+            scene.AddLampCircle(middle, middle, radius * unit, kWhite);
+            const Scene shown = scene.Shown();
+            const Bloom bloom = BloomOf(scene, shown);
+            const auto levelsBeside = [&](double away) {
+                return LevelsBetween(bloom, middle + (radius + away) * unit, middle);
+            };
+            double farthest = 0;
+            for (const Place& place : kPlaces) {
+                farthest = std::max(farthest, std::fabs(levelsBeside(place.away) -
+                    (isLarge ? place.large : place.small)));
+            }
+            const std::string name = std::to_string(height) + " rows, radius " + std::to_string(isLarge ? 30 : 12);
+            checks.AtMost(name + ", levels from the chosen setting", farthest, kAllowed);
+            checks.AtMost(name + ", levels far away", levelsBeside(kFar), 0.25);
+        }
+    }
+}
+
+// The glow of a small lamp must not pulse when it moves by parts of a pixel.
 void TestMovingLamps(Checks& checks) {
-    constexpr double kLimit = 2.5; // Levels from the mean.
     constexpr int kPlaces = 48;
+    constexpr int kWidth = 512; // A part of a view. Its rows count as those of the whole one.
     for (const int height : {720, 768, 900, 960, 1050, 1080, 1200, 1440, 1600, 2160}) {
         for (const double radius : {1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 10.0}) {
             std::vector<double> glows(kPlaces);
             smoke_test::InParallel(kPlaces, [&](int place) {
                 Random random(static_cast<std::uint64_t>(place) + 1);
-                // A part of the view with the lamp. Its rows count as those of the whole one.
-                constexpr int kWidth = 512;
-                Canvas canvas(kWidth, height, Grey(0.1));
                 const double x = kWidth / 2.0 + random.Between(-32, 32);
                 const double y = height / 2.0 + random.Between(-32, 32);
-                canvas.FillCircle(x, y, radius, kWhite);
-                const Picture picture = canvas.Shown();
-                glows[static_cast<std::size_t>(place)] =
-                    StrongestGlow(Bloom(picture, picture, Whole(picture)), picture);
+                FlatScene scene(kWidth, height, Grey(0.1));
+                scene.AddLampCircle(x, y, radius, kWhite);
+                const Scene shown = scene.Shown();
+                glows[static_cast<std::size_t>(place)] = StrongestAround(BloomOf(scene, shown), scene.View(), x, y);
             });
             double mean = 0;
             for (const double glow : glows) {
@@ -180,7 +244,256 @@ void TestMovingLamps(Checks& checks) {
                 farthest = std::max(farthest, std::fabs(glow - mean));
             }
             checks.AtMost(std::to_string(height) + " rows, radius " + std::to_string(radius) + ", mean " +
-                std::to_string(mean) + ", levels from it", farthest, kLimit);
+                std::to_string(mean) + ", levels from it", farthest, kMostStep);
+        }
+    }
+}
+
+// A room with a panel, a tube that is about a pixel wide, a small square lamp and two lamps at the ceiling.
+std::vector<Surface> LampRoom() {
+    constexpr float kFar = 600;
+    constexpr float kTop = 100;
+    constexpr Color kWall{{0.25, 0.24, 0.22}};
+    constexpr Color kLamp{{1, 0.97, 0.9}};
+    std::vector<Surface> surfaces;
+    const auto addWall = [&](float right, float left, float bottom, float top, bool isLamp) {
+        surfaces.push_back({{{{kFar, left, top}}, {{kFar, right, top}}, {{kFar, right, bottom}},
+            {{kFar, left, bottom}}}, isLamp ? kLamp : kWall, isLamp});
+    };
+    const auto addCeiling = [&](float nearest, float farthest, float right, float left, bool isLamp) {
+        surfaces.push_back({{{{nearest, left, kTop}}, {{nearest, right, kTop}}, {{farthest, right, kTop}},
+            {{farthest, left, kTop}}}, isLamp ? kLamp : kWall, isLamp});
+    };
+    addWall(-900, 900, -300, kTop, false);
+    addCeiling(-600, kFar, -900, 900, false);
+    addWall(-8, 8, 20, 24, true);
+    addWall(60, 62, 0, 30, true);
+    addWall(-70, -66, 30, 34, true);
+    addCeiling(300, 340, -10, 10, true);
+    addCeiling(150, 190, 40, 60, true);
+    return surfaces;
+}
+
+struct PlaceInView {
+    double x;
+    double y;
+};
+
+// The middle of a lamp in pixels.
+PlaceInView MiddleOf(const BloomLamps& lamps, const BloomLamp& lamp, const EffectView& view) {
+    double right = 0;
+    double up = 0;
+    double away = 0;
+    for (std::size_t corner = 0; corner < lamp.corners; ++corner) {
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            const double side = double(lamps.corners[lamp.firstCorner + corner][axis]) - view.eye[axis];
+            right += side * view.right[axis];
+            up += side * view.up[axis];
+            away += side * view.forward[axis];
+        }
+    }
+    return {view.viewport.width / 2.0 * (1 + right / away / view.tanHalfWidth),
+        view.viewport.height / 2.0 * (1 - up / away / view.tanHalfHeight)};
+}
+
+// The view turns, looks up and walks slowly. Beside and on every lamp the glow changes without steps or pulses.
+void TestSlowViews(Checks& checks) {
+    constexpr int kPictures = 120;
+    constexpr std::size_t kReach = 10; // Pictures before and after one
+    constexpr std::array<double, 3> kDistances{{12, 24, 40}};
+    constexpr std::array<PlaceInView, 4> kSides{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
+    constexpr std::size_t kPerLamp = kDistances.size() * kSides.size() + 1;
+    constexpr double kEdge = 60; // Pixels to the edge of the picture, where TestPictureEdge takes over.
+    struct Motion {
+        const char* name;
+        std::function<EffectView(int picture, int size)> view;
+    };
+    const std::vector<Motion> motions{
+        {"a turn", [](int picture, int size) {
+            return LookFrom({{0, 0, 0}}, -3 + picture * 0.05, 2, size, size);
+        }},
+        {"a look up", [](int picture, int size) {
+            return LookFrom({{0, 0, 0}}, 0.3, -3 + picture * 0.05, size, size);
+        }},
+        {"a walk", [](int picture, int size) {
+            return LookFrom({{static_cast<float>(picture), 0, 0}}, 0.4, 2, size, size);
+        }}};
+    const std::vector<Surface> room = LampRoom();
+    const BloomLamps lamps = LampsOf(room);
+    for (const Motion& motion : motions) {
+        for (const int size : {768, 1080}) {
+            constexpr double kUnseen = -1;
+            std::vector<std::vector<double>> levels(lamps.lamps.size() * kPerLamp, std::vector<double>(kPictures,
+                kUnseen));
+            smoke_test::InParallel(kPictures, [&](int picture) {
+                const EffectView view = motion.view(picture, size);
+                const Scene shown = Render(room, view, kBlack);
+                const Bloom bloom(shown, shown, lamps, view);
+                for (std::size_t lamp = 0; lamp < lamps.lamps.size(); ++lamp) {
+                    const PlaceInView middle = MiddleOf(lamps, lamps.lamps[lamp], view);
+                    if (std::min(middle.x, middle.y) < kEdge || std::max(middle.x, middle.y) > size - kEdge) {
+                        continue;
+                    }
+                    std::size_t place = lamp * kPerLamp;
+                    for (const double distance : kDistances) {
+                        for (const PlaceInView& side : kSides) {
+                            levels[place++][static_cast<std::size_t>(picture)] =
+                                LevelsBetween(bloom, middle.x + side.x * distance, middle.y + side.y * distance);
+                        }
+                    }
+                    levels[place][static_cast<std::size_t>(picture)] =
+                        StrongestAround(bloom, view, middle.x, middle.y);
+                }
+            });
+            for (std::size_t lamp = 0; lamp < lamps.lamps.size(); ++lamp) {
+                double step = 0;
+                double pulse = 0;
+                std::size_t seen = 0;
+                for (std::size_t place = 0; place < kPerLamp; ++place) {
+                    std::vector<double> values = levels[lamp * kPerLamp + place];
+                    values.erase(std::remove(values.begin(), values.end(), kUnseen), values.end());
+                    step = std::max(step, LargestJump(values, kReach / 2));
+                    pulse = std::max(pulse, Roughness(values, kReach));
+                    seen = values.size();
+                }
+                const std::string name = std::string(motion.name) + ", " + std::to_string(size) + " rows, lamp " +
+                    std::to_string(lamp) + " in " + std::to_string(seen) + " pictures, ";
+                checks.AtMost(name + "levels that a step differs from those around it", step, kMostStep);
+                checks.AtMost(name + "levels from the mean of 21 pictures", pulse, kMostStep);
+            }
+        }
+    }
+}
+
+// Something hides a lamp by quarters of a pixel. draw(offset) gives the levels at some places beside it. Once they
+// fall, they never rise again, and they do not fall by much at once.
+void CheckSlide(Checks& checks, const std::string& name, double pixels, double mostStep,
+    const std::function<std::vector<double>(double offset)>& draw) {
+    constexpr int kParts = 4; // Of a pixel
+    constexpr double kMostReturn = 0.5; // Levels
+    const int pictures = static_cast<int>(pixels * kParts) + 1;
+    std::vector<std::vector<double>> rows(static_cast<std::size_t>(pictures));
+    smoke_test::InParallel(pictures, [&](int picture) {
+        rows[static_cast<std::size_t>(picture)] = draw(static_cast<double>(picture) / kParts);
+    });
+    double step = 0;
+    double back = 0;
+    double least = kLevels;
+    double left = 0;
+    for (std::size_t place = 0; place < rows[0].size(); ++place) {
+        std::vector<double> values;
+        for (const std::vector<double>& row : rows) {
+            values.push_back(row[place]);
+        }
+        step = std::max(step, LargestStep(values));
+        const auto top = std::max_element(values.begin(), values.end());
+        double lowest = *top;
+        for (auto value = top; value != values.end(); ++value) {
+            lowest = std::min(lowest, *value);
+            back = std::max(back, *value - lowest);
+        }
+        least = std::min(least, *top);
+        left = std::max(left, values.back());
+    }
+    checks.AtLeast(name + ", levels before", least, 0.25);
+    checks.AtMost(name + ", levels in the end", left, 0);
+    checks.AtMost(name + ", levels for a quarter of a pixel", step, mostStep);
+    checks.AtMost(name + ", levels that come back", back, kMostReturn);
+}
+
+// A lamp leaves the view.
+void TestPictureEdge(Checks& checks) {
+    constexpr double kMostEdgeStep = 6; // Levels
+    constexpr int kWidth = 512;
+    for (const int height : {768, 900, 960, 1080, 1440}) {
+        for (const double size : {3.0, 8.0, 40.0}) {
+            CheckSlide(checks, std::to_string(height) + " rows, a lamp of " + std::to_string(size) +
+                " pixels leaves the view", size + 6, kMostEdgeStep, [&](double offset) {
+                const double left = kWidth - size - 3 + offset;
+                const double top = height / 2.0 + 0.3;
+                FlatScene scene(kWidth, height, Grey(0.1));
+                scene.AddLampRectangle(left, top, size, size, kWhite);
+                const Scene shown = scene.Shown();
+                const Bloom bloom = BloomOf(scene, shown);
+                std::vector<double> levels;
+                for (const int inside : {1, 5, 15, 30}) {
+                    levels.push_back(LevelsAt(bloom, kWidth - inside, static_cast<int>(top)));
+                }
+                return levels;
+            });
+        }
+    }
+}
+
+// Something passes before a lamp, as a part of the world and as a player. The last pixel of a lamp goes the fastest:
+// the glow grows quickly with the first light, and a pixel that the lamp shares with something dark counts less.
+void TestHalfCovered(Checks& checks) {
+    constexpr double kMostCoverStep = 24; // Levels
+    constexpr int kWidth = 512;
+    for (const int height : {768, 900, 1080, 1440}) {
+        for (const double size : {4.0, 10.0, 40.0}) {
+            for (const bool isPlayer : {false, true}) {
+                CheckSlide(checks, std::to_string(height) + " rows, " + (isPlayer ? "a player" : "a wall") +
+                    " covers a lamp of " + std::to_string(size) + " pixels", size + 6, kMostCoverStep,
+                    [&](double offset) {
+                    const double left = kWidth / 2.0 + 0.4;
+                    const double top = height / 2.0 + 0.3;
+                    FlatScene scene(kWidth, height, Grey(0.1));
+                    scene.AddLampRectangle(left, top, size, size, kWhite);
+                    FlatScene covered = scene;
+                    covered.CoverRectangle(left - 60, top - 40, 57 + offset, size + 80, Grey(0.05));
+                    const Scene free = scene.Shown();
+                    const Scene shown = covered.Shown();
+                    const Bloom bloom(isPlayer ? free : shown, shown, scene.Lamps(), scene.View());
+                    std::vector<double> levels;
+                    for (const int beside : {2, 10, 25}) {
+                        levels.push_back(LevelsAt(bloom, static_cast<int>(left + size) + beside,
+                            static_cast<int>(top)));
+                        levels.push_back(LevelsAt(bloom, static_cast<int>(left), static_cast<int>(top) - beside));
+                    }
+                    return levels;
+                });
+            }
+        }
+    }
+}
+
+// Smoke and fog before a lamp take a share of its glow and never feed it.
+void TestSmokeAndFog(Checks& checks) {
+    constexpr int kSize = 768;
+    constexpr double kLamp = 30;
+    constexpr double kLeft = (kSize - kLamp) / 2;
+    constexpr int kBeside = static_cast<int>(kLeft + kLamp) + 6;
+    FlatScene scene(kSize, kSize, Grey(0.1));
+    scene.AddLampRectangle(kLeft, kLeft, kLamp, kLamp, kWhite);
+    const Scene world = scene.Shown();
+    const double free = LevelsAt(BloomOf(scene, world), kBeside, kSize / 2);
+    double before = free;
+    for (const double amount : {0.05, 0.2, 0.4, 0.6, 0.8, 0.95}) {
+        constexpr double kSmokeLight = 0.65;
+        FlatScene smoked(kSize, kSize, Grey(0.1 + (kSmokeLight - 0.1) * amount));
+        smoked.Colors().FillRectangle(kLeft, kLeft, kLamp, kLamp, Grey(1 + (kSmokeLight - 1) * amount));
+        const Scene finished = smoked.Shown();
+        const double glow = LevelsAt(Bloom(world, finished, scene.Lamps(), scene.View()), kBeside, kSize / 2);
+        const std::string name = "smoke that hides " + std::to_string(amount) + ", ";
+        checks.AtMost(name + "levels against less smoke", glow, before);
+        // The glow grows more slowly than the light of a lamp.
+        checks.AtMost(name + "share of the glow", glow / free, 1.25 * (1 - amount));
+        before = glow;
+    }
+    checks.AtMost("levels through thick smoke", before, 0);
+    for (const double light : {0.2, 0.6, 1.0}) {
+        for (const double share : {0.9, 0.5, 0.2, 0.01}) {
+            const Haze haze{Grey(light * (1 - share)), share};
+            FlatScene foggy(kSize, kSize, Grey(0.1 * share + haze.light[0]));
+            foggy.AddLampRectangle(kLeft, kLeft, kLamp, kLamp, Grey(share + haze.light[0]));
+            const Scene shown = foggy.Shown();
+            const double glow = LevelsAt(Bloom(shown, shown, foggy.Lamps(), foggy.View(),
+                [&](double, double, double) { return haze; }), kBeside, kSize / 2);
+            const std::string name = "fog as bright as " + std::to_string(light) + " that lets " +
+                std::to_string(share) + " through, share of the glow";
+            checks.InRange(name, glow / free, share < 0.02 ? 0 : 0.9 * share, share < 0.02 ? 0 :
+                std::min(1.0, 2 * share));
         }
     }
 }
@@ -192,19 +505,18 @@ void TestSizes(Checks& checks) {
         int height;
     };
     for (const Shape shape : {Shape{64, 64}, Shape{64, 4320}, Shape{7680, 64}, Shape{641, 479}, Shape{7680, 4320}}) {
-        Canvas canvas(shape.width, shape.height, Grey(0.2));
-        const double radius = shape.height / 100.0 + 1;
-        canvas.FillCircle(shape.width / 2.0, shape.height / 2.0, radius, kWhite);
-        const Picture picture = canvas.Shown();
-        const Bloom bloom(picture, picture, Whole(picture));
+        FlatScene scene(shape.width, shape.height, Grey(0.2));
+        scene.AddLampCircle(shape.width / 2.0, shape.height / 2.0, shape.height / 100.0 + 3, kWhite);
+        const Scene shown = scene.Shown();
+        const Bloom bloom = BloomOf(scene, shown);
         bool usable = true;
         for (int level = 0; level < Bloom::kLevels; ++level) {
             usable &= bloom.Level(level).Columns() >= 1 && bloom.Level(level).Rows() >= 1;
         }
         const std::string name = std::to_string(shape.width) + "x" + std::to_string(shape.height);
         checks.True(name + ", every level has a texel", usable);
-        checks.InRange(name + ", glow in the middle of the lamp",
-            Strongest(bloom.GlowAt(shape.width / 2, shape.height / 2)) * kLevels, 0.0, kMost);
+        checks.InRange(name + ", levels in the middle of the lamp",
+            LevelsAt(bloom, shape.width / 2, shape.height / 2), 0.0, kMost);
     }
 }
 
@@ -215,50 +527,39 @@ void TestLimits(Checks& checks) {
     constexpr int kHeight = 600;
     std::vector<double> mostAdded(kPictures);
     std::vector<int> darker(kPictures);
+    std::vector<int> brighter(kPictures);
     smoke_test::InParallel(kPictures, [&](int index) {
         Random random(static_cast<std::uint64_t>(index) + 100);
-        Canvas canvas(kWidth, kHeight, Grey(random.Between(0, 0.5)));
+        FlatScene scene(kWidth, kHeight, Grey(random.Between(0, 0.5)));
         for (int shape = 0; shape < 40; ++shape) {
-            const double light = random.Below(2) ? random.Between(0.85, 1) : random.Between(0, 0.8);
+            const bool isLamp = random.Below(2) != 0;
+            const double light = isLamp ? random.Between(0.7, 1) : random.Between(0, 1);
             const Color color{{light, light * random.Between(0.8, 1), light * random.Between(0.5, 1)}};
-            const double size = random.Below(4) ? random.Between(1, 30) : random.Between(30, 250);
-            canvas.FillRectangle(random.Between(0, kWidth), random.Between(0, kHeight), size,
-                size * random.Between(0.1, 2), color);
+            const double width = random.Below(4) ? random.Between(1, 30) : random.Between(30, 250);
+            const double height = width * random.Between(0.1, 2);
+            const double left = random.Between(0, kWidth);
+            const double top = random.Between(0, kHeight);
+            if (isLamp) {
+                scene.AddLampRectangle(left, top, width, height, color);
+            } else {
+                scene.CoverRectangle(left, top, width, height, color);
+            }
         }
-        const Picture before = canvas.Shown();
-        const Picture after = Bloom(before, before, Whole(before)).Draw();
-        for (std::size_t offset = 0; offset < before.bytes.size(); ++offset) {
-            const double share = kMost * (1 - before.bytes[offset] / kLevels);
-            const std::size_t picture = static_cast<std::size_t>(index);
-            mostAdded[picture] = std::max(mostAdded[picture], after.bytes[offset] - before.bytes[offset] - share);
-            darker[picture] += after.bytes[offset] < before.bytes[offset];
+        const Scene shown = scene.Shown();
+        const std::vector<unsigned char>& before = shown.picture.bytes;
+        const Picture after = BloomOf(scene, shown).Draw();
+        const std::size_t picture = static_cast<std::size_t>(index);
+        for (std::size_t offset = 0; offset < before.size(); ++offset) {
+            const double share = kMost * (1 - before[offset] / kLevels);
+            mostAdded[picture] = std::max(mostAdded[picture], after.bytes[offset] - before[offset] - share);
+            darker[picture] += after.bytes[offset] < before[offset];
+            brighter[picture] += after.bytes[offset] > before[offset];
         }
     });
     checks.AtMost("levels above the allowed share of the way to white",
         *std::max_element(mostAdded.begin(), mostAdded.end()), 1);
     checks.AtMost("darker values", *std::max_element(darker.begin(), darker.end()), 0);
-}
-
-// Where much of the neighborhood is bright, nothing glows. This is how a snow field differs from a lamp.
-void TestCrowd(Checks& checks) {
-    constexpr int kSize = 1080;
-    double before = kLevels;
-    for (const double edge : {60.0, 250.0, 500.0, 900.0}) {
-        Canvas canvas(kSize, kSize, Grey(0.2));
-        canvas.FillRectangle((kSize - edge) / 2, (kSize - edge) / 2, edge, edge, kWhite);
-        const Picture picture = canvas.Shown();
-        const Bloom bloom(picture, picture, Whole(picture));
-        const int beside = static_cast<int>((kSize + edge) / 2) + 5;
-        const double glow = Strongest(bloom.GlowAt(beside, kSize / 2)) * kLevels;
-        checks.AtMost("levels beside a patch of " + std::to_string(edge) + " pixels", glow,
-            edge < 100 ? kMost : before);
-        before = glow;
-        if (edge > 200) {
-            checks.AtMost("levels in the middle of it",
-                Strongest(bloom.GlowAt(kSize / 2, kSize / 2)) * kLevels, 0.0);
-        }
-    }
-    checks.AtMost("levels beside the largest one", before, 3);
+    checks.AtLeast("brighter values", *std::min_element(brighter.begin(), brighter.end()), 1000);
 }
 
 } // namespace
@@ -269,8 +570,11 @@ int main(int argumentCount, char** arguments) {
         {"energy", TestEnergy},
         {"size", TestSize},
         {"moving-lamps", TestMovingLamps},
+        {"slow-views", TestSlowViews},
+        {"picture-edge", TestPictureEdge},
+        {"half-covered", TestHalfCovered},
+        {"smoke-and-fog", TestSmokeAndFog},
         {"sizes", TestSizes},
         {"limits", TestLimits},
-        {"crowd", TestCrowd},
     });
 }

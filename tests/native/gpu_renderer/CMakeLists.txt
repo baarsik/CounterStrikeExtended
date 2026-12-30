@@ -309,13 +309,17 @@ endforeach()
 
 # Bloom with the reference of ../bloom.
 set(bloom_reference "${CSE_ROOT}/tests/native/bloom")
-add_library(bloom STATIC "${native}/bloom_renderer.cpp")
+add_library(bloom STATIC "${native}/bloom_lamps.cpp" "${native}/bloom_renderer.cpp")
 target_link_libraries(bloom PUBLIC gpu_session)
 cse_fixture_policy(bloom)
 cse_add_fixture(gpu_bloom_tests SOURCES bloom_tests.cpp sdl_probe.cpp "${bloom_reference}/bloom_reference.cpp"
   LIBRARIES bloom)
 target_include_directories(gpu_bloom_tests PRIVATE "${bloom_reference}")
-foreach(case single multisample sample-counts sizes unchanged scene-continues passes memory lifetime)
+if(APPLE)
+  cse_add_fixture_metal(gpu_bloom_tests "${CMAKE_CURRENT_SOURCE_DIR}/shaders/metal/depth_read.metal" kMetalDepthRead)
+endif()
+foreach(case single multisample sample-counts every-lamp sizes depth-ranges covered fog unchanged scene-continues
+    passes memory lifetime)
   cse_add_driver_test(bloom-${case} COMMAND gpu_bloom_tests ${case})
 endforeach()
 

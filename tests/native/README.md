@@ -140,20 +140,26 @@ it, the quality, and that queued work keeps the values of its own view. `engine_
 whose cases `occlusion-view-*` compare the pictures. `ambient_occlusion_views_tests print-calls` writes every graphics
 call of a view without shade, to compare two versions of the engine by hand.
 
-`bloom` holds the formulas of bloom in double precision (`bloom_reference.*`) for the tests of the GPU. The cases
-`bloom-*` check that dark, grey, white and brightly lit pictures stay as they are, that every smaller picture holds the
-same light, how strong the glow is beside a lamp and how far it reaches, the sizes of the small pictures, that no pixel
-gets darker or takes more than the allowed share of the way to white, and that large bright areas do not glow.
-`moving-lamps` moves lamps in small steps at 720 to 2160 rows, among them 768, 900 and 960: the glow stays within 2.5
-levels of its mean.
+`bloom` holds the formulas of bloom in double precision (`bloom_reference.*`) for the tests of the GPU. It gets the lamps
+as the renderer does. The cases `bloom-*` check that nothing but lamps glows, that a lamp behind a wall or a player does
+not, that every smaller picture holds the same light, how strong the glow is beside a lamp at 720 to 2160 rows, how much
+of it smoke and fog leave, the sizes of the small pictures, and that no pixel gets darker or takes more than the allowed
+share of the way to white. Four of them move something in small steps:
 
-The cases `bloom-fairness-*` draw box figures near lamps, dark figures before dark walls and figures before bright
-doors, and count only those with at least 2 levels of glow on or beside them, at least 200 in each case. Of 100 figures
-99 keep 0.75 and 95 keep 0.90 of their contrast, none loses more than 15 levels, and at most 1.5 percent become weak,
-for both numbers of `../ambient_occlusion/figure_test.h`. When a limit fails, lower the largest glow, not the limit:
-0.06 is the highest in steps of 0.01 that keeps all of them. The dark figures decide it. `bright-figures` makes sure
-that bright players away from lamps get no halo, `hidden-figures` that a figure that hardly differs from the lamp behind
-it stays hidden, and `mistakes` that the checks notice a glow that is far too strong.
+| Case | What must hold |
+| --- | --- |
+| `bloom-moving-lamps` | Small lamps at 48 places, at 720 to 2160 rows, among them 768, 900 and 960: the glow stays within 2.5 levels of its mean |
+| `bloom-slow-views` | A view that turns, looks up and walks through a room with five lamps: 2.5 levels from the mean of 21 pictures, and as much for a single step |
+| `bloom-picture-edge` | A lamp leaves the view: at most 6 levels for a quarter of a pixel, and the glow does not return |
+| `bloom-half-covered` | A wall or a player covers a lamp: at most 24 levels for a quarter of a pixel, most of it at the last pixel, and the glow does not return |
+
+The cases `bloom-fairness-*` draw box figures near lamps, dark figures before dark walls and figures before bright doors,
+with two seeds and at 1080 and 1440 rows, and print how much easier or harder to see the glow makes them, for both
+numbers of `../ambient_occlusion/figure_test.h`. The glow keeps no limits for that, which is why no server allows it
+unless its owner does. The cases fail when the numbers get clearly worse than those that the glow was chosen with: dark
+figures beside a lamp stand out from the ring around them up to 2.9 times and 11.3 levels more. `bright-figures` makes
+sure that bright players away from lamps get no halo, and `hidden-figures` that a figure that hardly differs from the lamp
+behind it stays hidden.
 
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the

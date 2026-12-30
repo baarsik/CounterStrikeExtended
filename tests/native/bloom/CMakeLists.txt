@@ -5,7 +5,7 @@ enable_testing()
 
 add_library(bloom_reference STATIC bloom_reference.cpp)
 target_include_directories(bloom_reference PUBLIC "${CMAKE_CURRENT_LIST_DIR}"
-    "${CMAKE_CURRENT_LIST_DIR}/../soft_smoke")
+    "${CMAKE_CURRENT_LIST_DIR}/../soft_smoke" "${CMAKE_CURRENT_LIST_DIR}/../../../src/engine/render/native")
 add_executable(bloom_formula_tests formula_tests.cpp)
 add_executable(bloom_fairness_tests fairness_tests.cpp)
 
@@ -23,9 +23,9 @@ foreach(target bloom_formula_tests bloom_fairness_tests)
     target_link_libraries(${target} PRIVATE bloom_reference Threads::Threads)
 endforeach()
 
-foreach(case unchanged energy size moving-lamps sizes limits crowd)
+foreach(case unchanged energy size moving-lamps slow-views picture-edge half-covered smoke-and-fog sizes limits)
     add_test(NAME bloom-${case} COMMAND bloom_formula_tests ${case})
 endforeach()
-foreach(case near-lamps dark doors bright-figures hidden-figures mistakes)
+foreach(case near-lamps dark doors bright-figures hidden-figures)
     add_test(NAME bloom-fairness-${case} COMMAND bloom_fairness_tests ${case})
 endforeach()

@@ -126,11 +126,13 @@
     SHADER(OcclusionCompositeFirstSampleFog, AmbientOcclusion, FRAGMENT, 5, 2) \
     SHADER(OcclusionCompositeSingleFog, AmbientOcclusion, FRAGMENT, 5, 2) \
     SHADER(BloomVertex, Bloom, VERTEX, 0, 0) \
-    SHADER(BloomFindLamps, Bloom, FRAGMENT, 1, 1) \
-    SHADER(BloomKeepVisible, Bloom, FRAGMENT, 2, 1) \
+    SHADER(BloomLampVertex, Bloom, VERTEX, 0, 0) \
+    SHADER(BloomFindLampsSamples, Bloom, FRAGMENT, 2, 1) \
+    SHADER(BloomFindLampsSingle, Bloom, FRAGMENT, 2, 1) \
+    SHADER(BloomShowLampsSamples, Bloom, FRAGMENT, 4, 2) \
+    SHADER(BloomShowLampsSingle, Bloom, FRAGMENT, 4, 2) \
     SHADER(BloomReduce, Bloom, FRAGMENT, 1, 1) \
     SHADER(BloomMix, Bloom, FRAGMENT, 2, 1) \
-    SHADER(BloomGlow, Bloom, FRAGMENT, 2, 1) \
     SHADER(BloomComposite, Bloom, FRAGMENT, 1, 1)
 
 // Metal has no code for these because it uses SDL's blit.

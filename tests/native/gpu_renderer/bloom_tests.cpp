@@ -1,14 +1,17 @@
 // Bloom as the renderer draws it, against the formulas in double precision (../bloom), and what the passes must not do:
 // darken a pixel, let anything but the lamps of the world glow, touch pixels outside the view or leave half a picture.
 #include "bloom_renderer.h"
+#include "depth_read.h"
 #include "session_fixture.h"
 
 #include "bloom_reference.h"
+#include "walk_scene.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <string>
 #include <vector>
@@ -16,9 +19,10 @@
 using namespace cse::render;
 using namespace cse::render::fixture;
 using cse::bloom::BloomFrame;
+using cse::bloom::BloomLamps;
 using cse::bloom::BloomRenderer;
+using cse::bloom::Place;
 using bloom_test::Picture;
-using bloom_test::View;
 
 namespace {
 
@@ -31,8 +35,9 @@ constexpr double kUsualShare = 0.999;
 constexpr int kUsualLimit = 1;
 constexpr int kMostLevels = 2;
 // The mean of all differences, with their signs, in levels. A glow that is a little too strong everywhere misses few
-// pixels by a whole level.
+// pixels by a whole level. Fewer pixels have no useful mean.
 constexpr double kMeanLimit = 0.05;
+constexpr std::size_t kFewestForMean = 1000;
 
 std::string error;
 
@@ -46,77 +51,192 @@ void Require(bool condition, const std::string& message) {
 
 using Color = std::array<float, 4>;
 
-// An even rectangle in pixels from the upper left corner, also between two pixels.
-struct Patch {
-    double left;
-    double top;
-    double width;
-    double height;
-    Color color;
-};
-
-constexpr Color kBlack{{0, 0, 0, 1}};
 constexpr Color kWhite{{1, 1, 1, 1}};
 constexpr Color kYellowLamp{{1, 1, 0.75f, 0.5f}};
 constexpr Color kWarmLamp{{1, 0.93f, 0.8f, 0.25f}};
+constexpr Color kPaleLamp{{0.75f, 0.72f, 0.7f, 1}}; // Begins to glow and is no full lamp.
 constexpr Color kWall{{0.3f, 0.32f, 0.28f, 0.75f}};
+constexpr Color kBrightWall{{0.95f, 0.93f, 0.9f, 1}};
 constexpr Color kDark{{0.04f, 0.05f, 0.06f, 1}};
+constexpr Color kSmoke{{0.65f, 0.65f, 0.65f, 0.6f}};
+constexpr Color kThickSmoke{{0.65f, 0.65f, 0.65f, 1}};
+constexpr Color kFlash{{0.8f, 0.7f, 0.4f, 1}};
+
+constexpr float kLampAway = 0.25f; // Units from its wall, so that the depth buffer tells them apart.
+constexpr float kFar = 600;
+constexpr float kSide = 300;
+constexpr float kTop = 150;
+constexpr float kBottom = -60;
+
+enum class Look { Solid, Weapon, SeeThrough, Added };
+
+struct Thing {
+    std::vector<Place> corners;
+    Color color;
+    Look look = Look::Solid;
+};
+
+// A rectangle on the far wall, or parallel to it. y grows to the left.
+std::vector<Place> OnWall(float x, float left, float right, float bottom, float top) {
+    return {{{x, left, top}}, {{x, right, top}}, {{x, right, bottom}}, {{x, left, bottom}}};
+}
+
+// The same on the ceiling, as seen from below.
+std::vector<Place> OnCeiling(float z, float nearest, float farthest, float left, float right) {
+    return {{{nearest, left, z}}, {{nearest, right, z}}, {{farthest, right, z}}, {{farthest, left, z}}};
+}
+
+struct Room {
+    std::vector<Thing> world;
+    std::vector<Thing> later; // Models, the weapon, sprites, smoke and everything else that is no lamp.
+    BloomLamps lamps;
+
+    void AddLamp(const std::vector<Place>& corners, const Color& color) {
+        world.push_back({corners, color});
+        lamps.AddPolygon(corners.data(), corners.size());
+    }
+};
+
+Room EmptyRoom() {
+    Room room;
+    room.world = {{OnWall(kFar, kSide, -kSide, kBottom, kTop), kWall},
+        {OnCeiling(kTop, -100, kFar, kSide, -kSide), {{0.2f, 0.2f, 0.22f, 1}}},
+        {{{{-100, kSide, kBottom}}, {{kFar, kSide, kBottom}}, {{kFar, -kSide, kBottom}}, {{-100, -kSide, kBottom}}},
+            {{0.12f, 0.11f, 0.1f, 1}}}};
+    return room;
+}
+
+// Lamps of several sizes and directions, a bright wall, and things in front of some lamps.
+Room FullRoom() {
+    constexpr float kWallLamp = kFar - kLampAway;
+    constexpr float kCeilingLamp = kTop - kLampAway;
+    Room room = EmptyRoom();
+    room.world.push_back({OnWall(kWallLamp, -180, -280, 60, 140), kBrightWall});
+    room.AddLamp(OnWall(kWallLamp, 200, 140, 60, 74), kYellowLamp);
+    room.AddLamp(OnWall(kWallLamp, 100, 97, -20, 40), kWhite);
+    room.AddLamp(OnWall(kWallLamp, 60, 55, 30, 35), kWarmLamp);
+    room.AddLamp(OnWall(kWallLamp, 0, -30, -40, -10), kWarmLamp);
+    room.AddLamp(OnWall(kWallLamp, -80, -110, 20, 40), kPaleLamp);
+    // Two faces of one lamp. The first has a corner where the lower edge of the second one ends.
+    std::vector<Place> left = OnWall(kWallLamp, 290, 270, 90, 120);
+    left.insert(left.begin() + 2, Place{{kWallLamp, 270, 105}});
+    room.AddLamp(left, kWhite);
+    room.AddLamp(OnWall(kWallLamp, 270, 250, 105, 120), kWhite);
+    room.AddLamp(OnCeiling(kCeilingLamp, 380, 420, 60, -60), kYellowLamp);
+    // Reaches behind the eye.
+    room.AddLamp(OnCeiling(kCeilingLamp, -60, 300, 200, 180), kWhite);
+    // Seen from behind.
+    const std::vector<Place> turned = OnWall(400, 260, 240, -20, 0);
+    room.AddLamp({turned.rbegin(), turned.rend()}, kWhite);
+
+    room.later = {{OnWall(300, 85, 60, kBottom, 40), {{0.2f, 0.25f, 0.2f, 0.5f}}},
+        {OnWall(200, -4, -14, kBottom, -5), {{0.1f, 0.1f, 0.12f, 1}}},
+        {OnWall(250, -45, -80, -30, 20), kWhite},
+        {OnWall(400, 130, 90, 30, 60), kSmoke, Look::SeeThrough},
+        {OnWall(400, -100, -125, -30, 0), kFlash, Look::Added},
+        {OnWall(5, -1, -3, -4, -1), {{0.5f, 0.5f, 0.45f, 1}}, Look::Weapon}};
+    // Drawn after the solid world, as see-through brush entities at full amount and sprites are.
+    const std::vector<Place> late = OnWall(450, -190, -220, -20, -5);
+    room.later.push_back({late, {{1, 0.93f, 0.8f, 0.9f}}, Look::SeeThrough});
+    room.lamps.AddLatePolygon(late.data(), late.size(), {{1, 0.93f, 0.8f}});
+    room.later.push_back({OnWall(350, 176, 164, -6, 6), kYellowLamp, Look::Added});
+    room.lamps.AddDisc({{350, 170, 0}}, 5, {{1, 0.9f, 0.6f}});
+    return room;
+}
 
 struct Size {
     int width;
     int height;
 };
 
-FrameSnapshot DrawPatches(const std::vector<Patch>& patches, Size size, const Color* background) {
-    FrameSnapshot frame;
-    frame.info.width = static_cast<std::uint32_t>(size.width);
-    frame.info.height = static_cast<std::uint32_t>(size.height);
-    if (background) {
-        frame.events.push_back(MakeClear(kClearColor | kClearDepth, *background));
+// A view in a scene.
+struct Camera {
+    EffectView view;
+    Size scene;
+    // Flat fog that the scene itself is drawn in.
+    bool isFogged = false;
+};
+
+Camera LookAhead(Size scene, EffectViewport viewport) {
+    constexpr double kYaw = -2;
+    constexpr double kPitch = 4;
+    Camera camera;
+    camera.view = bloom_test::LookFrom({{0, 0, 0}}, kYaw, kPitch, viewport.width, viewport.height);
+    camera.view.viewport = viewport;
+    camera.scene = scene;
+    return camera;
+}
+
+Camera LookAhead(Size scene) {
+    return LookAhead(scene, {0, 0, scene.width, scene.height});
+}
+
+DrawPacket DrawThing(const Thing& thing, const Camera& camera) {
+    constexpr double kWeaponDepth = 0.3; // The part of the depth range that belongs to the weapon.
+    const EffectView& view = camera.view;
+    DrawPacket draw = Solid(1, 1, 1);
+    draw.primitive = Primitive::Polygon;
+    draw.raster.viewport = {{view.viewport.x, camera.scene.height - view.viewport.y - view.viewport.height,
+        view.viewport.width, view.viewport.height}};
+    const double nearest = view.depthRange[0];
+    const double farthest = view.depthRange[1];
+    draw.raster.depthRange = {{nearest, thing.look == Look::Weapon ? nearest + (farthest - nearest) * kWeaponDepth :
+        farthest}};
+    draw.raster.enabled[static_cast<std::size_t>(Capability::DepthTest)] = true;
+    draw.raster.depthFunction = nearest < farthest ? Compare::LessEqual : Compare::GreaterEqual;
+    if (thing.look == Look::SeeThrough || thing.look == Look::Added) {
+        draw.raster.enabled[static_cast<std::size_t>(Capability::Blend)] = true;
+        draw.raster.blendSource = BlendFactor::SourceAlpha;
+        draw.raster.blendDestination = thing.look == Look::Added ? BlendFactor::One : BlendFactor::InverseSourceAlpha;
+        draw.raster.depthWrite = false;
     }
-    for (const Patch& patch : patches) {
-        DrawPacket draw = Solid(1, 1, 1);
-        draw.raster.viewport = {{0, 0, size.width, size.height}};
-        const auto left = static_cast<float>(2 * patch.left / size.width - 1);
-        const auto right = static_cast<float>(2 * (patch.left + patch.width) / size.width - 1);
-        const auto top = static_cast<float>(1 - 2 * patch.top / size.height);
-        const auto bottom = static_cast<float>(1 - 2 * (patch.top + patch.height) / size.height);
-        draw.vertices[0].position = {{left, bottom, 0, 1}};
-        draw.vertices[1].position = {{right, bottom, 0, 1}};
-        draw.vertices[2].position = {{right, top, 0, 1}};
-        draw.vertices[3].position = {{left, top, 0, 1}};
-        for (auto& vertex : draw.vertices) {
-            vertex.color = patch.color;
-        }
+    if (camera.isFogged) {
+        draw.raster.enabled[static_cast<std::size_t>(Capability::Fog)] = true;
+        draw.raster.fogMode = FogMode::ExponentialSquared;
+        draw.raster.fogDensity = view.fog.density;
+        draw.raster.fogColor = {{view.fog.color[0] / 255, view.fog.color[1] / 255, view.fog.color[2] / 255, 1}};
+    }
+    draw.projection.values = {};
+    draw.projection.values[0] = 1 / view.tanHalfWidth;
+    draw.projection.values[5] = 1 / view.tanHalfHeight;
+    draw.projection.values[10] = -(view.farPlane + view.nearPlane) / (view.farPlane - view.nearPlane);
+    draw.projection.values[11] = -1;
+    draw.projection.values[14] = -2 * view.farPlane * view.nearPlane / (view.farPlane - view.nearPlane);
+    draw.vertices.resize(thing.corners.size());
+    for (std::size_t index = 0; index < thing.corners.size(); ++index) {
+        const auto along = [&](const float (&direction)[3]) {
+            float sum = 0;
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                sum += (thing.corners[index][axis] - view.eye[axis]) * direction[axis];
+            }
+            return sum;
+        };
+        draw.vertices[index].position = {{along(view.right), along(view.up), -along(view.forward), 1}};
+        draw.vertices[index].color = thing.color;
+    }
+    return draw;
+}
+
+FrameSnapshot DrawThings(const std::vector<Thing>& things, const Camera& camera, bool isFirst,
+    const Color& background = kDark) {
+    FrameSnapshot frame;
+    frame.info.width = static_cast<std::uint32_t>(camera.scene.width);
+    frame.info.height = static_cast<std::uint32_t>(camera.scene.height);
+    if (isFirst) {
+        FrameEvent clear = MakeClear(kClearColor | kClearDepth, background);
+        clear.clear.depth = camera.view.depthRange[1];
+        frame.events.push_back(clear);
+    }
+    for (const Thing& thing : things) {
         FrameEvent event;
         event.drawIndex = frame.draws.size();
         frame.events.push_back(event);
-        frame.draws.push_back(draw);
+        frame.draws.push_back(DrawThing(thing, camera));
     }
     return frame;
 }
 
-struct Scene {
-    Color background = kDark;
-    std::vector<Patch> world;
-    std::vector<Patch> later; // Models, the weapon and everything else that is no lamp.
-};
-
-// A dim room with lamps of several sizes, a bright wall, and things in front of some lamps.
-Scene Room(View view) {
-    const double unit = view.height / 270.0;
-    const auto at = [&](double x, double y, double width, double height, const Color& color) {
-        return Patch{view.left + x * view.width, view.top + y * view.height, width * unit, height * unit, color};
-    };
-    Scene scene;
-    scene.world = {at(0.05, 0.5, 150, 80, kWall), at(0.5, 0.05, 90, 40, {{0.84f, 0.84f, 0.8f, 1}}),
-        at(0.2, 0.2, 30, 7, kYellowLamp), at(0.45, 0.35, 5, 5, kWhite), at(0.7, 0.4, 2.3, 1.7, kWarmLamp),
-        at(0.8, 0.7, 22, 30, kWarmLamp), at(0.3, 0.8, 40, 3.3, kWhite), at(0.55, 0.6, 9, 9, kYellowLamp)};
-    scene.later = {at(0.79, 0.76, 60, 60, {{0.2f, 0.25f, 0.2f, 0.5f}}),
-        at(0.54, 0.58, 20, 20, {{0.1f, 0.1f, 0.12f, 1}}), at(0.1, 0.9, 20, 10, kWhite),
-        at(0.9, 0.1, 25, 25, {{1, 1, 1, 0}})};
-    return scene;
-}
+// Pictures ------------------------------------------------------------------------------------------------------------
 
 // Rows from the top.
 Picture ReadPicture(GpuSession& session) {
@@ -136,6 +256,21 @@ Picture ReadPicture(GpuSession& session) {
     return picture;
 }
 
+bloom_test::Scene ReadScene(GpuSession& session, const Camera& camera) {
+    bloom_test::Scene scene;
+    scene.depths = {camera.scene.width, static_cast<int>(kSamplesPerTexel), ReadDepthSamples(session, error)};
+    const EffectView& view = camera.view;
+    for (float& depth : scene.depths.values) {
+        const double share = std::clamp((double(depth) - view.depthRange[0]) /
+            (double(view.depthRange[1]) - view.depthRange[0]), 0.0, 1.0);
+        const double nearPlane = view.nearPlane;
+        const double farPlane = view.farPlane;
+        depth = static_cast<float>(farPlane * nearPlane / (farPlane * (1 - share) + nearPlane * share));
+    }
+    scene.picture = ReadPicture(session);
+    return scene;
+}
+
 // Writes the picture if CSE_BLOOM_PICTURES names a folder.
 void Save(const Picture& picture, const std::string& name) {
     const char* folder = SDL_getenv("CSE_BLOOM_PICTURES");
@@ -153,9 +288,9 @@ void Save(const Picture& picture, const std::string& name) {
     SDL_DestroySurface(surface);
 }
 
-BloomFrame MakeFrame(View view, float strength = 1) {
+BloomFrame MakeFrame(const Camera& camera, float strength = 1) {
     BloomFrame frame;
-    frame.viewport = {view.left, view.top, view.width, view.height};
+    frame.view = camera.view;
     frame.strength = strength;
     return frame;
 }
@@ -165,33 +300,43 @@ bool Prepare(BloomRenderer& renderer, GpuSession& session) {
     return renderer.Prepare(access.device, kSceneFormat, access.samples, error);
 }
 
+void Resize(GpuSession& session, Size size, std::uint32_t samples) {
+    CHECK(session.Resize(static_cast<std::uint32_t>(size.width), static_cast<std::uint32_t>(size.height), samples,
+        error));
+}
+
 struct Drawn {
-    Picture world;
-    Picture finished;
+    bloom_test::Scene world;
+    bloom_test::Scene finished;
     Picture result;
 };
 
 // The two steps of a view.
-Drawn DrawScene(GpuSession& session, BloomRenderer& renderer, const Scene& scene, Size size, const BloomFrame& frame) {
+Drawn DrawView(GpuSession& session, BloomRenderer& renderer, const Room& room, const Camera& camera,
+    float strength = 1, const SceneFog& fog = {}) {
+    const BloomFrame frame = MakeFrame(camera, strength);
     Drawn drawn;
-    CHECK(session.Render(DrawPatches(scene.world, size, &scene.background), error));
-    drawn.world = ReadPicture(session);
-    CHECK(renderer.FindLamps(session, session.EffectAccess(), frame, error));
-    Require(ReadPicture(session).bytes == drawn.world.bytes, "The search for lamps changed the scene");
-    CHECK(session.Render(DrawPatches(scene.later, size, nullptr), error));
-    drawn.finished = ReadPicture(session);
-    CHECK(renderer.Draw(session, session.EffectAccess(), frame, error));
+    CHECK(session.Render(DrawThings(room.world, camera, true), error));
+    drawn.world = ReadScene(session, camera);
+    CHECK(renderer.FindLamps(session, session.EffectAccess(), frame, room.lamps, error));
+    Require(ReadPicture(session).bytes == drawn.world.picture.bytes, "The search for lamps changed the scene");
+    CHECK(session.Render(DrawThings(room.later, camera, false), error));
+    drawn.finished = ReadScene(session, camera);
+    CHECK(renderer.Draw(session, session.EffectAccess(), frame, fog, error));
     drawn.result = ReadPicture(session);
+    Require(ReadScene(session, camera).depths.values == drawn.finished.depths.values, "The glow changed the depth");
     return drawn;
 }
 
 // Comparison ----------------------------------------------------------------------------------------------------------
 
 // Compares the picture with the calculated one, and with what no picture may do. Returns the pixels that changed.
-std::size_t Compare(const std::string& name, const Drawn& drawn, View view) {
+std::size_t Compare(const std::string& name, const Drawn& drawn, const Room& room, const Camera& camera,
+    const bloom_test::HazeAt& haze = {}) {
     constexpr std::size_t kLevelCount = 256;
-    const bloom_test::Bloom bloom(drawn.world, drawn.finished, view);
-    const Picture expected = bloom.Draw();
+    const EffectViewport& view = camera.view.viewport;
+    const Picture& finished = drawn.finished.picture;
+    const Picture expected = bloom_test::Bloom(drawn.world, drawn.finished, room.lamps, camera.view, haze).Draw();
     std::array<std::size_t, kLevelCount> counts{};
     std::size_t changed = 0;
     std::int64_t sum = 0;
@@ -201,12 +346,12 @@ std::size_t Compare(const std::string& name, const Drawn& drawn, View view) {
     for (int row = 0; row < expected.height; ++row) {
         for (int column = 0; column < expected.width; ++column) {
             const std::size_t offset = expected.At(column, row);
-            const bool inside = column >= view.left && column < view.left + view.width && row >= view.top &&
-                row < view.top + view.height;
+            const bool inside = column >= view.x && column < view.x + view.width && row >= view.y &&
+                row < view.y + view.height;
             int miss = 0;
             bool isChanged = false;
             for (std::size_t channel = 0; channel < kColors; ++channel) {
-                const int before = drawn.finished.bytes[offset + channel];
+                const int before = finished.bytes[offset + channel];
                 const int after = drawn.result.bytes[offset + channel];
                 const int wanted = expected.bytes[offset + channel];
                 isChanged |= after != before || wanted != before;
@@ -215,7 +360,7 @@ std::size_t Compare(const std::string& name, const Drawn& drawn, View view) {
                 darker += after < before;
                 outside += !inside && after != before;
             }
-            otherAlpha += drawn.result.bytes[offset + kColors] != drawn.finished.bytes[offset + kColors];
+            otherAlpha += drawn.result.bytes[offset + kColors] != finished.bytes[offset + kColors];
             if (isChanged) {
                 ++changed;
                 ++counts[static_cast<std::size_t>(miss)];
@@ -236,32 +381,53 @@ std::size_t Compare(const std::string& name, const Drawn& drawn, View view) {
     Require(darker == 0, name + ": " + std::to_string(darker) + " values got darker");
     Require(otherAlpha == 0, name + ": the alpha of the scene changed");
     Require(outside == 0, name + ": a pixel outside the view changed");
-    Require(usual <= kUsualLimit && most <= kMostLevels && std::fabs(mean) <= kMeanLimit,
+    Require(usual <= kUsualLimit && most <= kMostLevels && (changed < kFewestForMean || std::fabs(mean) <= kMeanLimit),
         name + ": the glow differs from the calculated one");
     return changed;
 }
 
-// Cases ---------------------------------------------------------------------------------------------------------------
-
-View Whole(Size size) {
-    return {0, 0, size.width, size.height};
+// The mean of what the glow added to the pixels of the view, in levels.
+double MeanAdded(const Drawn& drawn) {
+    double sum = 0;
+    for (std::size_t offset = 0; offset < drawn.result.bytes.size(); ++offset) {
+        sum += drawn.result.bytes[offset] - drawn.finished.picture.bytes[offset];
+    }
+    return sum / static_cast<double>(drawn.result.bytes.size() / kChannels * kColors);
 }
 
-void ComparePicturesAt(std::uint32_t samples) {
-    constexpr std::size_t kLeastChangedPart = 50; // One in so many pixels.
+// Cases ---------------------------------------------------------------------------------------------------------------
+
+// Calls back with a session and a renderer for one and for four samples.
+void ForSampleCounts(Size size, const std::function<void(GpuSession&, BloomRenderer&, std::uint32_t)>& test) {
     GpuSession session;
     CHECK(OpenSession(session, nullptr, error));
     BloomRenderer renderer;
-    for (const Size size : {Size{1366, 768}, Size{1920, 1080}, Size{2560, 1440}}) {
-        CHECK(session.Resize(static_cast<std::uint32_t>(size.width), static_cast<std::uint32_t>(size.height), samples,
-            error));
+    for (const std::uint32_t samples : {1u, kMultisample}) {
+        Resize(session, size, samples);
         CHECK(session.SampleCount() == samples);
         CHECK(Prepare(renderer, session));
-        const Drawn drawn = DrawScene(session, renderer, Room(Whole(size)), size, MakeFrame(Whole(size)));
+        test(session, renderer, samples);
+    }
+    renderer.Release();
+    session.Shutdown();
+}
+
+void ComparePicturesAt(std::uint32_t samples) {
+    constexpr std::size_t kLeastChangedPart = 25; // One in so many pixels.
+    GpuSession session;
+    CHECK(OpenSession(session, nullptr, error));
+    BloomRenderer renderer;
+    const Room room = FullRoom();
+    for (const Size size : {Size{1366, 768}, Size{1920, 1080}, Size{2560, 1440}}) {
+        Resize(session, size, samples);
+        CHECK(session.SampleCount() == samples);
+        CHECK(Prepare(renderer, session));
+        const Camera camera = LookAhead(size);
+        const Drawn drawn = DrawView(session, renderer, room, camera);
         const std::string name = std::to_string(size.height) + " rows, " + std::to_string(samples) + " samples";
-        Save(drawn.finished, "room-" + std::to_string(size.height));
+        Save(drawn.finished.picture, "room-" + std::to_string(size.height));
         Save(drawn.result, "room-" + std::to_string(size.height) + "-bloom");
-        const std::size_t changed = Compare(name, drawn, Whole(size));
+        const std::size_t changed = Compare(name, drawn, room, camera);
         Require(changed * kLeastChangedPart > drawn.result.bytes.size() / kChannels, name + ": too little glows");
     }
     renderer.Release();
@@ -276,30 +442,43 @@ void MultisamplePicture() {
     ComparePicturesAt(kMultisample);
 }
 
+// The reference knows no more than four samples of a pixel, so nothing may cover a part of a lamp.
 void OtherSampleCounts() {
     constexpr Size kSize{640, 360};
+    Room room = FullRoom();
+    room.later.clear();
     GpuSession session;
     CHECK(OpenSession(session, nullptr, error));
     BloomRenderer renderer;
     for (const std::uint32_t samples : {2u, 8u}) {
-        CHECK(session.Resize(kSize.width, kSize.height, samples, error));
-        if (session.SampleCount() != samples) {
+        Resize(session, kSize, samples);
+        if (session.SampleCount() != samples || !session.EffectAccess().depth) {
             std::printf("%u samples: not available\n", samples);
             continue;
         }
         CHECK(Prepare(renderer, session));
-        const Drawn drawn = DrawScene(session, renderer, Room(Whole(kSize)), kSize, MakeFrame(Whole(kSize)));
-        Compare(std::to_string(samples) + " samples", drawn, Whole(kSize));
+        const Camera camera = LookAhead(kSize);
+        const BloomFrame frame = MakeFrame(camera);
+        CHECK(session.Render(DrawThings(room.world, camera, true), error));
+        Drawn drawn;
+        drawn.finished.picture = ReadPicture(session);
+        drawn.finished.depths = {kSize.width, 1, std::vector<float>(static_cast<std::size_t>(kSize.width) *
+            kSize.height, camera.view.farPlane)};
+        drawn.world = drawn.finished;
+        CHECK(renderer.FindLamps(session, session.EffectAccess(), frame, room.lamps, error));
+        CHECK(renderer.Draw(session, session.EffectAccess(), frame, {}, error));
+        drawn.result = ReadPicture(session);
+        Compare(std::to_string(samples) + " samples", drawn, room, camera);
     }
     renderer.Release();
     session.Shutdown();
 }
 
-// The smallest view, wide and tall ones, texels of one to eight pixels, and parts of a scene.
+// The smallest view, wide and tall ones, texels of less than a pixel to more than three, and parts of a scene.
 void Sizes() {
     struct Case {
         Size scene;
-        View view;
+        EffectViewport view;
     };
     const std::vector<Case> cases{{{64, 64}, {0, 0, 64, 64}}, {{641, 483}, {0, 0, 641, 483}},
         {{1000, 64}, {0, 0, 1000, 64}}, {{65, 900}, {0, 0, 65, 900}}, {{301, 2160}, {0, 0, 301, 2160}},
@@ -307,125 +486,307 @@ void Sizes() {
     GpuSession session;
     CHECK(OpenSession(session, nullptr, error));
     BloomRenderer renderer;
+    const Room room = FullRoom();
     for (const std::uint32_t samples : {1u, kMultisample}) {
         for (const Case& test : cases) {
-            CHECK(session.Resize(static_cast<std::uint32_t>(test.scene.width),
-                static_cast<std::uint32_t>(test.scene.height), samples, error));
+            Resize(session, test.scene, samples);
             CHECK(Prepare(renderer, session));
-            const View view = test.view;
-            Scene scene = Room(view);
-            const bool isPart = view.width != test.scene.width || view.height != test.scene.height;
-            if (isPart) {
-                // White around the view, which must not shine into it.
-                const double right = view.left + view.width;
-                const double bottom = view.top + view.height;
-                scene.world.push_back({0, 0, double(view.left), double(test.scene.height), kWhite});
-                scene.world.push_back({right, 0, test.scene.width - right, double(test.scene.height), kWhite});
-                scene.world.push_back({0, 0, double(test.scene.width), double(view.top), kWhite});
-                scene.world.push_back({0, bottom, double(test.scene.width), test.scene.height - bottom, kWhite});
-            }
-            const Drawn drawn = DrawScene(session, renderer, scene, test.scene, MakeFrame(view));
-            Compare(std::to_string(view.width) + "x" + std::to_string(view.height) + ", " +
-                std::to_string(samples) + " samples", drawn, view);
-            if (isPart) {
-                Scene dark = scene;
-                dark.world.erase(dark.world.begin(), dark.world.end() - 4);
-                dark.later.clear();
-                const Drawn frame = DrawScene(session, renderer, dark, test.scene, MakeFrame(view));
-                Require(frame.result.bytes == frame.finished.bytes, "Light outside the view shines into it");
-            }
+            const Camera camera = LookAhead(test.scene, test.view);
+            Compare(std::to_string(test.view.width) + "x" + std::to_string(test.view.height) + ", " +
+                std::to_string(samples) + " samples", DrawView(session, renderer, room, camera), room, camera);
         }
     }
     renderer.Release();
     session.Shutdown();
 }
 
-// Pictures that stay byte for byte.
-void Unchanged() {
+void DepthRanges() {
+    constexpr Size kSize{640, 400};
+    const Room room = FullRoom();
+    ForSampleCounts(kSize, [&](GpuSession& session, BloomRenderer& renderer, std::uint32_t samples) {
+        for (const auto& range : {std::array<float, 2>{{0, 1}}, std::array<float, 2>{{0, 0.5f}},
+            std::array<float, 2>{{1, 0.5f}}, std::array<float, 2>{{1, 0}}}) {
+            Camera camera = LookAhead(kSize);
+            std::copy(range.begin(), range.end(), camera.view.depthRange);
+            Compare("depths from " + std::to_string(range[0]) + " to " + std::to_string(range[1]) + ", " +
+                std::to_string(samples) + " samples", DrawView(session, renderer, room, camera), room, camera);
+        }
+    });
+}
+
+// What stands before a lamp takes its share of the glow away and gives none itself.
+void Covered() {
     constexpr Size kSize{960, 540};
-    const Scene room = Room(Whole(kSize));
-    const auto even = [](const Color& color) {
-        Scene scene;
-        scene.background = color;
-        return scene;
+    constexpr float kLampX = kFar - kLampAway;
+    const std::vector<Place> lamp = OnWall(kLampX, 40, 0, 20, 40);
+    const auto roomWith = [&](const std::vector<Thing>& things) {
+        Room room = EmptyRoom();
+        room.AddLamp(lamp, kWhite);
+        room.later = things;
+        return room;
     };
-    Scene brightWall;
-    brightWall.world = {{100, 100, 300, 200, {{0.88f, 0.87f, 0.85f, 1}}}, {600, 50, 4, 4, {{0.88f, 0.87f, 0.85f, 1}}}};
-    // Everything bright comes after the world, as sky, players, sprites, flashes and the weapon do.
-    Scene brightThings;
-    brightThings.world = {{0, 270, 960, 270, kWall}};
-    brightThings.later = {{0, 0, 960, 200, kWhite}, {300, 250, 20, 60, kWhite}, {500, 300, 6, 6, kYellowLamp},
-        {700, 400, 200, 140, kWhite}};
-    Scene hidden;
-    hidden.world = {{400, 200, 40, 10, kWhite}, {600, 300, 10, 10, kYellowLamp}};
-    hidden.later = {{380, 180, 80, 50, kWall}, {590, 290, 30, 30, kDark}};
+    const auto before = [](float left, float right, const Color& color, Look look) {
+        return Thing{OnWall(300, left, right, 0, 30), color, look};
+    };
     struct Case {
         const char* name;
-        Scene scene;
-        float strength;
+        Thing thing;
+        double least; // Of the glow of the free lamp.
+        double most;
     };
-    const std::vector<Case> cases{{"strength 0", room, 0}, {"black", even(kBlack), 1}, {"white", even(kWhite), 1},
-        {"grey", even({{200 / 255.0f, 200 / 255.0f, 200 / 255.0f, 1}}), 1}, {"a bright wall", brightWall, 1},
-        {"bright things that are no lamps", brightThings, 1}, {"hidden lamps", hidden, 1}};
-    GpuSession session;
-    CHECK(OpenSession(session, nullptr, error));
-    BloomRenderer renderer;
-    for (const std::uint32_t samples : {1u, kMultisample}) {
-        CHECK(session.Resize(kSize.width, kSize.height, samples, error));
-        CHECK(Prepare(renderer, session));
+    // The lamp reaches from 20 to 0 at this distance.
+    const std::vector<Case> cases{{"a dark player", before(30, -10, kDark, Look::Solid), 0, 0},
+        {"a white player", before(30, -10, kWhite, Look::Solid), 0, 0},
+        {"half a white player", before(10, -10, kWhite, Look::Solid), 0.4, 0.7},
+        {"the weapon", {OnWall(5, 1, -1, -1, 1), kWhite, Look::Weapon}, 0, 0},
+        {"thick smoke", before(30, -10, kThickSmoke, Look::SeeThrough), 0, 0.001},
+        {"smoke", before(30, -10, kSmoke, Look::SeeThrough), 0.1, 0.6},
+        {"a flash", before(30, -10, kFlash, Look::Added), 0.3, 1}};
+    ForSampleCounts(kSize, [&](GpuSession& session, BloomRenderer& renderer, std::uint32_t samples) {
+        const Camera camera = LookAhead(kSize);
+        const Room freeRoom = roomWith({});
+        const Drawn freeLamp = DrawView(session, renderer, freeRoom, camera);
+        Compare("a free lamp, " + std::to_string(samples) + " samples", freeLamp, freeRoom, camera);
         for (const Case& test : cases) {
-            const Drawn drawn = DrawScene(session, renderer, test.scene, kSize,
-                MakeFrame(Whole(kSize), test.strength));
-            Require(drawn.result.bytes == drawn.finished.bytes, std::string(test.name) + " changed the picture");
+            const Room room = roomWith({test.thing});
+            const Drawn drawn = DrawView(session, renderer, room, camera);
+            Compare(test.name, drawn, room, camera);
+            // Where the picture is brighter, the same glow adds less to it. So a flash seems to take a share, too.
+            const double share = MeanAdded(drawn) / MeanAdded(freeLamp);
+            std::printf("%s leaves %.3f of the glow\n", test.name, share);
+            Require(share >= test.least && share <= test.most,
+                std::string(test.name) + " leaves another share of the glow");
         }
-    }
-    renderer.Release();
-    session.Shutdown();
+    });
 }
 
-// What is drawn after the glow covers it, and two views in one frame keep their own lamps.
-void SceneContinues() {
-    constexpr Size kSize{800, 300};
-    const View left{0, 0, 400, 300};
-    const View right{400, 0, 400, 300};
-    GpuSession session;
-    CHECK(OpenSession(session, nullptr, error));
-    BloomRenderer renderer;
-    for (const std::uint32_t samples : {1u, kMultisample}) {
-        CHECK(session.Resize(kSize.width, kSize.height, samples, error));
-        CHECK(Prepare(renderer, session));
-        Scene both = Room(left);
-        Scene other = Room(right);
-        const auto part = [&](const std::vector<View>& views) {
-            CHECK(session.Render(DrawPatches({}, kSize, &both.background), error));
-            for (const View& view : views) {
-                const Scene& scene = view.left == 0 ? both : other;
-                const BloomFrame frame = MakeFrame(view);
-                CHECK(session.Render(DrawPatches(scene.world, kSize, nullptr), error));
-                CHECK(renderer.FindLamps(session, session.EffectAccess(), frame, error));
-                CHECK(session.Render(DrawPatches(scene.later, kSize, nullptr), error));
-                CHECK(renderer.Draw(session, session.EffectAccess(), frame, error));
-            }
-            return ReadPicture(session);
-        };
-        const Picture together = part({left, right});
-        const Picture onlyLeft = part({left});
-        const Picture onlyRight = part({right});
-        for (int row = 0; row < kSize.height; ++row) {
-            for (int column = 0; column < kSize.width; ++column) {
-                const std::size_t offset = together.At(column, row);
-                const Picture& alone = column < right.left ? onlyLeft : onlyRight;
-                Require(std::equal(&together.bytes[offset], &together.bytes[offset] + kColors, &alone.bytes[offset]),
-                    "Two views disturb each other");
+// Fog -----------------------------------------------------------------------------------------------------------------
+
+constexpr int kGridColumns = 5;
+constexpr int kGridRows = 4;
+constexpr int kGridSlices = 64;
+constexpr int kGridLayers = kGridSlices + 1; // The last one is the sky's.
+constexpr double kGridDepth = 4096;
+
+// The fog of any place in the grid: light from 0 to 255 and the share of the light behind it.
+std::array<float, 4> FogInGrid(int column, int row, int layer, bool isFree) {
+    const double place = std::min(layer, kGridSlices - 1) / double(kGridSlices - 1);
+    const double depth = kGridDepth * place * place;
+    const double share = std::exp(-depth / (600.0 + 150 * column));
+    const double light = (120.0 + 20 * row) * (isFree ? 1 - share : 1);
+    return {{static_cast<float>(light), static_cast<float>(light * 0.9), static_cast<float>(light * 0.8),
+        static_cast<float>(share)}};
+}
+
+// For positive numbers that a half float can hold without a leading zero, and for 0.
+std::uint16_t ToHalf(float value) {
+    constexpr std::uint32_t kExponentShift = 112u << 23; // Between the two biases.
+    constexpr unsigned kDroppedBits = 13;
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits <= kExponentShift ? std::uint16_t{0} : static_cast<std::uint16_t>(
+        (bits - kExponentShift + (1u << (kDroppedBits - 1))) >> kDroppedBits);
+}
+
+double FromHalf(std::uint16_t half) {
+    constexpr int kFractionBits = 10;
+    constexpr int kBias = 15;
+    return half == 0 ? 0 : std::ldexp(1 + (half & 1023) / 1024.0, (half >> kFractionBits) - kBias);
+}
+
+// A grid with even fog, as VolumetricFogRenderer leaves one for a view.
+class TestGrid {
+public:
+    TestGrid(GpuSession& session, bool isFree) : device_(session.EffectAccess().device), isFree_(isFree) {
+        SDL_GPUTextureCreateInfo info{};
+        info.type = SDL_GPU_TEXTURETYPE_3D;
+        info.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+        info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        info.width = kGridColumns;
+        info.height = kGridRows;
+        info.layer_count_or_depth = kGridLayers;
+        info.num_levels = 1;
+        texture_ = SDL_CreateGPUTexture(device_, &info);
+        SDL_GPUSamplerCreateInfo sampler{};
+        sampler.min_filter = SDL_GPU_FILTER_LINEAR;
+        sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
+        sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        sampler_ = SDL_CreateGPUSampler(device_, &sampler);
+        for (int layer = 0; layer < kGridLayers; ++layer) {
+            for (int row = 0; row < kGridRows; ++row) {
+                for (int column = 0; column < kGridColumns; ++column) {
+                    for (const float value : FogInGrid(column, row, layer, isFree)) {
+                        values_.push_back(ToHalf(value));
+                    }
+                }
             }
         }
-        CHECK(session.Render(DrawPatches({{0, 0, 800, 300, kWhite}}, kSize, nullptr), error));
-        const Picture white = ReadPicture(session);
-        Require(std::all_of(white.bytes.begin(), white.bytes.end(), [](unsigned char value) { return value == 255; }),
-            "The glow shines through what is drawn after it");
+        SDL_GPUTransferBufferCreateInfo transferInfo{};
+        transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+        transferInfo.size = static_cast<Uint32>(values_.size() * sizeof(std::uint16_t));
+        auto* transfer = SDL_CreateGPUTransferBuffer(device_, &transferInfo);
+        CHECK(texture_ && sampler_ && transfer);
+        void* mapped = SDL_MapGPUTransferBuffer(device_, transfer, false);
+        CHECK(mapped);
+        std::memcpy(mapped, values_.data(), transferInfo.size);
+        SDL_UnmapGPUTransferBuffer(device_, transfer);
+        auto* copy = SDL_BeginGPUCopyPass(session.Commands(error));
+        CHECK(copy);
+        SDL_GPUTextureTransferInfo source{};
+        source.transfer_buffer = transfer;
+        SDL_GPUTextureRegion target{};
+        target.texture = texture_;
+        target.w = kGridColumns;
+        target.h = kGridRows;
+        target.d = kGridLayers;
+        SDL_UploadToGPUTexture(copy, &source, &target, false);
+        SDL_EndGPUCopyPass(copy);
+        SDL_ReleaseGPUTransferBuffer(device_, transfer);
     }
-    renderer.Release();
-    session.Shutdown();
+    ~TestGrid() {
+        SDL_ReleaseGPUSampler(device_, sampler_);
+        SDL_ReleaseGPUTexture(device_, texture_);
+    }
+    TestGrid(const TestGrid&) = delete;
+    TestGrid& operator=(const TestGrid&) = delete;
+
+    SceneFog ForView(const EffectViewport& viewport) const {
+        SceneFog fog;
+        fog.grid = texture_;
+        fog.sampler = sampler_;
+        fog.constants.viewport = {{static_cast<float>(viewport.x), static_cast<float>(viewport.y),
+            1.0f / static_cast<float>(viewport.width), 1.0f / static_cast<float>(viewport.height)}};
+        return fog;
+    }
+
+    bloom_test::Haze Read(double x, double y, double depth, const EffectView& view) const {
+        constexpr double kSmallestHaze = 0.001;
+        const double places[] = {(x - view.viewport.x) / view.viewport.width * kGridColumns - 0.5,
+            (y - view.viewport.y) / view.viewport.height * kGridRows - 0.5,
+            std::sqrt(std::clamp(depth / kGridDepth, 0.0, 1.0)) * (kGridSlices - 1)};
+        const int sizes[] = {kGridColumns, kGridRows, kGridLayers};
+        std::array<double, 4> sum{};
+        for (int corner = 0; corner < 8; ++corner) {
+            double weight = 1;
+            int texel[3];
+            for (int axis = 0; axis < 3; ++axis) {
+                const double first = std::floor(places[axis]);
+                const int isSecond = corner >> axis & 1;
+                weight *= isSecond ? places[axis] - first : 1 - places[axis] + first;
+                texel[axis] = std::clamp(static_cast<int>(first) + isSecond, 0, sizes[axis] - 1);
+            }
+            const std::size_t offset = static_cast<std::size_t>((texel[2] * kGridRows + texel[1]) * kGridColumns +
+                texel[0]) * sum.size();
+            for (std::size_t channel = 0; channel < sum.size(); ++channel) {
+                sum[channel] += weight * FromHalf(values_[offset + channel]);
+            }
+        }
+        const double thickness = view.fog.density * depth;
+        const double share = isFree_ ? sum[3] : std::exp(-thickness * thickness);
+        const double scale = (1 - share) / 255 / (isFree_ ? std::max(1 - share, kSmallestHaze) : 1);
+        return {{{sum[0] * scale, sum[1] * scale, sum[2] * scale}}, share};
+    }
+
+private:
+    SDL_GPUDevice* device_;
+    bool isFree_;
+    SDL_GPUTexture* texture_ = nullptr;
+    SDL_GPUSampler* sampler_ = nullptr;
+    std::vector<std::uint16_t> values_;
+};
+
+bloom_test::HazeAt FlatHaze(const EffectFog& fog) {
+    return [fog](double, double, double depth) {
+        const double thickness = fog.density * depth;
+        const double share = std::exp(-thickness * thickness);
+        return bloom_test::Haze{{{fog.color[0] / 255 * (1 - share), fog.color[1] / 255 * (1 - share),
+            fog.color[2] / 255 * (1 - share)}}, share};
+    };
+}
+
+EffectFog MakeFog(EffectFogKind kind, float light, float density) {
+    EffectFog fog;
+    fog.kind = kind;
+    fog.color[0] = light;
+    fog.color[1] = light;
+    fog.color[2] = light * 0.9f;
+    fog.density = density;
+    return fog;
+}
+
+// Lamps in fog. It takes its share of their light, and its own brightness never glows.
+void Fog() {
+    constexpr Size kSize{960, 540};
+    const Room room = FullRoom();
+    ForSampleCounts(kSize, [&](GpuSession& session, BloomRenderer& renderer, std::uint32_t samples) {
+        const std::string count = ", " + std::to_string(samples) + " samples";
+        const double without = MeanAdded(DrawView(session, renderer, room, LookAhead(kSize)));
+        struct Flat {
+            const char* name;
+            EffectFog fog;
+            double least; // Of the glow without fog.
+            double most;
+        };
+        for (const Flat& test : {Flat{"thin fog", MakeFog(EffectFogKind::Flat, 120, 0.0008f), 0.4, 0.95},
+            Flat{"bright fog", MakeFog(EffectFogKind::Flat, 240, 0.0016f), 0.05, 0.8},
+            Flat{"thick bright fog", MakeFog(EffectFogKind::Flat, 255, 0.02f), 0, 0}}) {
+            Camera camera = LookAhead(kSize);
+            camera.view.fog = test.fog;
+            camera.isFogged = true;
+            Room foggy = room;
+            // The lamp over the eye is too near for any fog.
+            if (test.most == 0) {
+                foggy.lamps = {};
+                for (const Thing& thing : room.world) {
+                    if (thing.corners[0][0] == kFar - kLampAway) {
+                        foggy.lamps.AddPolygon(thing.corners.data(), thing.corners.size());
+                    }
+                }
+            }
+            const Drawn drawn = DrawView(session, renderer, foggy, camera);
+            Compare(test.name + count, drawn, foggy, camera, FlatHaze(test.fog));
+            const double share = MeanAdded(drawn) / without;
+            std::printf("%s leaves %.3f of the glow\n", test.name, share);
+            Require(share >= test.least && share <= test.most, std::string(test.name) + " has another glow");
+        }
+        for (const EffectFogKind kind : {EffectFogKind::Matched, EffectFogKind::Free}) {
+            const TestGrid grid(session, kind == EffectFogKind::Free);
+            for (const EffectViewport& viewport : {EffectViewport{0, 0, 960, 540}, EffectViewport{200, 90, 640, 400}}) {
+                Camera camera = LookAhead(kSize, viewport);
+                camera.view.fog = MakeFog(kind, 120, 0.0008f);
+                const char* name = kind == EffectFogKind::Free ? "free fog" : "matched fog";
+                Compare(name + count, DrawView(session, renderer, room, camera, 1, grid.ForView(viewport)), room,
+                    camera, [&](double x, double y, double depth) { return grid.Read(x, y, depth, camera.view); });
+                // The flat fog that takes the place of a missing grid.
+                Compare(std::string(name) + " without a grid" + count, DrawView(session, renderer, room, camera), room,
+                    camera, FlatHaze(camera.view.fog));
+            }
+            CHECK(session.Finish(error));
+        }
+    });
+}
+
+// Each lamp of the room gives light, except for the one that turns its back.
+void EveryLamp() {
+    constexpr Size kSize{1366, 768};
+    constexpr double kLeast = 0.0005; // Levels, for all pixels together.
+    const Room full = FullRoom();
+    constexpr std::size_t kTurned = 9;
+    ForSampleCounts(kSize, [&](GpuSession& session, BloomRenderer& renderer, std::uint32_t samples) {
+        const Camera camera = LookAhead(kSize);
+        for (std::size_t lamp = 0; lamp < full.lamps.lamps.size(); ++lamp) {
+            Room room = full;
+            room.lamps.lamps = {full.lamps.lamps[lamp]};
+            const std::string name = "lamp " + std::to_string(lamp) + ", " + std::to_string(samples) + " samples";
+            const Drawn drawn = DrawView(session, renderer, room, camera);
+            Compare(name, drawn, room, camera);
+            const double added = MeanAdded(drawn);
+            std::printf("%s adds %.4f levels\n", name.c_str(), added);
+            Require((added > kLeast) == (lamp != kTurned), name + " gives light or none by mistake");
+        }
+    });
 }
 
 struct Activity {
@@ -439,59 +800,163 @@ Activity ActivityOf(const GpuSession& session) {
     return {counters.renderPasses, counters.copyPasses, counters.effectDraws};
 }
 
+// Pictures that stay byte for byte.
+void Unchanged() {
+    constexpr Size kSize{960, 540};
+    constexpr float kLampX = kFar - kLampAway;
+    const Room full = FullRoom();
+    // Bright walls, sky, players, sprites, flashes and the weapon are no lamps.
+    Room noLamps = full;
+    noLamps.lamps = {};
+    // The list has lamps, but the view shows none of them.
+    Room unseen = EmptyRoom();
+    unseen.AddLamp(OnWall(-50, 40, 0, 20, 40), kWhite);
+    unseen.AddLamp(OnWall(300, 520, 480, 20, 40), kWhite);
+    const std::vector<Place> turned = OnWall(400, 60, 40, -20, 0);
+    unseen.AddLamp({turned.rbegin(), turned.rend()}, kWhite);
+    unseen.AddLamp(OnWall(kLampX, 40, 39.5f, 0, 60), kWhite);
+    // Never drawn, with corners that are no numbers or no polygon.
+    const std::vector<Place> broken{{{kFar, std::nanf(""), 0}}, {{kFar, 10, 0}}, {{kFar, 10, 10}}};
+    unseen.lamps.AddPolygon(broken.data(), broken.size());
+    unseen.lamps.AddPolygon(broken.data() + 1, 2);
+    unseen.lamps.AddDisc({{kFar, 0, 0}}, std::nanf(""), {{1, 1, 1}});
+    unseen.lamps.AddDisc({{-kFar, 0, 0}}, 10, {{1, 1, 1}});
+    // Switched off, so darker than any lamp that gives light.
+    Room darkLamps = EmptyRoom();
+    darkLamps.AddLamp(OnWall(kLampX, 40, 0, 20, 40), {{0.54f, 0.54f, 0.54f, 1}});
+    darkLamps.AddLamp(OnWall(kLampX, -40, -80, 20, 40), {{0.5f, 0.6f, 0.2f, 1}});
+    struct Case {
+        const char* name;
+        const Room& room;
+        float strength;
+        bool drawsNothing;
+    };
+    const std::vector<Case> cases{{"strength 0", full, 0, true}, {"no lamps", noLamps, 1, true},
+        {"lamps out of sight", unseen, 1, true}, {"dark lamps", darkLamps, 1, false}};
+    ForSampleCounts(kSize, [&](GpuSession& session, BloomRenderer& renderer, std::uint32_t) {
+        session.EnableDiagnostics(true);
+        const Camera camera = LookAhead(kSize);
+        for (const Case& test : cases) {
+            const Drawn drawn = DrawView(session, renderer, test.room, camera, test.strength);
+            Require(drawn.result.bytes == drawn.finished.picture.bytes,
+                std::string(test.name) + " changed the picture");
+            CHECK(session.Render(DrawThings(test.room.world, camera, true), error));
+            const Activity before = ActivityOf(session);
+            const BloomFrame frame = MakeFrame(camera, test.strength);
+            trackTextures = true;
+            const std::size_t textures = trackedTextures.size();
+            CHECK(renderer.FindLamps(session, session.EffectAccess(), frame, test.room.lamps, error));
+            CHECK(renderer.Draw(session, session.EffectAccess(), frame, {}, error));
+            const Activity after = ActivityOf(session);
+            Require(!test.drawsNothing || (after.passes == before.passes && after.copies == before.copies &&
+                after.effects == before.effects && trackedTextures.size() == textures),
+                std::string(test.name) + " cost something");
+            trackTextures = false;
+        }
+        // A view that is too small for a glow is no mistake.
+        const Camera small = LookAhead(kSize, {10, 10, 63, 400});
+        const Drawn drawn = DrawView(session, renderer, full, small);
+        Require(drawn.result.bytes == drawn.finished.picture.bytes, "A small view glows");
+    });
+}
+
+// What is drawn after the glow covers it, and two views in one frame keep their own lamps.
+void SceneContinues() {
+    constexpr Size kSize{800, 300};
+    const std::array<EffectViewport, 2> views{{{0, 0, 400, 300}, {400, 0, 400, 300}}};
+    ForSampleCounts(kSize, [&](GpuSession& session, BloomRenderer& renderer, std::uint32_t) {
+        const Room room = FullRoom();
+        const auto part = [&](std::size_t first, std::size_t end) {
+            CHECK(session.Render(DrawThings({}, LookAhead(kSize), true), error));
+            for (std::size_t index = first; index < end; ++index) {
+                const Camera camera = LookAhead(kSize, views[index]);
+                Room other = room;
+                if (index == 1) {
+                    other.lamps.lamps.erase(other.lamps.lamps.begin(), other.lamps.lamps.begin() + 4);
+                }
+                const BloomFrame frame = MakeFrame(camera);
+                CHECK(session.Render(DrawThings(other.world, camera, false), error));
+                CHECK(renderer.FindLamps(session, session.EffectAccess(), frame, other.lamps, error));
+                CHECK(session.Render(DrawThings(other.later, camera, false), error));
+                CHECK(renderer.Draw(session, session.EffectAccess(), frame, {}, error));
+            }
+            return ReadPicture(session);
+        };
+        const Picture together = part(0, 2);
+        const Picture onlyLeft = part(0, 1);
+        const Picture onlyRight = part(1, 2);
+        for (int row = 0; row < kSize.height; ++row) {
+            for (int column = 0; column < kSize.width; ++column) {
+                const std::size_t offset = together.At(column, row);
+                const Picture& alone = column < views[1].x ? onlyLeft : onlyRight;
+                Require(std::equal(&together.bytes[offset], &together.bytes[offset] + kColors, &alone.bytes[offset]),
+                    "Two views disturb each other");
+            }
+        }
+        const Thing cover{OnWall(4.5f, 20, -20, -20, 20), kWhite, Look::Weapon};
+        CHECK(session.Render(DrawThings({cover}, LookAhead(kSize), false), error));
+        const Picture white = ReadPicture(session);
+        Require(std::all_of(white.bytes.begin(), white.bytes.end(), [](unsigned char value) { return value == 255; }),
+            "The glow shines through what is drawn after it");
+    });
+}
+
 // The passes that a view costs.
 void Passes() {
     constexpr Size kSize{320, 240};
-    constexpr std::uint64_t kDrawPasses = 9;
-    const Scene room = Room(Whole(kSize));
-    GpuSession session;
-    CHECK(OpenSession(session, nullptr, error));
-    session.EnableDiagnostics(true);
-    BloomRenderer renderer;
-    for (const std::uint32_t samples : {1u, kMultisample}) {
-        CHECK(session.Resize(kSize.width, kSize.height, samples, error));
-        CHECK(Prepare(renderer, session));
-        const BloomFrame frame = MakeFrame(Whole(kSize));
-        std::vector<Picture> pictures;
-        for (const SceneOutput output : {SceneOutput::Deferred, SceneOutput::Resolved}) {
-            // A pass that resolves the scene, unless the draws of the scene did.
-            const std::uint64_t resolves = samples > 1 && output == SceneOutput::Deferred ? 1 : 0;
-            CHECK(session.Render(DrawPatches(room.world, kSize, &room.background), error, output));
-            const Activity start = ActivityOf(session);
-            CHECK(renderer.FindLamps(session, session.EffectAccess(), frame, error));
-            const Activity found = ActivityOf(session);
-            CHECK(found.passes - start.passes == 1 + resolves && found.copies == start.copies);
-            CHECK(session.Render(DrawPatches(room.later, kSize, nullptr), error, output));
-            const Activity before = ActivityOf(session);
-            CHECK(renderer.Draw(session, session.EffectAccess(), frame, error));
-            const Activity after = ActivityOf(session);
-            CHECK(after.passes - before.passes == kDrawPasses + resolves && after.copies == before.copies);
-            CHECK(after.effects - before.effects == 1);
-            pictures.push_back(ReadPicture(session));
+    constexpr std::uint64_t kDrawPasses = 10;
+    const Room full = FullRoom();
+    Room late = EmptyRoom();
+    late.lamps.AddDisc({{350, 0, 0}}, 5, {{1, 1, 1}});
+    ForSampleCounts(kSize, [&](GpuSession& session, BloomRenderer& renderer, std::uint32_t samples) {
+        session.EnableDiagnostics(true);
+        const Camera camera = LookAhead(kSize);
+        const BloomFrame frame = MakeFrame(camera);
+        for (const Room* room : std::array<const Room*, 2>{{&full, &late}}) {
+            const bool hasEarlyLamps = room == &full;
+            std::vector<Picture> pictures;
+            for (const SceneOutput output : {SceneOutput::Deferred, SceneOutput::Resolved}) {
+                // A pass that resolves the scene, unless the draws of the scene did.
+                const std::uint64_t resolves = samples > 1 && output == SceneOutput::Deferred ? 1 : 0;
+                CHECK(session.Render(DrawThings(room->world, camera, true), error, output));
+                const Activity start = ActivityOf(session);
+                CHECK(renderer.FindLamps(session, session.EffectAccess(), frame, room->lamps, error));
+                const Activity found = ActivityOf(session);
+                CHECK(found.passes - start.passes == (hasEarlyLamps ? 1 + resolves : 0));
+                CHECK(found.copies - start.copies == (hasEarlyLamps ? 1 : 0));
+                CHECK(session.Render(DrawThings(full.later, camera, false), error, output));
+                const Activity before = ActivityOf(session);
+                CHECK(renderer.Draw(session, session.EffectAccess(), frame, {}, error));
+                const Activity after = ActivityOf(session);
+                CHECK(after.passes - before.passes == kDrawPasses + resolves && after.copies == before.copies + 1);
+                CHECK(after.effects - before.effects == 1);
+                pictures.push_back(ReadPicture(session));
+            }
+            Require(pictures[0].bytes == pictures[1].bytes, "The glow depends on who resolves the scene");
         }
-        Require(pictures[0].bytes == pictures[1].bytes, "The glow depends on who resolves the scene");
-    }
-    renderer.Release();
-    session.Shutdown();
+    });
 }
 
 // No texture stays when a view of another shape takes its place, and none after the renderer.
 void Memory() {
-    constexpr std::size_t kTextures = 9;
-    constexpr std::size_t kMostBytes = 4u << 20;
+    constexpr std::size_t kTextures = 11; // The one of the fixed parts among them.
+    constexpr std::size_t kMostBytes = 11u << 20;
     GpuSession session;
     CHECK(OpenSession(session, nullptr, error));
     BloomRenderer renderer;
+    const Room room = FullRoom();
+    trackTextures = true;
     for (const std::uint32_t samples : {1u, kMultisample}) {
         for (const Size size : {Size{320, 240}, Size{1280, 720}, Size{1920, 1080}, Size{3840, 2160}}) {
-            CHECK(session.Resize(static_cast<std::uint32_t>(size.width), static_cast<std::uint32_t>(size.height),
-                samples, error));
-            const Scene room = Room(Whole(size));
-            CHECK(session.Render(DrawPatches(room.world, size, &room.background), error));
+            trackTextures = false;
+            Resize(session, size, samples);
+            const Camera camera = LookAhead(size);
+            const BloomFrame frame = MakeFrame(camera);
+            CHECK(session.Render(DrawThings(room.world, camera, true), error));
             trackTextures = true;
             CHECK(Prepare(renderer, session));
-            CHECK(renderer.FindLamps(session, session.EffectAccess(), MakeFrame(Whole(size)), error));
-            CHECK(renderer.Draw(session, session.EffectAccess(), MakeFrame(Whole(size)), error));
+            CHECK(renderer.FindLamps(session, session.EffectAccess(), frame, room.lamps, error));
+            CHECK(renderer.Draw(session, session.EffectAccess(), frame, {}, error));
             CHECK(trackedTextures.size() == kTextures);
             std::size_t bytes = 0;
             for (const auto& texture : trackedTextures) {
@@ -499,17 +964,15 @@ void Memory() {
             }
             std::printf("%dx%d: %zu bytes\n", size.width, size.height, bytes);
             CHECK(bytes <= kMostBytes);
-            // Only the last pipeline depends on the format of the scene.
+            // Only pipelines depend on the format of the scene.
             const auto textures = trackedTextures;
             const auto access = session.EffectAccess();
             CHECK(renderer.Prepare(access.device, SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM, access.samples, error));
             CHECK(renderer.Prepare(access.device, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, access.samples, error));
             CHECK(renderer.Ready() && trackedTextures.size() == textures.size());
             CHECK(Prepare(renderer, session));
-            trackTextures = false;
         }
     }
-    trackTextures = true;
     renderer.Release();
     CHECK(trackedTextures.empty());
     trackTextures = false;
@@ -519,10 +982,11 @@ void Memory() {
 // Everything that can go wrong before and between frames.
 void Lifetime() {
     constexpr Size kSize{200, 150};
-    constexpr unsigned kTextures = 9;
-    constexpr unsigned kPipelines = 6;
-    const Scene room = Room(Whole(kSize));
-    const BloomFrame frame = MakeFrame(Whole(kSize));
+    constexpr unsigned kTextures = 10;
+    constexpr unsigned kPipelines = 5;
+    const Room room = FullRoom();
+    const Camera camera = LookAhead(kSize);
+    const BloomFrame frame = MakeFrame(camera);
     const auto refuses = [&](GpuSession& session, const char* what, const std::function<bool()>& step) {
         const Picture before = ReadPicture(session);
         error.clear();
@@ -537,14 +1001,18 @@ void Lifetime() {
 
     GpuSession session;
     CHECK(OpenSession(session, nullptr, error));
+    const auto find = [&](const BloomFrame& wanted) {
+        return renderer.FindLamps(session, session.EffectAccess(), wanted, room.lamps, error);
+    };
+    const auto draw = [&](const BloomFrame& wanted) {
+        return renderer.Draw(session, session.EffectAccess(), wanted, {}, error);
+    };
     for (const std::uint32_t samples : {1u, kMultisample}) {
-        CHECK(session.Resize(kSize.width, kSize.height, samples, error));
-        CHECK(session.Render(DrawPatches(room.world, kSize, &room.background), error));
+        Resize(session, kSize, samples);
+        CHECK(session.Render(DrawThings(room.world, camera, true), error));
         renderer.Release();
-        refuses(session, "A search without a renderer",
-            [&] { return renderer.FindLamps(session, session.EffectAccess(), frame, error); });
-        refuses(session, "A draw without a renderer",
-            [&] { return renderer.Draw(session, session.EffectAccess(), frame, error); });
+        refuses(session, "A search without a renderer", [&] { return find(frame); });
+        refuses(session, "A draw without a renderer", [&] { return draw(frame); });
         // Every part fails once. Nothing is ready until the last one exists.
         const auto failures = [&](unsigned& untilFailure) {
             unsigned count = 0;
@@ -564,44 +1032,49 @@ void Lifetime() {
         CHECK(failures(shadersUntilFailure) == 2 * kPipelines);
     }
 
-    const Picture first = DrawScene(session, renderer, room, kSize, frame).result;
-    refuses(session, "A second draw with the same lamps",
-        [&] { return renderer.Draw(session, session.EffectAccess(), frame, error); });
+    const Picture first = DrawView(session, renderer, room, camera).result;
+    refuses(session, "A second draw with the same lamps", [&] { return draw(frame); });
     const std::vector<std::function<void(BloomFrame&)>> mistakes{
-        [](BloomFrame& bad) { bad.viewport.x = 1; }, [](BloomFrame& bad) { bad.viewport.y = -1; },
-        [](BloomFrame& bad) { bad.viewport.width = 63; }, [](BloomFrame& bad) { bad.viewport.height = 63; },
-        [](BloomFrame& bad) { bad.viewport.height = 151; }, [](BloomFrame& bad) { bad.strength = 1.1f; },
+        [](BloomFrame& bad) { bad.view.viewport.x = 1; }, [](BloomFrame& bad) { bad.view.viewport.y = -1; },
+        [](BloomFrame& bad) { bad.view.viewport.width = 0; }, [](BloomFrame& bad) { bad.view.viewport.height = 151; },
+        [](BloomFrame& bad) { bad.view.tanHalfWidth = 0; },
+        [](BloomFrame& bad) { bad.view.tanHalfHeight = std::nanf(""); },
+        [](BloomFrame& bad) { bad.view.nearPlane = 0; }, [](BloomFrame& bad) { bad.view.farPlane = 4; },
+        [](BloomFrame& bad) { bad.view.depthRange[1] = 0; }, [](BloomFrame& bad) { bad.strength = 1.1f; },
         [](BloomFrame& bad) { bad.strength = -0.1f; }, [](BloomFrame& bad) { bad.strength = std::nanf(""); }};
     for (const auto& mistake : mistakes) {
         BloomFrame bad = frame;
         mistake(bad);
-        refuses(session, "An unusable search",
-            [&] { return renderer.FindLamps(session, session.EffectAccess(), bad, error); });
-        CHECK(renderer.FindLamps(session, session.EffectAccess(), frame, error));
-        refuses(session, "An unusable draw",
-            [&] { return renderer.Draw(session, session.EffectAccess(), bad, error); });
+        refuses(session, "An unusable search", [&] { return find(bad); });
+        CHECK(find(frame));
+        refuses(session, "An unusable draw", [&] { return draw(bad); });
     }
+    const auto withoutDepth = [&] {
+        auto access = session.EffectAccess();
+        access.depth = nullptr;
+        return access;
+    };
+    refuses(session, "A search without depth",
+        [&] { return renderer.FindLamps(session, withoutDepth(), frame, room.lamps, error); });
     // The lamps of a view of another shape do not count.
     BloomFrame narrow = frame;
-    narrow.viewport.width /= 2;
-    CHECK(renderer.FindLamps(session, session.EffectAccess(), narrow, error));
-    refuses(session, "A draw with other lamps",
-        [&] { return renderer.Draw(session, session.EffectAccess(), frame, error); });
-    Require(DrawScene(session, renderer, room, kSize, frame).result.bytes == first.bytes,
+    narrow.view.viewport.width /= 2;
+    CHECK(find(narrow));
+    refuses(session, "A draw with other lamps", [&] { return draw(frame); });
+    Require(DrawView(session, renderer, room, camera).result.bytes == first.bytes,
         "A refused frame changed the next one");
 
     // A view of a new shape cannot make one of its pictures. The next one tries again.
     for (unsigned call = 1; call <= kTextures; ++call) {
-        CHECK(renderer.FindLamps(session, session.EffectAccess(), narrow, error));
+        CHECK(find(narrow));
         presentationProbe = {};
         presentationProbe.active = true;
         presentationProbe.allocationsUntilFailure = call;
         error.clear();
-        CHECK(!renderer.FindLamps(session, session.EffectAccess(), frame, error) && !error.empty());
+        CHECK(!find(frame) && !error.empty());
         presentationProbe = {};
-        refuses(session, "A draw after a failed search",
-            [&] { return renderer.Draw(session, session.EffectAccess(), frame, error); });
-        Require(DrawScene(session, renderer, room, kSize, frame).result.bytes == first.bytes,
+        refuses(session, "A draw after a failed search", [&] { return draw(frame); });
+        Require(DrawView(session, renderer, room, camera).result.bytes == first.bytes,
             "A failed search changed the next frame");
     }
 
@@ -610,11 +1083,10 @@ void Lifetime() {
         for (const std::uint32_t samples : {1u, kMultisample}) {
             for (const int scale : {2, 1}) {
                 const Size size{kSize.width * scale, kSize.height * scale};
-                CHECK(session.Resize(static_cast<std::uint32_t>(size.width), static_cast<std::uint32_t>(size.height),
-                    samples, error));
-                const Scene scene = Room(Whole(size));
-                const Drawn drawn = DrawScene(session, renderer, scene, size, MakeFrame(Whole(size)));
-                Compare("round " + std::to_string(round), drawn, Whole(size));
+                Resize(session, size, samples);
+                const Camera other = LookAhead(size);
+                const Drawn drawn = DrawView(session, renderer, room, other);
+                Compare("round " + std::to_string(round), drawn, room, other);
                 Require(samples != kMultisample || scale != 1 || drawn.result.bytes == first.bytes,
                     "A new size changed the picture");
             }
@@ -623,14 +1095,14 @@ void Lifetime() {
         CHECK(!renderer.Ready());
         session.Shutdown();
         CHECK(OpenSession(session, nullptr, error));
-        CHECK(session.Resize(kSize.width, kSize.height, kMultisample, error));
+        Resize(session, kSize, kMultisample);
         CHECK(Prepare(renderer, session));
     }
     // A renderer goes back while its last frame is still being drawn.
-    CHECK(session.Render(DrawPatches(room.world, kSize, &room.background), error));
-    CHECK(renderer.FindLamps(session, session.EffectAccess(), frame, error));
-    CHECK(session.Render(DrawPatches(room.later, kSize, nullptr), error));
-    CHECK(renderer.Draw(session, session.EffectAccess(), frame, error));
+    CHECK(session.Render(DrawThings(room.world, camera, true), error));
+    CHECK(find(frame));
+    CHECK(session.Render(DrawThings(room.later, camera, false), error));
+    CHECK(draw(frame));
     renderer.Release();
     Require(ReadPicture(session).bytes == first.bytes, "Releasing the renderer changed its last frame");
     session.Shutdown();
@@ -641,11 +1113,15 @@ struct Mode {
     void (*run)();
 };
 
-constexpr std::array<Mode, 9> kModes{{
+constexpr std::array<Mode, 13> kModes{{
     {"single", SinglePicture},
     {"multisample", MultisamplePicture},
     {"sample-counts", OtherSampleCounts},
+    {"every-lamp", EveryLamp},
     {"sizes", Sizes},
+    {"depth-ranges", DepthRanges},
+    {"covered", Covered},
+    {"fog", Fog},
     {"unchanged", Unchanged},
     {"scene-continues", SceneContinues},
     {"passes", Passes},
