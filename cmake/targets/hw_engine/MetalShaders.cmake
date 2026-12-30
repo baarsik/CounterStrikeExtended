@@ -41,12 +41,14 @@ function(cse_add_metal_shaders target)
     set(shaders "${_CSE_METAL_ROOT}/src/engine/render/native/shaders")
     # Any header can reach any library, so editing one rebuilds them all.
     file(GLOB headers CONFIGURE_DEPENDS "${shaders}/metal/*.h" "${shaders}/shared/*.h")
-    # Exact arithmetic makes the many logarithms and exponentials of soft smoke more than twice as expensive.
-    set(fast_math_shaders soft_smoke)
+    # Exact arithmetic makes the many logarithms and exponentials of soft smoke more than twice as expensive. Ambient
+    # occlusion has many square roots.
+    set(fast_math_shaders soft_smoke ambient_occlusion)
     # gpu_shader_catalog.cpp includes these headers and uses these symbols.
     foreach(shader legacy_vertex:LegacyVertex legacy_fragment:LegacyFragment effect_vertex:EffectVertex
             radar_primitive:RadarPrimitive radar_mask:RadarMask radar_map:RadarMap blur:Blur
-            night_vision:NightVision glass:Glass soft_smoke:SoftSmoke volumetric_fog:VolumetricFog)
+            night_vision:NightVision glass:Glass soft_smoke:SoftSmoke volumetric_fog:VolumetricFog
+            ambient_occlusion:AmbientOcclusion)
         string(REPLACE ":" ";" shader "${shader}")
         list(GET shader 0 name)
         list(GET shader 1 symbol)

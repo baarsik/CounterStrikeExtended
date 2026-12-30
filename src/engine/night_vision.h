@@ -8,8 +8,6 @@
 namespace cse {
 namespace nightvision {
 
-// Marks whether R_RenderView is drawing the first (main) view of the frame.
-void SetMainView(bool mainView);
 // Applies the current request to the rectangle (GL window coordinates, bottom-left origin) of the main view.
 void ApplyToView(int x, int y, int width, int height);
 // Releases OpenGL resources and forgets the request, adaptation and unavailable mark.

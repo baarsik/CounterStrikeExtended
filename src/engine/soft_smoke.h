@@ -3,15 +3,9 @@
 // Engine side of the optional CSESoftSmoke001 service: collects the smoke puffs of a view while the client library
 // draws, and hands them to the renderer as one piece of work.
 
-enum class SoftSmokeSupport {
-    // The scene has no size yet. The game never sees this, because a renderer starts with a scene and keeps it while
-    // the window has no pixels.
-    Undecided,
-    Yes,
-    No,
-    // The depth of the scene cannot be read with its number of samples, but with one it could.
-    OnlyWithoutAntialiasing,
-};
+#include "effect_support.h"
+
+using SoftSmokeSupport = cse::EffectSupport;
 
 // Whether the server and the player want soft smoke. cse_feature_drawing.cpp answers.
 bool SoftSmoke_Allowed();

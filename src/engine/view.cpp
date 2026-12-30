@@ -19,9 +19,6 @@
 #include "shake.h"
 #include "view.h"
 #include "enginecallbacks.h"
-#if !defined( CSE_DEDICATED_ENGINE )
-#include "night_vision.h"
-#endif
 #include <cmath>
 
 extern vec3_t r_origin;
@@ -624,11 +621,11 @@ void V_RenderView()
 		else
 		{
 #if !defined( CSE_DEDICATED_ENGINE )
-			cse::nightvision::SetMainView( viewnum == 0 );
+			R_SetMainView( viewnum == 0 );
 #endif
 			R_RenderView();
 #if !defined( CSE_DEDICATED_ENGINE )
-			cse::nightvision::SetMainView( false );
+			R_SetMainView( false );
 #endif
 		}
 

@@ -4,10 +4,11 @@ Follows smoke puffs from `CreateGasSmoke` to the renderer of soft smoke, and che
 drew before whenever soft smoke does not take them.
 
 These parts are the production code: the particle library, the smoke puff of `tri.cpp`, the weather of `tri.cpp` and
-`z_weather.cpp`, the engine's service (`soft_smoke.cpp`, `soft_smoke_shape.cpp`), the view code around it
-(`r_trans.cpp`), the recorded drawing state and the render thread. `extract.py` takes the functions out of `tri.cpp` and
-`z_weather.cpp` and the color call out of `r_triangle.cpp` unchanged. The session and the renderer are stand-ins that
-write down what they get, so the tests need no graphics card. `native/soft_smoke` tests the shape itself.
+`z_weather.cpp`, the engine's service (`soft_smoke.cpp`, `soft_smoke_shape.cpp`) with its description of the view
+(`effect_view.cpp`), the view code around it (`r_trans.cpp`), the recorded drawing state and the render thread.
+`extract.py` takes the functions out of `tri.cpp` and `z_weather.cpp` and the color call out of `r_triangle.cpp`
+unchanged. The session and the renderer are stand-ins that write down what they get, so the tests need no graphics card.
+`native/soft_smoke` tests the shape itself.
 
 | File | Contents |
 | --- | --- |

@@ -1,5 +1,6 @@
 #include "cse_feature_drawing.h"
 
+#include "ambient_occlusion.h"
 #include "cse_client_features.h"
 #include "cvar.h"
 #include "render/backend.h"
@@ -8,6 +9,7 @@
 
 namespace {
 
+constexpr char kAmbientOcclusion[] = "ambient_occlusion";
 constexpr char kSoftSmoke[] = "soft_smoke";
 constexpr char kVolumetricFog[] = "volumetric_fog";
 
@@ -16,22 +18,31 @@ constexpr char kVolumetricFog[] = "volumetric_fog";
 cvar_t cl_effect_quality = {const_cast<char*>("cl_effect_quality"), const_cast<char*>("1"),
     FCVAR_ARCHIVE | FCVAR_PRIVILEGED, 0.0f, nullptr};
 
-Drawing DrawingOfSoftSmoke(const cse::fog::Fog*, bool mayCreate) {
-    if (!mayCreate && SoftSmoke_MayDraw()) {
+// For an effect that reads the depth of the scene. The first question creates everything the effect needs. It creates
+// nothing if the renderer is known to be unable.
+Drawing DrawingOfEffect(bool mayCreate, bool (*mayDraw)(), cse::EffectSupport (*support)()) {
+    if (!mayCreate && mayDraw()) {
         return Drawing::Full;
     }
-    // Creates nothing either if the renderer is known to be unable.
-    switch (SoftSmoke_Support()) {
-        case SoftSmokeSupport::Yes:
+    switch (support()) {
+        case cse::EffectSupport::Yes:
         // Nothing speaks against it, and a server must not refuse a player only because of that.
-        case SoftSmokeSupport::Undecided:
+        case cse::EffectSupport::Undecided:
             return Drawing::Full;
-        case SoftSmokeSupport::OnlyWithoutAntialiasing:
+        case cse::EffectSupport::OnlyWithoutAntialiasing:
             return Drawing::OnlyWithoutAntialiasing;
-        case SoftSmokeSupport::No:
+        case cse::EffectSupport::No:
             break;
     }
     return Drawing::None;
+}
+
+Drawing DrawingOfAmbientOcclusion(const cse::fog::Fog*, bool mayCreate) {
+    return DrawingOfEffect(mayCreate, AmbientOcclusion_MayDraw, AmbientOcclusion_Support);
+}
+
+Drawing DrawingOfSoftSmoke(const cse::fog::Fog*, bool mayCreate) {
+    return DrawingOfEffect(mayCreate, SoftSmoke_MayDraw, SoftSmoke_Support);
 }
 
 Drawing DrawingOfVolumetricFog(const cse::fog::Fog* fog, bool mayCreate) {
@@ -46,6 +57,7 @@ Drawing DrawingOfVolumetricFog(const cse::fog::Fog* fog, bool mayCreate) {
 
 #if defined(CSE_ENABLE_GPU_RENDERER)
 void StopDrawing() {
+    AmbientOcclusion_StopRenderer();
     VolumetricFog_StopRenderer();
     SoftSmoke_StopRenderer();
 }
@@ -55,6 +67,7 @@ void StopDrawing() {
 
 void CL_InitCseFeatureDrawing() {
     Cvar_RegisterVariable(&cl_effect_quality);
+    CL_SetCseDrawingCheck(kAmbientOcclusion, DrawingOfAmbientOcclusion, AmbientOcclusion_MayDraw);
     CL_SetCseDrawingCheck(kSoftSmoke, DrawingOfSoftSmoke, SoftSmoke_MayDraw);
     CL_SetCseDrawingCheck(kVolumetricFog, DrawingOfVolumetricFog, VolumetricFog_MayDraw);
     CL_SetCseFogCheck(VolumetricFog_IsDrawn);
@@ -65,6 +78,7 @@ void CL_StartCseFeatureDrawing() {
     cse::render::GpuSession& session = *cse::render::BackendGpuSession();
     cse::render::RenderThread& thread = *cse::render::BackendRenderThread();
     cse::render::SetBackendShutdownCallback(StopDrawing);
+    AmbientOcclusion_StartRenderer(session, thread);
     SoftSmoke_StartRenderer(session, thread);
     VolumetricFog_StartRenderer(session, thread);
 #endif
@@ -72,6 +86,10 @@ void CL_StartCseFeatureDrawing() {
 
 bool CL_HighEffectQuality() {
     return cl_effect_quality.value != 0.0f;
+}
+
+bool AmbientOcclusion_Allowed() {
+    return CL_CseFeatureVersion(kAmbientOcclusion) != 0;
 }
 
 bool SoftSmoke_Allowed() {

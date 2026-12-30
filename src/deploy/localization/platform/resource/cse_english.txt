@@ -181,6 +181,7 @@
         "CSEVideo_ServerNote" "A server can require or prohibit any of these features."
         "CSEVideo_Feature_soft_smoke" "Soft smoke"
         "CSEVideo_Feature_volumetric_fog" "Volumetric fog"
+        "CSEVideo_Feature_ambient_occlusion" "Ambient occlusion"
         "CSEVideo_FeatureOff" "Off"
         "CSEVideo_FeatureIfAllowed" "If server allows"
         "CSEVideo_FeatureOn" "On"

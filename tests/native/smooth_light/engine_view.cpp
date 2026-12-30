@@ -1,5 +1,6 @@
 #include "gl_model.h"
 #include "glquake.h"
+#include "ambient_occlusion.h"
 #include "client.h"
 #include "cse_feature_drawing.h"
 #include "cvar.h"
@@ -272,6 +273,10 @@ void CseRenderNewList(GLuint, GLenum) {}
 
 GLuint CseRenderGenLists(GLsizei) {
     return 1;
+}
+
+bool AmbientOcclusion_InView() {
+    return false;
 }
 
 void Q_memset(void* memory, int value, int bytes) {

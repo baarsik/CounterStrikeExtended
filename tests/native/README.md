@@ -45,9 +45,10 @@ AMXX module's per-player HUD state, batching and bomb handling.
 map, including the fog. `cse_features` checks the commands that carry the decision to players and to HLTV, the version
 choice, the client marker and who is refused. It also runs the parts of the engine and of the AMXX module that send and
 read it; `amxx/amxxmodule.h` stands in for the AMXX SDK and the test itself for ReHLDS. Its cases `drawing`
-(soft smoke) and `fog_feature` (volumetric fog) take the real features and let a stand-in for the renderer say what it
-can draw. `client_fog` runs the fog code of the client library and the engine with and without a server's fog.
-`tests/fuzz/cse_feature_file` and `tests/fuzz/cse_policy` search the parsers.
+(soft smoke, volumetric fog and ambient occlusion), `fog_feature` (volumetric fog) and `occlusion_feature` (ambient
+occlusion) take the real features and let a stand-in for the renderer say what it can draw. `client_fog` runs the fog
+code of the client library and the engine with and without a server's fog. `tests/fuzz/cse_feature_file` and
+`tests/fuzz/cse_policy` search the parsers.
 
 `volumetric_fog` checks what volumetric fog reads from a map (the sun, and the grids of sun and sky) against plain
 traces and values worked out by hand, how fast it stops, broken and costly map data, the limits of matched fog and
@@ -102,6 +103,42 @@ the next surface makes the step larger than it is without that light.
 | no limit | 68,014 | 2,902 |
 
 A limit that shrinks where the light at the edge is dark gives more units with a larger step, also on dark walls.
+
+`ambient_occlusion` holds the formulas of ambient occlusion in double precision (`occlusion_reference.*`) for the tests
+of the GPU. It takes only the table of search directions from the shaders, and `directions` compares that with exact
+cosines and sines. `steps` checks that no graphics card has to round a step close to half a texel where many texels
+share the same step. The other cases `ambient-occlusion-*` check the formulas against values that follow from the shape
+of a scene: a flat wall loses nothing at any angle and distance, the shade grows evenly toward the edge of two walls and
+is deepest where three meet, and a railing leaves the wall far behind it alone. The shade of posts thinner than a texel
+must not depend on the last bits of the depths beside them. The cases also check the sizes of the small pictures, the
+darkest shade, the fade with the distance, the shade behind flat, matched and free fog (with the fog of
+`../volumetric_fog/fog_reference.*`), and that the noise hides the steps of a dark wall under shade without making a
+pixel brighter.
+
+The cases `ambient-occlusion-fairness-*` draw a box figure at 400 places in 40 generated rooms with niches, crates and
+stairs, with three wall and three figure brightnesses, at High and at Low, and compare how well it stands out with and
+without the shade. The rooms are matched to the stock maps in how well figures stand out without the shade, how many are
+hard to see, and how much darker a map's light is near corners. The limits come from the design: at most 0.5 percent of
+the figures may go from clearly visible to weak along their outline, and 1 percent against the ring around them. When a
+limit fails, lower the strength of the effect, not the limit: 0.4 is the highest in steps of 0.05 that keeps all of
+them. These two limits count the figures that fall from 8 levels or more to below 7.2. `became weak` in the output is
+the share of all that drop below 8. `mistakes` makes sure that the checks notice shade without its limits and shade that
+is calculated after the players are drawn. `figure_test.h` holds the measurement for every effect that changes the
+picture around players: the mean difference along the outline of a figure, and the difference between its outline and
+the ring around it. `night-vision` measures how much darker whole views of the same rooms get. The styles of night
+vision with phosphor amplify by a number divided by the mean brightness of the view, so they take a part of the shade
+back. That brightness falls by 0.2 to 0.6 levels on average and by at most 1.8 levels, or 1 percent, in one view.
+Figures of the real player models on stock maps were measured in the running game, outside these tests; the
+[documentation of the effect](../../docs/client-features.md#ambient-occlusion) has both tables.
+
+`ambient_occlusion_views` draws whole views of a small map with the engine's own functions, `ambient_occlusion.cpp` and
+the real recorder of graphics calls, but without a graphics card. The cases check the order of drawing with and without
+the shade for every mix of entities, the place and the strength of sprites, the color that water leaves for the view
+under water, which views get shade, the fog that the shade has to know, the marks of volumetric fog and smooth colors on
+every draw, that a failure turns the shade off until the next map with one line in the console, which renderers can draw
+it, the quality, and that queued work keeps the values of its own view. `engine_view.*` is shared with `gpu_renderer`,
+whose cases `occlusion-view-*` compare the pictures. `ambient_occlusion_views_tests print-calls` writes every graphics
+call of a view without shade, to compare two versions of the engine by hand.
 
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the

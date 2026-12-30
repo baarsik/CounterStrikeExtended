@@ -4,15 +4,14 @@
 #include "conprint.h"
 #include "cse_client_features.h"
 #include "cse_feature_drawing.h"
+#include "effect_view.h"
 #include "gl_model.h"
 #include "glquake.h"
 #include "render.h"
 #include "soft_smoke_api.h"
 #include "soft_smoke_shape.h"
-#include "volumetric_fog.h"
 #include "render/backend.h"
 #include "render/native/frame_stream.h"
-#include "render/native/gpu_device.h"
 #include "render/native/gpu_effect_access.h"
 #include "render/native/gpu_session.h"
 #include "render/native/render_thread.h"
@@ -21,18 +20,12 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <iterator>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
-extern vec3_t r_origin;
-extern vec3_t vup;
-extern vec3_t vpn;
-extern vec3_t vright;
 extern qboolean envmap;
-extern qboolean g_bUserFogOn;
 
 namespace cse {
 namespace softsmoke {
@@ -67,20 +60,9 @@ bool HasScene() {
     return scene.width > 0 && scene.height > 0;
 }
 
-// On the render thread. Undecided if nothing speaks against soft smoke so far.
-SoftSmokeSupport DepthSupport() {
-    const render::GpuEffectAccess scene = drawing.session->EffectAccess();
-    if (scene.depth) {
-        return SoftSmokeSupport::Undecided;
-    }
-    const bool antialiased = scene.samples != SDL_GPU_SAMPLECOUNT_1;
-    return antialiased && render::SupportsDepthReads(scene.device, drawing.session->Traits(), SDL_GPU_SAMPLECOUNT_1) ?
-        SoftSmokeSupport::OnlyWithoutAntialiasing : SoftSmokeSupport::No;
-}
-
 // On the render thread. The error stays empty if the renderer never could.
 SoftSmokeSupport Decide(std::string& error) {
-    const SoftSmokeSupport depth = DepthSupport();
+    const SoftSmokeSupport depth = DepthSupport(*drawing.session);
     if (depth != SoftSmokeSupport::Undecided) {
         return depth;
     }
@@ -234,77 +216,12 @@ bool ViewShowsSoftSmoke() {
     return !r_refdef.onlyClientDraws && !CL_IsDevOverviewMode() && !envmap;
 }
 
-// The fog that the world of this view has, a server's or the game's own. The client decides about the fog of the next
-// view while it draws its triangles, so ask before that.
-SmokeFog DescribeFog(const render::RasterState& raster) {
-    // Deeper, the eyes are under water, whose own fog leaves the smoke alone.
-    constexpr int kDeepestLevelWithFog = 2;
-    SmokeFog fog;
-    if (!g_bUserFogOn || cl.waterlevel > kDeepestLevelWithFog || !(raster.fogDensity > 0.0f)) {
-        return fog;
-    }
-    constexpr float kWhite = 255.0f;
-    for (std::size_t channel = 0; channel < std::size(fog.color); ++channel) {
-        fog.color[channel] = raster.fogColor[channel] * kWhite;
-    }
-    fog.density = raster.fogDensity;
-    fog.kind = SmokeFogKind::Flat;
-    const cse::fog::Fog* server = CL_CseFog();
-    if (server && VolumetricFog_InView()) {
-        fog.kind = server->kind == cse::fog::Kind::Free ? SmokeFogKind::Free : SmokeFogKind::Matched;
-    }
-    return fog;
-}
-
-// Reads the view from the engine and the recorded drawing state. False if it does not fit the scene, which can happen
-// for a frame while the window changes its size, or if its depths are not usable. The renderer refuses such views too,
-// but there it ends the game.
-bool DescribeView(SoftSmokeFrame& frame) {
-    const render::FrameRecorder* recorder = render::BackendRecorder();
-    if (!recorder) {
+bool DescribeFrame(SoftSmokeFrame& frame) {
+    if (!DescribeEffectView(drawing.session->Extent(), frame)) {
         return false;
-    }
-    const render::SceneExtent scene = drawing.session->Extent();
-    const render::RasterState& raster = recorder->State().raster;
-    const int x = raster.viewport[0];
-    const int bottom = raster.viewport[1];
-    const int width = raster.viewport[2];
-    const int height = raster.viewport[3];
-    if (x < 0 || bottom < 0 || width <= 0 || height <= 0 ||
-        static_cast<std::uint64_t>(x) + static_cast<unsigned>(width) > scene.width ||
-        static_cast<std::uint64_t>(bottom) + static_cast<unsigned>(height) > scene.height) {
-        return false;
-    }
-    frame.viewport.x = x;
-    frame.viewport.y = static_cast<int>(scene.height) - bottom - height;
-    frame.viewport.width = width;
-    frame.viewport.height = height;
-
-    // The projection scales a place by the inverse tangents of the half angles.
-    constexpr std::size_t kScaleX = 0;
-    constexpr std::size_t kScaleY = 5;
-    const std::array<float, 16>& projection = recorder->State().Matrix(render::MatrixMode::Projection).values;
-    if (!(projection[kScaleX] > 0.0f) || !(projection[kScaleY] > 0.0f)) {
-        return false;
-    }
-    frame.tanHalfWidth = 1.0f / projection[kScaleX];
-    frame.tanHalfHeight = 1.0f / projection[kScaleY];
-    frame.farPlane = static_cast<float>(R_ServerFarPlane());
-    frame.depthRange[0] = static_cast<float>(raster.depthRange[0]);
-    frame.depthRange[1] = static_cast<float>(raster.depthRange[1]);
-    // The server chooses the far plane, and glFrustum takes one before the near plane.
-    if (!(frame.farPlane > frame.nearPlane) || frame.depthRange[0] == frame.depthRange[1]) {
-        return false;
-    }
-    for (std::size_t axis = 0; axis < kAxes; ++axis) {
-        frame.eye[axis] = r_origin[axis];
-        frame.forward[axis] = vpn[axis];
-        frame.right[axis] = vright[axis];
-        frame.up[axis] = vup[axis];
     }
     frame.time = static_cast<float>(cl.time);
     frame.quality = CL_HighEffectQuality() ? SmokeQualityHigh : SmokeQualityLow;
-    frame.fog = DescribeFog(raster);
     return true;
 }
 
@@ -418,7 +335,7 @@ void SoftSmoke_StartRenderer(cse::render::GpuSession& session, cse::render::Rend
     drawing.renderer = new SoftSmokeRenderer;
     if (HasScene()) {
         thread.Run([]() {
-            support = DepthSupport();
+            support = cse::DepthSupport(*drawing.session);
         });
     }
 }
@@ -468,7 +385,7 @@ void SoftSmoke_BeginView() {
     }
     collection.refused = nullptr;
     collection.frame = {};
-    collection.open = DescribeView(collection.frame);
+    collection.open = DescribeFrame(collection.frame);
 }
 
 void SoftSmoke_DrawView() {

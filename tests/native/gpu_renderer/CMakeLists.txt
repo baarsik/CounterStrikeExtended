@@ -284,6 +284,43 @@ foreach(case single multisample passes random-views players floors sample-counts
   cse_add_driver_test(smoke-${case} COMMAND gpu_smoke_tests ${case})
 endforeach()
 
+# Ambient occlusion with the reference of ../ambient_occlusion. In fog it reads the grid that the renderer of the fog
+# fills.
+set(occlusion_reference "${CSE_ROOT}/tests/native/ambient_occlusion")
+include("${occlusion_reference}/occlusion_directions.cmake")
+cse_extract_occlusion_directions("${CMAKE_CURRENT_BINARY_DIR}/occlusion_directions")
+add_library(ambient_occlusion STATIC "${native}/ambient_occlusion_renderer.cpp")
+target_link_libraries(ambient_occlusion PUBLIC gpu_session)
+cse_fixture_policy(ambient_occlusion)
+cse_add_fixture(gpu_occlusion_tests SOURCES occlusion_tests.cpp sdl_probe.cpp
+  "${occlusion_reference}/occlusion_reference.cpp" "${occlusion_reference}/scene.cpp"
+  "${fog_reference}/fog_reference.cpp" "${fog_reference}/test_map.cpp"
+  LIBRARIES ambient_occlusion volumetric_fog Threads::Threads)
+target_include_directories(gpu_occlusion_tests PRIVATE "${occlusion_reference}" "${smoke_reference}"
+  "${fog_reference}" "${CMAKE_CURRENT_BINARY_DIR}/occlusion_directions")
+if(APPLE)
+  cse_add_fixture_metal(gpu_occlusion_tests "${CMAKE_CURRENT_SOURCE_DIR}/shaders/metal/depth_read.metal"
+    kMetalDepthRead)
+endif()
+foreach(case single multisample sample-counts sizes depth-ranges gradient scene-continues darkest passes fog
+    fog-changes memory lifetime)
+  cse_add_driver_test(occlusion-${case} COMMAND gpu_occlusion_tests ${case})
+endforeach()
+
+# The same in the engine's own order of drawing, with the views of ../ambient_occlusion_views and the real backend.
+include("${CSE_ROOT}/tests/native/ambient_occlusion_views/engine_view.cmake")
+cse_add_occlusion_engine_view(occlusion_engine_view)
+cse_add_fixture(gpu_occlusion_view_tests SOURCES occlusion_view_tests.cpp "${native}/../backend.cpp"
+  "${native}/legacy_dispatch.cpp" "${native}/frame_stream.cpp" "${CSE_ROOT}/src/engine/night_vision_gpu.cpp"
+  LIBRARIES occlusion_engine_view ambient_occlusion)
+target_include_directories(gpu_occlusion_view_tests PRIVATE "${native}/.." "${CSE_ROOT}/src/engine"
+  "${CSE_ROOT}/src/public")
+target_compile_definitions(gpu_occlusion_view_tests PRIVATE CSE_ENABLE_GPU_RENDERER=1
+  "CSE_GPU_DEBUG_DEVICE=$<IF:$<CONFIG:Debug>,1,0>")
+foreach(case strength-zero later-things passes night-vision)
+  cse_add_driver_test(occlusion-view-${case} COMMAND gpu_occlusion_view_tests ${case})
+endforeach()
+
 # Draws in volumetric fog and the passes that fill its grid, with the reference of ../volumetric_fog.
 cse_add_fixture(gpu_fog_shader_tests SOURCES fog_shader_tests.cpp sdl_probe.cpp "${fog_reference}/fog_reference.cpp"
   LIBRARIES gpu_session)

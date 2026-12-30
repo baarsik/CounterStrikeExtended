@@ -55,6 +55,9 @@ target_link_libraries(drawing PRIVATE ${CMAKE_DL_LIBS})
 engine_features_test(fog_feature "${CSE_SRC}/public/cse_feature_table.cpp" "${CSE_SRC}/engine/cse_client_features.cpp"
     "${CSE_SRC}/public/interface.cpp")
 target_link_libraries(fog_feature PRIVATE ${CMAKE_DL_LIBS})
+engine_features_test(occlusion_feature "${CSE_SRC}/public/cse_feature_table.cpp"
+    "${CSE_SRC}/engine/cse_client_features.cpp" "${CSE_SRC}/public/interface.cpp")
+target_link_libraries(occlusion_feature PRIVATE ${CMAKE_DL_LIBS})
 
 # The AMXX module's side, with a stand-in for the AMXX SDK.
 include("${CSE_ROOT}/cmake/ExpatDependency.cmake")

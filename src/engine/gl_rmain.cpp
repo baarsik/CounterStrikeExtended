@@ -1,3 +1,4 @@
+#include "ambient_occlusion.h"
 #include "client.h"
 #include "common.h"
 #include "sound.h"
@@ -247,6 +248,7 @@ extern float r_blend;
 extern vec3_t lightspot;
 extern qboolean g_bUserFogOn;
 extern cshift_t cshift_water;
+extern colorVec gWaterColor;
 static int isFogEnabled;
 
 void R_AnimateLight();
@@ -255,6 +257,7 @@ void R_SetFrustum();
 void R_SetupGL();
 void R_MarkLeaves();
 void R_DrawWorld();
+void R_DrawSkyAndWater();
 void R_DrawBrushModel( cl_entity_t* entity );
 void R_DrawSpriteModel( cl_entity_t* entity );
 void R_DrawAliasModel( cl_entity_t* entity );
@@ -587,84 +590,136 @@ void R_SetupFrame()
 	c_alias_polys = 0;
 }
 
+// The entities that belong to the solid parts of the map: they give and get shade in a view with ambient occlusion.
+static bool R_IsSolidBrushEntity(const cl_entity_t& entity) {
+    return entity.curstate.rendermode == kRenderNormal && entity.model->type == mod_brush;
+}
+
+// Draws an entity of the list that is no solid brush model. See-through ones only join the list of their kind, and
+// sprites come later.
+static void R_DrawOtherEntity(int index) {
+    currententity = cl_visedicts[index];
+    if (currententity->curstate.rendermode != kRenderNormal) {
+        AddTEntity(currententity);
+        return;
+    }
+    if (currententity->model->type != mod_studio) {
+        return;
+    }
+    if (currententity->player) {
+        pStudioAPI->StudioDrawPlayer(STUDIO_RENDER | STUDIO_EVENTS,
+            &cl.frames[cl.parsecount & CL_UPDATE_MASK].playerstate[currententity->index - 1]);
+        return;
+    }
+    if (currententity->curstate.movetype == MOVETYPE_FOLLOW) {
+        int owner = 0;
+        while (owner < cl_numvisedicts && cl_visedicts[owner]->index != currententity->curstate.aiment) {
+            ++owner;
+        }
+        if (owner == cl_numvisedicts) {
+            return;
+        }
+        // Only sets up the bones that the entity follows.
+        currententity = cl_visedicts[owner];
+        if (currententity->player) {
+            pStudioAPI->StudioDrawPlayer(0,
+                &cl.frames[cl.parsecount & CL_UPDATE_MASK].playerstate[currententity->index - 1]);
+        } else {
+            pStudioAPI->StudioDrawModel(0);
+        }
+        currententity = cl_visedicts[index];
+    }
+    pStudioAPI->StudioDrawModel(STUDIO_RENDER | STUDIO_EVENTS);
+}
+
+// Sprites are drawn separately, because of alpha blending.
+static void R_DrawSpriteEntities() {
+    r_blend = 1;
+    for (int index = 0; index < cl_numvisedicts; ++index) {
+        currententity = cl_visedicts[index];
+        if (currententity->curstate.rendermode != kRenderNormal || currententity->model->type != mod_sprite) {
+            continue;
+        }
+        const float* place = currententity->origin;
+        if (currententity->curstate.body) {
+            if (const float* attachment =
+                R_GetAttachmentPoint(currententity->curstate.skin, currententity->curstate.body)) {
+                place = attachment;
+            }
+        }
+        VectorCopy(place, r_entorigin);
+        R_DrawSpriteModel(currententity);
+    }
+}
+
 /*
 =============
 R_DrawEntitiesOnList
 =============
 */
-void R_DrawEntitiesOnList()
-{
-	int i, j;
-	float* org;
-
-	for ( i = 0; i < cl_numvisedicts; i++ )
-	{
-		currententity = cl_visedicts[i];
-
-		if ( currententity->curstate.rendermode != kRenderNormal )
-		{
-			AddTEntity( currententity );
-			continue;
-		}
-
-		if ( currententity->model->type == mod_brush )
-		{
-			R_DrawBrushModel( currententity );
-			continue;
-		}
-
-		if ( currententity->model->type != mod_studio )
-			continue;
-
-		if ( currententity->player )
-		{
-			pStudioAPI->StudioDrawPlayer( STUDIO_RENDER | STUDIO_EVENTS,
-				&cl.frames[cl.parsecount & CL_UPDATE_MASK].playerstate[currententity->index - 1] );
-			continue;
-		}
-
-		if ( currententity->curstate.movetype == MOVETYPE_FOLLOW )
-		{
-			for ( j = 0; j < cl_numvisedicts; j++ )
-			{
-				if ( cl_visedicts[j]->index == currententity->curstate.aiment )
-					break;
-			}
-			if ( j == cl_numvisedicts )
-				continue;
-
-			currententity = cl_visedicts[j];
-			if ( currententity->player )
-				pStudioAPI->StudioDrawPlayer( 0,
-					&cl.frames[cl.parsecount & CL_UPDATE_MASK].playerstate[currententity->index - 1] );
-			else
-				pStudioAPI->StudioDrawModel( 0 );
-			currententity = cl_visedicts[i];
-		}
-
-		pStudioAPI->StudioDrawModel( STUDIO_RENDER | STUDIO_EVENTS );
-	}
-
-	r_blend = 1;
-
-	// draw sprites seperately, because of alpha blending
-	for ( i = 0; i < cl_numvisedicts; i++ )
-	{
-		currententity = cl_visedicts[i];
-
-		if ( currententity->curstate.rendermode != kRenderNormal || currententity->model->type != mod_sprite )
-			continue;
-
-		org = currententity->origin;
-        if (currententity->curstate.body) {
-            if (float* attachment = R_GetAttachmentPoint(currententity->curstate.skin, currententity->curstate.body)) {
-                org = attachment;
-            }
+void R_DrawEntitiesOnList() {
+    for (int index = 0; index < cl_numvisedicts; ++index) {
+        if (R_IsSolidBrushEntity(*cl_visedicts[index])) {
+            R_DrawBrushModel(cl_visedicts[index]);
+        } else {
+            R_DrawOtherEntity(index);
         }
-		VectorCopy( org, r_entorigin );
+    }
+    R_DrawSpriteEntities();
+}
 
-		R_DrawSpriteModel( currententity );
-	}
+static void R_DrawSolidBrushEntities() {
+    for (int index = 0; index < cl_numvisedicts; ++index) {
+        if (R_IsSolidBrushEntity(*cl_visedicts[index])) {
+            R_DrawBrushModel(cl_visedicts[index]);
+        }
+    }
+}
+
+static void R_DrawOtherEntities() {
+    for (int index = 0; index < cl_numvisedicts; ++index) {
+        if (!R_IsSolidBrushEntity(*cl_visedicts[index])) {
+            R_DrawOtherEntity(index);
+        }
+    }
+    R_DrawSpriteEntities();
+}
+
+// Draws the sky and the water of the world after the solid brush models have been drawn. Water leaves its color for the
+// view under water, and the last one drawn counts. That stays the water of a brush model if the view shows any.
+static void R_DrawSkyAndWaterAfterBrushes(bool brushHasWater) {
+    const cshift_t brushShift = cshift_water;
+    const colorVec brushColor = gWaterColor;
+    R_DrawSkyAndWater();
+    if (brushHasWater) {
+        cshift_water = brushShift;
+        gWaterColor = brushColor;
+    }
+}
+
+// Draws the solid brush models and returns whether they have shown any water.
+static bool R_DrawBrushesAndFindWater() {
+    // A palette holds the real values, from 0 to 255.
+    constexpr int kNoWater = -1;
+    const int lastPercent = cshift_water.percent;
+    cshift_water.percent = kNoWater;
+    R_DrawSolidBrushEntities();
+    if (cshift_water.percent != kNoWater) {
+        return true;
+    }
+    cshift_water.percent = lastPercent;
+    return false;
+}
+
+// After the world without sky and water. The shade comes before everything that neither gives nor gets any.
+static void R_DrawRestWithShade() {
+    const bool drawEntities = r_drawentities.value != 0.0f;
+    const bool brushHasWater = drawEntities && R_DrawBrushesAndFindWater();
+    AmbientOcclusion_DrawView();
+    R_DrawSkyAndWaterAfterBrushes(brushHasWater);
+    if (drawEntities) {
+        R_DrawOtherEntities();
+    }
 }
 
 /*
@@ -695,12 +750,16 @@ void R_RenderScene()
 			qglClear( GL_COLOR_BUFFER_BIT );
 		}
 
+        AmbientOcclusion_BeginView();
 		R_DrawWorld(); // adds static entities to the list
 
 		S_ExtraUpdate(); // don't let sound get messed up if going slow
 
-		if ( r_drawentities.value )
-			R_DrawEntitiesOnList();
+        if (AmbientOcclusion_InView()) {
+            R_DrawRestWithShade();
+        } else if (r_drawentities.value) {
+            R_DrawEntitiesOnList();
+        }
 	}
 
 	if ( g_bUserFogOn )
@@ -957,6 +1016,16 @@ double R_ServerFarPlane() {
         return kFallbackFarPlane;
     }
     return farPlane;
+}
+
+static bool isMainView = false;
+
+void R_SetMainView(bool mainView) {
+    isMainView = mainView;
+}
+
+bool R_IsMainView() {
+    return isMainView;
 }
 
 ViewRectangle R_ViewRectangle() {

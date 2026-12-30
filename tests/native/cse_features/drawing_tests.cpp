@@ -1,7 +1,8 @@
-// Checks how a server's choice and the renderer decide together about soft smoke and volumetric fog, with the real
-// feature table and the real client code. The renderer is a stand-in.
+// Checks how a server's choice and the renderer decide together about soft smoke, volumetric fog and ambient occlusion,
+// with the real feature table and the real client code. The renderer is a stand-in.
 #include "cse_feature_drawing.h"
 
+#include "ambient_occlusion.h"
 #include "client.h"
 #include "cmd.h"
 #include "conprint.h"
@@ -24,12 +25,13 @@
 client_static_t cls;
 
 namespace {
+using cse::EffectSupport;
 using cse::clientfeatures::FeatureState;
 using cse::clientfeatures::Status;
 using cse::features::Mode;
 
+constexpr char kAmbientOcclusion[] = "ambient_occlusion";
 constexpr char kSoftSmoke[] = "soft_smoke";
-constexpr char kRequired[] = "1,!1";
 constexpr char kVolumetricFog[] = "volumetric_fog";
 constexpr char kFogAllowed[] = "1,01";
 constexpr char kFogRequired[] = "1,0!1";
@@ -37,10 +39,30 @@ constexpr char kMatchedFog[] = "1 1 200 190 170 500 15 90 15 100";
 constexpr char kFreeFog[] = "1 2 200 100 50 400 0 500 300";
 
 std::map<std::string, cvar_t*> variables;
-SoftSmokeSupport support = SoftSmokeSupport::Yes;
-bool mayDraw = true;
-// The question creates what soft smoke needs, if that is still open.
-int supportQuestions = 0;
+
+// What the renderer can do of an effect that reads the depth of the scene.
+struct EffectRenderer {
+    EffectSupport support = EffectSupport::Yes;
+    bool mayDraw = true;
+    // The question creates what the effect needs, if that is still open.
+    int supportQuestions = 0;
+};
+EffectRenderer smokeRenderer;
+EffectRenderer occlusionRenderer;
+
+// Both effects follow the same rules. The policies are about this one only.
+struct Effect {
+    std::string name;
+    const char* allowed;
+    const char* required;
+    EffectRenderer& renderer;
+    bool (*isAllowed)();
+};
+const Effect kEffects[] = {
+    {kSoftSmoke, "1,1", "1,!1", smokeRenderer, SoftSmoke_Allowed},
+    {kAmbientOcclusion, "1,001", "1,00!1", occlusionRenderer, AmbientOcclusion_Allowed},
+};
+
 // Whether there is a GPU renderer without a known failure, and whether volumetric fog can be prepared on it.
 bool fogMayDraw = true;
 bool fogIsDrawn = false;
@@ -56,10 +78,14 @@ std::uint64_t threadStorage;
 cse::render::GpuSession* const kSession = reinterpret_cast<cse::render::GpuSession*>(&sessionStorage);
 cse::render::RenderThread* const kThread = reinterpret_cast<cse::render::RenderThread*>(&threadStorage);
 
-void Join(const char* policy, SoftSmokeSupport rendererSupport, float setting = 1.0f) {
+cvar_t& Variable(const Effect& effect) {
+    return *variables.at("cl_cse_" + effect.name);
+}
+
+void Join(const Effect& effect, const char* policy, EffectSupport support, float setting = 1.0f) {
     CL_ResetCseFeatures();
-    support = rendererSupport;
-    variables.at("cl_cse_soft_smoke")->value = setting;
+    effect.renderer.support = support;
+    Variable(effect).value = setting;
     CL_SetCsePolicy(policy, "");
     CL_SetCseServerinfo("\\pmove\\1");
 }
@@ -72,17 +98,19 @@ void JoinWithFog(const char* policy, const char* fogLine, float setting = 1.0f) 
     CL_SetCseServerinfo("\\pmove\\1");
 }
 
-FeatureState State(const char* feature = kSoftSmoke) {
+FeatureState State(const std::string& feature) {
     const auto* api = cse::clientfeatures::QueryClientFeatures(CreateInterface);
     assert(api != nullptr);
     FeatureState state{};
     state.size = sizeof(state);
-    assert(api->State(feature, &state));
+    assert(api->State(feature.c_str(), &state));
     return state;
 }
 
-void RequireStatus(Status status) {
-    assert(State().status == static_cast<std::uint32_t>(status));
+void RequireStatus(const Effect& effect, Status status) {
+    const bool inUse = status == Status::On || status == Status::Required;
+    assert(State(effect.name).status == static_cast<std::uint32_t>(status));
+    assert(effect.isAllowed() == inUse);
 }
 
 void RequireFogStatus(Status status, bool allowed) {
@@ -134,91 +162,115 @@ void TestVariables() {
     assert(!CL_HighEffectQuality());
     variables.at("cl_effect_quality")->value = 1.0f;
     assert(CL_HighEffectQuality());
-    assert(!SoftSmoke_Allowed() && !VolumetricFog_Allowed());
+    assert(!SoftSmoke_Allowed() && !VolumetricFog_Allowed() && !AmbientOcclusion_Allowed());
 }
 
-void TestAllowed() {
-    Join("1,1", SoftSmokeSupport::Yes);
-    RequireStatus(Status::On);
-    assert(SoftSmoke_Allowed());
-    Join("1,1", SoftSmokeSupport::Yes, 0.0f);
-    RequireStatus(Status::TurnedOff);
-    assert(!SoftSmoke_Allowed());
-    Join("1", SoftSmokeSupport::Yes);
-    RequireStatus(Status::Prohibited);
-    assert(!SoftSmoke_Allowed());
-    for (const SoftSmokeSupport missing : {SoftSmokeSupport::No, SoftSmokeSupport::OnlyWithoutAntialiasing}) {
-        Join("1,1", missing);
-        RequireStatus(Status::Renderer);
-        assert(!SoftSmoke_Allowed() && LeaveReason().empty());
+void TestAllowed(const Effect& effect) {
+    Join(effect, effect.allowed, EffectSupport::Yes);
+    RequireStatus(effect, Status::On);
+    // No other effect is in use because of that.
+    for (const Effect& other : kEffects) {
+        assert(other.isAllowed() == (&other == &effect));
+    }
+    Join(effect, effect.allowed, EffectSupport::Yes, 0.0f);
+    RequireStatus(effect, Status::TurnedOff);
+    Join(effect, "1", EffectSupport::Yes);
+    RequireStatus(effect, Status::Prohibited);
+    for (const EffectSupport missing : {EffectSupport::No, EffectSupport::OnlyWithoutAntialiasing}) {
+        Join(effect, effect.allowed, missing);
+        RequireStatus(effect, Status::Renderer);
+        assert(LeaveReason().empty());
     }
 
+    // Through HLTV nothing is required.
     CL_ResetCseFeatures();
-    support = SoftSmokeSupport::Yes;
-    CL_SetCseServerinfo("\\proxy\\10.0.0.1:27015\\cse\\1,!1");
-    RequireStatus(Status::On);
-    assert(SoftSmoke_Allowed());
+    effect.renderer.support = EffectSupport::Yes;
+    CL_SetCseServerinfo((std::string("\\proxy\\10.0.0.1:27015\\cse\\") + effect.required).c_str());
+    RequireStatus(effect, Status::On);
     CL_ResetCseFeatures();
     CL_AllowAllCseFeatures();
-    assert(SoftSmoke_Allowed());
+    RequireStatus(effect, Status::On);
 }
 
 // The options page asks all the time, and cse_status whenever the player likes.
-void TestTurnedOffCreatesNothing() {
-    supportQuestions = 0;
-    Join("1,1", SoftSmokeSupport::Yes, 0.0f);
-    RequireStatus(Status::TurnedOff);
+void TestTurnedOffCreatesNothing(const Effect& effect) {
+    EffectRenderer& renderer = effect.renderer;
+    renderer.supportQuestions = 0;
+    Join(effect, effect.allowed, EffectSupport::Yes, 0.0f);
+    RequireStatus(effect, Status::TurnedOff);
     printStatus();
     // For the next map.
-    variables.at("cl_cse_soft_smoke")->value = 1.0f;
-    RequireStatus(Status::Changed);
+    Variable(effect).value = 1.0f;
+    RequireStatus(effect, Status::Changed);
     printStatus();
-    assert(supportQuestions == 0);
+    assert(renderer.supportQuestions == 0);
 
     // What is already known still comes first, and the question creates nothing then.
-    mayDraw = false;
-    for (const SoftSmokeSupport missing : {SoftSmokeSupport::No, SoftSmokeSupport::OnlyWithoutAntialiasing}) {
-        Join("1,1", missing, 0.0f);
-        RequireStatus(Status::Renderer);
+    renderer.mayDraw = false;
+    for (const EffectSupport missing : {EffectSupport::No, EffectSupport::OnlyWithoutAntialiasing}) {
+        Join(effect, effect.allowed, missing, 0.0f);
+        RequireStatus(effect, Status::Renderer);
     }
-    mayDraw = true;
+    renderer.mayDraw = true;
 
-    // A player who sees soft smoke waits while the map loads.
-    supportQuestions = 0;
-    Join("1,1", SoftSmokeSupport::Yes);
-    assert(supportQuestions > 0);
-    supportQuestions = 0;
-    Join(kRequired, SoftSmokeSupport::Yes, 0.0f);
-    assert(supportQuestions > 0);
+    // A player who sees the effect waits while the map loads.
+    renderer.supportQuestions = 0;
+    Join(effect, effect.allowed, EffectSupport::Yes);
+    assert(renderer.supportQuestions > 0);
+    renderer.supportQuestions = 0;
+    Join(effect, effect.required, EffectSupport::Yes, 0.0f);
+    assert(renderer.supportQuestions > 0);
 }
 
-void TestRequired() {
-    Join(kRequired, SoftSmokeSupport::Yes, 0.0f);
-    RequireStatus(Status::Required);
-    assert(SoftSmoke_Allowed() && LeaveReason().empty());
-    // No size yet.
-    Join(kRequired, SoftSmokeSupport::Undecided);
+void TestRequired(const Effect& effect) {
+    Join(effect, effect.required, EffectSupport::Yes, 0.0f);
+    RequireStatus(effect, Status::Required);
     assert(LeaveReason().empty());
-    Join(kRequired, SoftSmokeSupport::No);
-    assert(LeaveReason() == "This server requires soft_smoke, which your renderer cannot draw. "
-                            "Please choose another renderer in Options > Video.");
-    Join(kRequired, SoftSmokeSupport::OnlyWithoutAntialiasing);
-    assert(LeaveReason() == "This server requires soft_smoke, which your renderer cannot draw with this antialiasing. "
-                            "Please start the game with -nomsaa, or choose another renderer in Options > Video.");
+    // No size yet.
+    Join(effect, effect.required, EffectSupport::Undecided);
+    assert(LeaveReason().empty());
+    const std::string start = "This server requires " + effect.name + ", which your renderer cannot draw";
+    Join(effect, effect.required, EffectSupport::No);
+    assert(LeaveReason() == start + ". Please choose another renderer in Options > Video.");
+    Join(effect, effect.required, EffectSupport::OnlyWithoutAntialiasing);
+    assert(LeaveReason() == start + " with this antialiasing. Please start the game with -nomsaa, or choose another "
+                                    "renderer in Options > Video.");
+}
+
+// During the map the effect goes and the player stays, also where the server requires it.
+void TestFailureDuringMap(const Effect& effect) {
+    for (const char* const policy : {effect.allowed, effect.required}) {
+        Join(effect, policy, EffectSupport::Yes);
+        assert(effect.isAllowed());
+        effect.renderer.support = EffectSupport::No;
+        effect.renderer.mayDraw = false;
+        RequireStatus(effect, Status::Renderer);
+        assert(LeaveReason().empty() && State(effect.name).usesEffectQuality == 0);
+        effect.renderer.mayDraw = true;
+        Join(effect, policy, EffectSupport::Yes);
+        assert(effect.isAllowed());
+    }
 }
 
 void TestEffectQuality() {
     CL_ResetCseFeatures();
     fogPreparations = 0;
-    for (const bool drawn : {true, false}) {
-        mayDraw = drawn;
-        fogMayDraw = !drawn;
-        assert(State().usesEffectQuality == (drawn ? 1u : 0u));
-        assert(State(kVolumetricFog).usesEffectQuality == (drawn ? 0u : 1u));
+    smokeRenderer.supportQuestions = 0;
+    occlusionRenderer.supportQuestions = 0;
+    const std::map<std::string, bool*> renderers = {{kSoftSmoke, &smokeRenderer.mayDraw},
+        {kVolumetricFog, &fogMayDraw}, {kAmbientOcclusion, &occlusionRenderer.mayDraw}};
+    for (const auto& [drawn, mayDraw] : renderers) {
+        for (const auto& renderer : renderers) {
+            *renderer.second = renderer.second == mayDraw;
+        }
+        for (const auto& renderer : renderers) {
+            assert(State(renderer.first).usesEffectQuality == (renderer.first == drawn ? 1u : 0u));
+        }
     }
-    mayDraw = true;
-    fogMayDraw = true;
-    assert(fogPreparations == 0);
+    for (const auto& renderer : renderers) {
+        *renderer.second = true;
+    }
+    assert(fogPreparations == 0 && smokeRenderer.supportQuestions == 0 && occlusionRenderer.supportQuestions == 0);
 }
 
 // Every answer about a map without fog. Nothing is prepared for it, and nobody has to leave.
@@ -301,19 +353,37 @@ void TestFogWithoutServer() {
 void TestRendererLifetime() {
     calls.clear();
     CL_StartCseFeatureDrawing();
-    assert((calls == std::vector<std::string>{"start", "start fog"}) && shutdownCallback != nullptr);
+    assert((calls == std::vector<std::string>{"start shade", "start", "start fog"}) && shutdownCallback != nullptr);
     shutdownCallback();
-    assert((calls == std::vector<std::string>{"start", "start fog", "stop fog", "stop"}));
+    assert((calls == std::vector<std::string>{"start shade", "start", "start fog", "stop shade", "stop fog", "stop"}));
 }
+}
+
+void AmbientOcclusion_StartRenderer(cse::render::GpuSession& session, cse::render::RenderThread& thread) {
+    assert(&session == kSession && &thread == kThread);
+    calls.push_back("start shade");
+}
+
+void AmbientOcclusion_StopRenderer() {
+    calls.push_back("stop shade");
+}
+
+cse::EffectSupport AmbientOcclusion_Support() {
+    ++occlusionRenderer.supportQuestions;
+    return occlusionRenderer.support;
+}
+
+bool AmbientOcclusion_MayDraw() {
+    return occlusionRenderer.mayDraw;
 }
 
 SoftSmokeSupport SoftSmoke_Support() {
-    ++supportQuestions;
-    return support;
+    ++smokeRenderer.supportQuestions;
+    return smokeRenderer.support;
 }
 
 bool SoftSmoke_MayDraw() {
-    return mayDraw;
+    return smokeRenderer.mayDraw;
 }
 
 void SoftSmoke_StartRenderer(cse::render::GpuSession& session, cse::render::RenderThread& thread) {
@@ -388,9 +458,12 @@ int main() {
     TestTable();
     TestDefaults();
     TestVariables();
-    TestAllowed();
-    TestTurnedOffCreatesNothing();
-    TestRequired();
+    for (const Effect& effect : kEffects) {
+        TestAllowed(effect);
+        TestTurnedOffCreatesNothing(effect);
+        TestRequired(effect);
+        TestFailureDuringMap(effect);
+    }
     TestEffectQuality();
     TestMapWithoutFog();
     TestMapWithFog();

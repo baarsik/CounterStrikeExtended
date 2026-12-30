@@ -5,6 +5,7 @@
 #include <arpa/inet.h>
 #endif
 
+#include "ambient_occlusion.h"
 #include "client.h"
 #include "cse_client_features.h"
 #include "cse_features.h"
@@ -412,6 +413,8 @@ void CL_ClearClientState()
     CL_ResetClock();
     // Before the fog line that it was started for goes.
     VolumetricFog_ClearMap();
+    // Before the next server says whether it allows shade.
+    AmbientOcclusion_ClearMap();
     CL_ResetCseFeatures();
 
 	Q_memset( &cl, 0, sizeof( cl ) );

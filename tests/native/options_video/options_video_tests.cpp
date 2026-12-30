@@ -63,6 +63,7 @@ constexpr int ScrollDownNotches = -100;
 constexpr char SmokeCvar[] = "cl_cse_example_smoke";
 constexpr char FogFeature[] = "volumetric_fog";
 constexpr char FogCvar[] = "cl_cse_volumetric_fog";
+constexpr char OcclusionFeature[] = "ambient_occlusion";
 constexpr char SmokeList[] = "Feature_example_smoke";
 constexpr char SmokeStatus[] = "Feature_example_smokeStatus";
 constexpr char FogList[] = "Feature_volumetric_fog";
@@ -399,18 +400,26 @@ void RequireFits(vgui2::Label& label, const char* message) {
 // Every feature of this build has a name in every language.
 void TestRealNames(Fixture& fixture) {
     Prepare();
-    featureNames = {"soft_smoke", FogFeature};
+    featureNames = {"soft_smoke", FogFeature, OcclusionFeature};
     for (const std::string& name : featureNames) {
         SetState(name.c_str(), Status::On);
     }
     fixture.Open();
+    fixture.Page().OnMouseWheeled(ScrollDownNotches);
+    fixture.Settle();
+    int end = Bottom(fixture.Get<vgui2::Label>("ServerNote"));
     for (const std::string& name : featureNames) {
         const std::string label = "Feature_" + name + "Label";
         const std::string token = "#CSEVideo_Feature_" + name;
         Require(vgui2::localize()->Find(token.c_str()) != nullptr, "a feature of this build is translated");
         Require(fixture.LabelText(label.c_str()) == Fixture::Localized(token.c_str()), "the row shows the translation");
         RequireFits(fixture.Get<vgui2::Label>(label.c_str()), "the name of the feature fits");
+        auto& list = fixture.Get<vgui2::Panel>(("Feature_" + name).c_str());
+        Require(end <= Top(list), "the features stand below each other in the order of the table");
+        end = Bottom(fixture.Get<vgui2::Panel>(("Feature_" + name + "Status").c_str()));
+        Require(Bottom(list) <= end, "each has its status line below it");
     }
+    Require(end <= PageHeight, "the last one can be scrolled into view");
 }
 
 bool QualityShown(Fixture& fixture) {
@@ -860,6 +869,7 @@ int main(int argc, char** argv) {
             TestKeysOnDisabledList(fixture);
             TestLayout(fixture, *root, output / "server-features.bmp");
             cse::ui::ControlsStyle() = &SmokedStyleService;
+            TestRealNames(fixture);
             TestSmoothLightLayout(fixture);
             TestLayout(fixture, *root, output / "server-features-smoked.bmp");
             fixture.Close();

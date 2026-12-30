@@ -34,6 +34,8 @@ inline SDL_GPUTextureUsageFlags createdDepthUsage = 0;
 inline bool poisonUndefinedColor = false;
 
 struct TrackedTexture {
+    // Differs for every texture. A new one can get the address of one that was released.
+    unsigned number = 0;
     std::size_t bytes = 0;
     // The color that its creation names for Direct3D 12, which clears fast only to that one.
     SDL_FColor clear{};

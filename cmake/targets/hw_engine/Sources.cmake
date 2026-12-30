@@ -533,6 +533,7 @@ target_sources(hw_engine PRIVATE "${CSE_SDK_DIR}/engine/render/backend.cpp")
 set(cse_gpu_renderer_sources)
 if(CSE_ENABLE_GPU_RENDERER)
   set(cse_gpu_renderer_sources
+    "${CSE_SDK_DIR}/engine/render/native/ambient_occlusion_renderer.cpp"
     "${CSE_SDK_DIR}/engine/render/native/scene_draw.cpp"
     "${CSE_SDK_DIR}/engine/render/native/gpu_device.cpp"
     "${CSE_SDK_DIR}/engine/render/native/gpu_shader_catalog.cpp"
@@ -547,6 +548,8 @@ if(CSE_ENABLE_GPU_RENDERER)
     "${CSE_SDK_DIR}/engine/render/native/render_thread.cpp"
     "${CSE_SDK_DIR}/engine/render/native/soft_smoke_renderer.cpp"
     "${CSE_SDK_DIR}/engine/render/native/volumetric_fog_renderer.cpp"
+    "${CSE_SDK_DIR}/engine/ambient_occlusion.cpp"
+    "${CSE_SDK_DIR}/engine/effect_view.cpp"
     "${CSE_SDK_DIR}/engine/night_vision_gpu.cpp"
     "${CSE_SDK_DIR}/engine/smooth_light.cpp"
     "${CSE_SDK_DIR}/engine/smooth_light_border.cpp"

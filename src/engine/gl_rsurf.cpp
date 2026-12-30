@@ -1,5 +1,6 @@
 #include "render/backend.h"
 // gl_rsurf.cpp: surface-related refresh code
+#include "ambient_occlusion.h"
 #include "client.h"
 #include "sound.h"
 #include "cvar.h"
@@ -565,7 +566,10 @@ void R_DrawWorld()
 	R_UseProgram( 0 );
 	gDecalSurfCount = 0;
 
-	DrawTextureChains();
+    // With shade, sky and water come after it, see R_DrawSkyAndWater.
+    if (!AmbientOcclusion_InView()) {
+        DrawTextureChains();
+    }
 	S_ExtraUpdate();
 
 	if ( !CL_IsDevOverviewMode() )
@@ -573,6 +577,14 @@ void R_DrawWorld()
 		R_DrawDecals( FALSE );
 		R_BlendLightmaps();
 	}
+}
+
+// The part of the world that R_DrawWorld leaves to the caller in a view with shade.
+void R_DrawSkyAndWater() {
+    constexpr int kNoTexture = -1;
+    currenttexture = kNoTexture;
+    qglColor3f(1.0f, 1.0f, 1.0f);
+    DrawTextureChains();
 }
 
 /*

@@ -1,6 +1,7 @@
 #include "soft_smoke_renderer.h"
 #include "gpu_device.h"
 #include "gpu_effect_access.h"
+#include "gpu_effect_fog.h"
 #include "gpu_effect_pass.h"
 #include "gpu_session.h"
 #include "gpu_shader_catalog.h"
@@ -10,7 +11,6 @@
 #include <array>
 #include <cmath>
 #include <cstring>
-#include <iterator>
 
 namespace cse {
 namespace softsmoke {
@@ -32,14 +32,6 @@ struct SmokeConstants {
     float limits[4];
 };
 static_assert(sizeof(SmokeConstants) == 144, "Smoke uniform layout");
-
-// The same for its second block.
-struct SmokeFogConstants {
-    float color[4];
-    float viewport[4];
-    float kind[4];
-};
-static_assert(sizeof(SmokeFogConstants) == 48, "Smoke fog uniform layout");
 
 constexpr Uint32 kTriangleVertices = 3;
 
@@ -257,15 +249,6 @@ SmokeConstants MakeConstants(const SoftSmokeFrame& frame, SDL_GPUSampleCount sam
     constants.tiles[3] = static_cast<float>(TileLists::TileSize);
     // SDL_GPUSampleCount counts in powers of two.
     constants.right[3] = static_cast<float>(1u << static_cast<unsigned>(samples));
-    return constants;
-}
-
-SmokeFogConstants MakeFogConstants(const SmokeFog& fog, const render::SceneFog& scene) {
-    SmokeFogConstants constants{};
-    std::copy(std::begin(fog.color), std::end(fog.color), constants.color);
-    constants.color[3] = fog.density;
-    std::copy(scene.constants.viewport.begin(), scene.constants.viewport.end(), constants.viewport);
-    constants.kind[0] = static_cast<float>(scene.grid ? fog.kind : SmokeFogKind::Flat);
     return constants;
 }
 
@@ -778,7 +761,7 @@ bool SoftSmokeRenderer::Resources::DrawPasses(render::GpuSession& session, const
         return false;
     }
     if (inFog) {
-        const SmokeFogConstants fogConstants = MakeFogConstants(frame.fog, sceneFog);
+        const render::EffectFogConstants fogConstants = render::MakeEffectFogConstants(frame.fog, sceneFog);
         SDL_PushGPUFragmentUniformData(command, 1, &fogConstants, sizeof(fogConstants));
     }
     // Each draw covers one sample of a pixel; the first covers pixels on a single surface as a whole.

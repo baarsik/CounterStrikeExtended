@@ -4,6 +4,7 @@
 #include "conprint.h"
 #include "cse_client_features.h"
 #include "cse_feature_drawing.h"
+#include "effect_outcome.h"
 #include "gl_model.h"
 #include "glquake.h"
 #include "render.h"
@@ -15,11 +16,9 @@
 #include "render/native/volumetric_fog_renderer.h"
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -53,30 +52,6 @@ struct Target {
 };
 Target target;
 
-// How the work of the render thread for one map went. Work that is still queued when the map ends keeps its own.
-class Outcome {
-public:
-    void Fail(const std::string& why) {
-        const std::lock_guard<std::mutex> lock(mutex);
-        reason = why;
-        failed = true;
-    }
-
-    bool Failed() const {
-        return failed;
-    }
-
-    std::string Reason() const {
-        const std::lock_guard<std::mutex> lock(mutex);
-        return reason;
-    }
-
-private:
-    mutable std::mutex mutex;
-    std::string reason;
-    std::atomic<bool> failed{false};
-};
-
 // Belongs to the game's thread.
 struct CurrentMap {
     // The rest of the map has flat fog.
@@ -86,7 +61,7 @@ struct CurrentMap {
     FogBake* bake = nullptr;
     // The same when it is ready.
     std::shared_ptr<const FogMap> light;
-    std::shared_ptr<Outcome> outcome;
+    std::shared_ptr<EffectOutcome> outcome;
     // The renderer has got the light.
     bool handedOver = false;
     // Free fog has already kept a view waiting.
@@ -326,7 +301,8 @@ bool DescribeView(const Fog& fog, FogViewFrame& frame) {
 
 // Runs on the render thread, in order with the scene. After a failure the marked draws have flat fog, so the game goes
 // on.
-void Fill(const Target& to, Outcome& outcome, const std::shared_ptr<const FogMap>& light, const FogViewFrame& frame) {
+void Fill(const Target& to, EffectOutcome& outcome, const std::shared_ptr<const FogMap>& light,
+    const FogViewFrame& frame) {
     if (outcome.Failed()) {
         return;
     }
@@ -391,7 +367,7 @@ void VolumetricFog_NewMap() {
     if (!fog || fog->density == 0 || !VolumetricFog_Allowed()) {
         return;
     }
-    map.outcome = std::make_shared<Outcome>();
+    map.outcome = std::make_shared<cse::EffectOutcome>();
     constexpr unsigned kAutomaticThreads = 0;
     map.bake = new FogBake(CopyMap(*cl.worldmodel), *fog, SunCell(*fog), kAutomaticThreads);
 }

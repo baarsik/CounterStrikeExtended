@@ -18,6 +18,7 @@ SMOKE_BYTES = 144
 SMOKE_FOG_BYTES = 48
 FOG_SURFACE_BYTES = 64
 FOG_FILL_BYTES = 224
+OCCLUSION_BYTES = 96
 
 # Component counts of the vertex attributes in location order, as the pipelines in gpu_session.cpp and
 # radar_renderer_gpu_resources.cpp declare them.
@@ -32,6 +33,7 @@ VERTEX_INPUTS = {
     'SmokeVertex': [],
     'FogSkyVertex': [3],
     'FogVertex': [],
+    'OcclusionVertex': [],
 }
 LEGACY_VERTEX_SHADERS = {entry for entry in VERTEX_INPUTS if entry.startswith('Legacy')}
 # Component counts passed from the vertex to the fragment stage, in location order.
@@ -42,6 +44,7 @@ BLIT_LINK = [2]
 SMOKE_LINK = []
 FOG_LINK = []
 FOG_SKY_LINK = [1]
+OCCLUSION_LINK = []
 
 
 def catalog():
@@ -70,6 +73,8 @@ def uniform_blocks(entry):
         return [SMOKE_BYTES, SMOKE_FOG_BYTES]
     if entry.startswith('Fog'):
         return [FOG_FILL_BYTES]
+    if entry.startswith('Occlusion'):
+        return [OCCLUSION_BYTES, SMOKE_FOG_BYTES]
     return [BLIT_BYTES] if entry.startswith('Blit') else [EFFECT_BYTES]
 
 
@@ -82,6 +87,8 @@ def link(entry):
         return SMOKE_LINK
     if entry.startswith('Fog'):
         return FOG_SKY_LINK if entry.startswith('FogSky') else FOG_LINK
+    if entry.startswith('Occlusion'):
+        return OCCLUSION_LINK
     return BLIT_LINK if entry.startswith('Blit') else EFFECT_LINK
 
 
@@ -262,11 +269,21 @@ def expected_bindings(stage, samplers, uniforms, combined):
 
 
 def expected_dimensions(entry, samplers):
-    """The view grid stands behind the textures of a surface, the grids of the map in the first two slots."""
+    """The view grid stands behind the textures of a surface, the grids of the map in the first two slots.
+
+    Ambient occlusion reads the depth of the scene in the first slot and in fog the view grid in the last.
+    """
     if entry == 'FogLight':
         return ['3D', '3D', '2D']
     if entry.startswith('Legacy') and entry.endswith('Fog'):
         return ['2D'] * (samplers - 1) + ['3D']
+    if entry.startswith('Occlusion'):
+        dimensions = ['2D'] * samplers
+        if 'Sample' in entry:
+            dimensions[0] = '2DMS'
+        if entry.endswith('Fog'):
+            dimensions[-1] = '3D'
+        return dimensions
     return ['2D'] * samplers
 
 
@@ -274,12 +291,12 @@ def check_common(entry, info, row, combined):
     stage, samplers, uniforms = row
     assert info['stage'] == stage, (entry, info['stage'])
     expected = expected_bindings(stage, samplers, uniforms, combined)
-    if entry.startswith(('Smoke', 'Fog')):
+    if entry.startswith(('Smoke', 'Fog', 'Occlusion')):
         # Most of their textures are read with Load, which leaves their samplers out of DXBC.
         expected = [binding for binding in expected if binding[0] != 'sampler' or binding in info['bindings']]
     assert info['bindings'] == expected, (entry, info['bindings'], expected)
     assert info['blocks'] == uniform_blocks(entry)[:uniforms], (entry, info['blocks'])
-    if entry.startswith(('Legacy', 'Fog')):
+    if entry.startswith(('Legacy', 'Fog', 'Occlusion')):
         assert info['dimensions'] == expected_dimensions(entry, samplers), (entry, info['dimensions'])
     if entry.startswith('SmokeComposite') and entry.endswith('Fog'):
         assert info['dimensions'][-1] == '3D', (entry, info['dimensions'])
@@ -343,7 +360,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.parse_args()
     rows = catalog()
-    assert len(rows) == 62, 'could not read the catalog'
+    assert len(rows) == 74, 'could not read the catalog'
     print('PASS', verify_dxbc(rows), 'DXBC and', verify_spirv(rows), 'SPIR-V modules match the catalog')
 
 

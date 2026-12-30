@@ -181,6 +181,7 @@
         "CSEVideo_ServerNote" "伺服器可以強制開啟或禁止其中任何功能。"
         "CSEVideo_Feature_soft_smoke" "柔和煙霧"
         "CSEVideo_Feature_volumetric_fog" "體積霧"
+        "CSEVideo_Feature_ambient_occlusion" "環境光遮蔽"
         "CSEVideo_FeatureOff" "關閉"
         "CSEVideo_FeatureIfAllowed" "伺服器允許時開啟"
         "CSEVideo_FeatureOn" "已開啟"

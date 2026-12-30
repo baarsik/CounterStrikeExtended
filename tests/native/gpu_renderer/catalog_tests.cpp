@@ -396,6 +396,21 @@ void TestPipelines() {
     for (const auto fragment : {GpuShaderId::FogLight, GpuShaderId::FogSum}) {
         pipelines.Create({GpuShaderId::FogVertex, {}}, fragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
     }
+    const VertexLayout occlusion{GpuShaderId::OcclusionVertex, {}};
+    for (const auto fragment : {GpuShaderId::OcclusionDepthSamples, GpuShaderId::OcclusionDepthSingle}) {
+        pipelines.Create(occlusion, fragment, SDL_GPU_TEXTUREFORMAT_R32_FLOAT);
+    }
+    for (const auto fragment : {GpuShaderId::OcclusionSearchHigh, GpuShaderId::OcclusionSearchLow,
+        GpuShaderId::OcclusionFilter}) {
+        pipelines.Create(occlusion, fragment, SDL_GPU_TEXTUREFORMAT_R8_UNORM);
+    }
+    pipelines.Create(occlusion, GpuShaderId::OcclusionCompositeSingle);
+    pipelines.Create(occlusion, GpuShaderId::OcclusionCompositeSingleFog);
+    for (const auto fragment : {GpuShaderId::OcclusionCompositeUsualSamples,
+        GpuShaderId::OcclusionCompositeFirstSample, GpuShaderId::OcclusionCompositeUsualSamplesFog,
+        GpuShaderId::OcclusionCompositeFirstSampleFog}) {
+        pipelines.Create(occlusion, fragment, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, SDL_GPU_SAMPLECOUNT_4);
+    }
     if (pipelines.Has(GpuShaderId::BlitVertex)) {
         pipelines.Create({GpuShaderId::BlitVertex, {}}, GpuShaderId::BlitFragment);
     }

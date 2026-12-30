@@ -181,6 +181,7 @@
         "CSEVideo_ServerNote" "서버는 이 기능을 각각 필수로 지정하거나 금지할 수 있습니다."
         "CSEVideo_Feature_soft_smoke" "부드러운 연기"
         "CSEVideo_Feature_volumetric_fog" "볼류메트릭 안개"
+        "CSEVideo_Feature_ambient_occlusion" "앰비언트 오클루전"
         "CSEVideo_FeatureOff" "끔"
         "CSEVideo_FeatureIfAllowed" "서버가 허용하면 사용"
         "CSEVideo_FeatureOn" "켜짐"
