@@ -244,13 +244,17 @@ each other, on every map. Beside the edge of a wall and a floor a surface loses 
 corner where three surfaces meet about 25 %, and nowhere more than 35 %. The strength is fixed, for players and for
 servers.
 
-The effect is quiet: next to a picture without it, it is easy to see, but alone it mainly makes things stand on the
-ground. A stronger one would change too much about who is easy to see.
+The effect is subtle. Even beside a picture without it, you have to look at corners, steps and the places where walls
+meet floors or ceilings, and most players will probably not notice it while they play. Six pictures of stock maps, taken
+where the shade is among the clearest, got 0.4 to 1.4 % darker as a whole, and the places with the deepest shade lost 25
+to 41 of the 255 levels of brightness. A stronger effect would change too much about who is easy to see.
 
 **What gets no shade**
 
 - Players, hostages, weapons, dropped items and everything else made of models neither get nor cast any. The round
-  shadow under players is something else: the game has always had it, and `cl_shadows` turns it off.
+  shadow under players is something else: the game has always had it, and `cl_shadows` turns it off. With ambient
+  occlusion it can look fuller, because all solid objects of the map are then drawn before the players and cannot cover
+  the shadow.
 - Fences, glass, water, sky, sprites and smoke stay as they are, with one exception: water that a map has as an object
   of its own (`func_water`) and that is not see-through gives and gets shade like a floor. Its shore then has a faint
   shade.
@@ -284,9 +288,22 @@ against the ring, for the effect quality with more of them.
 These shares are a balance. Against the ring, 0.6 to 1.7 % of the figures become hard to see, depending on the case, and
 others stop being so. Most of them were close to 8 levels before: at most 0.9 % fall from 8 or more to below 7.2.
 
-Stock maps, real player models, moving players and human eyes were not part of this. `"require"` is not recommended: it
-gains little fairness and keeps everybody without CounterStrikeExtended out. Use `"off"` if everybody has to see exactly
-the same.
+The same was measured in the running game, with 8604 figures of the real player models on 12 stock maps:
+
+| Case | Contrast without the shade | Average change | Largest changes | Figures hard to see, without and with the shade |
+| --- | --- | --- | --- | --- |
+| Standing anywhere | 34 to 38 levels | -0.4 to -0.3 | -7.4 and +3.2 | 8.0 and 8.1 %; 12.6 and 13.0 % |
+| Standing in a corner | 36 to 38 levels | -0.8 to -0.6 | -9.7 and +2.0 | 5.9 and 6.2 %; 8.7 and 9.2 % |
+| Crouching in a corner | 35 to 37 levels | -0.8 to -0.7 | -11.1 and +2.9 | 6.6 and 7.0 %; 9.6 and 9.8 % |
+| Far away in a corner, through a zoom | 35 to 36 levels | -0.6 to -0.5 | -10.3 and +1.7 | 7.2 and 7.3 %; 10.3 and 10.5 % |
+| All four, highest gamma and brightness | 46 to 52 levels | -1.3 to -0.6 | -12.3 and +3.5 | at most 0.2 and 0.3 %; at most 3.6 and 3.8 % |
+
+The largest change at the usual setting, -11.1 levels, was a figure crouching in a corner of de_vertigo. It went from
+90.7 to 79.6 levels and stayed easy to see. All figures stood still; moving players and human eyes were not part of
+either measurement.
+
+`"require"` is not recommended: it gains little fairness and keeps everybody without CounterStrikeExtended out. Use
+`"off"` if everybody has to see exactly the same.
 
 **Renderers.** Metal, Direct3D 12 and Vulkan draw ambient occlusion; OpenGL does not. As with [soft smoke](#soft-smoke),
 Vulkan needs 4x antialiasing or none, and `-nomsaa` turns antialiasing off. A server that requires ambient occlusion
