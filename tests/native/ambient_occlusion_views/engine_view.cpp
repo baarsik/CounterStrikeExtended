@@ -183,6 +183,14 @@ bool worldFails = false;
 occlusion_views::Fog serverFog = occlusion_views::Fog::None;
 cse::fog::Fog serverFogLine;
 float nextFogDensity = 0.0f;
+std::vector<occlusion_views::SpriteDraw> sprites;
+
+struct AttachmentPoint {
+    int owner = 0;
+    int number = 0;
+    std::array<float, 3> place = {};
+};
+AttachmentPoint attachmentPoint;
 
 void Require(bool condition, const char* what) {
     if (!condition) {
@@ -268,8 +276,9 @@ double Sys_FloatTime() {
     return 0.0;
 }
 
-float* R_GetAttachmentPoint(int, int) {
-    return nullptr;
+float* R_GetAttachmentPoint(int entity, int attachment) {
+    return entity == attachmentPoint.owner && attachment == attachmentPoint.number ? attachmentPoint.place.data() :
+        nullptr;
 }
 
 void R_SetFogEnabled(qboolean enabled) {
@@ -334,8 +343,11 @@ void SmoothLight_EndView() {
     }
 }
 
-void cse::nightvision::ApplyToView(int, int, int, int) {
+void cse::nightvision::ApplyToView(int x, int y, int width, int height) {
     AddEvent(R_IsMainView() ? "night vision" : "no night vision");
+    if (settings.nightVision) {
+        settings.nightVision(x, y, width, height);
+    }
 }
 
 namespace cse {
@@ -599,8 +611,8 @@ void AddTEntity(cl_entity_t* entity) {
 }
 
 void R_DrawSpriteModel(cl_entity_t* entity) {
-    Require(r_blend == 1.0f, "a sprite is drawn at full strength");
-    Require(std::equal(entity->origin, entity->origin + 3, r_entorigin), "a sprite is drawn at its place");
+    Require(entity == currententity, "a sprite is the current entity");
+    sprites.push_back({NameOfEntity(entity), {r_entorigin[0], r_entorigin[1], r_entorigin[2]}, r_blend});
     DrawStandIn(NameOfEntity(entity), LateColor({200, 200, 60, 255}));
 }
 
@@ -622,7 +634,9 @@ void R_DrawTEntitiesOnList(qboolean) {
         }
     }
     seeThrough.clear();
-    r_blend = 1.0f;
+    // Leftovers of a view must not reach the next one.
+    constexpr float kLeftStrength = 0.25f;
+    r_blend = kLeftStrength;
     // The library decides here about the fog of the next view.
     g_bUserFogOn = nextFogDensity > 0.0f ? TRUE : FALSE;
     flFogDensity = nextFogDensity;
@@ -785,6 +799,8 @@ void SetUp(int width, int height) {
     }
     lightmap_textures[0] = CreateTexture({230, 230, 230, 255});
     SetThings({});
+    attachmentPoint = {};
+    sprites.clear();
     SetServerFog(Fog::None);
     SetGameFog(0.0f);
     g_bUserFogOn = FALSE;
@@ -800,6 +816,21 @@ void SetThings(const Things& things) {
     for (const std::string& name : things.names) {
         cl_visedicts[cl_numvisedicts++] = map->entities.at(name).get();
     }
+}
+
+void PlaceSprite(const std::array<float, 3>& origin, int owner, int point) {
+    cl_entity_t& sprite = *map->entities.at("sprite");
+    std::copy(origin.begin(), origin.end(), sprite.origin);
+    sprite.curstate.skin = static_cast<short>(owner);
+    sprite.curstate.body = point;
+}
+
+void SetAttachmentPoint(int owner, int point, const std::array<float, 3>& place) {
+    attachmentPoint = {owner, point, place};
+}
+
+std::vector<SpriteDraw> TakeSprites() {
+    return std::exchange(sprites, {});
 }
 
 void SetServerFog(Fog fog) {

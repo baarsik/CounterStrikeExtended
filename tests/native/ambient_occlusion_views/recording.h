@@ -57,5 +57,8 @@ int ReadyRenderers();
 void HoldRenderThread();
 void ReleaseRenderThread();
 void WaitForRenderThread();
+// Stops the renderer while the render thread is held, and lets that go on only a moment later. A renderer that is
+// released before the work that needs it ends the test.
+void StopHeldRenderer();
 
 } // namespace occlusion_views

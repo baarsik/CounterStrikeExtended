@@ -6,6 +6,7 @@
 #include "recording.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -63,6 +64,18 @@ bool DrawsShade(ViewKind kind = ViewKind::Main) {
         throw std::runtime_error("the renderer shades exactly the views that wait for it");
     }
     return shaded;
+}
+
+// The place and the strength of every sprite of the last view.
+void RequireSprites(Checks& checks, const std::string& order, const std::vector<SpriteDraw>& expected) {
+    const std::vector<SpriteDraw> sprites = TakeSprites();
+    checks.True(order + ": each sprite is drawn once", sprites.size() == expected.size());
+    for (std::size_t index = 0; index < std::min(sprites.size(), expected.size()); ++index) {
+        const SpriteDraw& sprite = sprites[index];
+        checks.True(order + ": " + expected[index].name + " is drawn in its turn", sprite.name == expected[index].name);
+        checks.True(order + ": " + expected[index].name + " has its place", sprite.place == expected[index].place);
+        checks.True(order + ": " + expected[index].name + " has its full strength", sprite.strength == 1.0f);
+    }
 }
 
 void Off(Checks& checks) {
@@ -142,6 +155,33 @@ void Entities(Checks& checks) {
         std::sort(usual.begin(), usual.end());
         std::sort(shaded.begin(), shaded.end());
         checks.True(what + ": everything is drawn once", usual == shaded);
+    }
+    Stop();
+}
+
+// A sprite can follow a point of a model. What was drawn before it does not make it fainter.
+void Sprites(Checks& checks) {
+    constexpr std::array<float, 3> kOrigin = {150.0f, -20.0f, 60.0f};
+    constexpr std::array<float, 3> kMuzzle = {80.0f, 110.0f, 46.0f};
+    constexpr int kOwner = 1;
+    constexpr int kPoint = 2;
+    constexpr int kMissingPoint = 3;
+    Start();
+    SetThings({{"player", "door", "sprite", "glass"}});
+    SetAttachmentPoint(kOwner, kPoint, kMuzzle);
+    for (const bool allowed : {false, true}) {
+        settings.allowed = allowed;
+        const std::string order = allowed ? "with shade" : "without shade";
+        PlaceSprite(kOrigin);
+        DrawView();
+        RequireSprites(checks, order + ", free", {{"sprite", kOrigin}});
+        PlaceSprite(kOrigin, kOwner, kPoint);
+        DrawView();
+        RequireSprites(checks, order + ", at a point", {{"sprite", kMuzzle}});
+        PlaceSprite(kOrigin, kOwner, kMissingPoint);
+        DrawView();
+        RequireSprites(checks, order + ", at a point that the model has not", {{"sprite", kOrigin}});
+        checks.True(order + ": the view is shaded", TakeShaded() == allowed);
     }
     Stop();
 }
@@ -371,8 +411,7 @@ void Queued(Checks& checks) {
     }
     HoldRenderThread();
     DrawView();
-    ReleaseRenderThread();
-    AmbientOcclusion_StopRenderer();
+    StopHeldRenderer();
     checks.True("the renderer waits for the last view before it stops", ReadyRenderers() == 0 &&
         TakeFrames().size() == 1);
     Stop();
@@ -403,6 +442,7 @@ int main(int argc, char** argv) {
         {"off", Off},
         {"on", On},
         {"entities", Entities},
+        {"sprites", Sprites},
         {"water-colors", WaterColors},
         {"views", Views},
         {"fog", Fogs},

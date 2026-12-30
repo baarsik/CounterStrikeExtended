@@ -8,6 +8,8 @@
 #include "render/native/legacy_dispatch.h"
 #include "render/native/render_thread.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -16,6 +18,7 @@
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -49,6 +52,7 @@ std::unique_ptr<cse::render::FrameRecorder> recorder;
 std::unique_ptr<cse::render::GpuSession> session;
 std::unique_ptr<cse::render::RenderThread> renderThread;
 std::unique_ptr<std::promise<void>> gate;
+std::atomic<bool> held{false};
 cse::render::SceneExtent extent;
 DepthReads depthReads = DepthReads::Yes;
 bool recording = false;
@@ -143,6 +147,11 @@ void Require(bool condition, const char* what) {
     if (!condition) {
         throw std::runtime_error(what);
     }
+}
+
+void OpenGate() {
+    held = false;
+    gate->set_value();
 }
 
 void StartRenderer() {
@@ -290,6 +299,10 @@ bool AmbientOcclusionRenderer::Draw(render::GpuSession& target, const render::Gp
 }
 
 void AmbientOcclusionRenderer::Release() {
+    if (held) {
+        std::fprintf(stderr, "a renderer is released before the work that needs it\n");
+        std::abort();
+    }
     readyRenderers -= resources_->ready ? 1 : 0;
     resources_->ready = false;
 }
@@ -379,6 +392,7 @@ int ReadyRenderers() {
 
 void HoldRenderThread() {
     gate = std::make_unique<std::promise<void>>();
+    held = true;
     renderThread->Post([opened = gate->get_future().share()]() {
         opened.wait();
     });
@@ -386,7 +400,7 @@ void HoldRenderThread() {
 
 void ReleaseRenderThread() {
     if (gate) {
-        gate->set_value();
+        OpenGate();
         renderThread->Drain();
         gate.reset();
     }
@@ -394,6 +408,19 @@ void ReleaseRenderThread() {
 
 void WaitForRenderThread() {
     renderThread->Drain();
+}
+
+void StopHeldRenderer() {
+    Require(gate != nullptr, "the render thread is held");
+    std::thread opener([]() {
+        // Far longer than a renderer needs that stops without waiting.
+        constexpr std::chrono::milliseconds kDelay{200};
+        std::this_thread::sleep_for(kDelay);
+        OpenGate();
+    });
+    AmbientOcclusion_StopRenderer();
+    opener.join();
+    gate.reset();
 }
 
 } // namespace occlusion_views

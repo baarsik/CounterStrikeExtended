@@ -26,6 +26,8 @@ struct Settings {
     bool smoothColors = false;
     // Another color for everything that is drawn after the shade and hides what is behind it.
     bool otherColors = false;
+    // Takes the place of night vision, with the rectangle of the view.
+    void (*nightVision)(int x, int y, int width, int height) = nullptr;
 };
 extern Settings settings;
 
@@ -39,6 +41,10 @@ enum class Fog {
 // Creates the textures and the map for a window of this size. The graphics API must be connected.
 void SetUp(int width, int height);
 void SetThings(const Things& things);
+// Where the sprite is. With a point of an entity's model it follows that, if the model has it.
+void PlaceSprite(const std::array<float, 3>& origin, int owner = 0, int point = 0);
+// The only point that any model has.
+void SetAttachmentPoint(int owner, int point, const std::array<float, 3>& place);
 // The fog that the server of this map has.
 void SetServerFog(Fog fog);
 // What the game decides about the fog of the next view while it draws one: density 0 is no fog.
@@ -60,6 +66,15 @@ enum class ViewKind {
     OnlyClientDraws,  // The overview of the client library.
 };
 void DrawView(ViewKind kind = ViewKind::Main);
+
+// What the engine hands over for each sprite that is not see-through.
+struct SpriteDraw {
+    std::string name;
+    std::array<float, 3> place;
+    float strength = 1.0f;
+};
+// Those since the last time, in order.
+std::vector<SpriteDraw> TakeSprites();
 
 // The color that the last water has left for a view under water: red, green, blue and density.
 std::array<int, 4> WaterShift();

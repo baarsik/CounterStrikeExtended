@@ -30,6 +30,6 @@ if(APPLE)
 endif()
 
 enable_testing()
-foreach(case off on entities water-colors views fog marks failures support quality queued)
+foreach(case off on entities sprites water-colors views fog marks failures support quality queued)
     add_test(NAME ambient-occlusion-views-${case} COMMAND ambient_occlusion_views_tests ${case})
 endforeach()
