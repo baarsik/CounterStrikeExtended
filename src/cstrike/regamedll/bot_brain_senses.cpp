@@ -30,6 +30,10 @@ struct RoundCounts {
     // Those while hidden, long after the bot last saw anybody. A shot through a
     // wall at an enemy just lost there counts too if smoke hides another then.
     int lateShots = 0;
+    // How often a teammate in the line of fire kept a bot from shooting, and how
+    // often with an enemy in sight then.
+    int heldShots = 0;
+    int heldSighted = 0;
 };
 
 // What a bot sees of its enemies.
@@ -53,6 +57,7 @@ struct Life {
     EHANDLE weapon;
     int clip = -1;
     bool broke = false;
+    bool heldShot = false;
     Sight sight = Sight::None;
     // When sight was looked up; negative before the first time.
     float sightTime = -1.0f;
@@ -159,20 +164,20 @@ void BotBrainSenses_NewRound(const std::string &map) {
     const RoundCounts counts = g_counts;
     g_counts = {};
     if (counts.flashes == 0 && counts.blindSeconds == 0.0f && counts.clouds == 0 && counts.hiddenSeconds == 0.0f
-        && counts.shots == 0) {
+        && counts.shots == 0 && counts.heldShots == 0) {
         return;
     }
 
     constexpr std::size_t MaxLineLength = 256;
     char line[MaxLineLength];
     std::snprintf(line, sizeof(line),
-        "senses %s blinded %d %.1f s clouds %d hidden %.1f s stood %.1f s shots %d late %d", map.c_str(),
-        counts.flashes, counts.blindSeconds, counts.clouds, counts.hiddenSeconds, counts.stoodSeconds,
-        counts.shots, counts.lateShots);
+        "senses %s blinded %d %.1f s clouds %d hidden %.1f s stood %.1f s shots %d late %d held %d sighted %d",
+        map.c_str(), counts.flashes, counts.blindSeconds, counts.clouds, counts.hiddenSeconds, counts.stoodSeconds,
+        counts.shots, counts.lateShots, counts.heldShots, counts.heldSighted);
     BotBrainNav_Print(line);
 }
 
-void BotBrainSenses_Count(CCSBot *bot, bool breaks) {
+void BotBrainSenses_Count(CCSBot *bot, bool breaks, bool heldShot) {
     // Between two commands of a bot that is alive and counted.
     constexpr float MaxCommandGap = 0.5f;
     // How often to look for enemies while the map hides them all. Otherwise each
@@ -211,12 +216,14 @@ void BotBrainSenses_Count(CCSBot *bot, bool breaks) {
     // The game runs a command after this, so it was the last one that fired.
     const bool fired = Fired(bot, life) && !life.broke;
     life.broke = breaks;
+    const bool heldAnew = heldShot && !life.heldShot;
+    life.heldShot = heldShot;
     if (!BotBrainNav_Logs()) {
         life.sight = Sight::None;
         return;
     }
 
-    if (fired || life.sight != Sight::None || life.sightTime < 0.0f || now - life.sightTime >= LookSeconds) {
+    if (fired || heldAnew || life.sight != Sight::None || life.sightTime < 0.0f || now - life.sightTime >= LookSeconds) {
         life.sight = LookForEnemies(bot);
         life.sightTime = now;
     }
@@ -231,6 +238,11 @@ void BotBrainSenses_Count(CCSBot *bot, bool breaks) {
         if (bot->pev->velocity.Length2D() < StandingSpeed) {
             g_counts.stoodSeconds += elapsed;
         }
+    }
+
+    if (heldAnew) {
+        g_counts.heldShots++;
+        g_counts.heldSighted += life.sight == Sight::Seen ? 1 : 0;
     }
 
     if (fired) {

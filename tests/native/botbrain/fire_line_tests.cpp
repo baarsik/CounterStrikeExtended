@@ -10,6 +10,9 @@
 namespace {
 
 using cse::botbrain_fire::Attack;
+using cse::botbrain_fire::Body;
+using cse::botbrain_fire::MateBlocks;
+using cse::botbrain_fire::MateGuard;
 using cse::botbrain_fire::MayHit;
 using cse::botbrain_fire::Reach;
 using cse::botbrain_fire::ReachAtPlayer;
@@ -218,6 +221,100 @@ void TestKnife() {
     CHECK(slashed > 1000 && missed == 0);
 }
 
+Body Mate(float x, float y, float height = 72.0f) {
+    return { { x - PlayerHalfWidth, y - PlayerHalfWidth, 0.0f }, { x + PlayerHalfWidth, y + PlayerHalfWidth, height },
+        true };
+}
+
+Body Enemy(float x, float y) {
+    Body body = Mate(x, y);
+    body.mate = false;
+    return body;
+}
+
+bool Blocks(std::initializer_list<Body> bodies, float pitch = 0.0f, float yaw = 0.0f) {
+    return MateBlocks(Gun, Direction(pitch, yaw), bodies.begin(), bodies.size());
+}
+
+// A teammate in the line keeps a gun silent, near and as far as people mind one.
+void TestMateInLine() {
+    constexpr float DuckedHeight = 36.0f;
+    CHECK(!Blocks({}));
+    CHECK(Blocks({ Mate(33.0f, 0.0f) }));
+    CHECK(Blocks({ Mate(150.0f, 0.0f) }));
+    CHECK(Blocks({ Mate(600.0f, 0.0f) }));
+    CHECK(!Blocks({ Mate(1000.0f, 0.0f) }));
+    CHECK(Blocks({ Mate(0.0f, 150.0f) }, 0.0f, 90.0f));
+    CHECK(!Blocks({ Mate(-60.0f, 0.0f) }));
+    CHECK(!Blocks({ Mate(0.0f, 33.0f) }));
+
+    // A little aside is still in it, more is not, however near.
+    for (const float side : { -1.0f, 1.0f }) {
+        for (const float distance : { 40.0f, 150.0f, 600.0f }) {
+            CHECK(Blocks({ Mate(distance, side * 22.0f) }));
+            CHECK(!Blocks({ Mate(distance, side * 26.0f) }));
+        }
+    }
+
+    // Over one that ducks, and over the head of one who stands.
+    CHECK(!Blocks({ Mate(100.0f, 0.0f, DuckedHeight) }));
+    CHECK(Blocks({ Mate(100.0f, 0.0f, DuckedHeight) }, 15.0f));
+    CHECK(!Blocks({ Mate(100.0f, 0.0f) }, -20.0f));
+}
+
+// Whoever the line meets first counts.
+void TestEnemyBeforeMate() {
+    CHECK(!Blocks({ Enemy(150.0f, 0.0f) }));
+    CHECK(!Blocks({ Enemy(150.0f, 0.0f), Mate(200.0f, 0.0f) }));
+    CHECK(!Blocks({ Mate(200.0f, 0.0f), Enemy(150.0f, 0.0f) }));
+    CHECK(Blocks({ Enemy(150.0f, 0.0f), Mate(100.0f, 0.0f) }));
+    CHECK(Blocks({ Enemy(150.0f, 60.0f), Mate(200.0f, 0.0f) }));
+    CHECK(Blocks({ Enemy(150.0f, 0.0f), Mate(300.0f, 0.0f), Mate(100.0f, 0.0f) }));
+}
+
+// The time of a command of a bot that sends one every hundredth of a second.
+float CommandTime(int command) {
+    constexpr float FirstTime = 50.0f;
+    constexpr float CommandSeconds = 0.01f;
+    return FirstTime + static_cast<float>(command) * CommandSeconds;
+}
+
+void TestGuard() {
+    // Nobody in the way: the key does what the bot wants.
+    MateGuard free;
+    CHECK(free.Lets(true, false, CommandTime(0)) && !free.Lets(false, false, CommandTime(1)));
+
+    // No press begins with a teammate in the line, however long he stands there, but as soon as he is gone.
+    MateGuard waits;
+    for (int command = 0; command < 100; command++) {
+        CHECK(!waits.Lets(true, true, CommandTime(command)));
+    }
+
+    CHECK(waits.Lets(true, false, CommandTime(100)));
+
+    // A burst goes on as one runs through it.
+    MateGuard burst;
+    for (int command = 0; command < 100; command++) {
+        CHECK(burst.Lets(true, command >= 20 && command < 35, CommandTime(command)));
+    }
+
+    // It stops when he stays, and does not begin anew before he has gone.
+    MateGuard stays;
+    int fired = 0;
+    for (int command = 0; command < 100; command++) {
+        fired += stays.Lets(true, command >= 20, CommandTime(command)) ? 1 : 0;
+    }
+
+    CHECK(fired >= 38 && fired <= 42);
+    CHECK(stays.Lets(true, false, CommandTime(100)));
+
+    // Let go and pressed again behind him is a new press.
+    MateGuard again;
+    CHECK(again.Lets(true, false, CommandTime(0)) && again.Lets(true, true, CommandTime(1)));
+    CHECK(!again.Lets(false, true, CommandTime(2)));
+    CHECK(!again.Lets(true, true, CommandTime(3)));
+}
+
 } // namespace
 
 int main() {
@@ -228,6 +325,9 @@ int main() {
     TestThroughPlayer();
     TestAsideBehind();
     TestKnife();
+    TestMateInLine();
+    TestEnemyBeforeMate();
+    TestGuard();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d line of fire check(s) failed\n", g_failures);
         return 1;

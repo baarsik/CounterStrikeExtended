@@ -71,8 +71,9 @@ uint32_t BotBrainNav_MovementFlags(CCSBot *bot, const BotBrainNavCommand &last);
 
 // Logs what a bot does about the hostages: fetch, rescue or none as its role
 // changes, talk and gives-up-talking beside one, waits and walks-on as it waits for
-// those that follow it.
-void BotBrainNav_Errand(CCSBot *bot, const char *what);
+// those that follow it. Also helps as it sets out to back up a teammate, whose entity
+// index is mate, and stops-helping.
+void BotBrainNav_Errand(CCSBot *bot, const char *what, int mate = 0);
 
 // Counts and logs how a move of the bot's route ended; ignores no event.
 void BotBrainNav_Event(CCSBot *bot, const bb_route_event &event);

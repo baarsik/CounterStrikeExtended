@@ -548,11 +548,12 @@ int bb_coordinator_destination(const bb_coordinator *coordinator, int entity_ind
 // Where the bot with entity_index should go to back up a teammate in a fight
 // or trade one who fell in the last few seconds, as a feet position in
 // out_feet: the two nearest bots within 1200 units of each are sent, each to
-// the nearest it is wanted at, and not while it is in a fight itself. A player,
-// bot or person, is in a fight when it fires (BB_PLAYER_FIRING) and itself saw an
-// enemy within the last second; a shot at nothing calls nobody and holds nobody
-// back. Returns 0, leaving out_feet alone, when it is not needed. Works without a
-// model.
+// the nearest it is wanted at, and not while it is in a fight itself or was within
+// the last second. One that is sent stays with that teammate until 3 s after his
+// last shot or his death. A player, bot or person, is in a fight when it fires
+// (BB_PLAYER_FIRING) and itself saw an enemy within the last second; a shot at
+// nothing calls nobody and holds nobody back. Returns that teammate's entity index,
+// or 0, leaving out_feet alone, when it is not needed. Works without a model.
 int bb_coordinator_support(const bb_coordinator *coordinator, int entity_index, bb_vec3 *out_feet);
 typedef enum bb_bomb_role {
     BB_BOMB_ROLE_NONE = 0,

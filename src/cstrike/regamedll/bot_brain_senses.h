@@ -32,5 +32,6 @@ void BotBrainSenses_NewRound(const std::string &map);
 
 // Counts for the log. For a learned bot that is alive, at the end of each of its
 // commands outside the freeze period; breaks says whether that command shoots
-// at something in the bot's way.
-void BotBrainSenses_Count(CCSBot *bot, bool breaks);
+// at something in the bot's way, heldShot whether a teammate in the line of fire
+// kept it from a shot.
+void BotBrainSenses_Count(CCSBot *bot, bool breaks, bool heldShot);

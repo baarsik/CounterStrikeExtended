@@ -447,9 +447,10 @@ bot_brain: stuck de_dust2 (285 -346 0) standing 5.0 s to (463 -38 0) stay 16 cau
 bot_brain: unstuck de_dust2 (285 -346 0) stay 16 after 7.1 s how moved by policy at (289 -312 0)
 bot_brain: crushed as_oilrig (-14 320 -649) by func_door
 bot_brain: errand cs_siege 6 talk (3507 -443 32) time 71.9
+bot_brain: errand de_dust2 4 helps (-420 1210 0) time 64.2 mate 7
 bot_brain: moves de_nuke jump 40/42 0.7 s, ladder 11/12 2.1 s
 bot_brain: round de_dust2 5 bots 10 lived 379.7 s game 53.6 s frames 3547 longest 0.049 s decisions 12097 throws 3 blinded 0 noway 0.0 s stays 1 movers policy 302.8 s 155, hurry 31.6 s 130, walk-on 4.2 s 4, unstick 11.8 s 8, route 17.4 s 13, fetch 7.4 s 1, task 4.6 s 2
-bot_brain: senses de_nuke blinded 5 11.8 s clouds 3 hidden 21.4 s stood 7.0 s shots 143 late 0
+bot_brain: senses de_nuke blinded 5 11.8 s clouds 3 hidden 21.4 s stood 7.0 s shots 143 late 0 held 4 sighted 3
 ```
 
 Places are feet positions in whole units. After its first part a line goes on with
@@ -544,7 +545,10 @@ should pass over keys it does not know.
 - `errand` is what a counter-terrorist bot, named by its entity index, does about the
   hostages: `fetch`, `rescue` or `none` as its role changes, also for the next hostage,
   `talk` as it stands beside one, `gives-up-talking` after 5 s without success, and
-  `waits` and `walks-on` as it waits for those behind. A bot that dies writes nothing.
+  `waits` and `walks-on` as it waits for those behind. Any bot also writes that it `helps`
+  as it sets out to a teammate in a fight or one who fell, by the entity index after `mate`,
+  and `stops-helping` as it goes back to its plan or into its own fight. A bot that dies
+  writes nothing.
   The time is the server's.
 - `moves`, at the start of a round and at the end of a map, counts how the moves of the
   last round ended:
@@ -574,7 +578,8 @@ should pass over keys it does not know.
   more than 0.6 s after it last saw one. With `bot_brain_senses 1` hardly any are: only
   those through a wall at one enemy it has just lost there, for up to a second, while
   smoke hides another. The counts go by the game's own rules of sight, whatever that
-  cvar says.
+  cvar says. A teammate in the line of fire `held` a bot back from so many presses of the
+  trigger, and `sighted` of them were with an enemy in sight.
 
 A map prints at most 4,000 lines, 20,000 with `2`, then `bot_brain: log full`; none is
 longer than 480 characters after `bot_brain: `. No line names a player.
@@ -831,10 +836,13 @@ against 5 of 48 before: too few to tell apart.
 
 Players back each other up: when one fights, a teammate nearby moves up to
 help, and when one falls, a teammate trades the killer. The coordinator
-notes where a player of its team fights and where one dies, and for 4 s sends
+notes where a player of its team fights and where one dies, and for 3 s sends
 the two nearest of its bots within 1200 units (and 250 units of height) that
 are not fighting themselves there, each to the nearest place it is wanted,
-and none already within 200 units (`bb_coordinator_support`). A player fights when it
+and none already within 200 units (`bb_coordinator_support`). One that is sent stays with
+that teammate until his call is over, however near another one calls, and leaves him only for
+its own fight, which lasts until a second after its last shot there. Calls end with the
+round, also where the next one starts by its timer alone. A player fights when it
 fires and itself saw an enemy within the last second, by the test of the
 [coordinator](#coordinator)'s memory. That goes for the one who calls and for the one who
 might come: a shot at nothing calls nobody, and a bot that fires one on its way goes on to
@@ -854,6 +862,19 @@ frames of played games were put through the coordinator with each rule:
 
 These figures are rebuilt, not measured: shots and views come from the play records, on a grid of
 0.1 s, and the bots of those games did not act on the changed calls.
+
+Until then a helper was chosen anew ten times a second. It turned back to the plan at each burst of
+its own and swapped places with others as they moved. Now it stays, and calls last 3 s instead of
+4, so that bots are sent for the same share of their life. Rebuilt the same way:
+
+| An hour of a bot's life | Chosen anew | Stays |
+| --- | --- | --- |
+| 12 games of version 1 bots: sent, called off or sent to another teammate | 441 ±81 | 259 ±34 |
+| sent out again within a second | 56 ±16 | 8 ±2 |
+| sent to a teammate, of its life | 11.5 ±1.8 % | 11.7 ±1.2 % |
+| 36 games of bots that draw their turns: sent, called off or sent to another teammate | 364 ±40, 398 ±62 | 193 ±14, 207 ±24 |
+| sent out again within a second | 50 ±8, 60 ±13 | 7 ±1, 6 ±1 |
+| sent to a teammate, of its life | 10.0 ±0.8, 10.8 ±1.3 % | 10.1 ±0.7, 10.6 ±1.0 % |
 
 The adapter leads a bot sent there before the coordinator's plan, with `bot_brain_lookout 1`
 its lookout on the enemy its team called; ZBot keeps its way to the region. Before it,
@@ -1021,8 +1042,8 @@ The adapter keeps some of ZBot's judgement over the policy:
 - **Fire.** A learned bot fires only with an enemy it sees now or saw in the
   last half second, or through a wall where it lost one, but not when smoke or
   a flash took it from sight (the library holds fire otherwise; see
-  [the policy](#learned-policy) and [What a bot sees](#what-a-bot-sees)), and never
-  while ZBot sees a teammate in the line of fire. Players in the demos fire
+  [the policy](#learned-policy) and [What a bot sees](#what-a-bot-sees)), and not
+  through a teammate (see [below](#a-teammate-in-the-line-of-fire)). Players in the demos fire
   now and then with no enemy in sight, which in a bot looks like shooting at
   walls and hits teammates. Waiting for the enemy ZBot engages instead held
   bots for ZBot's reaction time, and bots whose ZBot engaged another enemy
@@ -3884,6 +3905,49 @@ that join after it is set, and only for models of version 2: the seed of the oth
 before. The numbers go into features that are always 0 otherwise. A model without a table draws nothing and
 leaves the features as they are.
 
+#### A teammate in the line of fire
+
+No learned bot fires a gun through a teammate, whether its policy, its network or ZBot, which has the
+trigger of a sniper rifle, pressed the key. The adapter looks along the shot, by the view of the command and
+the kick of the gun, for the boxes of the living players, 8 units wider on each side. With a teammate's up to
+800 units ahead and no enemy's before it the key stays up, while the bot turns and walks on. A burst that
+already runs goes on for 0.2 s. The network is told that the key did not go down
+(see [What really happened](#what-really-happened)). Knives and grenades are not concerned, nor is
+a game where everybody is an enemy.
+[`bot_brain_fire.cpp`](../src/cstrike/regamedll/bot_brain_fire.cpp) holds the test.
+
+The numbers are from 824 recordings of professionals. With an enemy in the picture they begin to
+press the trigger so many times a second:
+
+| A teammate in the line | Presses a second |
+| --- | --- |
+| up to 200 units away | 0.93 ±0.18 |
+| 200 to 400 | 0.98 ±0.30 |
+| 400 to 800 | 1.11 ±0.38 |
+| 800 to 1500 | 1.82 ±0.84 |
+| none | 2.90 ±0.09 |
+
+When the line passes a teammate's body under 200 units away by up to 4 units they press 1.43 ±0.35 times a second,
+by 4 to 12 about 1.9, by 12 to 20 2.24 ±0.32. In 188 cases a teammate nearer than 200 units came into the
+line of somebody who held the trigger. Half of them had let go 0.19 s later, against 30 % in 0.2 s without one,
+and half of those teammates were out of the line again by then. ± is two standard errors over recordings.
+
+ZBot's test, which only version 1 bots had, let shots through: it minds teammates only with friendly
+fire on when ZBot presses the trigger itself, goes by the view of the command before, and by a line without
+width against the parts of the body instead of its box.
+
+In six games of 20 minutes each, two on de_dust2, de_inferno and de_nuke, presses with a teammate under
+200 units away in the line:
+
+| An hour of life | Without the check | With it | People |
+| --- | --- | --- | --- |
+| a version 1 bot | 5.6 ±1.9 (18 games) | 0.2 ±0.2 | 2.1 |
+| a bot that draws its turns | 13.6 ±4.9 (6 games) | 0.1 ±0.1 | 2.1 |
+
+A version 1 bot was held back 30 ±16 times an hour, half of them with an enemy in sight, one that draws
+its turns 65 ±12 times. Kills an hour went from 64 by -1.6 ±4.7 and from 46 by -2.1 ±4.6, compared map by
+map. The games without the check of the second kind ran on an older build.
+
 #### What really happened
 
 The game does not always run what the network drew. The planner has the view and the trigger
@@ -3943,10 +4007,11 @@ What the adapter still does, since the network knows nothing of it or the game n
   keys only; the view stays the network's;
 - [grenades](#grenades): the planner picks the throw and has the view and the trigger while it
   throws, and only then, because no grenade leaves the hand otherwise;
+- no shot [through a teammate](#a-teammate-in-the-line-of-fire);
 - no shot or stab where a hostage is in the way, and no step over the edge of a pit on hostage maps.
 
 Left out are the run through quiet places, the step around teammates, the turns to the way
-and to angles to watch, the scope and trigger rules, and every rule that walks a standing bot on.
+and to angles to watch, the scope rules and ZBot's trigger, and every rule that walks a standing bot on.
 
 #### Blocked
 
