@@ -29,6 +29,7 @@ set(CSE_BOTBRAIN_SOURCES
   "${CSE_SDK_DIR}/botbrain/scaled_network.cpp"
   "${CSE_SDK_DIR}/botbrain/sights.cpp"
   "${CSE_SDK_DIR}/botbrain/smoke.cpp"
+  "${CSE_SDK_DIR}/botbrain/stops.cpp"
   "${CSE_SDK_DIR}/botbrain/team.cpp"
   "${CSE_SDK_DIR}/botbrain/threats.cpp"
   "${CSE_SDK_DIR}/botbrain/turn_network.cpp"

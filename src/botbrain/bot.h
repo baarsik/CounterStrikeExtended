@@ -101,6 +101,11 @@ public:
         m_observer.SetReaction(skill.reaction);
     }
 
+    // Whether the bot stops where people stop, as the world's files say (World::StopsAt).
+    void SetStops(bool stops) {
+        m_stops = stops;
+    }
+
     // How many decisions the learned policy has made.
     std::uint32_t Decisions() const {
         return m_decisions;
@@ -191,6 +196,9 @@ private:
     // Writes the decision the recorder has yet to receive; with end, as the
     // last of its episode.
     void FinishRecord(bool end);
+    // Shifts the odds of standing by how open the place is, with no enemy about. ownMoves
+    // says whether the bot moved by its own keys since the last decision.
+    void BiasStops(const bb_player_state &self, float time, float roundStart, bool ownMoves, Bias &bias);
 
     const World &m_world;
     bb_policy m_policy;
@@ -199,6 +207,9 @@ private:
     float m_temperature;
     float m_onset;
     bb_skill m_skill {};
+    bool m_stops = false;
+    // Whether the host moved the bot since the last decision, as a route or a bomb does.
+    bool m_moveOverruled = false;
     Observer m_observer;
     Features m_features {};
     Outputs m_outputs {};

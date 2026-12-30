@@ -121,6 +121,13 @@ cvar_t cv_bot_brain_looks_rein = { g_botBrainLooksReinCVarName, g_botBrainLooksR
 char g_botBrainLooksModelCVarName[] = "bot_brain_looks_model";
 char g_botBrainLooksModelCVarDefault[] = "botbrain/looks.bbintent";
 cvar_t cv_bot_brain_looks_model = { g_botBrainLooksModelCVarName, g_botBrainLooksModelCVarDefault, 0, 0.0f, nullptr };
+// Whether learned bots stop where people stop: with no enemy about, more often and for longer
+// where few enemies would see them, and seldom in the open (maps/<map>.bbopen and
+// botbrain/stops.bbstops); 0 stops as the policy learned, everywhere alike.
+char g_botBrainStopsCVarName[] = "bot_brain_stops";
+char g_botBrainStopsCVarDefault[] = "1";
+cvar_t cv_bot_brain_stops = { g_botBrainStopsCVarName, g_botBrainStopsCVarDefault, 0, 0.0f, nullptr };
+constexpr char StopsPath[] = "botbrain/stops.bbstops";
 // The share of BB_INTENT_GOAL_SECONDS of running that a learned bot's goal
 // leads it along ZBot's path. Players cover about half that distance in that
 // time, stopping and checking corners on the way; a shorter lead slows bots
@@ -239,6 +246,7 @@ struct BrainSlot {
     uint32_t oddsOff = 0;
     uint32_t looksMode = BB_LOOKS_OFF;
     float looksRein = 0.0f;
+    bool stops = false;
     // The bb_skill::reaction the brain plays with: whoever gives it another skill
     // sets this too. At 0 nobody asks what the bot has noticed.
     float reaction = 0.0f;
@@ -634,7 +642,7 @@ uint32_t SeedFor(unsigned int botId, const bb_model *model) {
 }
 
 // Returns the brain of the bot in this slot, recreating it when another bot
-// took the slot or the mode, model, temperature, onset, odds or looks changed since the
+// took the slot or the mode, model, temperature, onset, odds, looks or stops changed since the
 // last command. A new one gets the skill kept for the bot.
 bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     const unsigned int botId = bot->GetID();
@@ -648,8 +656,10 @@ bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     const float looksRein = LooksRein();
     const bool sameLooks =
         slot.looksMode == looksMode && (looksMode != BB_LOOKS_REIN || slot.looksRein == looksRein);
+    const bool stops = cv_bot_brain_stops.value != 0.0f;
     if (slot.brain != nullptr && slot.botId == botId && slot.mode == mode && slot.model == model
-        && slot.temperature == temperature && slot.onset == onset && slot.oddsOff == oddsOff && sameLooks) {
+        && slot.temperature == temperature && slot.onset == onset && slot.oddsOff == oddsOff && sameLooks
+        && slot.stops == stops) {
         return slot.brain;
     }
 
@@ -665,6 +675,7 @@ bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     desc.looks = g_looks;
     desc.looks_mode = looksMode;
     desc.looks_rein = looksRein;
+    desc.stops = stops ? 1 : 0;
     desc.recorder = g_recorder;
     if (mode == BotBrainLearned) {
         desc.skill = SkillFor(bot);
@@ -691,6 +702,7 @@ bb_bot *SlotBrain(BrainSlot &slot, CBot *bot, int mode, const bb_model *model) {
     slot.oddsOff = oddsOff;
     slot.looksMode = looksMode;
     slot.looksRein = looksRein;
+    slot.stops = stops;
     slot.reaction = desc.skill.reaction;
     if (mode == BotBrainLearned) {
         LogSkill(bot, desc.skill);
@@ -2811,9 +2823,15 @@ cse::botbrain_watch::LogPairs BrainSettings() {
         settings.emplace_back("course-plan", "1");
     }
 
+    // Only bots of version 1 stop where people stop, and only on a map with the table for it.
+    const bool isVersion1 = version == 1 || versionT == 1;
+    if (isVersion1) {
+        const bool stops = cv_bot_brain_stops.value != 0.0f && bb_world_has_stops(g_world) != 0;
+        settings.emplace_back("stops", stops ? "1" : "0");
+    }
+
     // Only while bots hold looks, as those of version 1 do.
-    const bool mayLook = version == 1 || versionT == 1;
-    if (mayLook && g_looks != nullptr && WantedLooks() != BB_LOOKS_OFF) {
+    if (isVersion1 && g_looks != nullptr && WantedLooks() != BB_LOOKS_OFF) {
         char value[MaxValueLength];
         settings.emplace_back("looks", std::to_string(WantedLooks()));
         std::snprintf(value, sizeof(value), "%g", static_cast<double>(LooksRein()));
@@ -3889,6 +3907,7 @@ void BotBrain_RegisterCVars() {
     CVAR_REGISTER(&cv_bot_brain_looks);
     CVAR_REGISTER(&cv_bot_brain_looks_rein);
     CVAR_REGISTER(&cv_bot_brain_looks_model);
+    CVAR_REGISTER(&cv_bot_brain_stops);
     CVAR_REGISTER(&cv_bot_brain_pace);
     CVAR_REGISTER(&cv_bot_brain_rollout);
     CVAR_REGISTER(&cv_bot_brain_play);
@@ -3908,8 +3927,8 @@ void BotBrain_RegisterCVars() {
 
 namespace {
 
-// What bots know of the map from its recordings: of grenades, and of where to look. A file that does
-// not fit it is refused, and the bots play as without it.
+// What bots know of the map from its recordings: of grenades, of where to look and of where to
+// stop. A file that does not fit it is refused, and the bots play as without it.
 void LoadMapTables(const std::string &mapName) {
     if (!g_worldHasMap) {
         return;
@@ -3917,13 +3936,19 @@ void LoadMapTables(const std::string &mapName) {
 
     using LoadTable = bb_result (*)(bb_world *, const uint8_t *, uint32_t);
     const std::pair<const char *, LoadTable> tables[] = { { ".bbpresence", bb_world_load_presence },
-        { ".bbnadeplaces", bb_world_load_nade_places }, { ".bbplaces", bb_world_load_places } };
+        { ".bbnadeplaces", bb_world_load_nade_places }, { ".bbplaces", bb_world_load_places },
+        { ".bbopen", bb_world_load_open_places } };
     for (const auto &[extension, load] : tables) {
         const std::string path = "maps/" + mapName + extension;
         const GameFile file(path);
         if (file.Size() != 0 && load(g_world, file.Data(), file.Size()) != BB_OK) {
             CONSOLE_ECHO("bot_brain: %s is broken or was built for another version of the map\n", path.c_str());
         }
+    }
+
+    const GameFile stops(StopsPath);
+    if (stops.Size() != 0 && bb_world_load_stops(g_world, stops.Data(), stops.Size()) != BB_OK) {
+        CONSOLE_ECHO("bot_brain: %s is broken or of another version\n", StopsPath);
     }
 }
 

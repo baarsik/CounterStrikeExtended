@@ -466,15 +466,16 @@ should pass over keys it does not know.
   models' files, `0` for none. `type` is the [type](#zbot-or-bbot) of the bots in the
   game and `brain` how they play, which is always `2` for `bbot`, whatever `bot_brain`
   says. A new such cvar belongs in the table of `BrainSettings` in the adapter.
-  `looks`, `looks-rein` and `looks-model` are there only with `bot_brain_looks` on.
+  `looks`, `looks-rein` and `looks-model` are there only with `bot_brain_looks` on. `stops` is `1` where
+  bots [stop where people stop](#stops) and `0` with `bot_brain_stops 0` or without the files for it.
   `model-version`, `model-t-version` (`0` for no such model) and `decision-rate`, how often
   a second the model decides, are there only when one is a [model that draws
   turns](#models-that-draw-turns), and `seed` only then and with `bot_brain_seed` set. Without it the
   line `start` has the seed. Where the terrorists have a model of their own, theirs is
   `decision-rate-t` and the first the CTs'. `places` is there only when one is told of
   [places](#places): `table`, or `shape` on a map without a table. `course-plan` is there, as `1`, only
-  when a coordinator goes by [where its bots went](#where-its-bots-went). Bots of a model that draws turns leave out `looks`, `odds-off`, `pace`, `onset`,
-  `hurry`, `sidestep` and `lookout`.
+  when a coordinator goes by [where its bots went](#where-its-bots-went). Bots of a model that draws
+  turns leave out `looks`, `stops`, `odds-off`, `pace`, `onset`, `hurry`, `sidestep` and `lookout`.
 - `start` comes once a map, after `settings`, where a model [draws turns](#models-that-draw-turns) and
   `bot_brain_seed` is `0`. `seed` is the number that the server took from the clock as it started: given to
   `bot_brain_seed`, it brings back the habits of the bots' first lives. Only the log tells it.
@@ -906,12 +907,13 @@ How to choose:
 
 ##### What bbot is made of
 
-The game comes with one bbot, tested as a whole in 12 games at Expert:
+The game comes with one bbot, tested as a whole in 12 games at Expert, all but its stops, which came later:
 
 | Part | File or setting |
 | --- | --- |
 | The policy: movement, fire, and the view in fights | `botbrain/policy.bbmodel` |
 | [Held looks](#looks): where bots look while no enemy is about, and how they turn there | `botbrain/looks.bbintent`, `bot_brain_looks 2` |
+| [Stops](#stops): where bots stand still while no enemy is about, for de_dust2, de_inferno, de_nuke and de_train | `maps/<map>.bbopen`, `botbrain/stops.bbstops`, `bot_brain_stops 1` |
 | Where a team goes | `botbrain/coordinator.bbteam`, `bot_brain_team 1` |
 | Where enemies [show up](#threats), and [likely are](#presence) at a time of the round, for de_dust2, de_inferno, de_nuke and de_train | `maps/<map>.bbthreat`, `maps/<map>.bbpresence` |
 | Grenades only at places where enemies are likely, planned from where the bot will be | `bot_brain_grenade_presence 1`, `bot_brain_grenade_lead 1` |
@@ -945,6 +947,7 @@ bot_brain_sidestep 1
 bot_brain_hurry 1
 bot_brain_lookout 1
 bot_brain_looks 0
+bot_brain_stops 0
 bot_brain_grenade_presence 0
 bot_brain_grenade_lead 0
 ```
@@ -954,7 +957,8 @@ wants the old settings or the new ones and says nothing about it: an older polic
 starts to turn and move far more often than people do. A policy file
 of another version is refused, no bbot joins, and the console says so.
 Without `looks.bbintent` bots play on and the policy turns their view; the console says that once a map. Without
-a map's `.bbpresence` grenades go by the other conditions alone.
+a map's `.bbpresence` grenades go by the other conditions alone. Without its `.bbopen`, or without
+`stops.bbstops`, bots stop as the policy learned. The console names a file that is broken or does not fit the map.
 
 ZBot, `bot_type zbot`, is still the default and is not touched by any of this.
 
@@ -1586,6 +1590,9 @@ under [Looks](#looks); games with the changed looks are told of there too.
 Changing them restarts every bot's brain. While bots have looks, the server's log
 names `looks`, `looks-rein` and the file's checksum `looks-model` in its settings. On an Apple
 processor a look takes about 20 microseconds of a decision and the hand 3, against 13 for the policy's network.
+
+`bot_brain_stops` (default `1`) lets learned bots [stop where people stop](#stops); `0` leaves it to the
+policy, which stops everywhere alike. Changing it restarts every bot's brain.
 
 `bot_brain_pace` (default `1`) is the share of six seconds of running that a
 learned bot's goal leads it along ZBot's path. Players cover less than half
@@ -3124,6 +3131,78 @@ terrorists and then for counter-terrorists. A cell has a byte per bin, the share
 last bin holds everything from 100 s on. Files of another CRC, area count or size are
 refused.
 
+### Stops
+
+People stop where few enemies would see them. The policy stops everywhere alike, and its bots stood
+too often and too long in the open. With `bot_brain_stops 1` a bot of a version 1 model that knows of no enemy
+stops at people's places, and as often in all as before.
+
+A file of open places, `maps/<map>.bbopen`, tells how open each place is. For either team it takes 300
+places of enemies under way (faster than 100 units a second, 8 to 100 s into a round, alike many from every
+recording) and counts from how many of them there is a clear line to the eyes of a man who stands at the
+place. The least open places, at which people do 40 % of their walking, are covered, the 20 % most open ones are
+open, and the rest is between. The file has cells of 100 × 100 units and 90 in height, by a player's feet.
+
+`botbrain/stops.bbstops`, one for every map, has 12 factors: for beginning to stand and for going
+on, from 10 to 30 s into a round and later, under cover, between and in the open. The first
+scales the odds of letting go of the last movement key, the second those of pressing one again. They apply only to
+the bot's own keys, and not:
+
+- in the first 10 s of a round, or when its age is not known;
+- while the bot knows of an enemy, which it does for 5 s after it saw or heard one or was told of it, and no
+  longer once that one is dead;
+- on a ladder, with a grenade in hand, or after a decision whose movement keys the server replaced, as
+  where the route leads, or while it plants or defuses;
+- where nobody was in the recordings.
+
+With factors of 1 or `bot_brain_stops 0` a bot sends the same commands as before, to the last bit.
+
+[`tools/botbrain_stops.py`](../tools/botbrain_stops.py) makes both files, from recordings of HLTV or
+spectators and from play records:
+
+```sh
+python3 tools/botbrain_stops.py open --maps maps/ --output maps/ hltv/*.bbsnap
+python3 tools/botbrain_stops.py count --maps maps/ --output people.json hltv/*.bbsnap
+python3 tools/botbrain_stops.py count --maps maps/ --output before.json before/*.bbplay
+python3 tools/botbrain_stops.py factors people.json before.json stops.bbstops
+```
+
+`count` counts stands: slower than 20 units a second for at least 1 s, with no enemy in a clear line in the last
+3 s or the next one. `factors` takes people's rates of beginning and leaving, scaled so that the bots
+would begin and leave as many stands as they did, and divides them by the bots' own. A key
+let go of is no stand yet, so play with the file, count again, and correct it:
+
+```sh
+python3 tools/botbrain_stops.py factors people.json before.json next.bbstops --played after.json --from stops.bbstops
+```
+
+The shipped files come from 61 to 69 HLTV recordings a map and three rounds of simulated games on de_dust2,
+de_inferno and de_nuke. In 54 other simulated games of 6 minutes, against the same games without them:
+
+| | Without | With | People |
+| --- | --- | --- | --- |
+| 20 s stretches with 2 s or more of standing in the open | 16.3 % | 11.6 % (−4.6 ± 1.8) | 5.1 % |
+| Of the time standing, in the open | 35.0 % | 22.9 % (−11.7 ± 3.7) | 4.0 % |
+| Standing, of the time with no enemy about | 16.5 % | 16.7 % (+0.1 ± 1.1) | 37.7 % |
+| Mean length of a stand | 2.7 s | 2.7 s | 5.7 s |
+
+The first two rows go by enemy places from other recordings than those of the files. Hits, kills, planted bombs and
+bots in each other's way did not change. No games on a server were played with them yet.
+
+Bots still stand half as long at a time as people. The factors hold for 38 % of their quiet standing from 10 to
+30 s into a round and 56 % of it later, since bots often still know of an enemy they heard or were told of, and a
+third of their stands ends when the server frees a bot that gets nowhere.
+
+Both files are little-endian. Files of another version, size or map, or with a factor below 0.25 or above 4, are
+refused, the console says so, and bots stop as they learned.
+
+| File | Bytes | Layout |
+| --- | --- | --- |
+| `.bbopen` | 64 | The magic "BBOPENPL" (0), then u32: version (8: 1), map CRC (12), places of enemies (16: 300), units a cell (20: 100) and in height (24: 90); i32[3] the grid's first cell (28), u32[3] its cells each way (40), at most 1024; u32: the most places that see a covered cell (52) and one between (56), recordings (60) |
+| | 1 a cell | For terrorists and then for counter-terrorists, x first, then y and z: how many of the 300 places see the cell, the mean over up to 6 spots in it; 255 where nobody was |
+| `.bbstops` | 32 | The magic "BBSTOPS\0" (0), then u32: version (8: 1), ages of the round (12: 2), classes (16: 3) |
+| | 48 | f32 factors: of beginning, then of going on; for each the earlier age first, and in it covered, between, open |
+
 ### Places
 
 Where to look depends on the place, and walls alone do not tell it. A table of places holds what
@@ -4337,17 +4416,18 @@ last bit. Compare the [rollout](#rollout-file) too: the text shows only what the
 bot did, and a small change of the odds seldom changes that, while the rollout
 has what the bot saw at each decision and how its rules shifted the odds. It is
 about 40 MB for a match, and recording it changes nothing of what the bot does.
-The bot has the temperature, the onset, the rules left out and the mode of looks that servers give it by default,
-and its route their default movement flags. The maps directory is the one `--train` takes. The coordinators use
-the model `coordinator.bbteam` in the policy's folder, and the bot the looks in `looks.bbintent` there. To replay an
-older policy without looks, keep it in a folder without that file. A model that is told of [places](#places)
+The bot has the temperature, the onset, the rules left out, the mode of looks and the stops that servers give it
+by default, and its route their default movement flags. The maps directory is the one `--train` takes. The
+coordinators use the model `coordinator.bbteam` in the policy's folder, and the bot the looks in `looks.bbintent` and the
+[stops](#stops) in `stops.bbstops` there, with `<map>.bbopen` from the maps directory. To replay an
+older policy without them, keep it in a folder without those files. A model that is told of [places](#places)
 gets the map's table, `<map>.bbplaces`, from the maps directory if it is there; one that does not fit the map
 ends the replay. For other models that file is not read. The tool says whether it
 found those and the map's threats, whether the model was told of places `by table` or `by shape` (or `not
 used`), and for how many decisions the bot had a
 threat place to watch, an enemy in sight, one it had just lost, one it knew of,
 a lookout point, a way to where the coordinator sent it, a teammate to support
-and a bomb site to rotate to: files that are equal
+and a bomb site to rotate to, or was where people stop more or less often: files that are equal
 say nothing about a rule whose count is 0. `--seed` changes the bot's seed, 1.
 
 Each frame is one line:

@@ -73,6 +73,13 @@ counted from 172 to 679 recordings that show every player. Learned bots throw
 grenades ahead only where one is likely. It holds shares only, fits the same map
 and navigation files, and without it grenades go by the other conditions alone.
 
+`cstrike/maps/<map>.bbopen` holds, for the same four maps, how many of 300 places
+where enemies usually are see each place where players were, counted from 61 to
+69 HLTV recordings a map. `cstrike/botbrain/stops.bbstops` holds, for every map, 12
+factors by which learned bots stop more often and longer under cover and less in
+the open. Both hold numbers only, no recording and no player.
+`tools/botbrain_stops.py` makes them, and `bot_brain_stops 0` leaves them unused.
+
 `cstrike/maps/<map>.bbways` holds, for de_dust2 and de_nuke, 77 and 39 jumps and
 drops that players were seen to make in 851 and 706 of those demos and that the
 generated navigation does not find. It holds positions only, no recording and no

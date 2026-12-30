@@ -8,21 +8,23 @@
 namespace cse::botbrain::demo {
 
 // What servers give their learned bots, the defaults of bot_brain_temperature,
-// bot_brain_onset, bot_brain_odds_off and bot_brain_looks
+// bot_brain_onset, bot_brain_odds_off, bot_brain_looks and bot_brain_stops
 // (src/cstrike/regamedll/bot_brain_adapter.cpp). Keep them alike.
 constexpr float ServerTemperature = 1.0f;
 constexpr float ServerOnset = 1.0f;
 constexpr std::uint32_t ServerOddsOff =
     BB_ODDS_WALL | BB_ODDS_LOOSE_FIRE | BB_ODDS_TRAVEL | BB_ODDS_QUIET_PITCH;
 constexpr bb_looks_mode ServerLooks = BB_LOOKS_STEER;
+constexpr std::uint32_t ServerStops = 1;
 
 struct ReplayInput {
     // A policy; the coordinator model "coordinator.bbteam" and the held looks
-    // "looks.bbintent" beside it are used when they are there, as servers use them.
+    // "looks.bbintent" beside it are used when they are there, as servers use them, and so is
+    // "stops.bbstops", which tells where bots stop.
     std::string modelPath;
     std::string snapshotPath;
-    // Holds <map>.bsp, <map>.nav and optionally <map>.bbthreat and <map>.bbplaces, the table of places, which
-    // is read only for a model that is told of them.
+    // Holds <map>.bsp, <map>.nav and optionally <map>.bbthreat, <map>.bbopen (how open its places are) and
+    // <map>.bbplaces, the table of places, which is read only for a model that is told of them.
     std::string mapsDirectory;
     // The bot's; the coordinators keep their own.
     std::uint32_t seed = 1;
@@ -58,6 +60,8 @@ struct ReplayStats {
     // to a bomb site the enemy hit.
     std::uint64_t supports = 0;
     std::uint64_t rotations = 0;
+    // Decisions where the bot stopped more or less often than it learned, for how open the place is.
+    std::uint64_t stops = 0;
 };
 
 // Puts a learned bot in the recorder's place in every frame of a recording,

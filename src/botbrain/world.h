@@ -15,6 +15,7 @@
 #include "places.h"
 #include "presence.h"
 #include "smoke.h"
+#include "stops.h"
 #include "threats.h"
 #include "vec3.h"
 
@@ -95,6 +96,26 @@ public:
 
     const PlaceTable &Places() const {
         return m_places;
+    }
+
+    // Loads how open each place is, learned on the loaded map; without map data or on
+    // failure no place is known and error says why.
+    bool LoadOpenPlaces(const std::uint8_t *data, std::size_t size, std::string &error);
+
+    // Loads how much more or less often bots stop where it is open or not, for every
+    // map; on failure they stop as they learned and error says why.
+    bool LoadStops(const std::uint8_t *data, std::size_t size, std::string &error) {
+        return m_stops.Load(data, size, error);
+    }
+
+    bool KnowsStops() const {
+        return m_openPlaces.Loaded() && m_stops.Loaded();
+    }
+
+    // The factors on the odds that a bot of team with its feet there begins to stand
+    // and goes on, so long after the freeze time ended; 1 without both files.
+    StopFactors StopsAt(int team, const Vec3 &feet, float roundSeconds) const {
+        return m_stops.At(m_openPlaces.ClassAt(team, feet), roundSeconds);
     }
 
     // Loads where people throw grenades, recorded on the loaded map; without map
@@ -201,6 +222,8 @@ private:
     PresenceMap m_presence;
     PlaceTable m_places;
     NadePlaces m_nadePlaces;
+    OpenPlaces m_openPlaces;
+    StopTable m_stops;
 };
 
 } // namespace cse::botbrain

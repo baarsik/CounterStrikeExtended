@@ -322,6 +322,14 @@ that. Every refusal that lasts must have a reason that names what is missing and
 chat line, and nothing else may have one. For a `.nav` that does not fit the map the reason
 says to delete it.
 
+`stops_tests` checks where learned bots stop: how open each place of a small grid is, the factors for each age
+of the round, that broken files and those of another map are refused, how much more or less often keys drawn from
+even odds end in a stand or end one, and bots that play in the room. With factors of 1, with the setting off, with
+one of the two files, in a round of unknown age and on a map loaded anew they send the same commands as without
+any of it, to the bit. The rule stays out of the first 10 s, and off ladders, grenades, moves of the host's,
+places nobody was at and enemies the bot knows of. It comes back after a move of the host's, once an enemy is dead
+and 5 s after the bot lost sight of one.
+
 `skill_tests` compiles `src/cstrike/regamedll/bbot_skill.cpp`, which reads the lines that say
 how good learned bots are at each difficulty, without GameDLL code. It checks the four
 built-in lines, that the settings' default texts say the same to the last bit, words in any

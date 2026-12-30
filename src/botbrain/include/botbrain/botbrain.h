@@ -227,6 +227,11 @@ typedef struct bb_bot_desc {
     // look, up to 1; 0 (the zero-initialized default) means 0.3. Negative and
     // non-finite values and those above 1 are refused.
     float looks_rein;
+    // BB_POLICY_LEARNED with a model of version 1 only: with 1, and no enemy about, the bot
+    // stops more often under cover and less in the open, and goes on sooner there, as
+    // the world's files say (bb_world_load_open_places and bb_world_load_stops; nothing
+    // without both). 0 stops as the model learned; other values are refused.
+    uint32_t stops;
 } bb_bot_desc;
 
 // Parts of a bot's command a host can replace with its own.
@@ -371,6 +376,14 @@ bb_result bb_world_load_places(bb_world *world, const uint8_t *data, uint32_t si
 // Whether the world was given that.
 int bb_world_has_places(const bb_world *world);
 
+// Gives the world how open each place is to where enemies usually are (a .bbopen file
+// built for the same map), and what bots with bb_bot_desc::stops make of it (a .bbstops
+// file, for every map); as bb_world_load_presence, but that the second needs no map data.
+bb_result bb_world_load_open_places(bb_world *world, const uint8_t *data, uint32_t size);
+bb_result bb_world_load_stops(bb_world *world, const uint8_t *data, uint32_t size);
+// Whether the world was given both.
+int bb_world_has_stops(const bb_world *world);
+
 // Models are learned policies, independent of maps. Destroy every bot that
 // uses a model before the model.
 bb_result bb_model_create(const uint8_t *data, uint32_t size, bb_model **out_model);
@@ -457,6 +470,7 @@ typedef enum bb_decision_basis {
     BB_BASIS_ENEMY_LOST = 1u << 2,        // an enemy it just lost sight of, and where it should be now
     BB_BASIS_ENEMY_KNOWN = 1u << 3,       // an enemy out of sight, and where it would come into it
     BB_BASIS_LOOK = 1u << 4,              // a held look (bb_bot_desc::looks)
+    BB_BASIS_STOPS = 1u << 5,             // with no enemy about, a place people stop at more or less (stops)
 } bb_decision_basis;
 
 // The bb_decision_basis bits of the bot's latest decision, to tell what a replay
