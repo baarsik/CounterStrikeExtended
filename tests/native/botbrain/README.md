@@ -89,6 +89,9 @@ A player whom hostages follow goes up steps rather than by a crouch jump or a la
 takes those where there is no other way, still jumps onto a low box, and its route plans
 anew when hostages begin or cease to follow.
 
+Between turned walls no way cuts a corner, and a player that is led along it is on
+time.
+
 Learned ways are checked over a gap that lies in none of the generator's
 directions: without the way nothing leads over it, with it a simulated player
 that a route leads lands from eight directions, standing and running, runs

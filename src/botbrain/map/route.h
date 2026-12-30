@@ -372,7 +372,7 @@ private:
     // Update without that.
     void Lead(const NavGraph &graph, const RouteInput &input, RouteOutput &output, const Bsp *map, NavLive *live);
     // Toward the next point of the way (degrees).
-    float WayYaw(const Vec3 &feet) const;
+    float WayYaw(const RouteInput &input, const Bsp *map, const NavLive *live);
     // Finds the step of the path the bot has to take next, from the area it
     // stands in. The walks it has taken since are not blocked.
     void FollowPath(const NavGraph &graph, const RouteInput &input, NavLive &live);
@@ -583,6 +583,10 @@ private:
     // updates at the same time, before the first of them.
     float m_sinceUpdate = 0.0f;
     Vec3 m_feet;
+    // Where its way last led it, in degrees.
+    float m_wayYaw = 0.0f;
+    // Whether a wall keeps it from every place of its line.
+    bool m_wallAhead = false;
     // For Flight: where the bot stood in the update before, whether on the ground and
     // since when (long ago when nobody saw it land), and whether the route had it jump.
     Vec3 m_lastFeet;

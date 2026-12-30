@@ -242,6 +242,16 @@ struct NavWaypoint {
     NavModels breaks {};
 };
 
+// Walks a player's body, ducked, from feet straight toward a place, up and down steps and
+// slopes, as far as it comes and no farther than most units. Whether it gets that far; end
+// is where its feet are then. A wall stops it, and so does a ledge it would fall off. What
+// players can break is a wall too, unless brushes tells that it is gone.
+bool WalksStraight(const Bsp &map, const Vec3 &feet, const Vec3 &place, float most, Vec3 &end,
+    const NavBrushes *brushes = nullptr);
+
+// Whether a player at feet walks straight to a place on the ground.
+bool IsWalkClear(const Bsp &map, const Vec3 &feet, const Vec3 &place, const NavBrushes *brushes = nullptr);
+
 // How the graph is generated.
 struct NavBuildParams {
     // Spacing of the ground samples; a player's origin is sampled at each.
@@ -409,9 +419,10 @@ public:
     // ground between which a straight walk stays on the path's areas, with
     // each special move's takeoff and landing kept, and the ends of the first
     // link in whose way each brush stands. The first point is start and the
-    // last goal.
+    // last goal. With map no walk between two points runs into the corner of a
+    // wall, unless every way the path has does; brushes as in WalksStraight.
     static void Smooth(const Vec3 &start, const Vec3 &goal, const std::vector<NavStep> &path,
-        std::vector<NavWaypoint> &points);
+        std::vector<NavWaypoint> &points, const Bsp *map = nullptr, const NavBrushes *brushes = nullptr);
 
     // Seconds to the goal area from every area for ability, by the links
     // that lead there (infinite where they do not) with nothing broken and no

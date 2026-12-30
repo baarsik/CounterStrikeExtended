@@ -196,12 +196,19 @@ jump height, as `World::BuildGraph` does for every world the server creates
   that explodes and one the world was not told of are walls until they are
   gone. `Smooth` pulls a path
   tight through the area boundaries (the simple stupid funnel algorithm),
-  keeping each special move's takeoff and landing.
+  keeping each special move's takeoff and landing. The boundaries are where the
+  middles of bodies were tried, 16 units apart, so a tight line may still cut a
+  wall's corner. Given the map, `Smooth` moves a ducked body along each line
+  (`WalksStraight`) and has the way go round what is hit: up to 40 units aside, or
+  through the middles of the boundaries.
 
 [`map/route.h`](../src/botbrain/map/route.h) leads one bot along such a path
 (`bb_route_*` in the interface): it plans for the bot's movement, replans when
 the destination moves, the bot strays or falls, and every three seconds, and
-gives the goal a distance ahead along the way. Walking stays the policy's;
+gives the goal a distance ahead along the way. Before a corner the bot heads for that
+until the way behind it is clear. Beside its line, with a wall between it and the next
+point, it is led back onto the line, and if a wall hides all of that it gets a new way
+after half a second. Walking stays the policy's;
 through a jump, crouch jump, gap, drop, ladder, lift or teleport the route moves the bot
 itself, from the takeoff to the landing, jumping at the edge and ducking in
 the air where the move needs it, and aims the view on ladders. A drop off

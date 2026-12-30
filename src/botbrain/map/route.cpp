@@ -21,6 +21,15 @@ constexpr float RetrySeconds = 1.0f;
 // A walking point is reached this near it.
 constexpr float ArriveDistance = 24.0f;
 constexpr float ArriveHeight = 48.0f;
+// So is one before a corner that is still in the way, or the bot's line, off which a
+// wall keeps it from its next point.
+constexpr float CornerReached = 4.0f;
+// How far ahead a bot on foot looks for a wall in its way: as far as it runs in a quarter
+// of a second, at the default speed.
+constexpr float WallLookahead = 64.0f;
+// Where a wall is in the way to every place of its line, a new way leads the bot out, at
+// most so often.
+constexpr float WallSeconds = 0.5f;
 // A special move starts this near its takeoff.
 constexpr float TakeoffDistance = 48.0f;
 constexpr float TakeoffHeight = 40.0f;
@@ -622,6 +631,35 @@ bool IsWalledOff(const Vec3 &feet, const Vec3 &place, const Bsp *map) {
         return way.startSolid || way.fraction < 1.0f;
     };
     return isBlocked(LineLift) && isBlocked(StepHeight);
+}
+
+// Whether a player at feet can walk toward a place, as far as it looks ahead.
+bool IsClearAhead(const Vec3 &feet, const Vec3 &place, const Bsp *map, const NavBrushes *brushes) {
+    Vec3 end;
+    return map == nullptr || WalksStraight(*map, feet, place, WallLookahead, end, brushes);
+}
+
+// Finds where a player at feet gets on toward the next point of its way: there, or where a
+// wall is in the way beside its line, which goes round that, back onto the line as far on as
+// it can.
+bool FindClearPlace(const Vec3 &feet, const Vec3 &corner, Vec3 next, const Bsp *map, const NavBrushes *brushes,
+    Vec3 &place) {
+    place = next;
+    if (IsClearAhead(feet, next, map, brushes)) {
+        return true;
+    }
+
+    const float length = Length2D(next - corner);
+    const float along = std::clamp(Along(corner, next, feet), 0.0f, 1.0f);
+    const float step = length > 0.0f ? WallLookahead / length : 1.0f;
+    for (const float share : { along + step, along + step * 0.5f, along }) {
+        place = corner + (next - corner) * std::min(share, 1.0f);
+        if (Length2D(place - feet) > CornerReached && IsClearAhead(feet, place, map, brushes)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // Whether the map has a floor under a player at feet, standing or ducked, not
@@ -1283,7 +1321,7 @@ void Route::Plan(const NavGraph &graph, const RouteInput &input, const Bsp *map,
         return;
     }
 
-    NavGraph::Smooth(input.feet, m_goal, m_path, m_points);
+    NavGraph::Smooth(input.feet, m_goal, m_path, m_points, map, query.brushes);
     m_next = std::min<std::size_t>(1, m_points.size());
 }
 
@@ -1362,7 +1400,16 @@ void Route::Advance(const NavGraph &graph, const RouteInput &input, const Bsp *m
         const bool near =
             (Length2D(input.feet - to) <= arriveDistance && std::fabs(input.feet.z - to.z) <= ArriveHeight)
             || (startsWay && IsByLift(graph, m_points[m_next + 1].key, input.feet, map));
-        if (!near && Along(from, to, input.feet) < 1.0f) {
+        const bool passed = Along(from, to, input.feet) >= 1.0f;
+        if (!near && !passed) {
+            break;
+        }
+
+        // Round a corner the bot goes on to that until the way on is clear: from before
+        // it, it would run into the wall.
+        const bool bends = m_next + 1 < m_points.size() && !Special(m_points[m_next + 1].move);
+        if (bends && !passed && Length2D(input.feet - to) > CornerReached
+            && !IsClearAhead(input.feet, m_points[m_next + 1].point, map, live != nullptr ? &live->brushes : nullptr)) {
             break;
         }
 
@@ -3035,8 +3082,19 @@ void Route::LeaveLadder(const NavGraph &graph, const RouteInput &input, const Bs
     }
 }
 
-float Route::WayYaw(const Vec3 &feet) const {
-    return YawTo(feet, m_next < m_points.size() ? m_points[m_next].point : m_points.back().point);
+float Route::WayYaw(const RouteInput &input, const Bsp *map, const NavLive *live) {
+    m_wallAhead = false;
+    if (m_next == 0 || m_next >= m_points.size()) {
+        return YawTo(input.feet, m_points[std::min(m_next, m_points.size() - 1)].point);
+    }
+
+    Vec3 place = m_points[m_next].point;
+    // What the bot is about to break is no wall to go round.
+    const bool walks =
+        input.onGround && !Special(m_points[m_next].move) && !IsObstacle(m_points[m_next], live);
+    const NavBrushes *brushes = live != nullptr ? &live->brushes : nullptr;
+    m_wallAhead = walks && !FindClearPlace(input.feet, m_points[m_next - 1].point, place, map, brushes, place);
+    return YawTo(input.feet, m_wallAhead ? m_points[m_next].point : place);
 }
 
 void Route::FollowPath(const NavGraph &graph, const RouteInput &input, NavLive &live) {
@@ -3082,7 +3140,7 @@ void Route::FollowPath(const NavGraph &graph, const RouteInput &input, NavLive &
 bool Route::PushesInVain(const RouteInput &input, const RoutePush &push) const {
     constexpr float FullTurn = 360.0f;
     if (m_points.empty() || m_special || !input.onGround || input.onLadder || !(push.speed > 0.0f)
-        || !(std::fabs(std::remainder(push.yaw - WayYaw(input.feet), FullTurn)) <= OnWayDegrees)) {
+        || !(std::fabs(std::remainder(push.yaw - m_wayYaw, FullTurn)) <= OnWayDegrees)) {
         return false;
     }
 
@@ -3307,7 +3365,8 @@ void Route::Lead(const NavGraph &graph, const RouteInput &input, RouteOutput &ou
         const bool escorts = live != nullptr && (input.flags & BB_MOVEMENT_ESCORTS) != 0;
         bool replan = Length(m_goal - m_plannedGoal) > GoalMoveDistance || escorts != m_plannedEscorts
             || since >= (m_points.empty() ? RetrySeconds : ReplanSeconds)
-            || (live != nullptr && live->brushes.Version() != m_plannedVersion && since >= RetrySeconds);
+            || (live != nullptr && live->brushes.Version() != m_plannedVersion && since >= RetrySeconds)
+            || (m_wallAhead && since >= WallSeconds);
         if (!replan && m_next > 0 && m_next < m_points.size()) {
             const Vec3 &from = m_points[m_next - 1].point;
             const Vec3 &to = m_points[m_next].point;
@@ -3376,7 +3435,8 @@ void Route::Lead(const NavGraph &graph, const RouteInput &input, RouteOutput &ou
     output.hasPath = true;
     Vec3 point = m_points.back().point;
     float remaining = Length(point - input.feet);
-    float yaw = WayYaw(input.feet);
+    m_wayYaw = WayYaw(input, map, live);
+    float yaw = m_wayYaw;
     if (m_next < m_points.size()) {
         const Vec3 &from = m_points[m_next - 1].point;
         const Vec3 &to = m_points[m_next].point;

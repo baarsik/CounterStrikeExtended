@@ -1351,6 +1351,169 @@ void TestRouteClosures() {
     }
 }
 
+// Walls the ways of a room bend round, some of them turned.
+std::vector<std::uint8_t> CornersMap() {
+    constexpr float WallTop = 200.0f;
+    return BoxesMap({
+        { 80.0f, -500.0f, 120.0f, -260.0f, WallTop },
+        { 180.0f, -380.0f, 320.0f, -340.0f, WallTop, 0.5f },
+        { 100.0f, -160.0f, 180.0f, 60.0f, WallTop },
+        { 260.0f, -220.0f, 300.0f, 100.0f, WallTop, -0.3f },
+        { 380.0f, -60.0f, 510.0f, -20.0f, WallTop },
+        { 160.0f, 180.0f, 300.0f, 260.0f, WallTop, 0.8f },
+        { 360.0f, 140.0f, 400.0f, 440.0f, WallTop },
+    });
+}
+
+// Whether a player can walk from each point of a way to the next, straight.
+bool IsWayClear(const Bsp &map, const std::vector<NavWaypoint> &points) {
+    bool clear = true;
+    for (std::size_t index = 1; index < points.size(); index++) {
+        const bool walks = points[index].move == NavMove::Walk || points[index].move == NavMove::Crouch;
+        clear = clear && (!walks || IsWalkClear(map, points[index - 1].point, points[index].point));
+    }
+
+    return clear;
+}
+
+// A way pulled tight leaves a body's width to the corners it bends round, and a player
+// that keeps to it, or presses a little off it, is never held up by one.
+void TestCorners() {
+    constexpr float Spacing = 90.0f;
+    constexpr float West = 30.0f;
+    constexpr float Edge = 480.0f;
+    constexpr float RunSpeed = 250.0f;
+    // To get going, and round the corners.
+    constexpr float SpareSeconds = 2.0f;
+    constexpr std::size_t PairStep = 7;
+    Walker walker(CornersMap(), WestStart);
+    walker.followsYaw = true;
+    std::vector<Vec3> places;
+    for (float x = West; x <= Edge; x += Spacing) {
+        for (float y = -Edge; y <= Edge; y += Spacing) {
+            const Vec3 middle(x, y, StandingHalfHeight + 1.0f);
+            if (!walker.map.Trace(middle, middle, Hull::Standing, TraceMask::Navigation).startSolid) {
+                places.push_back(Vec3(x, y, 0.0f));
+            }
+        }
+    }
+
+    const NavAbility ability = NavAbility::From(MovementParams());
+    int clipped = 0;
+    int cut = 0;
+    int late = 0;
+    std::size_t pair = 0;
+    for (const Vec3 &from : places) {
+        for (const Vec3 &to : places) {
+            std::vector<NavStep> path;
+            std::vector<NavWaypoint> blind;
+            std::vector<NavWaypoint> points;
+            if (pair++ % PairStep != 0 || SamePoint(from, to) || !walker.graph.FindPath(from, to, ability, path)) {
+                continue;
+            }
+
+            NavGraph::Smooth(from, to, path, blind);
+            NavGraph::Smooth(from, to, path, points, &walker.map);
+            clipped += IsWayClear(walker.map, blind) ? 0 : 1;
+            cut += IsWayClear(walker.map, points) ? 0 : 1;
+            float length = 0.0f;
+            for (std::size_t index = 1; index < points.size(); index++) {
+                length += Length2D(points[index].point - points[index - 1].point);
+            }
+
+            walker.Place(from);
+            walker.route = Route();
+            walker.route.SetGoal(to);
+            const float end = walker.time + length / RunSpeed + SpareSeconds;
+            while (!walker.At(to) && walker.time < end) {
+                walker.Frame();
+            }
+
+            late += walker.At(to) ? 0 : 1;
+        }
+    }
+
+    // Without the map the lines do cut corners here.
+    CHECK(clipped > 0);
+    CHECK(cut == 0);
+    CHECK(late == 0);
+}
+
+// What a body can walk straight over, and how far it gets.
+void TestWalksStraight() {
+    constexpr float Step = 18.0f;
+    constexpr float Endless = 10000.0f;
+    const std::vector<std::uint8_t> file = BoxesMap({
+        // A steep stair: two of its steps are less than a sample apart.
+        { 200.0f, 100.0f, 210.0f, 300.0f, Step },
+        { 210.0f, 100.0f, 220.0f, 300.0f, 2.0f * Step },
+        { 220.0f, 100.0f, 400.0f, 300.0f, 3.0f * Step },
+        // A ledge no body steps up.
+        { 200.0f, -300.0f, 300.0f, -200.0f, Step + 2.0f },
+    });
+    Bsp map;
+    std::string error;
+    CHECK(map.Load(file.data(), file.size(), error));
+    const Vec3 top(350.0f, 200.0f, 3.0f * Step);
+    const Vec3 foot(100.0f, 200.0f, 0.0f);
+    CHECK(IsWalkClear(map, WestStart, foot));
+    CHECK(IsWalkClear(map, foot, top));
+    // Down the stair again, but not off its side.
+    CHECK(IsWalkClear(map, top, foot));
+    Vec3 end;
+    CHECK(!WalksStraight(map, top, Vec3(350.0f, 450.0f, 0.0f), Endless, end));
+    CHECK(end.z > 2.0f * Step && end.y < 300.0f + HullHalfWidth + 1.0f);
+    const Vec3 below(250.0f, -400.0f, 0.0f);
+    const Vec3 onLedge(250.0f, -250.0f, Step + 2.0f);
+    CHECK(!WalksStraight(map, below, onLedge, Endless, end));
+    CHECK(end.y > below.y && end.y <= -300.0f - HullHalfWidth);
+    // Nothing is in the way as far as it looks.
+    constexpr float Near = 60.0f;
+    CHECK(WalksStraight(map, below, onLedge, Near, end));
+    // Along a wall it touches.
+    const Vec3 atWall(-RoomHalfWidth + HullHalfWidth, -300.0f, 0.0f);
+    CHECK(IsWalkClear(map, atWall, Vec3(atWall.x, 100.0f, 0.0f)));
+    // Another floor is not where it gets to.
+    CHECK(!IsWalkClear(map, WestStart, Vec3(foot.x, foot.y, 100.0f)));
+}
+
+// Through a grate a body walks once that is broken, but not through the one beside it that
+// is whole.
+void TestWalksThroughBroken() {
+    constexpr float North = 200.0f;
+    constexpr float South = -200.0f;
+    constexpr float HalfWidth = 60.0f;
+    constexpr float Near = 204.0f;
+    constexpr float Far = 212.0f;
+    const auto grate = [](float y) {
+        return TestBrush { { Near, y - HalfWidth, 0.0f }, { Far, y + HalfWidth, RoomHeight }, "func_breakable",
+            Key("health", "20") };
+    };
+    const std::vector<std::uint8_t> file = BoxesMap({}, { grate(North), grate(South) });
+    Bsp map;
+    std::string error;
+    CHECK(map.Load(file.data(), file.size(), error));
+    CHECK(map.Breakables().size() == 2);
+    if (map.Breakables().size() != 2) {
+        return;
+    }
+
+    const auto crosses = [&map](float y, const NavBrushes *brushes) {
+        return IsWalkClear(map, Vec3(100.0f, y, 0.0f), Vec3(400.0f, y, 0.0f), brushes);
+    };
+    const int northern = map.Breakables()[0].mins.y > 0.0f ? map.Breakables()[0].model : map.Breakables()[1].model;
+    NavBrushes brushes;
+    brushes.Track({ map.Breakables()[0].model, map.Breakables()[1].model });
+    CHECK(!crosses(North, nullptr) && !crosses(South, nullptr));
+    CHECK(!crosses(North, &brushes) && !crosses(South, &brushes));
+    NavBrushState gone;
+    gone.gone = true;
+    brushes.Set(northern, gone);
+    CHECK(crosses(North, &brushes));
+    CHECK(!crosses(South, &brushes));
+    CHECK(crosses(0.0f, &brushes));
+}
+
 // Two platforms with a pit too deep to climb out of between them, the far one
 // higher than a jump lifts the feet: only a jump that lands ducked gets there.
 // The stair is a beam that leads straight to where that jump starts from.
@@ -1473,7 +1636,7 @@ void TestDuckedDrop() {
     }
 }
 
-// A drop that began ducked gets the time to creep over the edge, also from where
+// A drop that began ducked gets the time to get over the edge, also from where
 // a player stands up on its way there, and is over as soon as the player stands
 // below its landing.
 void TestDuckedDropEnds() {
@@ -3582,7 +3745,8 @@ void TestBreaking() {
 // A grate that does not break is given up in time, however often the plan is
 // made anew, and the player goes around.
 void TestBreakingGivenUp() {
-    constexpr float Slack = 0.05f;
+    // The way round is a little longer than it is planned: two corners at a slow start.
+    constexpr float Slack = 0.5f;
     Breaker player;
     player.shotDamage = 0.0f;
     CHECK(player.Reach(GateGoal, TripSeconds));
@@ -3733,7 +3897,8 @@ void TestBreakingRaisedGrate() {
 void TestBreakingWithoutView() {
     constexpr float HiddenLimit = 3.0f;
     constexpr float BusySeconds = 10.0f;
-    constexpr float Slack = 0.05f;
+    // The way round is a little longer than it is planned: two corners at a slow start.
+    constexpr float Slack = 0.5f;
     for (const bool knife : { false, true }) {
         Breaker player;
         player.knife = knife;
@@ -8315,6 +8480,9 @@ int main() {
     TestAttemptStays();
     TestNextPoint();
     TestRouteClosures();
+    TestCorners();
+    TestWalksStraight();
+    TestWalksThroughBroken();
     TestGapUp();
     TestDuckedDrop();
     TestDuckedDropEnds();
