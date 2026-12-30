@@ -8,8 +8,10 @@
 #include "sys.h"
 #include "render/backend.h"
 #include "render/native/gpu_session.h"
+#include "render/native/render_thread.h"
 
 #include <SDL3/SDL_opengl.h>
+#include <SDL3/SDL_opengl_glext.h>
 
 #include <algorithm>
 #include <array>
@@ -17,6 +19,7 @@
 #include <cstdint>
 #include <memory>
 #include <new>
+#include <string>
 #include <unordered_set>
 
 extern cvar_t gl_monolights;
@@ -35,6 +38,7 @@ void GL_Bind(int texture);
 void GL_BuildLightmaps();
 qboolean R_CullBox(vec_t* mins, vec_t* maxs);
 bool R_LightHasChanged(const msurface_t& surface);
+void R_PushDlights();
 void R_ReUploadLightmap(msurface_t* surface);
 void R_UploadLightmap(int page);
 
@@ -73,6 +77,14 @@ bool IsSupported() {
 // gl_monolights stores the light in alpha, which the pages do not have.
 bool IsSwitchedOn() {
     return cse::render::UsingGpu() && gl_smooth_light.value != 0.0f && gl_monolights.value == 0.0f;
+}
+
+// The session belongs to the render thread. Does nothing if the shaders are there or have failed.
+void PrepareShaders() {
+    cse::render::BackendRenderThread()->Run([session = cse::render::BackendGpuSession()]() {
+        std::string ignored; // SmoothColorFailure keeps the reason.
+        session->PrepareSmoothColor(ignored);
+    });
 }
 
 GLenum TexelType() {
@@ -131,15 +143,16 @@ void SmoothLight_Init() {
 void SmoothLight_BeginView() {
     // An error can end the game in the middle of a view.
     SmoothLight_EndView();
-    const bool supported = IsSupported();
-    if (!supported && gl_smooth_light_supported.value != 0.0f) {
+    const bool switchedOn = IsSwitchedOn();
+    if ((switchedOn && IsSupported()) != hasPages) {
+        GL_BuildLightmaps();
+        // That starts the count of the views again, so the lights are no longer marked for this one.
+        R_PushDlights();
+    }
+    if (!IsSupported() && gl_smooth_light_supported.value != 0.0f) {
         Cvar_DirectSet(&gl_smooth_light_supported, "0");
     }
-    const bool switchedOn = IsSwitchedOn();
-    if ((switchedOn && supported) != hasPages) {
-        GL_BuildLightmaps();
-    }
-    // The pictures for an environment map and the developer's overview are drawn as they always were.
+    // The pictures for an environment map and the developer's overview are drawn without marks.
     if (switchedOn && !envmap && !CL_IsDevOverviewMode()) {
         // After a failure this only tells the player.
         cse::render::SetBackendSmoothColor(CL_HighEffectQuality() ? SmoothColor::NoiseAndLight : SmoothColor::Noise);
@@ -157,7 +170,12 @@ void SmoothLight_EndView() {
 void SmoothLight_BeginPages() {
     pages = {};
     updatedSurfaces.clear();
-    hasPages = IsSwitchedOn() && IsSupported();
+    const bool switchedOn = IsSwitchedOn();
+    // Before the pages, which are of no use without the shaders. Without a world there is no light to build.
+    if (switchedOn && cl.worldmodel) {
+        PrepareShaders();
+    }
+    hasPages = switchedOn && IsSupported();
     if (hasPages) {
         pageFormat = cse::render::BackendGpuSession()->SamplesRgb10A2() ? PageFormat::RGB10A2 : PageFormat::RGBA8;
     }

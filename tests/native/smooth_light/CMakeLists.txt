@@ -42,7 +42,12 @@ add_executable(engine_light_tests engine_light_tests.cpp)
 add_executable(smooth_light_page_tests page_tests.cpp)
 add_executable(smooth_light_map_report map_report.cpp)
 # The setting and its pages, with the engine functions that light and draw a map.
-add_library(engine_view STATIC engine_view.cpp "${CSE_SRC}/engine/mathlib.cpp" "${CSE_SRC}/engine/smooth_light.cpp")
+add_library(engine_view STATIC engine_view.cpp "${CSE_SRC}/engine/mathlib.cpp" "${CSE_SRC}/engine/smooth_light.cpp"
+    "${CSE_SRC}/engine/render/native/render_thread.cpp")
+if(APPLE)
+    # The render thread empties an autorelease pool.
+    target_link_libraries(engine_view PRIVATE objc)
+endif()
 target_include_directories(engine_view PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(engine_view SYSTEM PRIVATE ${engine_headers})
 target_compile_definitions(engine_view PRIVATE HL25_HW_ENGINE CSE_ENABLE_GPU_RENDERER=1)
@@ -80,8 +85,8 @@ endforeach()
 foreach(case writer even-light edges other-surfaces smooth-curve)
     add_test(NAME smooth-light-page-${case} COMMAND smooth_light_page_tests ${case})
 endforeach()
-foreach(case setting-off marks new-pages switching failure gamma map-change moving-light flicker several-views
-        fewest-uploads early-update)
+foreach(case setting-off marks new-pages switching switching-while-lit preparation failure gamma map-change
+        moving-light flicker several-views fewest-uploads early-update)
     add_test(NAME smooth-light-view-${case} COMMAND smooth_light_view_tests ${case})
 endforeach()
 # Needs the maps of an installed Counter-Strike.

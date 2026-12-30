@@ -64,7 +64,8 @@ writer of the smooth light pages (`smooth_light_page.*`) against formulas in dou
 edges of a surface and beside other surfaces. The cases `smooth-light-view-*` draw a small map with the engine's own
 functions and check which draws are marked for smooth colors and what each wall's light is: with the setting off and on,
 after switching, a new gamma, a new map or a failure, and with lights that move or flicker. They also check that each
-page is uploaded at most once for the world and once for each brush model. Its case `smooth-light-maps` measures how
+page is uploaded at most once for the world and once for each brush model, and that the shaders are created on the
+render thread together with the light of the map. Its case `smooth-light-maps` measures how
 much brighter or darker the walls of the 25 stock maps get, also behind a player, and compares that with fixed limits.
 It looks for the maps in the usual Steam folder, or in the folder that `CSE_LIGHT_MAPS` names, and is skipped without
 them.

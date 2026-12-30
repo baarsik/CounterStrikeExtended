@@ -11,6 +11,7 @@
 #include "volumetric_fog.h"
 #include "render/backend.h"
 #include "render/native/gpu_session.h"
+#include "render/native/render_thread.h"
 
 #include "engine_view.h"
 
@@ -24,6 +25,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace {
@@ -52,12 +54,15 @@ bool gpu = false;
 bool tenBitTextures = false;
 const std::string failure = "test shader";
 bool shadersFail = false;
+bool preparationFails = false;
+int preparations = 0;
 bool highQuality = true;
 bool wallsHidden = false;
 bool wallsMissed = false;
 bool overview = false;
 std::vector<cl_entity_t> boxes;
 cse::render::GpuSession* session = nullptr;
+cse::render::RenderThread* renderThread = nullptr;
 
 cvar_t* smoothLight = nullptr;
 cvar_t* smoothLightSupported = nullptr;
@@ -133,6 +138,8 @@ decltype(qglVertex3fv) qglVertex3fv = Ignore;
 // What the engine functions use. -----------------------------------------------
 
 #define GL_INTENSITY 0x8049
+// In engine functions on Windows.
+#define ASSERT_AT(expression, line) Require(expression, "engine assertion at " #line)
 
 client_state_t cl;
 client_static_t cls;
@@ -355,6 +362,18 @@ const std::string* GpuSession::SmoothColorFailure() const {
     return shadersFail ? &failure : nullptr;
 }
 
+bool GpuSession::PrepareSmoothColor(std::string& error) {
+    std::thread::id drawingThread;
+    renderThread->Run([&drawingThread] {
+        drawingThread = std::this_thread::get_id();
+    });
+    Require(std::this_thread::get_id() == drawingThread, "the shaders are created on the thread that draws");
+    ++preparations;
+    shadersFail = shadersFail || preparationFails;
+    error = shadersFail ? failure : "";
+    return !shadersFail;
+}
+
 bool GpuSession::SamplesRgb10A2() const {
     return tenBitTextures;
 }
@@ -365,6 +384,10 @@ bool UsingGpu() {
 
 GpuSession* BackendGpuSession() {
     return session;
+}
+
+RenderThread* BackendRenderThread() {
+    return renderThread;
 }
 
 void ClearBackendSurfaceMeshes() {}
@@ -600,10 +623,15 @@ namespace view_test {
 
 void Start(bool withRenderer, bool tenBits, const Settings& settings, int seed) {
     static cse::render::GpuSession onlySession;
+    static cse::render::RenderThread onlyThread;
     session = &onlySession;
+    renderThread = &onlyThread;
+    Require(onlyThread.Start(), "the render thread starts");
     gpu = withRenderer;
     tenBitTextures = tenBits;
     shadersFail = false;
+    preparationFails = false;
+    SetColorFilter(false);
     SmoothLight_Init();
     v_lightgamma.value = 2.5f;
     v_texgamma.value = 2.0f;
@@ -618,6 +646,7 @@ void Start(bool withRenderer, bool tenBits, const Settings& settings, int seed) 
     TakeDraws();
     TakeUploads();
     TakeMarkCalls();
+    TakePreparations();
 }
 
 void ChangeMap(int seed) {
@@ -638,6 +667,20 @@ void Change(const Settings& settings) {
 
 void FailShaders() {
     shadersFail = true;
+}
+
+void FailPreparation() {
+    preparationFails = true;
+}
+
+int TakePreparations() {
+    return std::exchange(preparations, 0);
+}
+
+void BuildWithoutMap() {
+    model_t* const world = std::exchange(cl.worldmodel, nullptr);
+    GL_BuildLightmaps();
+    cl.worldmodel = world;
 }
 
 Place WallCenter(int wall) {
@@ -671,15 +714,21 @@ void MissWalls(bool missed) {
     wallsMissed = missed;
 }
 
-void SetBoxes(const std::vector<Place>& places, bool glass) {
+void SetBoxes(const std::vector<Place>& places, BoxKind kind) {
+    const int renderMode = kind == BoxKind::Solid ? kRenderNormal
+        : kind == BoxKind::Grating ? kRenderTransAlpha : kRenderTransTexture;
     boxes.assign(places.size(), {});
     for (std::size_t index = 0; index < places.size(); ++index) {
         boxes[index].model = &map->box;
-        boxes[index].curstate.rendermode = glass ? kRenderTransTexture : kRenderNormal;
+        boxes[index].curstate.rendermode = renderMode;
         boxes[index].origin[0] = places[index].x;
         boxes[index].origin[1] = places[index].y;
         boxes[index].origin[2] = places[index].z;
     }
+}
+
+void SetColorFilter(bool on) {
+    filterMode = on ? TRUE : FALSE;
 }
 
 void DrawView(ViewKind kind) {

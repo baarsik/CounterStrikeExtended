@@ -18,7 +18,8 @@ void SmoothLight_Init();
 void SmoothLight_BeginView();
 void SmoothLight_EndView();
 
-// Before all light is built. Decides whether it goes into pages, and forgets the old ones.
+// Before all light is built. Creates the shaders if the setting is on, decides whether the light goes into pages, and
+// empties the pages.
 void SmoothLight_BeginPages();
 // Whether the light goes into pages. The lightmaps are not kept up to date then.
 bool SmoothLight_HasPages();

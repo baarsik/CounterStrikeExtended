@@ -57,7 +57,7 @@ double Channel(std::uint32_t texel, int channel, bool tenBits) {
     return ((texel >> (channel * bits)) & most) * 255.0 / most;
 }
 
-// The light that a draw should have with the setting on, from the same draw with the setting off. The old light is cut
+// The light that a draw should have with the setting on, from the same draw with the setting off. A lightmap is cut
 // to 8 bits, so it says a little less than a level too little; the middle of the cut values takes its place.
 double WorstDifference(const Draw& smooth, const Draw& old, bool tenBits) {
     constexpr int MiddleOfCut = 2;
@@ -235,6 +235,76 @@ void Switching(Checks& checks) {
     Change(On);
     DrawView();
     checks.True("without gl_monolights the pages return", Pages() == pages);
+}
+
+// Building the light again starts the count of the views again, by which the marks of moving lights are known.
+void SwitchingWhileLit(Checks& checks) {
+    const auto check = [&](const std::string& what, const Settings& from, int viewsBefore, auto change) {
+        Start(true, true, from);
+        SetBoxes({{0.0f, 0.0f, 0.0f}});
+        SetMovingLight(true, WallCenter(3));
+        for (int view = 0; view < viewsBefore; ++view) {
+            DrawView();
+        }
+        change();
+        SetMovingLight(true, WallCenter(WallCount));
+        TakeDraws();
+        DrawView();
+        const std::vector<Draw> first = Surfaces(TakeDraws());
+        DrawView();
+        const std::vector<Draw> second = Surfaces(TakeDraws());
+        SetMovingLight(false);
+        DrawView();
+        checks.AtMost(what + ": surfaces with other light than in the next view", ChangedDraws(first, second), 0);
+        checks.AtLeast(what + ": surfaces that the light reaches", ChangedDraws(first, Surfaces(TakeDraws())), 1);
+    };
+    // Without a view before, the lights are marked twice for the same count.
+    for (const int viewsBefore : {0, 3}) {
+        const std::string after = " after " + std::to_string(viewsBefore) + " views";
+        check("on" + after, Off, viewsBefore, [] { Change(On); });
+        check("off" + after, On, viewsBefore, [] { Change(Off); });
+        check("without shaders" + after, On, viewsBefore, FailShaders);
+    }
+}
+
+// The shaders are created with the light of a map, so that neither a view nor the player waits for them later.
+void Preparation(Checks& checks) {
+    Start(true, true, Off);
+    ChangeMap(0);
+    DrawView();
+    checks.AtMost("off: the shaders are not created", TakePreparations(), 0);
+    Change(On);
+    BuildWithoutMap();
+    checks.AtMost("without a map they are not created", TakePreparations(), 0);
+    ChangeMap(0);
+    checks.InRange("a map asks for them", TakePreparations(), 1, 1);
+    DrawView();
+    checks.AtMost("its views do not", TakePreparations(), 0);
+    Start(false, true, On);
+    ChangeMap(0);
+    checks.AtMost("OpenGL does not ask for them", TakePreparations(), 0);
+
+    Start(true, true, Off);
+    const std::vector<Texture> lightmaps = Pages();
+    const int lightmapCount = static_cast<int>(lightmaps.size());
+    FailPreparation();
+    Change(On);
+    DrawView();
+    checks.True("switched on without shaders: the lightmaps stay", Pages() == lightmaps);
+    checks.InRange("they are built once", TakeUploads().whole, lightmapCount, lightmapCount);
+    checks.True("nothing is marked", MarkedAs(TakeDraws(), SmoothColor::Off));
+    checks.True("the option is gone at once", !OptionSupported());
+    DrawView();
+    checks.AtMost("whole uploads after that", TakeUploads().whole, 0);
+
+    Start(true, true, On);
+    FailPreparation();
+    ChangeMap(0);
+    checks.True("a map without shaders starts with lightmaps", Pages() == lightmaps);
+    TakeUploads();
+    DrawView();
+    checks.AtMost("its first view builds nothing", TakeUploads().whole, 0);
+    checks.True("the option is gone after it", !OptionSupported());
 }
 
 void Failure(Checks& checks) {
@@ -423,18 +493,22 @@ void FewestUploads(Checks& checks) {
     checks.InRange("uploads when the light has left one page for another", TakeUploads().parts, 1, 1);
 
     HideWalls(true);
-    SetBoxes({{0.0f, 0.0f, 0.0f}, {40.0f, 60.0f, -30.0f}});
-    SetMovingLight(true, WallCenter(WallCount + 1));
-    DrawView();
-    lastDraws = Surfaces(TakeDraws());
-    checks.InRange("uploads for two lit brush models on one page", TakeUploads().parts, 2, 2);
-    SetMovingLight(false);
-    DrawView();
-    checks.AtLeast("faces that were lit", ChangedDraws(lastDraws, Surfaces(TakeDraws())), 3);
-    checks.InRange("uploads when their light goes out", TakeUploads().parts, 1, 2);
-    DrawView();
-    checks.AtMost("uploads after that", TakeUploads().parts, 0);
-    SetBoxes({{0.0f, 0.0f, 0.0f}}, true);
+    for (const BoxKind kind : {BoxKind::Solid, BoxKind::Grating}) {
+        const std::string boxes = kind == BoxKind::Solid ? "solid boxes: " : "gratings: ";
+        SetBoxes({{0.0f, 0.0f, 0.0f}, {40.0f, 60.0f, -30.0f}}, kind);
+        SetMovingLight(true, WallCenter(WallCount + 1));
+        TakeDraws();
+        DrawView();
+        lastDraws = Surfaces(TakeDraws());
+        checks.InRange(boxes + "uploads for two lit ones on one page", TakeUploads().parts, 2, 2);
+        SetMovingLight(false);
+        DrawView();
+        checks.AtLeast(boxes + "faces that were lit", ChangedDraws(lastDraws, Surfaces(TakeDraws())), 3);
+        checks.InRange(boxes + "uploads when their light goes out", TakeUploads().parts, 1, 2);
+        DrawView();
+        checks.AtMost(boxes + "uploads after that", TakeUploads().parts, 0);
+    }
+    SetBoxes({{0.0f, 0.0f, 0.0f}}, BoxKind::Glass);
     SetMovingLight(true, WallCenter(WallCount));
     DrawView();
     checks.AtMost("uploads for lit glass, which does not show its light", TakeUploads().parts, 0);
@@ -454,10 +528,17 @@ void FewestUploads(Checks& checks) {
     SetLightStyle(100);
     DrawView();
     checks.AtMost("uploads without r_dynamic", TakeUploads().parts, 0);
+
+    Start(true, true, On);
+    SetColorFilter(true);
+    SetMovingLight(true, WallCenter(0));
+    SetLightStyle(100);
+    DrawView();
+    checks.AtMost("uploads behind a color filter, which hides the light", TakeUploads().parts, 0);
 }
 
 void EarlyUpdate(Checks& checks) {
-    // The same pictures without the update, which the old lightmaps do not have, and with it.
+    // The same pictures without the update, which the lightmaps do not have, and with it.
     std::vector<std::vector<Draw>> pictures;
     for (const Settings& settings : {Off, On}) {
         Start(true, true, settings);
@@ -498,6 +579,8 @@ int main(int argumentCount, char** arguments) {
         {"marks", Marks},
         {"new-pages", NewPages},
         {"switching", Switching},
+        {"switching-while-lit", SwitchingWhileLit},
+        {"preparation", Preparation},
         {"failure", Failure},
         {"gamma", Gamma},
         {"map-change", MapChange},

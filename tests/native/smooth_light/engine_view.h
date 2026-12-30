@@ -58,8 +58,14 @@ struct Settings {
 void Start(bool withRenderer, bool tenBits, const Settings& settings, int seed = 0);
 void ChangeMap(int seed);
 void Change(const Settings& settings);
-// What the renderer says about the shaders of smooth colors and light.
+// The renderer finds out while it draws that it cannot use the shaders of smooth colors and light.
 void FailShaders();
+// The renderer cannot create them.
+void FailPreparation();
+// How often the engine asked for them.
+int TakePreparations();
+// Builds the light again while no map is loaded.
+void BuildWithoutMap();
 
 // Where the walls are. Wall 0 has its first luxel at the lowest y and z.
 Place WallCenter(int wall);
@@ -69,8 +75,15 @@ void SetLightStyle(int brightness);
 void HideWalls(bool hidden);
 // Draws the walls although no visible part of the map holds them, so that the early update does not find them.
 void MissWalls(bool missed);
+enum class BoxKind {
+    Solid,
+    Grating, // With holes in its texture.
+    Glass,
+};
 // Each place shows the brush model once.
-void SetBoxes(const std::vector<Place>& places, bool glass = false);
+void SetBoxes(const std::vector<Place>& places, BoxKind kind = BoxKind::Solid);
+// A color filter takes the place of the light.
+void SetColorFilter(bool on);
 
 enum class ViewKind {
     Player,
