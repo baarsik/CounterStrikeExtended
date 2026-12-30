@@ -20,7 +20,9 @@ static void CheckUnattached(const SDL_GPUTextureSamplerBinding* bindings, Uint32
 }
 
 static TrackedTexture Describe(const SDL_GPUTextureCreateInfo& info) {
+    static unsigned lastNumber = 0;
     TrackedTexture texture;
+    texture.number = ++lastNumber;
     texture.bytes = SDL_CalculateGPUTextureFormatSize(info.format, info.width, info.height, info.layer_count_or_depth);
     texture.clear.r = SDL_GetFloatProperty(info.props, SDL_PROP_GPU_TEXTURE_CREATE_D3D12_CLEAR_R_FLOAT, 0.0f);
     texture.clear.g = SDL_GetFloatProperty(info.props, SDL_PROP_GPU_TEXTURE_CREATE_D3D12_CLEAR_G_FLOAT, 0.0f);

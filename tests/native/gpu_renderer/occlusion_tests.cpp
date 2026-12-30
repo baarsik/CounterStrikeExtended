@@ -1335,7 +1335,8 @@ void Memory() {
             CHECK(trackedTextures.size() == expected(samples));
             std::size_t kept = 0;
             for (const auto& texture : trackedTextures) {
-                kept += textures.count(texture.first);
+                const auto before = textures.find(texture.first);
+                kept += before != textures.end() && before->second.number == texture.second.number;
             }
             CHECK(kept == expected(kMultisample));
             CHECK(Prepare(renderer, session, OcclusionQuality::Low));
