@@ -2679,6 +2679,11 @@ void Route::SteerClimb(const NavGraph &graph, const RouteInput &input, const Bsp
     if (hangs && !m_getsOff && !climb.up && !inFront && input.feet.z > climb.top - LadderFloorGap) {
         // Up and over the top to the side it climbs down on.
         toward(before(OverEdge));
+    } else if (hangs && climb.up && nearLanding && face.z > 0.0f) {
+        // It sank onto the ladder's top, where no key moves it: a jump from there goes
+        // straight up, and on over the top.
+        head(climb.out * -1.0f, 0.0f);
+        output.jump = true;
     } else if (hangs && !level) {
         climbOn(rises, asideOf());
     } else if (hangs) {

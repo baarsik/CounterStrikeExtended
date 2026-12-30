@@ -78,6 +78,8 @@ constexpr float LadderBelow = 24.0f;
 // ladder when a line to its middle ends this near it.
 constexpr float LadderFloorGap = 36.0f;
 constexpr float LadderSightSlack = 4.0f;
+// Where a route leads one that gets onto a ladder: this far before its box.
+constexpr float LadderMountInset = 12.0f;
 // Players climb ladders at most this fast (MAX_CLIMB_SPEED).
 constexpr float LadderSpeed = 200.0f;
 // Getting onto and off a ladder, and gathering for a jump, take a moment.
@@ -286,6 +288,12 @@ bool IsJump(NavMove move) {
     return IsHop(move) || move == NavMove::Gap;
 }
 
+// Whether feet are behind a ladder, on the side it is not climbed on.
+bool IsBehind(const LadderShape &ladder, const Vec3 &feet) {
+    const Vec3 away = feet - (ladder.mins + ladder.maxs) * 0.5f;
+    return ladder.front != 0 && (ladder.FacesX() ? away.x : away.y) * static_cast<float>(ladder.front) <= 0.0f;
+}
+
 // Whether a link is a jump that no simulated player landed.
 bool IsUnfit(const NavLink &link) {
     return IsJump(link.move) && link.seconds >= HopUnfitSeconds;
@@ -355,7 +363,9 @@ private:
     using NearBreakable = std::pair<int, int>;
 
     void FindHurts();
-    int LadderFront(const LadderShape &ladder) const;
+    int LadderRoom(const LadderShape &ladder, bool alongX, int side, float distance) const;
+    void FaceLadder(LadderShape &ladder) const;
+    bool GetsOn(const LadderShape &ladder, const Vec3 &feet) const;
     void FindFloors(int column, TraceMask mask, std::vector<Candidate> &floors) const;
     bool AddSample(int column, const Candidate &floor, TraceMask mask, const NavModels &needs = {});
     void FindMoves(int index, int direction, TraceMask mask, std::vector<Move> &moves) const;
@@ -1046,30 +1056,77 @@ void Generator::LinkGaps() {
     }
 }
 
-// The side of a ladder with room for a climber, who hangs beside its box; what
-// carries the ladder is on the other side.
-int Generator::LadderFront(const LadderShape &ladder) const {
-    // Between the climber's body and the box.
-    constexpr float Clearance = 1.0f;
-    const bool facesX = ladder.FacesX();
+// At how many heights a climber has room with its middle this far from a ladder's box, on a
+// side of it along an axis.
+int Generator::LadderRoom(const LadderShape &ladder, bool alongX, int side, float distance) const {
     const float low = ladder.mins.z + StandingHalfHeight;
     const float boxHeight = std::max(ladder.maxs.z - low, 0.0f);
     const int probes = LadderShape::Probes(boxHeight);
     const float spacing = std::max(LadderProbeSpacing, boxHeight / static_cast<float>(MaxLadderProbes - 1));
-    const float half = (facesX ? ladder.maxs.x - ladder.mins.x : ladder.maxs.y - ladder.mins.y) * 0.5f;
-    const float out = half + HullHalfWidth + Clearance;
-    int roomier = 0;
+    const float half = (alongX ? ladder.maxs.x - ladder.mins.x : ladder.maxs.y - ladder.mins.y) * 0.5f;
+    const float offset = static_cast<float>(side) * (half + distance);
+    int free = 0;
     for (int probe = 0; probe < probes; probe++) {
         const Vec3 place((ladder.mins.x + ladder.maxs.x) * 0.5f, (ladder.mins.y + ladder.maxs.y) * 0.5f,
             low + static_cast<float>(probe) * spacing);
-        for (const int side : { -1, 1 }) {
-            const float offset = static_cast<float>(side) * out;
-            const Vec3 beside = place + (facesX ? Vec3(offset, 0.0f, 0.0f) : Vec3(0.0f, offset, 0.0f));
-            roomier += m_map.Trace(beside, beside, Hull::Standing, TraceMask::Navigation).startSolid ? 0 : side;
+        const Vec3 beside = place + (alongX ? Vec3(offset, 0.0f, 0.0f) : Vec3(0.0f, offset, 0.0f));
+        free += m_map.Trace(beside, beside, Hull::Standing, TraceMask::Navigation).startSolid ? 0 : 1;
+    }
+
+    return free;
+}
+
+// Finds the side of a ladder with room for a climber, who hangs beside its box; what
+// carries the ladder is on the other side. The size of a square box does not tell its face:
+// that is where a climber has room to touch it, as walls may hide its other sides.
+void Generator::FaceLadder(LadderShape &ladder) const {
+    // Between the climber's body and the box.
+    constexpr float Clearance = 1.0f;
+    float distance = HullHalfWidth + Clearance;
+    if (ladder.IsSquare()) {
+        const auto most = [this, &ladder](bool alongX) {
+            return std::max(LadderRoom(ladder, alongX, -1, LadderMountInset),
+                LadderRoom(ladder, alongX, 1, LadderMountInset));
+        };
+        const int alongX = most(true);
+        const int alongY = most(false);
+        ladder.roomierX = alongX > alongY;
+        distance = std::max(alongX, alongY) > 0 ? LadderMountInset : distance;
+    }
+
+    const bool facesX = ladder.FacesX();
+    const int roomier = LadderRoom(ladder, facesX, 1, distance) - LadderRoom(ladder, facesX, -1, distance);
+    ladder.front = roomier > 0 ? 1 : (roomier < 0 ? -1 : 0);
+}
+
+// Whether a player at feet, not behind a ladder, gets to touch it.
+bool Generator::GetsOn(const LadderShape &ladder, const Vec3 &feet) const {
+    // A body has to overlap the box; one that only leans against what is before it does not.
+    constexpr float Overlap = 0.5f;
+    constexpr float LadderStep = 18.0f;
+    const Vec3 middle = (ladder.mins + ladder.maxs) * 0.5f;
+    const Vec3 half = (ladder.maxs - ladder.mins) * 0.5f;
+    const bool facesX = ladder.FacesX();
+    const float outward = facesX ? feet.x - middle.x : feet.y - middle.y;
+    const float side = outward < 0.0f ? -1.0f : 1.0f;
+    const Vec3 nearest(std::clamp(feet.x, ladder.mins.x, ladder.maxs.x),
+        std::clamp(feet.y, ladder.mins.y, ladder.maxs.y), feet.z);
+    const Vec3 before = facesX ? Vec3(middle.x + side * (half.x + LadderMountInset), middle.y, feet.z)
+                               : Vec3(middle.x, middle.y + side * (half.y + LadderMountInset), feet.z);
+    for (const Vec3 &place : { nearest, before }) {
+        for (const float up : { DuckingHalfHeight, DuckingHalfHeight + LadderStep }) {
+            const Vec3 lift(0.0f, 0.0f, up);
+            const TraceResult move = m_map.Trace(feet + lift, place + lift, Hull::Ducking, TraceMask::Navigation);
+            const Vec3 away = move.end - middle;
+            if (!move.startSolid && std::fabs(away.x) <= half.x + HullHalfWidth - Overlap
+                && std::fabs(away.y) <= half.y + HullHalfWidth - Overlap
+                && std::fabs(away.z) <= half.z + DuckingHalfHeight - Overlap) {
+                return true;
+            }
         }
     }
 
-    return roomier > 0 ? 1 : (roomier < 0 ? -1 : 0);
+    return false;
 }
 
 void Generator::FindLadders() {
@@ -1092,7 +1149,7 @@ void Generator::FindLadders() {
             continue;
         }
 
-        ladder.front = LadderFront(ladder);
+        FaceLadder(ladder);
         ladders.push_back(ladder);
     }
 }
@@ -1104,7 +1161,7 @@ void Generator::LinkLadders() {
         const Vec3 middle((mins.x + maxs.x) * 0.5f, (mins.y + maxs.y) * 0.5f, 0.0f);
 
         // Samples by the ladder, from below its bottom to above its top, that
-        // see it.
+        // see it or get onto it; below its top not those behind it.
         std::vector<int> nearby;
         // Kept within the grid and one cell around it; no sample is outside.
         const auto cellAt = [this](float position, float start, int count) {
@@ -1128,13 +1185,19 @@ void Generator::LinkLadders() {
                         continue;
                     }
 
+                    const bool below = cell.feet.z < maxs.z - LadderFloorGap;
+                    if (below && IsBehind(ladders[record], cell.feet)) {
+                        continue;
+                    }
+
                     const Vec3 eye = cell.feet + Vec3(0.0f, 0.0f, StandingHalfHeight);
                     // A climber's origin rises above the ladder's top by
                     // half a player before stepping off.
                     const float rungZ = std::clamp(eye.z, mins.z, maxs.z + StandingHalfHeight);
                     const Vec3 rung(middle.x, middle.y, rungZ);
                     const TraceResult sight = m_map.Trace(eye, rung, Hull::Point, TraceMask::Navigation);
-                    if (!sight.startSolid && Length(sight.end - rung) <= LadderSightSlack) {
+                    if ((!sight.startSolid && Length(sight.end - rung) <= LadderSightSlack)
+                        || (below && GetsOn(ladders[record], cell.feet))) {
                         nearby.push_back(index);
                     }
                 }

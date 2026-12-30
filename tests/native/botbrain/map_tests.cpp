@@ -2053,6 +2053,59 @@ void TestDuckedLadderEdge() {
     }
 }
 
+// A ladder is got onto where a body touches it, not from behind; and one in a box as thick
+// as wide is climbed on the side that nothing covers.
+void TestLadderSides() {
+    constexpr float Top = 200.0f;
+    constexpr float Half = 16.0f;
+    constexpr float Face = 250.0f;
+    constexpr float HalfWay = 60.0f;
+    constexpr float Side = 100.0f;
+    struct Case {
+        std::vector<TestBox> boxes;
+        TestBrush ladder;
+        bool square;
+    };
+    // Sunk into a wall, of which only its east is free, and before one. A floor lies behind.
+    const TestBox floor { Face - 200.0f, -Side, Face - 40.0f, Side, HalfWay };
+    const Case cases[] = {
+        { { floor, { Face - 40.0f, -Side, Face, -Half - 1.0f, Top }, { Face - 40.0f, Half + 1.0f, Face, Side, Top },
+              { Face - 40.0f, -Half - 1.0f, Face - 34.0f, Half + 1.0f, Top } },
+            { { Face - 2.0f * Half, -Half, 0.0f }, { Face, Half, Top }, "func_ladder", "" }, true },
+        { { floor, { Face - 40.0f, -Side, Face - 36.0f, Side, Top } },
+            { { Face - 36.0f, -Half, 0.0f }, { Face - 32.0f, Half, Top }, "func_ladder", "" }, false },
+        // Free, up to a roof beside it.
+        { { floor, { Face - 36.0f, Half + 20.0f, Face + 100.0f, 2.0f * Side, Top } },
+            { { Face - 36.0f, -Half, 0.0f }, { Face - 32.0f, Half, Top }, "func_ladder", "" }, false },
+    };
+    for (const Case &one : cases) {
+        const std::vector<std::uint8_t> file = BoxesMap(one.boxes, { one.ladder });
+        Bsp map;
+        std::string error;
+        CHECK(map.Load(file.data(), file.size(), error));
+        NavGraph graph;
+        graph.Build(map, NavBuildParams());
+        CHECK(graph.Ladders().size() == 1);
+        if (graph.Ladders().size() != 1) {
+            continue;
+        }
+
+        const LadderShape &ladder = graph.Ladders()[0];
+        CHECK(ladder.IsSquare() == one.square && ladder.FacesX() && ladder.front == 1);
+        int below = 0;
+        for (const NavNode &area : graph.Areas()) {
+            for (const NavLink &link : area.links) {
+                if (link.move == NavMove::Ladder && link.from.z < Top - StandingHalfHeight) {
+                    below++;
+                    CHECK(link.from.x > ladder.maxs.x && link.from.z < 1.0f);
+                }
+            }
+        }
+
+        CHECK(below > 0);
+    }
+}
+
 // Ladders without a box of finite size are left out, and those beyond the most.
 void TestLadderLimits() {
     constexpr int Lowest = 0;
@@ -8566,6 +8619,7 @@ int main() {
     TestAttemptClimbs();
     TestLadders();
     TestDuckedLadderEdge();
+    TestLadderSides();
     TestLadderLimits();
     TestClimbing();
     TestHangsStill();

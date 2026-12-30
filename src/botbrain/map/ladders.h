@@ -27,10 +27,19 @@ struct LadderShape {
     // for the higher coordinate, -1 for the lower one, 0 when both sides have
     // as much room.
     int front = 0;
+    // Of a box as thick as it is wide: whether a climber has more room before
+    // its sides along x.
+    bool roomierX = false;
 
     // The ladder's face looks along the axis its box is thinner in.
     bool FacesX() const {
-        return maxs.x - mins.x < maxs.y - mins.y;
+        return IsSquare() ? roomierX : maxs.x - mins.x < maxs.y - mins.y;
+    }
+
+    bool IsSquare() const {
+        constexpr float Slack = 1.0f;
+        const float difference = (maxs.x - mins.x) - (maxs.y - mins.y);
+        return difference <= Slack && difference >= -Slack;
     }
 
     // At how many places on each side of a ladder this high, above the lowest

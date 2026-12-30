@@ -97,9 +97,11 @@ jump height, as `World::BuildGraph` does for every world the server creates
   way down, as out of a vent; jumps and crouch jumps with their rise, where the
   hull fits through the arc; gaps, found by simulating a running jump with
   `PlayerMover` frame by frame, with the slowest run-up that still lands;
-  and ladders, joining every floor along a `func_ladder` that sees it. Each
+  and ladders, joining every floor along a `func_ladder` that sees it, or from
+  which a body gets to touch it, but below its top none behind it. Each
   ladder link names its ladder (`NavLink::record` in `NavGraph::Ladders()`):
-  the box, and the side of it that has room for a climber.
+  the box, and the side of it that has room for a climber; of a box as thick as it
+  is wide, the side where a climber has room to touch it.
 - **Jumps are tried.** Of the places two areas have for a jump or crouch jump, the
   graph takes one that works. A simulated player tries up to four of them, the lowest
   rise first, from the takeoff, from 16 and 8 units before it and from the side,
@@ -322,7 +324,8 @@ does, it takes another way for 20 s without a jump.
   player climbs at a third of the speed and does not get off the ground at the
   foot; into a crouch-only place it stays ducked until it stands there. At the
   height of its landing it moves along the face, goes over the top,
-  lowers itself onto the floor or jumps off, whichever leads there; a jump leaves
+  lowers itself onto the floor or jumps off, whichever leads there; one that sank onto
+  the ladder's top, where no key moves it, jumps up from there. A jump leaves
   the face at 270 units a second, so in the air the bot brakes for a narrow
   ledge. On the way down it slows before the edge and begins to look down as it
   steps off. A bot that
