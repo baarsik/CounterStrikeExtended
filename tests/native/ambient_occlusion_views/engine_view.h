@@ -22,8 +22,10 @@ struct Settings {
     bool highQuality = true;
     // The same for bloom.
     bool bloomAllowed = false;
-    // Whether the client library asks for night vision.
+    // Whether the client library shows night vision, in any style.
     bool wantsNightVision = false;
+    // Draws after everything else that is see-through, as the client library does.
+    void (*smoke)() = nullptr;
     // Of the shade, or negative for the one of the game.
     float strength = -1.0f;
     // The marks of smooth colors and light around a view.
@@ -79,6 +81,10 @@ enum class ViewKind {
     OnlyClientDraws,  // The overview of the client library.
 };
 void DrawView(ViewKind kind = ViewKind::Main);
+
+// Chooses the picture of a sprite with this name for the triangles that follow, as the client library does.
+void ChooseSprite(const char* name);
+void DrawTriangle();
 
 // What the engine hands over for each sprite that is not see-through.
 struct SpriteDraw {

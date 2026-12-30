@@ -6,8 +6,9 @@
 // A view takes two steps. FindLamps reads the color of the lamps while the scene shows nothing but walls, floors and
 // solid brush models. Draw lays their glow over the finished view, as far as that still shows them: it compares the
 // depth of the scene with that of the lamp, so a player, a wall, a door or the weapon in front of a lamp takes its
-// share of the glow away, and the color with the one from before for what has no depth, such as smoke. Nothing but a
-// lamp ever feeds the glow.
+// share of the glow away, and the color with the one from before for what has no depth, such as glass. Smoke tells in
+// the alpha of the scene what it lets through (SceneAlpha), and little of it ends the glow. Nothing but a lamp ever
+// feeds the glow.
 //
 // There is no cheaper variant for the low quality. Resolving the scene twice alone costs a quarter to half of the time,
 // and with fewer rows the glow of small lamps pulses while the view moves.
@@ -59,8 +60,8 @@ public:
     bool FindLamps(render::GpuSession& session, const render::GpuEffectAccess& access, const BloomFrame& frame,
         const BloomLamps& lamps, std::string& error);
     // Needs the lamps of the same view and forgets them. fog is that of the view (VolumetricFogRenderer::Current),
-    // whose grid the session no longer has when the view is finished. No pixel gets darker, and depth and alpha stay
-    // as they are.
+    // whose grid the session no longer has when the view is finished. Its draws must have been marked with
+    // SceneAlpha::Kept and Smoke. No pixel gets darker, and depth and alpha stay as they are.
     bool Draw(render::GpuSession& session, const render::GpuEffectAccess& access, const BloomFrame& frame,
         const render::SceneFog& fog, std::string& error);
     // Call it while the device still exists, so before GpuSession::Shutdown.

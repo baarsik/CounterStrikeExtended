@@ -139,7 +139,7 @@ void Off(Checks& checks) {
     Restart(DepthReads::Yes);
     settings.wantsNightVision = true;
     DrawView();
-    checks.True("so does a view with night vision, which has a glow of its own", TakeCalls() == usual);
+    checks.True("so does a view with night vision", TakeCalls() == usual);
     settings.wantsNightVision = false;
     Bloom_StopRenderer();
     DrawView();
@@ -311,8 +311,9 @@ void Views(Checks& checks) {
     checks.True("a view under water has none", !Glows());
     SetWaterLevel(0);
     settings.wantsNightVision = true;
-    checks.True("night vision has a glow of its own", !Glows());
+    checks.True("night vision has none", !Glows());
     settings.wantsNightVision = false;
+    checks.True("the first view after it has one", Glows());
     SetSceneSize(kWidth / 2, kHeight);
     checks.True("a view that is larger than the scene has none", !Glows());
     SetSceneSize(kWidth, kHeight);
@@ -326,6 +327,68 @@ void Views(Checks& checks) {
     }
     TakeEvents();
     checks.True("a view after a broken one decides anew", !Glows(ViewKind::Inset));
+    Stop();
+}
+
+// Grenade smoke and rain in one view.
+void DrawSmokeAndRain() {
+    ChooseSprite("sprites/gas_puff_01.spr");
+    DrawTriangle();
+    DrawTriangle();
+    ChooseSprite("sprites/effects/rain.spr");
+    DrawTriangle();
+    ChooseSprite("sprites/black_smoke4.spr");
+    DrawTriangle();
+    Bloom_MarkSmoke(false);
+}
+
+// The parts of the scene with the lamps of a view, as for glScissor.
+std::vector<std::array<int, 4>> PartsOf(const GlowWork& glow) {
+    const cse::render::EffectView& view = glow.frame.view;
+    std::vector<std::array<int, 4>> parts;
+    for (const cse::render::EffectViewport& part : cse::bloom::PartsWithLamps(glow.lamps, view,
+        cse::bloom::GridOf(view.viewport))) {
+        parts.push_back({{part.x, kHeight - part.y - part.height, part.width, part.height}});
+    }
+    return parts;
+}
+
+// Between the two steps of a view the alpha of the scene says what smoke lets through.
+void Smoke(Checks& checks) {
+    constexpr std::size_t kSmokeDraws = 3;
+    StartGlow();
+    settings.smoke = DrawSmokeAndRain;
+    for (int view = 0; view < 2; ++view) {
+        TakeGlows();
+        DrawView();
+        const std::vector<GlowWork> glows = TakeGlows();
+        // The display.
+        DrawTriangle();
+        const std::vector<DrawMarks> marks = TakeMarks();
+        checks.True("the two steps part the view", marks.size() == 3);
+        const DrawMarks& world = marks.at(0);
+        const DrawMarks& things = marks.at(1);
+        const DrawMarks& rest = marks.at(2);
+        checks.True("the solid world writes the alpha as usual", world.keepAlpha == 0 &&
+            world.withSmoke == 0 && world.alphaClears.empty());
+        checks.True("it becomes 1 where the lamps are", things.alphaClears == PartsOf(glows.at(0)));
+        checks.True("smoke alone writes it", things.withSmoke == kSmokeDraws &&
+            things.keepAlpha == things.draws - kSmokeDraws && things.keepAlpha > 0);
+        checks.True("what comes after the glow writes it as usual", rest.keepAlpha == 0 && rest.withSmoke == 0 &&
+            rest.alphaClears.empty());
+    }
+
+    for (const bool isAllowed : {true, false}) {
+        settings.bloomAllowed = isAllowed;
+        SetThings({{"player"}});
+        settings.wantsNightVision = isAllowed;
+        DrawView();
+        for (const DrawMarks& marks : TakeMarks()) {
+            checks.True("a view without a glow leaves the alpha alone", marks.keepAlpha == 0 &&
+                marks.withSmoke == 0 && marks.alphaClears.empty());
+        }
+    }
+    settings.smoke = nullptr;
     Stop();
 }
 
@@ -441,6 +504,7 @@ int main(int argc, char** argv) {
         {"changing-lamps", ChangingLamps},
         {"moving-door", MovingDoor},
         {"views", Views},
+        {"smoke", Smoke},
         {"late-start", LateStart},
         {"failures", Failures},
         {"support", Support},

@@ -290,6 +290,48 @@ void NativeSmoothColor() {
     Check(events.empty(), "smooth color forwarded to GL");
 }
 
+void NativeSceneAlpha() {
+    constexpr std::array<SceneAlpha, 3> kModes{{SceneAlpha::Kept, SceneAlpha::Smoke, SceneAlpha::Usual}};
+    constexpr std::array<int, 4> kPart{{3, 5, 7, 9}};
+    ResetDriver();
+    Check(SetNativeSceneAlpha(SceneAlpha::Kept) == Status::InvalidOperation &&
+        ClearNativeSceneAlpha(kPart) == Status::InvalidOperation, "scene alpha accepted without a renderer");
+    NativeFixture native;
+    native.Install();
+    // The clear of the alpha ignores the state and leaves it as it is.
+    qglClearColor(0.25f, 0.5f, 0.75f, 0.5f);
+    qglScissor(1, 1, 1, 1);
+    qglEnable(GL_SCISSOR_TEST);
+    Check(ClearNativeSceneAlpha(kPart) == Status::Ok, "clear of the scene alpha refused");
+    qglClear(GL_COLOR_BUFFER_BIT);
+    for (const auto mode : kModes) {
+        Check(SetNativeSceneAlpha(mode) == Status::Ok, "scene alpha refused");
+        qglBegin(GL_TRIANGLES);
+        qglVertex3f(0, 0, 0);
+        qglVertex3f(1, 0, 0);
+        qglVertex3f(0, 1, 0);
+        qglEnd();
+    }
+    qglFinish();
+    Check(LegacyDispatchStatus() == Status::Ok && native.submitted.size() == 1, "scene alpha frame failed");
+    const auto& frame = native.submitted.front();
+    Check(frame.draws.size() == kModes.size() && frame.events.size() >= kModes.size() + 2, "scene alpha draws missing");
+    const ClearEvent& alpha = frame.events[0].clear;
+    Check(frame.events[0].kind == FrameEventKind::Clear && alpha.mask == kClearColor && alpha.scissorEnabled &&
+        alpha.scissor == kPart && alpha.color == std::array<float, 4>{{0, 0, 0, 1}} &&
+        alpha.colorWrite == std::array<bool, 4>{{false, false, false, true}}, "wrong clear of the scene alpha");
+    const ClearEvent& usual = frame.events[1].clear;
+    Check(frame.events[1].kind == FrameEventKind::Clear && usual.scissorEnabled &&
+        usual.scissor == std::array<int, 4>{{1, 1, 1, 1}} &&
+        usual.color == std::array<float, 4>{{0.25f, 0.5f, 0.75f, 0.5f}} &&
+        usual.colorWrite == std::array<bool, 4>{{true, true, true, true}},
+        "the clear of the scene alpha changed state");
+    for (std::size_t index = 0; index < kModes.size(); ++index) {
+        Check(frame.draws[index].raster.sceneAlpha == kModes[index], "scene alpha lost on the way to a draw");
+    }
+    Check(events.empty(), "scene alpha forwarded to GL");
+}
+
 // A light page with 10 bits a color, all of it and then one row out of the whole page.
 void NativePackedPage() {
     constexpr GLsizei kSide = 2;

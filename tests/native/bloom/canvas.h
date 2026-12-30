@@ -16,7 +16,8 @@ namespace bloom_test {
 class Canvas {
 public:
     Canvas(int width, int height, const Color& background) : width_(width), height_(height),
-        colors_(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), background) {
+        colors_(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), background),
+        through_(colors_.size(), 1.0) {
     }
 
     int Width() const {
@@ -70,17 +71,29 @@ public:
         }, coverage);
     }
 
+    // Smoke of this color over everything, which hides this share of what is behind it.
+    void AddSmoke(const Color& color, double amount) {
+        for (std::size_t pixel = 0; pixel < colors_.size(); ++pixel) {
+            for (std::size_t channel = 0; channel < color.size(); ++channel) {
+                colors_[pixel][channel] += (color[channel] - colors_[pixel][channel]) * amount;
+            }
+            through_[pixel] *= 1 - amount;
+        }
+    }
+
     Picture Shown() const {
         constexpr double kWhite = 255.0;
         Picture picture;
         picture.width = width_;
         picture.height = height_;
-        picture.bytes.resize(colors_.size() * Picture::kChannels, 255);
+        picture.bytes.resize(colors_.size() * Picture::kChannels);
         for (std::size_t pixel = 0; pixel < colors_.size(); ++pixel) {
             for (std::size_t channel = 0; channel < colors_[pixel].size(); ++channel) {
                 picture.bytes[pixel * Picture::kChannels + channel] =
                     static_cast<unsigned char>(std::lround(std::clamp(colors_[pixel][channel], 0.0, 1.0) * kWhite));
             }
+            picture.bytes[pixel * Picture::kChannels + Picture::kChannels - 1] =
+                static_cast<unsigned char>(std::lround(through_[pixel] * kWhite));
         }
         return picture;
     }
@@ -89,6 +102,7 @@ private:
     int width_;
     int height_;
     std::vector<Color> colors_;
+    std::vector<double> through_; // Share of the light that smoke lets through.
 };
 
 } // namespace bloom_test

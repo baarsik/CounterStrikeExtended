@@ -22,7 +22,7 @@ using cse::render::EffectView;
 
 using Color = std::array<double, 3>; // Shares of white, as displayed.
 
-// 8 bits for red, green, blue and alpha. The first row is the upper one.
+// 8 bits for red, green, blue and the share of the light that smoke lets through. The first row is the upper one.
 struct Picture {
     int width = 0;
     int height = 0;
@@ -71,6 +71,7 @@ struct Constants {
     double lampRange = 0.25;
     double hiddenShare = 0.70; // Of the brightness of a lamp that something see-through covers.
     double clearRange = 0.27;
+    double smokedShare = 0.90; // Smoke that lets no more light through leaves no glow.
     double thickHaze = 0.02;
     double tolerance = 1.0; // Units
     double deep = 4.0; // Texels from the edge of a lamp to where each read looks at the depth of one sample.

@@ -36,7 +36,8 @@ strength of all whole pictures together. Rain and wind mix their color with that
 compare how much they change a dark and a bright view. `weather-pictures` checks what the service says about the
 pictures of the smoke.
 
-`colored-sprites` checks that a sprite with a color of its own stays a picture.
+`colored-sprites` checks that a sprite with a color of its own stays a picture. `smoke-sprites` checks which sprites of
+the engine are marked as smoke, for the glow of lamps behind them.
 
 `culling` compares the sphere test of the particle library with the box test that smoke had before. A soft puff faces
 the eye instead of the screen, so the box test loses puffs at the edge of the screen and next to the player.

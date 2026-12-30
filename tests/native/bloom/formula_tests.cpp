@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <string>
@@ -471,8 +472,8 @@ void TestSmokeAndFog(Checks& checks) {
     double before = free;
     for (const double amount : {0.05, 0.2, 0.4, 0.6, 0.8, 0.95}) {
         constexpr double kSmokeLight = 0.65;
-        FlatScene smoked(kSize, kSize, Grey(0.1 + (kSmokeLight - 0.1) * amount));
-        smoked.Colors().FillRectangle(kLeft, kLeft, kLamp, kLamp, Grey(1 + (kSmokeLight - 1) * amount));
+        FlatScene smoked = scene;
+        smoked.Colors().AddSmoke(Grey(kSmokeLight), amount);
         const Scene finished = smoked.Shown();
         const double glow = LevelsAt(Bloom(world, finished, scene.Lamps(), scene.View()), kBeside, kSize / 2);
         const std::string name = "smoke that hides " + std::to_string(amount) + ", ";
@@ -494,6 +495,139 @@ void TestSmokeAndFog(Checks& checks) {
                 std::to_string(share) + " through, share of the glow";
             checks.InRange(name, glow / free, share < 0.02 ? 0 : 0.9 * share, share < 0.02 ? 0 :
                 std::min(1.0, 2 * share));
+        }
+    }
+}
+
+// A lamp behind smoke, alone and half hidden by a dark player.
+class LampInSmoke {
+public:
+    static constexpr int kSize = 512;
+    static constexpr double kLeft = kSize / 2.0;
+    static constexpr double kWall = 0.1;
+
+    LampInSmoke(const Color& lamp, double size) : free_(kSize, kSize, Grey(kWall)), covered_(free_) {
+        free_.AddLampRectangle(kLeft, kLeft, size, size, lamp);
+        world_ = free_.Shown();
+        covered_ = free_;
+        covered_.CoverRectangle(kLeft - kPlayerWidth + size / 2, kLeft - size, kPlayerWidth, 3 * size + kPlayerWidth,
+            Grey(kPlayer));
+    }
+
+    struct View {
+        Picture before;
+        Picture after;
+
+        // Levels by which the brightest place at the lamp differs from the smoke around it.
+        double StandsOut(bool withGlow) const {
+            const Picture& picture = withGlow ? after : before;
+            const int around = LightAt(picture, kAround, kAround);
+            int most = 0;
+            for (int row = 0; row < kSize; ++row) {
+                for (int column = 0; column < kSize; ++column) {
+                    most = std::max(most, std::abs(LightAt(picture, column, row) - around));
+                }
+            }
+            return most;
+        }
+    };
+
+    View Show(const Color& smoke, double amount, bool isCovered) const {
+        FlatScene scene = isCovered ? covered_ : free_;
+        scene.Colors().AddSmoke(smoke, amount);
+        const Scene finished = scene.Shown();
+        return {finished.picture, Bloom(world_, finished, free_.Lamps(), free_.View()).Draw()};
+    }
+
+    // Levels that the player changes more with the glow than without it, at the place where that is the most.
+    static double PlayerChanges(const View& free, const View& covered) {
+        int most = 0;
+        for (int row = 0; row < kSize; ++row) {
+            for (int column = 0; column < kSize; ++column) {
+                const int with = std::abs(LightAt(free.after, column, row) - LightAt(covered.after, column, row));
+                const int without = std::abs(LightAt(free.before, column, row) - LightAt(covered.before, column, row));
+                most = std::max(most, with - without);
+            }
+        }
+        return most;
+    }
+
+private:
+    static constexpr double kPlayerWidth = 60;
+    static constexpr double kPlayer = 0.05;
+    static constexpr int kAround = 8; // A pixel far from the lamp, in both directions.
+
+    static int LightAt(const Picture& picture, int column, int row) {
+        const unsigned char* pixel = &picture.bytes[picture.At(column, row)];
+        return std::max({pixel[0], pixel[1], pixel[2]});
+    }
+
+    FlatScene free_;
+    FlatScene covered_;
+    Scene world_;
+};
+
+struct SmokedLamp {
+    const char* name;
+    Color color;
+};
+constexpr SmokedLamp kSmokedLamps[] = {{"a white lamp", {{1, 1, 1}}}, {"a yellow lamp", {{0.98, 0.86, 0.45}}},
+    {"a dim grey lamp", {{0.68, 0.68, 0.66}}}, {"a dark lamp", {{0.62, 0.60, 0.52}}}};
+
+// Smoke must not hide a lamp less than without the glow: who walks in front of it would show.
+void TestLampsBehindSmoke(Checks& checks) {
+    constexpr double kMostShare = 1.25;
+    constexpr double kMostLevels = 2;
+    for (const SmokedLamp& lamp : kSmokedLamps) {
+        for (const double size : {5.0, 30.0, 120.0}) {
+            const LampInSmoke scene(lamp.color, size);
+            for (const double light : {0.35, 0.61, 0.69}) {
+                for (const double through : {0.9, 0.7, 0.5, 0.3, 0.1, 0.03, 0.01}) {
+                    const auto free = scene.Show(Grey(light), 1 - through, false);
+                    const auto covered = scene.Show(Grey(light), 1 - through, true);
+                    const std::string name = std::string(lamp.name) + " of " + std::to_string(size) +
+                        " pixels behind smoke of " + std::to_string(light) + " that lets " + std::to_string(through) +
+                        " through, ";
+                    const double without = free.StandsOut(false);
+                    checks.AtMost(name + "levels from the smoke around it", free.StandsOut(true),
+                        std::min(without * kMostShare + 1, without + kMostLevels));
+                    checks.AtMost(name + "levels that a player changes more",
+                        LampInSmoke::PlayerChanges(free, covered), kMostLevels);
+                }
+            }
+        }
+    }
+}
+
+// While smoke comes, the glow goes little by little.
+void TestThinSmoke(Checks& checks) {
+    constexpr double kMostSmokeStep = 14; // Levels for one more level of smoke.
+    constexpr int kLastLevel = 30;
+    for (const SmokedLamp& lamp : kSmokedLamps) {
+        for (const double size : {5.0, 30.0, 120.0}) {
+            FlatScene scene(LampInSmoke::kSize, LampInSmoke::kSize, Grey(LampInSmoke::kWall));
+            scene.AddLampRectangle(LampInSmoke::kLeft, LampInSmoke::kLeft, size, size, lamp.color);
+            const Scene world = scene.Shown();
+            double before = 0;
+            double largest = 0;
+            double rise = 0;
+            for (int level = 0; level <= kLastLevel; ++level) {
+                FlatScene smoked = scene;
+                smoked.Colors().AddSmoke(Grey(0.65), level / kLevels);
+                const Scene finished = smoked.Shown();
+                const Bloom bloom(world, finished, scene.Lamps(), scene.View());
+                const double glow = LevelsAt(bloom, static_cast<int>(LampInSmoke::kLeft + size / 2),
+                    static_cast<int>(LampInSmoke::kLeft + size / 2));
+                if (level > 0) {
+                    largest = std::max(largest, before - glow);
+                    rise = std::max(rise, glow - before);
+                }
+                before = glow;
+            }
+            const std::string name = std::string(lamp.name) + " of " + std::to_string(size) + " pixels, ";
+            checks.AtMost(name + "largest step", largest, kMostSmokeStep);
+            checks.AtMost(name + "levels that more smoke adds", rise, 0);
+            checks.AtMost(name + "levels at the end", before, 0);
         }
     }
 }
@@ -631,6 +765,8 @@ int main(int argumentCount, char** arguments) {
         {"picture-edge", TestPictureEdge},
         {"half-covered", TestHalfCovered},
         {"smoke-and-fog", TestSmokeAndFog},
+        {"lamps-behind-smoke", TestLampsBehindSmoke},
+        {"thin-smoke", TestThinSmoke},
         {"large-lamps", TestLargeLamps},
         {"sizes", TestSizes},
         {"limits", TestLimits},

@@ -515,6 +515,32 @@ void SetBackendSmoothColor(SmoothColor mode) {
 #endif
 }
 
+void SetBackendSceneAlpha(SceneAlpha mode) {
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    if (UsingGpu()) {
+        const auto status = SetNativeSceneAlpha(mode);
+        if (status != Status::Ok) {
+            Sys_Error("%s scene alpha state failed (status %u)", BackendLabel(), static_cast<unsigned>(status));
+        }
+    }
+#else
+    (void)mode;
+#endif
+}
+
+void ClearBackendSceneAlpha(const std::array<int, 4>& part) {
+#if defined(CSE_ENABLE_GPU_RENDERER)
+    if (UsingGpu()) {
+        const auto status = ClearNativeSceneAlpha(part);
+        if (status != Status::Ok) {
+            Sys_Error("%s scene alpha clear failed (status %u)", BackendLabel(), static_cast<unsigned>(status));
+        }
+    }
+#else
+    (void)part;
+#endif
+}
+
 bool UsingGpu() {
     return selected != Backend::OpenGL;
 }

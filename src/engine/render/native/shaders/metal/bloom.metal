@@ -60,11 +60,11 @@ struct SingleDepth {
     }
 };
 
-// The color of the scene where it shows the lamp, times how much of the lamp it shows. That is in w.
 template<typename Depth>
-static float4 ReadLamp(float2 position, BloomLamp lamp, constant BloomConstants& u, BloomScene scene, Depth depth) {
+static BloomSight ReadLamp(float2 position, BloomLamp lamp, constant BloomConstants& u, BloomScene scene, Depth depth) {
     const float nearestShown = BloomNearestShown(lamp);
     float4 sum = float4(0.0f);
+    float weight = 0.0f;
     float all = 0.0f;
     float most = 0.0f;
     for (int y = 0; y < kBloomReads; ++y) {
@@ -75,12 +75,12 @@ static float4 ReadLamp(float2 position, BloomLamp lamp, constant BloomConstants&
             most += float(samples.y);
             if (shown > 0.0f) {
                 all += shown;
-                const float3 color = scene.color.sample(scene.sampling, place * u.scene.zw, level(0.0f)).xyz;
-                sum += shown * shown * float4(color, 1.0f);
+                weight += shown * shown;
+                sum += shown * shown * scene.color.sample(scene.sampling, place * u.scene.zw, level(0.0f));
             }
         }
     }
-    return BloomSeen(sum, all, most);
+    return BloomSeen(sum, weight, all, most);
 }
 
 static BloomLamp LampOf(BloomLampVarying input) {
@@ -91,13 +91,13 @@ static BloomLamp LampOf(BloomLampVarying input) {
 fragment float4 BloomFindLampsSamples(BloomLampVarying input [[stage_in]], constant BloomConstants& u [[buffer(0)]],
     BloomScene scene, depth2d_ms<float> sceneDepth [[texture(1)]]) {
     const BloomLamp lamp = LampOf(input);
-    return ReadLamp(input.position.xy, lamp, u, scene, SampledDepth{sceneDepth}) * BloomCoverage(lamp, u);
+    return BloomFound(ReadLamp(input.position.xy, lamp, u, scene, SampledDepth{sceneDepth}), BloomCoverage(lamp, u));
 }
 
 fragment float4 BloomFindLampsSingle(BloomLampVarying input [[stage_in]], constant BloomConstants& u [[buffer(0)]],
     BloomScene scene, depth2d<float> sceneDepth [[texture(1)]]) {
     const BloomLamp lamp = LampOf(input);
-    return ReadLamp(input.position.xy, lamp, u, scene, SingleDepth{sceneDepth}) * BloomCoverage(lamp, u);
+    return BloomFound(ReadLamp(input.position.xy, lamp, u, scene, SingleDepth{sceneDepth}), BloomCoverage(lamp, u));
 }
 
 struct BloomBefore {
@@ -113,11 +113,11 @@ static float4 LightOf(float2 position, BloomLamp lamp, constant BloomConstants& 
     if (!BloomCanShow(lamp, found)) {
         return float4(0.0f);
     }
-    const float4 finished = ReadLamp(position, lamp, u, scene, sceneDepth);
-    if (finished.w <= 0.0f) {
+    const BloomSight finished = ReadLamp(position, lamp, u, scene, sceneDepth);
+    if (finished.shown <= 0.0f) {
         return float4(0.0f);
     }
-    const float3 color = finished.xyz / finished.w;
+    const float3 color = finished.color.xyz;
     float3 early = min(color, lamp.most.xyz);
     float clear = 1.0f;
     if (!BloomIsLate(lamp)) {
@@ -131,7 +131,8 @@ static float4 LightOf(float2 position, BloomLamp lamp, constant BloomConstants& 
         grid = before.grid.sample(before.gridSampler,
             float3(FogViewPlace(place, fog.viewport), FogDepthCoordinate(depth)), level(0.0f));
     }
-    const float share = clear * finished.w * BloomCoverage(lamp, u) * BloomInView(position, u) * lamp.plane.w;
+    const float share = clear * BloomThroughSmoke(finished.color.w) * finished.shown * BloomCoverage(lamp, u) *
+        BloomInView(position, u) * lamp.plane.w;
     return float4(BloomLight(early, SmokeHazeAt(depth, grid, fog)) * share, 1.0f);
 }
 

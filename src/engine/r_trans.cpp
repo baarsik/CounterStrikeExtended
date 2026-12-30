@@ -1,3 +1,4 @@
+#include "bloom.h"
 #include "glquake.h"
 #include "client.h"
 #include "gl_model.h"
@@ -234,8 +235,12 @@ void R_DrawTEntitiesOnList( qboolean clientOnly )
 				if ( currententity->curstate.rendermode == kRenderGlow )
 					r_blend = GlowBlend( currententity ) * r_blend;
 
-				if ( r_blend != 0.0f )
-					R_DrawSpriteModel( currententity );
+                if (r_blend != 0.0f) {
+                    // Of explosions, for example.
+                    Bloom_MarkSmoke(currententity->curstate.rendermode == kRenderTransAlpha);
+                    R_DrawSpriteModel(currententity);
+                    Bloom_MarkSmoke(false);
+                }
 				break;
 
 			case mod_alias:
@@ -290,6 +295,7 @@ void R_DrawTEntitiesOnList( qboolean clientOnly )
 		R_SetFogEnabled( FALSE );
 	SoftSmoke_BeginView();
 	ClientDLL_DrawTransparentTriangles();
+    Bloom_MarkSmoke(false);
 	SoftSmoke_DrawView();
 	if ( g_bUserFogOn )
 		R_SetFogEnabled( TRUE );

@@ -23,6 +23,9 @@ struct Drawn {
     bool onOtherThread = false;
 };
 
+// Draws a view with four sprites: blended, added, blended as a texture and blended again.
+void DrawSpriteEntities();
+
 // Whether servers allow soft smoke, which another part of the engine decides.
 void Allow(bool allowed);
 // cl_effect_quality.

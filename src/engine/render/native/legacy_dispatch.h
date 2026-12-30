@@ -50,6 +50,10 @@ Status SetNativeWaterWarp(bool enabled, float phase);
 Status SetNativeFogGrid(FogGrid mode);
 // Says whether the following draws use noise and smooth light.
 Status SetNativeSmoothColor(SmoothColor mode);
+// Says what the following draws do to the alpha of the scene.
+Status SetNativeSceneAlpha(SceneAlpha mode);
+// Makes the alpha of a part of the scene 1, whatever the state says. The part is given as for glScissor.
+Status ClearNativeSceneAlpha(const std::array<int, 4>& part);
 bool InstallLegacyDispatch(DispatchMode mode, FrameRecorder* recorder, std::string& error);
 void RemoveLegacyDispatch();
 // Rebind after qgl logging changes without resetting the current frame or capture failure.

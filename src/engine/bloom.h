@@ -7,6 +7,7 @@
 
 #include <cstdint>
 
+struct model_s;
 struct texture_s;
 
 // Whether this client uses bloom on the current map. cse_feature_drawing.cpp answers. Low effect quality turns it off
@@ -53,6 +54,11 @@ void Bloom_BeginView();
 bool Bloom_InView();
 // Reads the light of the lamps that such a view shows.
 void Bloom_FindLamps();
+// Whether the sprite with these pictures is smoke that the client library draws.
+bool Bloom_IsSmoke(const model_s& sprite);
+// Around smoke that is drawn over such a view as sprites. A lamp behind it loses its glow long before the smoke hides
+// it. Soft smoke needs no mark.
+void Bloom_MarkSmoke(bool isSmoke);
 // Lays their glow over the finished view, after the player's weapon and before night vision and screen fades.
 void Bloom_DrawView();
 #else
@@ -85,6 +91,13 @@ inline bool Bloom_InView() {
 }
 
 inline void Bloom_FindLamps() {
+}
+
+inline bool Bloom_IsSmoke(const model_s&) {
+    return false;
+}
+
+inline void Bloom_MarkSmoke(bool) {
 }
 
 inline void Bloom_DrawView() {

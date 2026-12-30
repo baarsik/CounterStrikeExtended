@@ -27,10 +27,13 @@ CSE_CONSTANT float3 kBloomBrightness = float3(0.299f, 0.587f, 0.114f);
 CSE_CONSTANT float kBloomLampStart = 0.55f;
 CSE_CONSTANT float kBloomLampRange = 0.25f;
 
-// The share of its brightness that a lamp still has under something see-through: here it counts as hidden, and with so
-// much more as seen. Smoke is at most a grey of 0.7, so a white lamp behind thick smoke gives no light.
+// The share of its brightness that a lamp still has under something see-through, such as glass: here it counts as
+// hidden, and with so much more as seen.
 CSE_CONSTANT float kBloomCoveredShare = 0.70f;
 CSE_CONSTANT float kBloomClearRange = 0.27f;
+// Smoke that lets no more light through than this leaves no glow. A lamp glows so strongly that the light of a small
+// part of it would already stand out from the smoke, and the color does not tell a dim lamp from the smoke before it.
+CSE_CONSTANT float kBloomSmokedShare = 0.90f;
 
 CSE_CONSTANT float kBloomDepthTolerance = 1.0f; // Units that a surface may lie before a lamp and still belong to it.
 CSE_CONSTANT float kBloomFarthest = 65536.0f;   // Units
@@ -72,11 +75,25 @@ float BloomCoverage(BloomLamp lamp, BloomConstants u) {
     return saturate(lamp.edge.x / u.lamps.x + 0.5f);
 }
 
-// The mean color of the lamp times the share of it that shows, and that share. sum holds the colors of the reads and 1,
-// each times the square of its samples that show the lamp: a pixel at the edge of something else also shows that, so
-// it counts less. shown is the number of all those samples and most what it can be.
-float4 BloomSeen(float4 sum, float shown, float most) {
-    return float4(sum.xyz / max(sum.w, 1.0f), 1.0f) * (shown / most);
+// What a texel sees of its lamp.
+struct BloomSight {
+    float4 color; // The mean color of the lamp, and the share of its light that smoke lets through: SceneAlpha
+    float shown;  // The share of the lamp that nothing with a depth hides
+};
+
+// sum holds the colors of the reads, each times the square of its samples that show the lamp: a pixel at the edge of
+// something else also shows that, so it counts less. weight is the sum of these squares, shown the number of all those
+// samples and most what it can be.
+BloomSight BloomSeen(float4 sum, float weight, float shown, float most) {
+    BloomSight sight;
+    sight.color = sum / max(weight, 1.0f);
+    sight.shown = shown / most;
+    return sight;
+}
+
+// What the first step keeps of a texel: the color of the lamp times the share of the texel that shows it, and that.
+float4 BloomFound(BloomSight sight, float coverage) {
+    return float4(sight.color.xyz, 1.0f) * (sight.shown * coverage);
 }
 
 // Lamps fade before the edge of the view, so that the glow of one that leaves it goes little by little. position is in
@@ -133,6 +150,12 @@ bool BloomCanShow(BloomLamp lamp, float4 found) {
 float BloomClear(float3 early, float3 finished) {
     const float share = BloomStrongest(finished) / max(BloomStrongest(early), kBloomLeast);
     return saturate((share - kBloomCoveredShare) / kBloomClearRange);
+}
+
+// The share of the glow that smoke leaves. It ends gently: the glow of a little light is steep.
+float BloomThroughSmoke(float through) {
+    const float share = saturate((through - kBloomSmokedShare) / (1.0f - kBloomSmokedShare));
+    return share * share * share;
 }
 
 // The light that a lamp of this color in the scene gives. Its fog does not glow.

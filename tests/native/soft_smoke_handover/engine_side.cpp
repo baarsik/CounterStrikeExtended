@@ -9,6 +9,7 @@
 #include "pm_defs.h"
 #include "render.h"
 #include "sys.h"
+#include "bloom.h"
 #include "cse_client_features.h"
 #include "cse_feature_drawing.h"
 #include "engine_side.h"
@@ -23,8 +24,12 @@
 #include "render/native/render_thread.h"
 #include "../common/r_studioint.h"
 
+#include <cmath>
 #include <cstdarg>
+#include <cstdlib>
+#include <cstring>
 #include <future>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -69,6 +74,8 @@ std::unique_ptr<cse::render::RenderThread> renderThread;
 std::unique_ptr<std::promise<void>> gate;
 
 bool developerOverview = false;
+// What Bloom_MarkSmoke said last.
+bool marksSmoke = false;
 double farPlane = handover::kFarPlane;
 
 struct SpriteSlot {
@@ -99,6 +106,9 @@ vec3_t vpn;
 vec3_t vright;
 refdef_t r_refdef;
 void R_DrawTEntitiesOnList(qboolean clientOnly);
+void R_AllocObjects(int most);
+void R_DestroyObjects();
+void AddTEntity(cl_entity_t* entity);
 qboolean envmap = FALSE;
 
 void APIENTRY IgnoreEnable(GLenum) {
@@ -116,7 +126,8 @@ void (APIENTRY* qglTexEnvf)(GLenum target, GLenum name, GLfloat value) = IgnoreE
 }
 
 int CL_FxBlend(cl_entity_t*) {
-    Unexpected("CL_FxBlend");
+    constexpr int kFull = 255;
+    return kFull;
 }
 
 pmtrace_t PM_PlayerTrace(float*, float*, int, int) {
@@ -132,23 +143,27 @@ void R_DrawBrushModel(cl_entity_t*) {
 }
 
 void R_DrawSpriteModel(cl_entity_t*) {
-    Unexpected("R_DrawSpriteModel");
+    AddEvent(marksSmoke ? "smoke sprite" : "sprite");
+}
+
+void Bloom_MarkSmoke(bool isSmoke) {
+    marksSmoke = isSmoke;
 }
 
 float* R_GetAttachmentPoint(int, int) {
     Unexpected("R_GetAttachmentPoint");
 }
 
-void* Mem_Malloc(size_t) {
-    Unexpected("Mem_Malloc");
+void* Mem_Malloc(size_t bytes) {
+    return std::malloc(bytes);
 }
 
-void Mem_Free(void*) {
-    Unexpected("Mem_Free");
+void Mem_Free(void* memory) {
+    std::free(memory);
 }
 
-void Q_memset(void*, int, int) {
-    Unexpected("Q_memset");
+void Q_memset(void* memory, int value, int bytes) {
+    std::memset(memory, value, static_cast<std::size_t>(bytes));
 }
 
 void Sys_Error(const char* format, ...) {
@@ -174,8 +189,8 @@ void Con_Printf(const char* format, ...) {
 }
 
 // VectorScale comes from the particle library, where it does the same.
-float Length(const vec_t*) {
-    Unexpected("Length");
+float Length(const vec_t* vector) {
+    return std::sqrt(vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]);
 }
 
 void ClientDLL_DrawTransparentTriangles() {
@@ -569,6 +584,27 @@ Color TriangleColor(float red, float green, float blue, float alpha) {
 
 void* CreateInterface(const char* name, int* result) {
     return InterfaceReg::Create(name, result);
+}
+
+void DrawSpriteEntities() {
+    constexpr int kModes[] = {kRenderTransAlpha, kRenderTransAdd, kRenderTransTexture, kRenderTransAlpha};
+    static model_t model;
+    model = {};
+    model.type = mod_sprite;
+    static cl_entity_t entities[std::size(kModes)];
+    R_AllocObjects(static_cast<int>(std::size(kModes)));
+    for (std::size_t index = 0; index < std::size(kModes); ++index) {
+        entities[index] = {};
+        entities[index].model = &model;
+        entities[index].curstate.rendermode = kModes[index];
+        // From far to near.
+        entities[index].origin[0] = 1000.0f - 100.0f * static_cast<float>(index);
+        AddTEntity(&entities[index]);
+    }
+    marksSmoke = true;
+    DrawView();
+    Require(!marksSmoke, "nothing after the view counts as smoke");
+    R_DestroyObjects();
 }
 
 void Allow(bool isAllowed) {

@@ -2,6 +2,7 @@
 // the pass must not do: draw or create something without puffs, change the depth, or fail with an odd size.
 #include "depth_read.h"
 #include "session_fixture.h"
+#include "smoke_frame.h"
 #include "soft_smoke_renderer.h"
 #include "volumetric_fog_renderer.h"
 
@@ -165,18 +166,9 @@ const smoke_test::Sprite& TestSprite() {
     return sprite;
 }
 
-std::shared_ptr<const softsmoke::SmokeSprite> MakeRendererSprite() {
-    auto sprite = std::make_shared<softsmoke::SmokeSprite>();
-    sprite->width = smoke_test::Sprite::Size;
-    sprite->height = smoke_test::Sprite::Size;
-    sprite->frames = smoke_test::Sprite::Frames;
-    const auto* pixels = &TestSprite().pixels[0][0][0];
-    sprite->pixels.assign(pixels, pixels + sizeof(TestSprite().pixels));
-    return sprite;
-}
-
 const std::shared_ptr<const softsmoke::SmokeSprite>& RendererSprite() {
-    static const std::shared_ptr<const softsmoke::SmokeSprite> sprite = MakeRendererSprite();
+    static const std::shared_ptr<const softsmoke::SmokeSprite> sprite =
+        smoke_test::MakeRendererSprite(TestSprite());
     return sprite;
 }
 
@@ -293,37 +285,7 @@ softsmoke::SoftSmokeFrame MakeFrame(const std::vector<smoke_test::Puff>& puffs, 
     frame.time = static_cast<float>(camera.time);
     frame.quality = quality;
     frame.fog = fog;
-
-    softsmoke::SpriteDensity density;
-    density.Build(frame.sprite->pixels.data(), smoke_test::Sprite::Size * smoke_test::Sprite::Size,
-        smoke_test::Sprite::Frames);
-    for (const smoke_test::Puff& source : puffs) {
-        softsmoke::Puff puff{};
-        copy(source.centre, puff.origin);
-        puff.side = static_cast<float>(source.side);
-        puff.rollDegrees = static_cast<float>(source.rollDegrees);
-        puff.frame = static_cast<std::uint32_t>(source.frame);
-        puff.alpha = static_cast<std::uint8_t>(source.alpha);
-        puff.grey = static_cast<std::uint8_t>(source.grey);
-        softsmoke::PuffConstants constants;
-        if (softsmoke::MakePuffConstants(puff, frame.eye, density, constants)) {
-            frame.puffs.push_back(constants);
-        }
-    }
-    if (fog.kind != softsmoke::SmokeFogKind::None) {
-        softsmoke::SortFromFar(frame.puffs);
-    }
-    softsmoke::View view{};
-    std::copy(std::begin(frame.forward), std::end(frame.forward), view.forward);
-    std::copy(std::begin(frame.right), std::end(frame.right), view.right);
-    std::copy(std::begin(frame.up), std::end(frame.up), view.up);
-    view.tanHalfWidth = frame.tanHalfWidth;
-    view.tanHalfHeight = frame.tanHalfHeight;
-    view.width = frame.viewport.width;
-    view.height = frame.viewport.height;
-    softsmoke::TileLists lists;
-    lists.Build(view, frame.puffs.data(), frame.puffs.size());
-    frame.tiles = {lists.Words(), lists.WordsPerTile(), lists.Columns(), lists.Rows(), lists.Bounds()};
+    smoke_test::SetPuffs(puffs, frame);
     return frame;
 }
 

@@ -10,6 +10,7 @@
 #include "render/native/render_thread.h"
 #include "render/native/volumetric_fog_renderer.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdarg>
@@ -87,6 +88,15 @@ bool Submit(void*) {
         for (const cse::render::DrawPacket& draw : frame.draws) {
             marks.withFogGrid += draw.raster.fogGrid == cse::render::FogGrid::Surface ? 1 : 0;
             marks.withSmoothColor += draw.raster.smoothColor == cse::render::SmoothColor::Noise ? 1 : 0;
+            marks.keepAlpha += draw.raster.sceneAlpha == cse::render::SceneAlpha::Kept ? 1 : 0;
+            marks.withSmoke += draw.raster.sceneAlpha == cse::render::SceneAlpha::Smoke ? 1 : 0;
+        }
+        for (const cse::render::FrameEvent& event : frame.events) {
+            const std::array<bool, 4> kOnlyAlpha{{false, false, false, true}};
+            if (event.kind == cse::render::FrameEventKind::Clear && event.clear.mask == cse::render::kClearColor &&
+                event.clear.colorWrite == kOnlyAlpha && event.clear.color[3] == 1.0f && event.clear.scissorEnabled) {
+                marks.alphaClears.push_back(event.clear.scissor);
+            }
         }
         submitted.push_back(marks);
     }
@@ -246,6 +256,16 @@ void EndBackendWater() {
 void SetBackendSmoothColor(SmoothColor mode) {
     calls.push_back("smooth color " + std::to_string(static_cast<int>(mode)));
     Require(SetNativeSmoothColor(mode) == Status::Ok, "the recorder takes the mark of smooth colors");
+}
+
+void SetBackendSceneAlpha(SceneAlpha mode) {
+    calls.push_back("scene alpha " + std::to_string(static_cast<int>(mode)));
+    Require(SetNativeSceneAlpha(mode) == Status::Ok, "the recorder takes the mark of the scene's alpha");
+}
+
+void ClearBackendSceneAlpha(const std::array<int, 4>& part) {
+    calls.push_back("clear scene alpha");
+    Require(ClearNativeSceneAlpha(part) == Status::Ok, "the recorder clears the alpha of the scene");
 }
 
 void SetBackendFogGrid(FogGrid mode) {

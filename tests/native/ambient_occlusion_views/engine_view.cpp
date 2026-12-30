@@ -380,7 +380,16 @@ bool DescribeTestView(const render::SceneExtent& scene, render::EffectView& view
 
 } // namespace cse
 
+void VGUI2_ResetCurrentTexture() {
+}
+
+// Every sprite of the tests has one picture.
+mspriteframe_t* R_GetSpriteFrame(msprite_t* sprite, int) {
+    return reinterpret_cast<mspriteframe_t*>(sprite);
+}
+
 #include "gl_draw.inc"
+#include "r_triangle_sprite.inc"
 #include "gl_warp.inc"
 #include "gl_rsurf.inc"
 
@@ -748,6 +757,9 @@ void R_DrawTEntitiesOnList(qboolean) {
         }
     }
     seeThrough.clear();
+    if (settings.smoke) {
+        settings.smoke();
+    }
     // Leftovers of a view must not reach the next one.
     constexpr float kLeftStrength = 0.25f;
     r_blend = kLeftStrength;
@@ -991,6 +1003,24 @@ void SwitchOff(const std::string& name, bool off) {
 
 void SetAttachmentPoint(int owner, int point, const std::array<float, 3>& place) {
     attachmentPoint = {owner, point, place};
+}
+
+void DrawTriangle() {
+    qglBegin(GL_TRIANGLES);
+    qglVertex3f(0, 0, 0);
+    qglVertex3f(1, 0, 0);
+    qglVertex3f(0, 1, 0);
+    qglEnd();
+}
+
+void ChooseSprite(const char* name) {
+    static mspriteframe_t picture;
+    static model_t model;
+    model = {};
+    model.type = mod_sprite;
+    model.cache.data = &picture;
+    std::snprintf(model.name, sizeof(model.name), "%s", name);
+    Require(R_TriangleSpriteTexture(&model, 0), "the engine takes the sprite");
 }
 
 std::vector<SpriteDraw> TakeSprites() {

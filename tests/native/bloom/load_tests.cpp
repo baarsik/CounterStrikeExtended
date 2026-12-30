@@ -3,11 +3,13 @@
 #include "bloom_lamps.h"
 #include "check.h"
 #include "flat_scene.h"
+#include "random.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -239,6 +241,117 @@ void Moving(Checks& checks) {
     checks.AtMost("change of a lamp while another one comes", change, kMostChange);
 }
 
+// The parts of the scene with lamps hold every pixel that is read for a lamp, once, and little more.
+void Parts(Checks& checks) {
+    constexpr int kViews = 60;
+    constexpr double kReadTexels = 0.25; // From the middle of a texel to where it reads the scene,
+    constexpr double kReadPixels = 1.5;  // and from there to the farthest pixel that the read mixes in.
+    constexpr double kMostOfSmallLamp = 0.05;
+    smoke_test::Random random(77);
+    int missed = 0;
+    int twice = 0;
+    int read = 0;
+    for (int index = 0; index < kViews; ++index) {
+        BloomLamps lamps;
+        for (int lamp = 0; lamp < 6; ++lamp) {
+            // Some reach behind the eye.
+            const Place middle{{static_cast<float>(random.Between(-40, 900)), static_cast<float>(
+                random.Between(-400, 400)), static_cast<float>(random.Between(-250, 250))}};
+            const float wide = static_cast<float>(random.Between(2, 60));
+            const float high = static_cast<float>(random.Between(2, 60));
+            if (lamp == 0) {
+                lamps.AddDisc(middle, wide / 4, {{1, 1, 1}});
+            } else if (lamp % 2 == 0) {
+                // On a ceiling or a floor.
+                const float turn = middle[2] > 0 ? 1.0f : -1.0f;
+                const Place corners[] = {{{middle[0] - wide, middle[1] - turn * high, middle[2]}},
+                    {{middle[0] - wide, middle[1] + turn * high, middle[2]}},
+                    {{middle[0] + wide, middle[1] + turn * high, middle[2]}},
+                    {{middle[0] + wide, middle[1] - turn * high, middle[2]}}};
+                lamps.AddPolygon(corners, std::size(corners));
+            } else {
+                const Place corners[] = {{{middle[0], middle[1] + wide, middle[2] + high}},
+                    {{middle[0], middle[1] - wide, middle[2] + high}},
+                    {{middle[0], middle[1] - wide, middle[2] - high}},
+                    {{middle[0], middle[1] + wide, middle[2] - high}}};
+                lamps.AddPolygon(corners, std::size(corners));
+            }
+        }
+        EffectView view = ViewFrom(0);
+        view.viewport = {index % 7, index % 5, kWidth - 3 * index, kHeight - 7 * index};
+        const LampGrid grid = GridOf(view.viewport);
+        std::vector<int> held(static_cast<std::size_t>(view.viewport.width) * view.viewport.height);
+        for (const cse::render::EffectViewport& part : PartsWithLamps(lamps, view, grid)) {
+            for (int y = part.y; y < part.y + part.height; ++y) {
+                for (int x = part.x; x < part.x + part.width; ++x) {
+                    ++held.at(static_cast<std::size_t>(y - view.viewport.y) * view.viewport.width + x -
+                        view.viewport.x);
+                }
+            }
+        }
+        twice += static_cast<int>(std::count_if(held.begin(), held.end(), [](int count) {
+            return count > 1;
+        }));
+        const LampTriangles triangles = MakeLampTriangles(lamps, view, grid);
+        const auto texelOf = [&](const LampVertex& vertex, int axis) {
+            return axis == 0 ? (vertex.position[0] + 1.0) / 2 * grid.columns :
+                (1.0 - vertex.position[1]) / 2 * grid.rows;
+        };
+        for (std::size_t first = 0; first + 2 < triangles.vertices.size(); first += 3) {
+            const LampVertex* corners = &triangles.vertices[first];
+            const auto side = [&](int from, double x, double y) {
+                const LampVertex& a = corners[from];
+                const LampVertex& b = corners[(from + 1) % 3];
+                return (texelOf(b, 0) - texelOf(a, 0)) * (y - texelOf(a, 1)) -
+                    (texelOf(b, 1) - texelOf(a, 1)) * (x - texelOf(a, 0));
+            };
+            const auto range = [&](int axis) {
+                return std::minmax({texelOf(corners[0], axis), texelOf(corners[1], axis), texelOf(corners[2], axis)});
+            };
+            const auto columns = range(0);
+            const auto rows = range(1);
+            for (int row = static_cast<int>(rows.first); row < std::min(rows.second, double(grid.rows)); ++row) {
+                for (int column = static_cast<int>(columns.first); column < std::min(columns.second,
+                    double(grid.columns)); ++column) {
+                    const double x = column + 0.5;
+                    const double y = row + 0.5;
+                    if (side(0, x, y) < 0 || side(1, x, y) < 0 || side(2, x, y) < 0) {
+                        continue;
+                    }
+                    ++read;
+                    const double around = kReadTexels * grid.pixels + kReadPixels;
+                    for (const double right : {-around, around}) {
+                        for (const double down : {-around, around}) {
+                            const int pixelX = std::clamp(static_cast<int>(std::floor(x * grid.pixels + right)), 0,
+                                view.viewport.width - 1);
+                            const int pixelY = std::clamp(static_cast<int>(std::floor(y * grid.pixels + down)), 0,
+                                view.viewport.height - 1);
+                            missed += held[static_cast<std::size_t>(pixelY) * view.viewport.width + pixelX] == 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    checks.True("the lamps have texels", read > 10000);
+    checks.True("no part misses a pixel", missed == 0);
+    checks.True("no two parts share a pixel", twice == 0);
+
+    Lamps small;
+    small.AddPolygon(500, 3, 5, 6, 4);
+    const EffectView view = ViewFrom(0);
+    double area = 0;
+    for (const cse::render::EffectViewport& part : PartsWithLamps(small.All(), view, GridOf(view.viewport))) {
+        area += double(part.width) * part.height / (double(kWidth) * kHeight);
+    }
+    checks.True("a small lamp has a part", area > 0);
+    checks.AtMost("the part of a small lamp", area, kMostOfSmallLamp);
+    small = {};
+    small.AddPolygon(500, 3000, 5, 6, 4);
+    checks.True("a lamp beside the view has none",
+        PartsWithLamps(small.All(), view, GridOf(view.viewport)).empty());
+}
+
 } // namespace
 
 int main(int argumentCount, char** arguments) {
@@ -248,5 +361,6 @@ int main(int argumentCount, char** arguments) {
         {"corners", Corners},
         {"order", Order},
         {"moving", Moving},
+        {"parts", Parts},
     });
 }

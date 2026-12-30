@@ -30,6 +30,8 @@ function(cse_add_occlusion_engine_view target)
         execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${output}/${source}.inc"
             "${engine}/${source}.cpp" ${${group}_functions} COMMAND_ERROR_IS_FATAL ANY)
     endforeach()
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${output}/r_triangle_sprite.inc"
+        "${engine}/r_triangle.cpp" R_TriangleSpriteTexture COMMAND_ERROR_IS_FATAL ANY)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${extract}")
 
     add_library(${target} STATIC "${occlusion_views_directory}/engine_view.cpp"

@@ -71,6 +71,7 @@ using namespace cse::render;
 constexpr int kWidth = 400;
 constexpr int kHeight = 300;
 constexpr unsigned kChannels = 4;
+constexpr unsigned kColors = 3;
 constexpr int kPixels = kWidth * kHeight;
 using Picture = std::vector<std::uint8_t>;
 
@@ -387,7 +388,7 @@ void NightVision() {
     }
 }
 
-// What bloom changes in the view of these things.
+// What bloom changes in the colors of the view of these things. The alpha of a view with a glow belongs to smoke.
 struct Glow {
     int brighter = 0; // Pixels.
     int darker = 0;   // Values.
@@ -404,7 +405,7 @@ Glow MeasureGlow(const std::vector<std::string>& things) {
     Glow glow;
     for (int pixel = 0; pixel < kPixels; ++pixel) {
         bool isBrighter = false;
-        for (unsigned channel = 0; channel < kChannels; ++channel) {
+        for (unsigned channel = 0; channel < kColors; ++channel) {
             const int change = glowing[pixel * kChannels + channel] - usual[pixel * kChannels + channel];
             isBrighter = isBrighter || change > 0;
             glow.darker += change < 0 ? 1 : 0;

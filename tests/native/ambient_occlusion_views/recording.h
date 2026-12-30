@@ -39,11 +39,16 @@ void SetSceneSize(int width, int height);
 std::vector<std::string> TakeCalls();
 std::string TakeConsoleText();
 
-// How many draws use the grid of volumetric fog, and smooth colors.
+// How many draws use the grid of volumetric fog, smooth colors and the alpha of the scene.
 struct DrawMarks {
     std::size_t draws = 0;
     std::size_t withFogGrid = 0;
     std::size_t withSmoothColor = 0;
+    // How many leave the alpha of the scene, and how many take from it what they hide.
+    std::size_t keepAlpha = 0;
+    std::size_t withSmoke = 0;
+    // Where the alpha of the scene becomes 1, as for glScissor.
+    std::vector<std::array<int, 4>> alphaClears;
 };
 // One for the draws before each shade, and one for those since the last. Without shade there is only one.
 std::vector<DrawMarks> TakeMarks();

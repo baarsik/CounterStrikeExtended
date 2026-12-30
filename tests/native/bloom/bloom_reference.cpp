@@ -34,6 +34,7 @@ struct Bloom::Sight {
     double coverage = 0;
     double shown = 0; // Share of the samples in which nothing hides the lamp.
     Color color{};
+    double through = 0; // Share of the light that the smoke before it lets through.
     double depth = 0;
 };
 
@@ -98,12 +99,13 @@ double Stored(double value) {
     return std::floor(std::clamp(value, 0.0, 1.0) * kWhite + 0.5) / kWhite;
 }
 
-Color ReadPicture(const Picture& picture, double x, double y) {
+// The color and what smoke lets through there.
+std::array<double, Picture::kChannels> ReadPicture(const Picture& picture, double x, double y) {
     const double left = std::floor(x - 0.5);
     const double top = std::floor(y - 0.5);
     const double right = x - 0.5 - left;
     const double below = y - 0.5 - top;
-    Color sum{};
+    std::array<double, Picture::kChannels> sum{};
     for (int corner = 0; corner < 4; ++corner) {
         const int column = std::clamp(static_cast<int>(left) + corner % 2, 0, picture.width - 1);
         const int row = std::clamp(static_cast<int>(top) + corner / 2, 0, picture.height - 1);
@@ -345,11 +347,14 @@ Bloom::Sight Bloom::Look(const Scene& scene, const Shape& shape, int column, int
             shown += count;
             // A pixel at the edge of something else also shows that.
             weights += count * count;
-            sight.color = sight.color + ReadPicture(scene.picture, placeX, placeY) * (count * count);
+            const auto pixel = ReadPicture(scene.picture, placeX, placeY);
+            sight.color = sight.color + Color{{pixel[0], pixel[1], pixel[2]}} * (count * count);
+            sight.through += pixel[3] * (count * count);
         }
     }
     if (shown > 0) {
         sight.color = sight.color * (1.0 / weights);
+        sight.through /= weights;
     }
     sight.shown = shown / (4.0 * samples);
     return sight;
@@ -417,8 +422,10 @@ void Bloom::AddLamp(const Scene& world, const Scene& finished, const std::vector
             const Haze before = haze ? haze(view_.viewport.x + x, view_.viewport.y + y, sight.depth) : Haze{};
             const double toEdge = std::min({x, y, view_.viewport.width - x, view_.viewport.height - y});
             const double inView = std::clamp(toEdge / (constants_.border * pixels_), 0.0, 1.0);
+            const double through = std::clamp((sight.through - constants_.smokedShare) /
+                (1 - constants_.smokedShare), 0.0, 1.0);
             const Color light = LightOf(color, before, constants_) *
-                (clear * sight.shown * sight.coverage * inView * wide);
+                (clear * std::pow(through, 3) * sight.shown * sight.coverage * inView * wide);
             for (std::size_t channel = 0; channel < light.size(); ++channel) {
                 double& stored = lamps_.At(column, row)[channel];
                 stored = Stored(stored + light[channel]);

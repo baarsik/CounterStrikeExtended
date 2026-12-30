@@ -372,6 +372,14 @@ mspriteframe_t* R_GetSpriteFrame(msprite_t* sprite, int) {
     return sprite->frames[0].frameptr;
 }
 
+// Smoke only matters for bloom.
+bool Bloom_IsSmoke(const model_s&) {
+    return false;
+}
+
+void Bloom_MarkSmoke(bool) {
+}
+
 #include "sprite_texture.inc"
 #include "tracer.inc"
 

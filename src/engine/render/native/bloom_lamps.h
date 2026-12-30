@@ -91,5 +91,9 @@ struct LampTriangles {
 // Lamps behind the eye, outside the view, seen from behind or with values that are not numbers leave nothing.
 LampTriangles MakeLampTriangles(const BloomLamps& lamps, const render::EffectView& view, const LampGrid& grid);
 
+// Parts of the scene that lie in the view, do not overlap and hold every pixel that is read to draw these lamps.
+std::vector<render::EffectViewport> PartsWithLamps(const BloomLamps& lamps, const render::EffectView& view,
+    const LampGrid& grid);
+
 } // namespace bloom
 } // namespace cse

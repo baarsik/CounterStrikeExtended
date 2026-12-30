@@ -207,7 +207,10 @@ OpenGL is checked separately in the game.
 | `<driver>-bloom-sample-counts` | The same with two and eight samples, where the device supports them, with nothing in front of the lamps |
 | `<driver>-bloom-every-lamp` | The same with one lamp at a time. Each gives light, except for the one that is seen from behind |
 | `<driver>-bloom-sizes`, `-bloom-depth-ranges` | The same from 64x64 to 301x2160, for views in a part of the scene, and for ranges of the stored depth in both directions |
-| `<driver>-bloom-covered` | A player, the weapon and thick smoke before a lamp leave nothing of its glow, half a player and thin smoke a part, and none of them nor a flash adds any |
+| `<driver>-bloom-covered` | A player, the weapon and smoke before a lamp leave nothing of its glow, half a player, grey glass and very thin smoke a part, and none of them nor a flash adds any |
+| `<driver>-bloom-lamps-behind-smoke` | Four lamps from bright white to dark grey behind the clouds of `SoftSmokeRenderer` and behind the same puffs as sprites, thin to thick. Once the smoke hides a tenth, no lamp stands out more than 1.25 times as much or by more than 2 levels more than without the glow, and a figure that covers half of the lamp changes no place by more than 2 levels more |
+| `<driver>-bloom-thin-smoke` | Smoke that gets thicker in small steps takes the glow without a jump and never gives any back. Smoke that hides nothing leaves all of it |
+| `<driver>-bloom-smoke-alpha` | The alpha of the scene is the share of the light that soft smoke lets through, within 3 levels. After many weak sprites, whose colors the scene rounds one by one, it may be 10 levels higher or 20 lower |
 | `<driver>-bloom-large-lamps` | A lamp that fills most of the view, behind things of several sizes, and two such lamps behind each other, against the reference. A hundred behind each other give the picture of the nearest one, byte for byte |
 | `<driver>-bloom-fog` | Flat, matched and free fog against the reference, the last two with a grid and without. Fog takes its share of the glow, and thick bright fog leaves none |
 | `<driver>-bloom-unchanged` | Strength 0, a view without lamps, lamps that are out of sight, narrower than a pixel or no polygon, and lamps that are switched off leave every byte as it is. All but the last also draw, copy and create nothing |

@@ -1135,6 +1135,42 @@ Status SetNativeSmoothColor(SmoothColor mode) {
     return failure;
 }
 
+Status SetNativeSceneAlpha(SceneAlpha mode) {
+    operationContext = "SetNativeSceneAlpha";
+    if (!Native()) {
+        return Status::InvalidOperation;
+    }
+    CaptureOwned([&] {
+        CaptureValues(Op::SceneAlpha, {}, static_cast<std::uint32_t>(mode));
+    });
+    return failure;
+}
+
+Status ClearNativeSceneAlpha(const std::array<int, 4>& part) {
+    operationContext = "ClearNativeSceneAlpha";
+    if (!Native()) {
+        return Status::InvalidOperation;
+    }
+    CaptureOwned([&] {
+        ReserveNativeCapacity(0);
+        if (!CanMutateNativeState()) {
+            return;
+        }
+        ClearEvent clear;
+        clear.mask = cse::render::kClearColor;
+        clear.color = {{0, 0, 0, 1}};
+        clear.colorWrite = {{false, false, false, true}};
+        clear.depthWrite = false;
+        clear.scissor = part;
+        clear.scissorEnabled = true;
+        const auto status = recorder->Clear(clear);
+        if (status != Status::Ok) {
+            Refuse(status);
+        }
+    });
+    return failure;
+}
+
 Status LegacyDispatchStatus() {
     return failure;
 }

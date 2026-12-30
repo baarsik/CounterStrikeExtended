@@ -5,6 +5,7 @@
 #include "client.h"
 #include "conprint.h"
 #include "effect_outcome.h"
+#include "gl_model.h"
 #include "night_vision.h"
 #include "render/backend.h"
 #include "render/native/bloom_renderer.h"
@@ -14,6 +15,7 @@
 #include "render/native/volumetric_fog_renderer.h"
 #include "volumetric_fog.h"
 #include "world_effect.h"
+#include <cstring>
 #include <memory>
 #include <string>
 #include <utility>
@@ -55,6 +57,16 @@ struct CurrentView {
     BloomFrame frame;
 };
 CurrentView view;
+
+// What draws do to the alpha of the scene now.
+render::SceneAlpha sceneAlpha = render::SceneAlpha::Usual;
+
+void SetSceneAlpha(render::SceneAlpha mode) {
+    if (sceneAlpha != mode) {
+        sceneAlpha = mode;
+        render::SetBackendSceneAlpha(mode);
+    }
+}
 
 void ReleaseRenderer() {
     if (support == EffectSupport::Yes) {
@@ -144,6 +156,7 @@ void Bloom_StopRenderer() {
     target.renderer->Release();
     delete target.renderer;
     target = {};
+    sceneAlpha = cse::render::SceneAlpha::Usual;
     support = cse::EffectSupport::Undecided;
     map = {};
     view = {};
@@ -214,6 +227,8 @@ void Bloom_BeginView() {
         view.frame = {};
         view.glows = cse::DescribeWorldView(target.session->Extent(), view.frame.view);
     }
+    // An error can have ended the last view before its glow.
+    SetSceneAlpha(cse::render::SceneAlpha::Usual);
 }
 
 bool Bloom_InView() {
@@ -230,9 +245,28 @@ void Bloom_FindLamps() {
         view.glows = false;
         return;
     }
+    const std::vector<cse::render::EffectViewport> parts =
+        PartsWithLamps(lamps, view.frame.view, GridOf(view.frame.view.viewport));
     Post([frame = view.frame, lamps = std::move(lamps)](const Target& to, std::string& error) {
         return to.renderer->FindLamps(*to.session, to.session->EffectAccess(), frame, lamps, error);
     });
+    // Smoke comes later. It writes there what it lets through, for the second step, which reads only these parts.
+    const int height = static_cast<int>(target.session->Extent().height);
+    for (const cse::render::EffectViewport& part : parts) {
+        cse::render::ClearBackendSceneAlpha({{part.x, height - part.y - part.height, part.width, part.height}});
+    }
+    SetSceneAlpha(cse::render::SceneAlpha::Kept);
+}
+
+bool Bloom_IsSmoke(const model_s& sprite) {
+    // The second one is for a client library that thinks it draws without a graphics card.
+    return !strcmp(sprite.name, "sprites/gas_puff_01.spr") || !strcmp(sprite.name, "sprites/black_smoke4.spr");
+}
+
+void Bloom_MarkSmoke(bool isSmoke) {
+    if (view.glows) {
+        SetSceneAlpha(isSmoke ? cse::render::SceneAlpha::Smoke : cse::render::SceneAlpha::Kept);
+    }
 }
 
 void Bloom_DrawView() {
@@ -240,6 +274,7 @@ void Bloom_DrawView() {
         return;
     }
     view.glows = false;
+    SetSceneAlpha(cse::render::SceneAlpha::Usual);
     const cse::volfog::VolumetricFogRenderer* fog = VolumetricFog_Renderer();
     Post([frame = view.frame, fog](const Target& to, std::string& error) {
         const cse::render::SceneFog sceneFog = fog ? fog->Current() : cse::render::SceneFog{};

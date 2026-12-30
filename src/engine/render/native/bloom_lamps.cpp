@@ -24,6 +24,10 @@ constexpr std::size_t kDiscCorners = 12;
 constexpr double kNearestShareOfDisc = 0.5; // Of its distance: a disc comes no nearer to the eye by its radius.
 constexpr double kPi = 3.14159265358979323846;
 
+constexpr int kPartColumns = 16; // The parts with lamps are put together from as many fields of the view.
+constexpr int kPartRows = 9;
+constexpr double kReadBeyond = 2.0; // Pixels, because a read is moved to the middle of a pixel and mixes neighbors.
+
 // How much a view may cost with all the light of every lamp: a load of 1, which no view of a stock map reaches.
 constexpr double kFullPictures = 2.5; // Texels of all lamps, as a multiple of those of the small picture.
 constexpr double kFullCuts = 12288.0; // The sum of the squares of the corners of each lamp, for the processor.
@@ -202,18 +206,43 @@ public:
     }
 
     void See(const BloomLamps& lamps, const BloomLamp& lamp) {
-        if (lamp.firstCorner > lamps.corners.size() || lamp.corners > lamps.corners.size() - lamp.firstCorner) {
-            return;
-        }
-        const Place* corners = lamps.corners.data() + lamp.firstCorner;
-        const bool isUsable = lamp.radius > 0.0f ? lamp.corners == 1 && SeeDisc(corners[0], lamp.radius) :
-            SeePolygon(corners, lamp.corners);
-        if (!isUsable) {
+        if (!FindPoints(lamps, lamp)) {
             return;
         }
         RemoveStraightCorners(points_);
         if (points_.size() >= 3 && AreaOf(points_) > kSmallestArea) {
             AddOutline(lamp);
+        }
+    }
+
+    // Marks the fields that hold a pixel between the first and the last column and row of the lamp, or one near them.
+    void MarkFields(const BloomLamps& lamps, const BloomLamp& lamp,
+        std::array<bool, kPartColumns * kPartRows>& fields) {
+        if (!FindPoints(lamps, lamp) || points_.empty() || AreaOf(points_) <= 0.0) {
+            return;
+        }
+        const auto byX = std::minmax_element(points_.begin(), points_.end(), [](const Point& a, const Point& b) {
+            return a.x < b.x;
+        });
+        const auto byY = std::minmax_element(points_.begin(), points_.end(), [](const Point& a, const Point& b) {
+            return a.y < b.y;
+        });
+        const double around = grid_.pixels + kReadBeyond;
+        const double left = byX.first->x - around;
+        const double right = byX.second->x + around;
+        const double top = byY.first->y - around;
+        const double bottom = byY.second->y + around;
+        if (!(right > 0.0 && left < width_ && bottom > 0.0 && top < height_)) {
+            return;
+        }
+        const auto fieldOf = [](double pixel, double size, int count) {
+            return static_cast<int>(std::clamp(std::floor(pixel * count / size), 0.0, count - 1.0));
+        };
+        for (int row = fieldOf(top, height_, kPartRows); row <= fieldOf(bottom, height_, kPartRows); ++row) {
+            for (int column = fieldOf(left, width_, kPartColumns); column <= fieldOf(right, width_, kPartColumns);
+                ++column) {
+                fields[static_cast<std::size_t>(row * kPartColumns + column)] = true;
+            }
         }
     }
 
@@ -244,6 +273,16 @@ public:
     }
 
 private:
+    // The corners of the lamp in the view, or false for a lamp that cannot be drawn.
+    bool FindPoints(const BloomLamps& lamps, const BloomLamp& lamp) {
+        if (lamp.firstCorner > lamps.corners.size() || lamp.corners > lamps.corners.size() - lamp.firstCorner) {
+            return false;
+        }
+        const Place* corners = lamps.corners.data() + lamp.firstCorner;
+        return lamp.radius > 0.0f ? lamp.corners == 1 && SeeDisc(corners[0], lamp.radius) :
+            SeePolygon(corners, lamp.corners);
+    }
+
     void AddOutline(const BloomLamp& lamp) {
         piece_ = points_;
         for (const Even& edge : {Even{0.0, 1.0, 0.0}, Even{0.0, 0.0, 1.0}, Even{width_, -1.0, 0.0},
@@ -460,6 +499,33 @@ LampTriangles MakeLampTriangles(const BloomLamps& lamps, const render::EffectVie
         }
     }
     return cutter.Cut();
+}
+
+std::vector<render::EffectViewport> PartsWithLamps(const BloomLamps& lamps, const render::EffectView& view,
+    const LampGrid& grid) {
+    std::array<bool, kPartColumns * kPartRows> fields{};
+    LampCutter cutter(view, grid);
+    for (const BloomLamp& lamp : lamps.lamps) {
+        cutter.MarkFields(lamps, lamp, fields);
+    }
+    const render::EffectViewport& viewport = view.viewport;
+    std::vector<render::EffectViewport> parts;
+    for (int row = 0; row < kPartRows; ++row) {
+        const int top = viewport.height * row / kPartRows;
+        const int bottom = viewport.height * (row + 1) / kPartRows;
+        for (int column = 0; column < kPartColumns; ++column) {
+            const int first = column;
+            while (column < kPartColumns && fields[static_cast<std::size_t>(row * kPartColumns + column)]) {
+                ++column;
+            }
+            const int left = viewport.width * first / kPartColumns;
+            const int right = viewport.width * column / kPartColumns;
+            if (right > left && bottom > top) {
+                parts.push_back({viewport.x + left, viewport.y + top, right - left, bottom - top});
+            }
+        }
+    }
+    return parts;
 }
 
 } // namespace bloom

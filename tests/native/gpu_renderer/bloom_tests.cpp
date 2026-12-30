@@ -3,8 +3,13 @@
 #include "bloom_renderer.h"
 #include "depth_read.h"
 #include "session_fixture.h"
+#include "smoke_frame.h"
+#include "soft_smoke_renderer.h"
 
 #include "bloom_reference.h"
+#include "random.h"
+#include "sprite.h"
+#include "todays_smoke.h"
 #include "walk_scene.h"
 
 #include <algorithm>
@@ -12,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
 #include <functional>
 #include <string>
 #include <vector>
@@ -60,6 +66,8 @@ constexpr Color kBrightWall{{0.95f, 0.93f, 0.9f, 1}};
 constexpr Color kDark{{0.04f, 0.05f, 0.06f, 1}};
 constexpr Color kSmoke{{0.65f, 0.65f, 0.65f, 0.6f}};
 constexpr Color kThickSmoke{{0.65f, 0.65f, 0.65f, 1}};
+constexpr Color kThinSmoke{{0.65f, 0.65f, 0.65f, 0.03f}};
+constexpr Color kGlass = kSmoke;
 constexpr Color kFlash{{0.8f, 0.7f, 0.4f, 1}};
 
 constexpr float kLampAway = 0.25f; // Units from its wall, so that the depth buffer tells them apart.
@@ -68,7 +76,7 @@ constexpr float kSide = 300;
 constexpr float kTop = 150;
 constexpr float kBottom = -60;
 
-enum class Look { Solid, Weapon, SeeThrough, Added };
+enum class Look { Solid, Weapon, SeeThrough, Smoke, Added };
 
 struct Thing {
     std::vector<Place> corners;
@@ -132,7 +140,7 @@ Room FullRoom() {
     room.later = {{OnWall(300, 85, 60, kBottom, 40), {{0.2f, 0.25f, 0.2f, 0.5f}}},
         {OnWall(200, -4, -14, kBottom, -5), {{0.1f, 0.1f, 0.12f, 1}}},
         {OnWall(250, -45, -80, -30, 20), kWhite},
-        {OnWall(400, 130, 90, 30, 60), kSmoke, Look::SeeThrough},
+        {OnWall(400, 130, 90, 30, 60), kThinSmoke, Look::Smoke},
         {OnWall(400, -100, -125, -30, 0), kFlash, Look::Added},
         {OnWall(5, -1, -3, -4, -1), {{0.5f, 0.5f, 0.45f, 1}}, Look::Weapon}};
     // Drawn after the solid world, as see-through brush entities at full amount and sprites are.
@@ -184,7 +192,7 @@ DrawPacket DrawThing(const Thing& thing, const Camera& camera) {
         farthest}};
     draw.raster.enabled[static_cast<std::size_t>(Capability::DepthTest)] = true;
     draw.raster.depthFunction = nearest < farthest ? Compare::LessEqual : Compare::GreaterEqual;
-    if (thing.look == Look::SeeThrough || thing.look == Look::Added) {
+    if (thing.look == Look::SeeThrough || thing.look == Look::Smoke || thing.look == Look::Added) {
         draw.raster.enabled[static_cast<std::size_t>(Capability::Blend)] = true;
         draw.raster.blendSource = BlendFactor::SourceAlpha;
         draw.raster.blendDestination = thing.look == Look::Added ? BlendFactor::One : BlendFactor::InverseSourceAlpha;
@@ -232,6 +240,31 @@ FrameSnapshot DrawThings(const std::vector<Thing>& things, const Camera& camera,
         event.drawIndex = frame.draws.size();
         frame.events.push_back(event);
         frame.draws.push_back(DrawThing(thing, camera));
+    }
+    return frame;
+}
+
+// Makes the alpha of a part of the scene 1.
+FrameEvent ClearAlpha(const EffectViewport& part, const Camera& camera) {
+    FrameEvent event = MakeClear(kClearColor, {{0, 0, 0, 1}});
+    event.clear.colorWrite = {{false, false, false, true}};
+    event.clear.scissor = {{part.x, camera.scene.height - part.y - part.height, part.width, part.height}};
+    event.clear.scissorEnabled = true;
+    return event;
+}
+
+// What follows the search for lamps. It leaves the alpha of the scene to smoke.
+FrameSnapshot DrawLater(const Room& room, const Camera& camera) {
+    FrameSnapshot frame = DrawThings(room.later, camera, false);
+    std::vector<FrameEvent> clears;
+    for (const EffectViewport& part : cse::bloom::PartsWithLamps(room.lamps, camera.view,
+        cse::bloom::GridOf(camera.view.viewport))) {
+        clears.push_back(ClearAlpha(part, camera));
+    }
+    frame.events.insert(frame.events.begin(), clears.begin(), clears.end());
+    for (std::size_t index = 0; index < room.later.size(); ++index) {
+        frame.draws[index].raster.sceneAlpha = room.later[index].look == Look::Smoke ? SceneAlpha::Smoke :
+            SceneAlpha::Kept;
     }
     return frame;
 }
@@ -311,16 +344,19 @@ struct Drawn {
     Picture result;
 };
 
-// The two steps of a view.
+// The two steps of a view. drawSmoke draws over everything else.
 Drawn DrawView(GpuSession& session, BloomRenderer& renderer, const Room& room, const Camera& camera,
-    float strength = 1, const SceneFog& fog = {}) {
+    float strength = 1, const SceneFog& fog = {}, const std::function<void()>& drawSmoke = {}) {
     const BloomFrame frame = MakeFrame(camera, strength);
     Drawn drawn;
     CHECK(session.Render(DrawThings(room.world, camera, true), error));
     drawn.world = ReadScene(session, camera);
     CHECK(renderer.FindLamps(session, session.EffectAccess(), frame, room.lamps, error));
     Require(ReadPicture(session).bytes == drawn.world.picture.bytes, "The search for lamps changed the scene");
-    CHECK(session.Render(DrawThings(room.later, camera, false), error));
+    CHECK(session.Render(DrawLater(room, camera), error));
+    if (drawSmoke) {
+        drawSmoke();
+    }
     drawn.finished = ReadScene(session, camera);
     CHECK(renderer.Draw(session, session.EffectAccess(), frame, fog, error));
     drawn.result = ReadPicture(session);
@@ -539,8 +575,10 @@ void Covered() {
         {"a white player", before(30, -10, kWhite, Look::Solid), 0, 0},
         {"half a white player", before(10, -10, kWhite, Look::Solid), 0.4, 0.7},
         {"the weapon", {OnWall(5, 1, -1, -1, 1), kWhite, Look::Weapon}, 0, 0},
-        {"thick smoke", before(30, -10, kThickSmoke, Look::SeeThrough), 0, 0.001},
-        {"smoke", before(30, -10, kSmoke, Look::SeeThrough), 0.1, 0.6},
+        {"grey glass", before(30, -10, kGlass, Look::SeeThrough), 0.1, 0.6},
+        {"thick smoke", before(30, -10, kThickSmoke, Look::Smoke), 0, 0},
+        {"smoke", before(30, -10, kSmoke, Look::Smoke), 0, 0},
+        {"thin smoke", before(30, -10, kThinSmoke, Look::Smoke), 0.3, 0.9},
         {"a flash", before(30, -10, kFlash, Look::Added), 0.3, 1}};
     ForSampleCounts(kSize, [&](GpuSession& session, BloomRenderer& renderer, std::uint32_t samples) {
         const Camera camera = LookAhead(kSize);
@@ -572,7 +610,7 @@ void LargeLamps() {
             room.AddLamp(OnWall(away, 110, -110, -50, 55), index == 0 ? kWarmLamp : kWhite);
         }
         room.later = {{OnWall(60, 30, 12, kBottom, 20), kDark}, {OnWall(60, -20, -20.4f, kBottom, 50), kDark},
-            {OnWall(60, 60, 40, 8, 8.3f), kWhite}, {OnWall(60, -40, -60, -20, 30), kSmoke, Look::SeeThrough}};
+            {OnWall(60, 60, 40, 8, 8.3f), kWhite}, {OnWall(60, -40, -60, -20, 30), kThinSmoke, Look::Smoke}};
         return room;
     };
     for (const Size size : {Size{640, 360}, Size{1920, 1080}, Size{1366, 768}}) {
@@ -588,6 +626,306 @@ void LargeLamps() {
                 "a hundred lamps behind each other: the nearest one looks different, " + name);
         });
     }
+}
+
+// Smoke ---------------------------------------------------------------------------------------------------------------
+
+enum class SmokeKind { Soft, Sprites };
+
+constexpr Size kSmokeSize{960, 540};
+constexpr float kSmokedLampX = kFar - kLampAway;
+
+constexpr int kCloudPuffs = 48; // Those of a whole grenade. With kFullAlpha nothing shines through them.
+constexpr int kFullAlpha = 255;
+
+// Puffs of a grenade between the eye and the far wall, of about this alpha.
+std::vector<smoke_test::Puff> PuffsBeforeWall(int count, int alpha) {
+    smoke_test::Random random(4711);
+    std::vector<smoke_test::Puff> puffs;
+    for (int index = 0; index < count; ++index) {
+        smoke_test::Puff puff{};
+        // From far to near, as they are drawn.
+        puff.centre = {330.0 - 4 * index, random.Between(-60, 80), random.Between(-40, 80)};
+        puff.side = random.Between(170, 230);
+        puff.rollDegrees = random.Between(0, 360);
+        puff.frame = random.Below(smoke_test::Sprite::Frames);
+        puff.alpha = std::min(static_cast<int>(std::lround(alpha * random.Between(0.5, 1.5))), kFullAlpha);
+        puff.grey = 155 + random.Below(21);
+        puffs.push_back(puff);
+    }
+    return puffs;
+}
+
+const smoke_test::Sprite& PuffSprite() {
+    static const smoke_test::Sprite sprite = smoke_test::MakeSprite();
+    return sprite;
+}
+
+// Puffs as the game has always drawn them: pictures that face the eye, blended one after another.
+FrameSnapshot DrawSprites(const std::vector<smoke_test::Puff>& puffs, const Camera& camera) {
+    constexpr int kParts = 16; // Of a picture in each direction. Between their corners its alpha changes evenly.
+    constexpr double kPi = 3.14159265358979323846;
+    const EffectView& view = camera.view;
+    std::vector<Thing> none;
+    FrameSnapshot frame = DrawThings(none, camera, true);
+    frame.events.clear();
+    for (const smoke_test::Puff& puff : puffs) {
+        const double angle = puff.rollDegrees * kPi / 180;
+        const auto cornerAt = [&](int column, int row) {
+            const double x = (double(column) / kParts - 0.5) * puff.side;
+            const double y = (double(row) / kParts - 0.5) * puff.side;
+            const double across = x * std::cos(angle) - y * std::sin(angle);
+            const double upward = x * std::sin(angle) + y * std::cos(angle);
+            const double centre[] = {puff.centre.x, puff.centre.y, puff.centre.z};
+            Place place{};
+            for (std::size_t axis = 0; axis < place.size(); ++axis) {
+                place[axis] = static_cast<float>(centre[axis] + across * view.right[axis] + upward * view.up[axis]);
+            }
+            return place;
+        };
+        DrawPacket draw = DrawThing({{Place{}}, kSmoke, Look::Smoke}, camera);
+        draw.primitive = Primitive::Quads;
+        draw.raster.sceneAlpha = SceneAlpha::Smoke;
+        draw.vertices.clear();
+        for (int part = 0; part < kParts * kParts; ++part) {
+            for (const auto& [right, down] : {std::array<int, 2>{{0, 0}}, {{1, 0}}, {{1, 1}}, {{0, 1}}}) {
+                const int column = part % kParts + right;
+                const int row = part / kParts + down;
+                const float light = static_cast<float>(puff.grey) / 255;
+                const float alpha = static_cast<float>(PuffSprite().Sample(puff.frame, double(column) / kParts,
+                    double(row) / kParts) * puff.alpha / 255);
+                draw.vertices.push_back(DrawThing({{cornerAt(column, row)}, {{light, light, light, alpha}}}, camera)
+                    .vertices.front());
+            }
+        }
+        FrameEvent event;
+        event.drawIndex = frame.draws.size();
+        frame.events.push_back(event);
+        frame.draws.push_back(std::move(draw));
+    }
+    return frame;
+}
+
+class SmokeDrawer {
+public:
+    explicit SmokeDrawer(GpuSession& session) : session_(session) {
+        const auto access = session.EffectAccess();
+        CHECK(renderer_.Prepare(access.device, kSceneFormat, access.samples, access.width, access.height, error));
+    }
+    ~SmokeDrawer() {
+        renderer_.Release();
+    }
+
+    void Draw(SmokeKind kind, const std::vector<smoke_test::Puff>& puffs, const Camera& camera) {
+        if (kind == SmokeKind::Sprites) {
+            CHECK(session_.Render(DrawSprites(puffs, camera), error));
+            return;
+        }
+        static const auto sprite = smoke_test::MakeRendererSprite(PuffSprite());
+        cse::softsmoke::SoftSmokeFrame frame;
+        static_cast<EffectView&>(frame) = camera.view;
+        frame.sprite = sprite;
+        smoke_test::SetPuffs(puffs, frame);
+        CHECK(renderer_.Draw(session_, session_.EffectAccess(), frame, error));
+    }
+
+private:
+    GpuSession& session_;
+    cse::softsmoke::SoftSmokeRenderer renderer_;
+};
+
+const char* NameOf(SmokeKind kind) {
+    return kind == SmokeKind::Soft ? "soft smoke" : "smoke of sprites";
+}
+
+int LightAt(const Picture& picture, int column, int row) {
+    const unsigned char* pixel = &picture.bytes[picture.At(column, row)];
+    return std::max({pixel[0], pixel[1], pixel[2]});
+}
+
+// The part of the picture around the lamp of these tests.
+struct Part {
+    int left;
+    int top;
+    int right;
+    int bottom;
+};
+constexpr Part kAroundLamp{400, 160, 560, 320};
+
+// Levels by which the brightest place in the part is above the usual one there.
+double StandsOut(const Picture& picture) {
+    std::vector<int> lights;
+    for (int row = kAroundLamp.top; row < kAroundLamp.bottom; ++row) {
+        for (int column = kAroundLamp.left; column < kAroundLamp.right; ++column) {
+            lights.push_back(LightAt(picture, column, row));
+        }
+    }
+    const int most = *std::max_element(lights.begin(), lights.end());
+    const auto middle = lights.begin() + static_cast<std::ptrdiff_t>(lights.size() / 2);
+    std::nth_element(lights.begin(), middle, lights.end());
+    return most - *middle;
+}
+
+// The most light that the smoke lets through in the part.
+double MostThrough(const Picture& picture) {
+    int most = 0;
+    for (int row = kAroundLamp.top; row < kAroundLamp.bottom; ++row) {
+        for (int column = kAroundLamp.left; column < kAroundLamp.right; ++column) {
+            most = std::max<int>(most, picture.bytes[picture.At(column, row) + kColors]);
+        }
+    }
+    return most / 255.0;
+}
+
+// Levels that a figure changes more with the glow than without it, at the place where that is the most.
+int FigureChanges(const Drawn& free, const Drawn& covered) {
+    int most = 0;
+    for (int row = 0; row < free.result.height; ++row) {
+        for (int column = 0; column < free.result.width; ++column) {
+            const int with = std::abs(LightAt(free.result, column, row) - LightAt(covered.result, column, row));
+            const int without = std::abs(LightAt(free.finished.picture, column, row) -
+                LightAt(covered.finished.picture, column, row));
+            most = std::max(most, with - without);
+        }
+    }
+    return most;
+}
+
+Room RoomWithLamp(const Color& lamp, bool hasFigure) {
+    Room room = EmptyRoom();
+    room.AddLamp(OnWall(kSmokedLampX, 40, 0, 20, 40), lamp);
+    if (hasFigure) {
+        // Covers the right half of the lamp, behind the smoke.
+        room.later.push_back({OnWall(500, 17, -15, kBottom, 45), kDark});
+    }
+    return room;
+}
+
+// Smoke may not hide a lamp less than it does without the glow, nor show who walks in front of the lamp.
+void LampsBehindSmoke() {
+    constexpr double kMostShare = 1.25;
+    constexpr double kMostLevels = 2;
+    // Of thinner smoke the lamp itself is still in plain sight.
+    constexpr double kThinnest = 0.9;
+    struct Lamp {
+        const char* name;
+        Color color;
+    };
+    const Lamp lamps[] = {{"white", kWhite}, {"yellow", {{0.98f, 0.86f, 0.45f, 1}}},
+        {"dim grey", {{0.68f, 0.68f, 0.66f, 1}}}, {"dark", {{0.62f, 0.6f, 0.52f, 1}}}};
+    ForSampleCounts(kSmokeSize, [&](GpuSession& session, BloomRenderer& renderer, std::uint32_t samples) {
+        SmokeDrawer drawer(session);
+        const Camera camera = LookAhead(kSmokeSize);
+        for (const SmokeKind kind : {SmokeKind::Soft, SmokeKind::Sprites}) {
+            for (const Lamp& lamp : lamps) {
+                int judged = 0;
+                double thickest = 1;
+                for (const int alpha : {2, 5, 10, 25, 50, 100, 170, kFullAlpha}) {
+                    const std::vector<smoke_test::Puff> puffs = PuffsBeforeWall(kCloudPuffs, alpha);
+                    Drawn drawn[2];
+                    for (const bool hasFigure : {false, true}) {
+                        const Room room = RoomWithLamp(lamp.color, hasFigure);
+                        drawn[hasFigure] = DrawView(session, renderer, room, camera, 1, {}, [&]() {
+                            drawer.Draw(kind, puffs, camera);
+                        });
+                        Compare(std::string(NameOf(kind)) + " before a " + lamp.name + " lamp", drawn[hasFigure], room,
+                            camera);
+                    }
+                    const double through = MostThrough(drawn[0].finished.picture);
+                    const int figure = FigureChanges(drawn[0], drawn[1]);
+                    const std::string name = std::string(NameOf(kind)) + " that lets " + std::to_string(through) +
+                        " through, a " + lamp.name + " lamp, " + std::to_string(samples) + " samples";
+                    for (const Drawn& view : drawn) {
+                        const double without = StandsOut(view.finished.picture);
+                        const double with = StandsOut(view.result);
+                        std::printf("%s%s: stands out by %.0f levels, %.0f with the glow, figure %+d\n", name.c_str(),
+                            &view == &drawn[1] ? ", half covered" : "", without, with, figure);
+                        Require(through > kThinnest || (with <= without * kMostShare + 1 &&
+                            with <= without + kMostLevels), name + ": the glow brings the lamp back");
+                    }
+                    Require(through > kThinnest || figure <= kMostLevels, name + ": the glow shows a figure");
+                    judged += through <= kThinnest ? 1 : 0;
+                    thickest = std::min(thickest, through);
+                }
+                Require(judged >= 4 && thickest < 0.05, "The smoke of the test is too thin");
+            }
+        }
+    });
+}
+
+// Smoke that comes slowly takes the glow little by little and never gives any back.
+void ThinSmoke() {
+    constexpr int kPuffs = 6;
+    constexpr int kMostAlpha = 30;
+    constexpr double kMostStep = 0.25; // Of the glow without smoke.
+    constexpr double kRise = 0.01;     // The same. The glow of a pixel has only whole levels.
+    ForSampleCounts(kSmokeSize, [&](GpuSession& session, BloomRenderer& renderer, std::uint32_t samples) {
+        SmokeDrawer drawer(session);
+        const Camera camera = LookAhead(kSmokeSize);
+        const Room room = RoomWithLamp(kWhite, false);
+        const double free = MeanAdded(DrawView(session, renderer, room, camera));
+        for (const SmokeKind kind : {SmokeKind::Soft, SmokeKind::Sprites}) {
+            double before = 1;
+            for (int alpha = 0; alpha <= kMostAlpha; ++alpha) {
+                const std::vector<smoke_test::Puff> puffs = PuffsBeforeWall(kPuffs, alpha);
+                const Drawn drawn = DrawView(session, renderer, room, camera, 1, {}, [&]() {
+                    drawer.Draw(kind, puffs, camera);
+                });
+                const double share = MeanAdded(drawn) / free;
+                std::printf("%s, alpha %d, %u samples: %.3f of the glow\n", NameOf(kind), alpha, samples, share);
+                Require(alpha > 0 || share == 1, "smoke that hides nothing changes the glow");
+                Require(share <= before + kRise && share >= before - kMostStep, "the glow goes in too large steps");
+                before = share;
+            }
+            Require(before == 0, "smoke leaves a part of the glow");
+        }
+    });
+}
+
+// The alpha of the scene says what the smoke lets through: as much as a white wall behind it shows more than a black
+// one.
+void SmokeAlpha() {
+    struct Limits { // In levels.
+        int above;
+        int below;
+    };
+    constexpr Limits kSoft{3, 3};
+    // After each sprite the scene rounds its color and its alpha. Weak sprites change only the alpha.
+    constexpr Limits kSprites{10, 20};
+    ForSampleCounts(kSmokeSize, [&](GpuSession& session, BloomRenderer&, std::uint32_t) {
+        SmokeDrawer drawer(session);
+        const Camera camera = LookAhead(kSmokeSize);
+        const auto draw = [&](SmokeKind kind, int alpha, const Color& wall) {
+            CHECK(session.Render(DrawThings({}, camera, true, wall), error));
+            FrameSnapshot clear = DrawThings({}, camera, false);
+            clear.events.push_back(ClearAlpha(camera.view.viewport, camera));
+            CHECK(session.Render(clear, error));
+            drawer.Draw(kind, PuffsBeforeWall(kCloudPuffs, alpha), camera);
+            return ReadPicture(session);
+        };
+        for (const int alpha : {5, 40, 120, kFullAlpha}) {
+            for (const SmokeKind kind : {SmokeKind::Soft, SmokeKind::Sprites}) {
+                const Picture white = draw(kind, alpha, kWhite);
+                const Picture black = draw(kind, alpha, {{0, 0, 0, 0}});
+                int above = 0;
+                int below = 0;
+                for (int row = 0; row < white.height; ++row) {
+                    for (int column = 0; column < white.width; ++column) {
+                        const std::size_t offset = white.At(column, row);
+                        const int through = white.bytes[offset] - black.bytes[offset];
+                        const int alphaOfScene = white.bytes[offset + kColors];
+                        above = std::max(above, alphaOfScene - through);
+                        below = std::max(below, through - alphaOfScene);
+                    }
+                }
+                std::printf("%s of alpha %d: %d levels too high, %d too low\n", NameOf(kind), alpha, above,
+                    below);
+                const Limits& limits = kind == SmokeKind::Soft ? kSoft : kSprites;
+                Require(above <= limits.above && below <= limits.below,
+                    "the alpha of the scene is not what the smoke lets through");
+            }
+        }
+    });
 }
 
 // Fog -----------------------------------------------------------------------------------------------------------------
@@ -907,7 +1245,7 @@ void SceneContinues() {
                 const BloomFrame frame = MakeFrame(camera);
                 CHECK(session.Render(DrawThings(other.world, camera, false), error));
                 CHECK(renderer.FindLamps(session, session.EffectAccess(), frame, other.lamps, error));
-                CHECK(session.Render(DrawThings(other.later, camera, false), error));
+                CHECK(session.Render(DrawLater(other, camera), error));
                 CHECK(renderer.Draw(session, session.EffectAccess(), frame, {}, error));
             }
             return ReadPicture(session);
@@ -954,7 +1292,7 @@ void Passes() {
                 const Activity found = ActivityOf(session);
                 CHECK(found.passes - start.passes == (hasEarlyLamps ? 1 + resolves : 0));
                 CHECK(found.copies - start.copies == (hasEarlyLamps ? 1 : 0));
-                CHECK(session.Render(DrawThings(full.later, camera, false), error, output));
+                CHECK(session.Render(DrawLater(full, camera), error, output));
                 const Activity before = ActivityOf(session);
                 CHECK(renderer.Draw(session, session.EffectAccess(), frame, {}, error));
                 const Activity after = ActivityOf(session);
@@ -1135,7 +1473,7 @@ void Lifetime() {
     // A renderer goes back while its last frame is still being drawn.
     CHECK(session.Render(DrawThings(room.world, camera, true), error));
     CHECK(find(frame));
-    CHECK(session.Render(DrawThings(room.later, camera, false), error));
+    CHECK(session.Render(DrawLater(room, camera), error));
     CHECK(draw(frame));
     renderer.Release();
     Require(ReadPicture(session).bytes == first.bytes, "Releasing the renderer changed its last frame");
@@ -1147,7 +1485,7 @@ struct Mode {
     void (*run)();
 };
 
-constexpr std::array<Mode, 14> kModes{{
+constexpr std::array<Mode, 17> kModes{{
     {"single", SinglePicture},
     {"multisample", MultisamplePicture},
     {"sample-counts", OtherSampleCounts},
@@ -1155,6 +1493,9 @@ constexpr std::array<Mode, 14> kModes{{
     {"sizes", Sizes},
     {"depth-ranges", DepthRanges},
     {"covered", Covered},
+    {"lamps-behind-smoke", LampsBehindSmoke},
+    {"thin-smoke", ThinSmoke},
+    {"smoke-alpha", SmokeAlpha},
     {"large-lamps", LargeLamps},
     {"fog", Fog},
     {"unchanged", Unchanged},

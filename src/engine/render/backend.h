@@ -1,6 +1,7 @@
 #pragma once
 #include "backend_selection.h"
 #include "fog_grid.h"
+#include "scene_alpha.h"
 #include "smooth_color.h"
 #include <array>
 #include <cstddef>
@@ -33,6 +34,10 @@ inline void SetBackendFogGrid(FogGrid) {
 }
 inline void SetBackendSmoothColor(SmoothColor) {
 }
+inline void SetBackendSceneAlpha(SceneAlpha) {
+}
+inline void ClearBackendSceneAlpha(const std::array<int, 4>&) {
+}
 #else
 // True when the engine draws through SDL_GPU and no OpenGL context exists.
 bool UsingGpu();
@@ -55,6 +60,11 @@ void SetBackendFogGrid(FogGrid mode);
 // Marks the following draws for noise and smooth light until the next call. If the session cannot create the shaders,
 // the draws look as usual and the console says so once. Does nothing on OpenGL.
 void SetBackendSmoothColor(SmoothColor mode);
+// Marks what the following draws do to the alpha of the scene until the next call. Does nothing on OpenGL.
+void SetBackendSceneAlpha(SceneAlpha mode);
+// Makes the alpha of a part of the scene 1 and leaves everything else as it is. The part is given as for glScissor.
+// Does nothing on OpenGL.
+void ClearBackendSceneAlpha(const std::array<int, 4>& part);
 constexpr unsigned kDefaultSceneSamples = 4;
 constexpr unsigned kSingleSceneSample = 1;
 // Makes a renderer active on a window. OpenGL only becomes the active renderer, since its context belongs to the

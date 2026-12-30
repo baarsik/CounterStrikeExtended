@@ -343,8 +343,11 @@ lamp that is switched off, broken or gone does not glow, and one that moves take
 looks as before. The client finds lamps in all 25 stock maps, from 2 in de_survivor to 350 bright surfaces in cs_siege.
 
 A player, a wall, a door or your own weapon in front of a lamp takes its share of the glow away, so nobody can be seen
-through a wall by it. Smoke and fog weaken the glow. While you are blinded, the white covers the glow as everything
-else.
+through a wall by it. Fog weakens the glow. While you are blinded, the white covers the glow as everything else.
+
+**Smoke.** The first thin smoke already takes the glow away, long before it hides the lamp: smoke that covers a tenth
+of what is behind it leaves nothing of the glow. So bloom does not bring back a lamp that smoke hides, and does not
+show who walks in front of that lamp. This holds for soft smoke and for the usual smoke alike.
 
 ### Why bloom is off by default
 
@@ -387,9 +390,9 @@ choose so in `cse_features.json`:
 - **Night vision.** While it is on, there is no bloom, whatever its style, also for a spectator who sees through the
   eyes of a player with night vision.
 - **HLTV and demos.** The viewer's own setting decides. HLTV viewers need a server that allows or requires bloom.
-- **Time.** On an Apple M5 Max with 4x antialiasing the glow takes 0.15 to 0.29 ms for a picture of 1920x1080 and 0.38
-  to 0.85 ms at 3840x2160, depending on how many lamps are in view. A lamp right before your eyes that fills the view
-  takes 0.35 and 1.06 ms. No map can ask for much more than 1.1 and 3 ms, because of the limit below. The processor
+- **Time.** On an Apple M5 Max with 4x antialiasing the glow takes 0.15 to 0.31 ms for a picture of 1920x1080 and 0.38
+  to 0.95 ms at 3840x2160, depending on how many lamps are in view. A lamp right before your eyes that fills the view
+  takes 0.4 and 1.3 ms. No map can ask for much more than 1.2 and 3.3 ms, because of the limit below. The processor
   takes 0.2 ms for the 350 lamps of a stock map if all of them are in view, and less than 1 ms for any map. Slower
   graphics cards and processors have not been measured.
 - **Memory.** 9.3 MB of graphics memory for a view of 16:9, whatever its resolution. A wider one needs more: 12.5 MB for

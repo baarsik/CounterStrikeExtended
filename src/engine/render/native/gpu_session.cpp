@@ -59,6 +59,7 @@ constexpr Uint64 kColdStreamSweepMilliseconds = 1000;
 constexpr std::size_t kTransferAlignment = 512;
 constexpr std::size_t kReadbackRowAlignment = 256;
 constexpr std::size_t kRgbaComponents = 4;
+constexpr std::size_t kAlphaComponent = 3;
 constexpr SDL_GPUTextureFormat kSceneFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 constexpr SDL_GPUTextureFormat kDepthFormat = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
 // Recording segments a replaced texture version stays cached so its successor can patch the GPU image.
@@ -345,7 +346,7 @@ struct GpuSession::Impl {
                 !softwareBorder ? 1 : kTextureUnits;
         }
     };
-    using PipelineKey = std::array<std::uint32_t, 24>;
+    using PipelineKey = std::array<std::uint32_t, 25>;
     using SamplerKey = std::array<std::uint32_t, 7>;
     struct ResolvedMaterial {
         const TextureObject* object = nullptr;
@@ -849,6 +850,10 @@ struct GpuSession::Impl {
         const bool bias = state.enabled.back() && draw.topology == Primitive::Triangles &&
             state.polygonMode[0] == PolygonMode::Fill;
         const float biasConstant = AdjustDepthBias(*traits, state.polygonOffset[1]);
+        const bool hidesScene = blend && state.sceneAlpha == SceneAlpha::Smoke &&
+            state.blendDestination == BlendFactor::InverseSourceAlpha;
+        const bool writesAlpha = state.colorWrite[kAlphaComponent] &&
+            (state.sceneAlpha == SceneAlpha::Usual || hidesScene);
         // SDL ignores these parameters when the associated operation is disabled.
         const PipelineKey key{{static_cast<unsigned>(samples), static_cast<unsigned>(draw.topology), blend,
             blend ? static_cast<unsigned>(state.blendSource) : 0,
@@ -858,7 +863,7 @@ struct GpuSession::Impl {
             state.frontCounterClockwise, static_cast<unsigned>(state.polygonMode[0]), bias,
             bias ? Bits(state.polygonOffset[0]) : 0, bias ? Bits(biasConstant) : 0,
             state.colorWrite[0], state.colorWrite[1],
-            state.colorWrite[2], state.colorWrite[3], fragmentIndex, static_cast<std::uint32_t>(layout),
+            state.colorWrite[2], writesAlpha, hidesScene, fragmentIndex, static_cast<std::uint32_t>(layout),
             pending.depthAttachment, prepared.fogGrid, prepared.smoothFragment}};
         if (pending.pipeline && pending.pipelineKey == key) {
             return pending.pipeline;
@@ -880,11 +885,12 @@ struct GpuSession::Impl {
         target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
         target.blend_state.src_color_blendfactor = Blend(state.blendSource, false);
         target.blend_state.dst_color_blendfactor = Blend(state.blendDestination, false);
-        target.blend_state.src_alpha_blendfactor = Blend(state.blendSource, true);
+        target.blend_state.src_alpha_blendfactor = hidesScene ? SDL_GPU_BLENDFACTOR_ZERO :
+            Blend(state.blendSource, true);
         target.blend_state.dst_alpha_blendfactor = Blend(state.blendDestination, true);
         target.blend_state.enable_color_write_mask = true;
         for (std::size_t component = 0; component < kRgbaComponents; ++component) {
-            if (state.colorWrite[component]) {
+            if (component == kAlphaComponent ? writesAlpha : state.colorWrite[component]) {
                 target.blend_state.color_write_mask |= static_cast<SDL_GPUColorComponentFlags>(1u << component);
             }
         }

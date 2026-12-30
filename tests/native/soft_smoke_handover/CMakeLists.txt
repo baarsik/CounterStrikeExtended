@@ -81,6 +81,6 @@ handover_policy(soft_smoke_handover_tests)
 enable_testing()
 foreach(case layout rounding stock missing-service unavailable support quality fog fog-order order weather
     weather-clouds weather-random weather-pictures weather-views full dead pause views camera sprites
-    colored-sprites map-change ownership nothing-to-draw leftovers culling resize failure restart)
+    colored-sprites smoke-sprites map-change ownership nothing-to-draw leftovers culling resize failure restart)
   add_test(NAME soft-smoke-handover-${case} COMMAND soft_smoke_handover_tests ${case})
 endforeach()

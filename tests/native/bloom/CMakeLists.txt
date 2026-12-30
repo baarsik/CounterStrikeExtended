@@ -40,8 +40,8 @@ endforeach()
 target_link_libraries(bloom_view_report PRIVATE bloom_lamps bloom_reference)
 target_link_libraries(bloom_load_tests PRIVATE bloom_lamps bloom_reference Threads::Threads)
 
-foreach(case unchanged energy size moving-lamps slow-views picture-edge half-covered smoke-and-fog large-lamps sizes
-    limits)
+foreach(case unchanged energy size moving-lamps slow-views picture-edge half-covered smoke-and-fog
+    lamps-behind-smoke thin-smoke large-lamps sizes limits)
     add_test(NAME bloom-${case} COMMAND bloom_formula_tests ${case})
 endforeach()
 foreach(case near-lamps dark doors bright-figures hidden-figures)
@@ -50,7 +50,7 @@ endforeach()
 foreach(case textures light surfaces sun entities sprites hostile)
     add_test(NAME bloom-lamps-${case} COMMAND bloom_lamp_tests ${case})
 endforeach()
-foreach(case usual area corners order moving)
+foreach(case usual area corners order moving parts)
     add_test(NAME bloom-load-${case} COMMAND bloom_load_tests ${case})
 endforeach()
 # Prints a table with the lamps of each stock map.
