@@ -58,7 +58,8 @@ struct LuxelPlace {
 
 struct Candidate {
     LuxelPlace luxel;
-    int difference = LargestDifference + 1; // Between the light of the two surfaces beside it.
+    LuxelPlace beside;  // The luxel at the edge, also in the neighbor.
+    int difference = 0; // Between the light of the two surfaces beside it.
 };
 
 // A place in the border of a surface that a neighbor does not have, but perhaps knows from its own border.
@@ -71,6 +72,11 @@ struct Request {
 
 int PlaceInBorder(int x, int y, int width) {
     return (y + 1) * (width + 2) + x + 1;
+}
+
+// From a place in the border into the surface, along one axis.
+int StepInto(int place, int size) {
+    return place < 0 ? 1 : place == size ? -1 : 0;
 }
 
 bool HasLight(const msurface_t& surface) {
@@ -405,17 +411,23 @@ private:
         const int place = PlaceInBorder(x, y, faces[index].size[0]);
         Candidate& best = border[place];
         if (change.Has(x, y)) {
-            const LuxelPlace luxel = {neighbor, change.LuxelAt(x, y)};
-            const int difference = DifferenceBeside(index, neighbor, change, x, y);
-            bool isBetter = difference < best.difference;
-            if (difference == best.difference && best.luxel.surface != NoSurface
-                && LightDifference(luxel, best.luxel) > 0) {
+            const int besideX = x + StepInto(x, faces[index].size[0]);
+            const int besideY = y + StepInto(y, faces[index].size[1]);
+            const Candidate candidate = {{neighbor, change.LuxelAt(x, y)},
+                {neighbor, change.LuxelAt(besideX, besideY)}, DifferenceBeside(index, neighbor, change, x, y)};
+            if (candidate.difference > LargestDifference) {
+                return;
+            }
+            if (best.luxel.surface != NoSurface) {
+                if (LightDifference(candidate.luxel, best.luxel) == 0) {
+                    return; // Saves the search for the better one.
+                }
                 steps += faces[neighbor].corners + faces[best.luxel.surface].corners;
-                isBetter = IsNearer(luxel, best.luxel);
+                if (!IsBetter(candidate, best)) {
+                    return;
+                }
             }
-            if (isBetter) {
-                best = {luxel, difference};
-            }
+            best = candidate;
         } else if (best.luxel.surface == NoSurface && requests.size() < MostRequests) {
             const auto [otherX, otherY] = change.OtherLuxel(x, y);
             requests.push_back({index, neighbor, static_cast<std::uint16_t>(place),
@@ -423,11 +435,21 @@ private:
         }
     }
 
-    // Which of two surfaces is nearer to a luxel. The map compiler moves a luxel that lies outside its surface, and may
-    // so find other light.
-    bool IsNearer(LuxelPlace first, LuxelPlace second) const {
+    // Which of two neighbors gives the light for a place in the border. The one that lies across the edge there comes
+    // first, as the light on that edge must be the same in both. Another one can agree just as well at the edge and yet
+    // have other light behind it. At the end of an edge both can lie there. Then the one with the better light counts,
+    // and after that the one that has the place inside, because the map compiler moves a luxel that lies outside its
+    // surface, and may so find other light.
+    bool IsBetter(const Candidate& first, const Candidate& second) const {
         constexpr float Room = 0.01f; // Square luxels.
-        return DistanceTo(first) + Room < DistanceTo(second);
+        const float farther = DistanceTo(first.beside) - DistanceTo(second.beside);
+        if (std::abs(farther) > Room) {
+            return farther < 0.0f;
+        }
+        if (first.difference != second.difference) {
+            return first.difference < second.difference;
+        }
+        return DistanceTo(first.luxel) + Room < DistanceTo(second.luxel);
     }
 
     // From a luxel to its surface, squared, and 0 inside it.
@@ -471,8 +493,8 @@ private:
     int DifferenceBeside(int index, int neighbor, const GridChange& change, int x, int y) const {
         const int width = faces[index].size[0];
         const int height = faces[index].size[1];
-        const int stepX = x < 0 ? 1 : x == width ? -1 : 0;
-        const int stepY = y < 0 ? 1 : y == height ? -1 : 0;
+        const int stepX = StepInto(x, width);
+        const int stepY = StepInto(y, height);
         int difference = 0;
         for (int number = 0; number < ComparedLuxels; ++number) {
             x += stepX;

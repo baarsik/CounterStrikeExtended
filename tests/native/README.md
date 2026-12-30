@@ -72,7 +72,8 @@ The cases `smooth-light-seam-*` light walls that are cut into pieces, as the map
 have the same light on their shared edge beside a hard shadow, with mirrored and turned textures, with a piece between
 them that is narrower than a luxel, under a moving light, and after a lamp that only one of them has is switched, also
 while the wall is hidden. They check which surfaces a piece takes no light from, among them one whose light differs at the
-edge by more than 24 of 255 steps, such as a lamp in a ceiling, and that nothing is searched with the setting off.
+edge by more than 24 of 255 steps, such as a lamp in a ceiling, that the light comes from the piece across the edge if
+several have it, and that nothing is searched with the setting off.
 Damaged maps with all surfaces at one place, in many models at once, with more than 65535 surfaces, with 32767 edges for
 a surface or with a texture whose two axes are the same must stay within the limits of memory and time and read no light
 outside a surface.
@@ -92,13 +93,15 @@ the next surface makes the step larger than it is without that light.
 
 | Largest difference | Units with a larger step | Units with a new line |
 |---:|---:|---:|
-| 16 | 76,457 | 1,914 |
-| 20 | 73,119 | 2,011 |
-| 24 | 71,179 | 2,106 |
-| 28 | 69,892 | 2,240 |
-| 32 | 69,132 | 2,358 |
-| 48 | 68,386 | 2,593 |
-| no limit | 68,357 | 2,835 |
+| 16 | 76,059 | 1,805 |
+| 20 | 72,660 | 1,899 |
+| 24 | 70,727 | 1,993 |
+| 28 | 69,447 | 2,153 |
+| 32 | 68,670 | 2,277 |
+| 48 | 67,904 | 2,537 |
+| no limit | 68,014 | 2,902 |
+
+A limit that shrinks where the light at the edge is dark gives more units with a larger step, also on dark walls.
 
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the

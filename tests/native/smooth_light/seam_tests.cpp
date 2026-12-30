@@ -467,11 +467,13 @@ void OtherLight(Checks& checks) {
         checks.AtMost(what + ", pages that hold something else", WrongPages(map), 0);
     }
 
-    // Two pieces have the luxels between them. The one with the better light is taken, wherever it stands in the map.
+    // Two pieces have the luxels where they meet, and both reach that place on the edge. The one with the better light
+    // is taken, wherever it stands in the map.
     constexpr int Width = 5;
+    constexpr int MeetingRow = 3;
     for (const bool betterFirst : {false, true}) {
-        Piece better = {64, 0, 128, 40};
-        Piece worse = {64, 40, 128, 96};
+        Piece better = {64, 0, 128, 48};
+        Piece worse = {64, 48, 128, 96};
         worse.extraLight = LargestDifference / 2;
         const auto borderOf = [&](std::vector<Piece> pieces) {
             pieces.insert(pieces.begin(), piece);
@@ -482,12 +484,26 @@ void OtherLight(Checks& checks) {
         };
         const std::vector<Piece> others = betterFirst ? std::vector{better, worse} : std::vector{worse, better};
         const std::vector<Luxel> both = borderOf(others);
-        const std::vector<Luxel> one = borderOf({better});
-        for (const int row : {2, 3}) {
-            const int light = LightAt(one, Width, Width, row);
-            checks.InRange("two pieces beside it, light of row " + std::to_string(row),
-                LightAt(both, Width, Width, row), light, light);
-        }
+        const int light = LightAt(borderOf({better}), Width, Width, MeetingRow);
+        checks.InRange("two pieces beside it, light where they meet", LightAt(both, Width, Width, MeetingRow), light,
+            light);
+    }
+
+    // The piece across the edge comes first, also if another one agrees just as well at the edge and lies nearer to the
+    // luxel behind it. Otherwise the two pieces at the edge would know different light, and it would show.
+    for (const bool acrossFirst : {false, true}) {
+        constexpr int OtherWidth = 5; // Of the upper piece, in luxels.
+        const Piece upper = {64, 0, 128, 44};
+        const Piece across = {64, 44, 74, 96};
+        StoredMap map = MakeWall(acrossFirst ? std::vector{piece, across, upper} : std::vector{piece, upper, across},
+            mildLight);
+        Brighten(map, acrossFirst ? 2 : 1, MeetingRow * OtherWidth + 1, MuchBrighter);
+        Start(true, true, On, map);
+        const int taken = LightAt(LightAround(0), Width, Width, MeetingRow);
+        Start(true, true, On, MakeWall({piece, across}, mildLight));
+        const int light = LightAt(LightAround(0), Width, Width, MeetingRow);
+        checks.AtMost("the piece across the edge, its light", light, Unknown - 1);
+        checks.InRange("light of the piece across the edge", taken, light, light);
     }
 
     // A piece can have a luxel outside itself, for which the map compiler took the light of another place. The piece
