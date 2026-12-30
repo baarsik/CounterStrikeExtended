@@ -4,6 +4,7 @@
 // the rendering thread, where everything below runs.
 
 #include "../../soft_smoke_shape.h"
+#include "gpu_effect_view.h"
 #include <SDL3/SDL_gpu.h>
 #include <cstddef>
 #include <cstdint>
@@ -37,47 +38,23 @@ struct SmokeTiles {
     PixelRect bounds{};
 };
 
-// Pixels of the scene target, counted from its upper left corner. glViewport counts y from the bottom.
-struct SmokeViewport {
-    int x = 0;
-    int y = 0;
-    int width = 0;
-    int height = 0;
-};
+using SmokeViewport = render::EffectViewport;
+// The smoke takes the hue of the fog and hides as much as without it.
+using SmokeFogKind = render::EffectFogKind;
+using SmokeFog = render::EffectFog;
 
 enum SmokeQuality : int { SmokeQualityLow = 0, SmokeQualityHigh = 1 };
 
-// Flat fog has one color, the others read the grid of the view. The shaders repeat the numbers.
-enum class SmokeFogKind : int { None = 0, Flat = 1, Matched = 2, Free = 3 };
-
-// The fog in which the view shows the world. The smoke takes its hue and hides as much as without it.
-struct SmokeFog {
-    SmokeFogKind kind = SmokeFogKind::None;
-    // Of the flat fog that takes the place of a grid that is missing, too. 0 to 255.
-    float color[3] = {};
-    float density = 0.0f;
-};
+static_assert(NearPlane == render::kViewNearPlane, "Near plane of the smoke");
 
 // Everything one view needs, by value.
-struct SoftSmokeFrame {
+struct SoftSmokeFrame : render::EffectView {
     std::vector<PuffConstants> puffs; // In fog from far to near, see SortFromFar.
     SmokeTiles tiles;
     // The renderer uploads the pictures again when this names another object, so keep one object for each sprite.
     std::shared_ptr<const SmokeSprite> sprite;
-    float eye[3] = {};
-    float forward[3] = {};
-    float right[3] = {};
-    float up[3] = {};
-    float tanHalfWidth = 0.0f;
-    float tanHalfHeight = 0.0f;
-    float nearPlane = NearPlane;
-    float farPlane = 0.0f;
-    // As given to glDepthRange. The first can be the larger one.
-    float depthRange[2] = {0.0f, 1.0f};
-    SmokeViewport viewport;
     float time = 0.0f; // Game time in seconds.
     int quality = SmokeQualityHigh;
-    SmokeFog fog;
 };
 
 class SoftSmokeRenderer {

@@ -548,6 +548,7 @@ if(CSE_ENABLE_GPU_RENDERER)
     "${CSE_SDK_DIR}/engine/render/native/render_thread.cpp"
     "${CSE_SDK_DIR}/engine/render/native/soft_smoke_renderer.cpp"
     "${CSE_SDK_DIR}/engine/render/native/volumetric_fog_renderer.cpp"
+    "${CSE_SDK_DIR}/engine/effect_view.cpp"
     "${CSE_SDK_DIR}/engine/night_vision_gpu.cpp"
     "${CSE_SDK_DIR}/engine/smooth_light.cpp"
     "${CSE_SDK_DIR}/engine/smooth_light_border.cpp"

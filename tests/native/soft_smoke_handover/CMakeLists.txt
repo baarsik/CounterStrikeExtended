@@ -52,7 +52,7 @@ handover_policy(handover_client)
 
 # The engine's side: the service, the view code around it, the recorded drawing state and the render thread. The
 # renderer and the session are stand-ins, so nothing here needs a graphics card.
-add_library(handover_engine OBJECT engine_side.cpp
+add_library(handover_engine OBJECT engine_side.cpp "${sources}/engine/effect_view.cpp"
   "${sources}/engine/soft_smoke.cpp" "${sources}/engine/soft_smoke_shape.cpp" "${sources}/engine/r_trans.cpp"
   "${native}/frame_stream.cpp" "${native}/legacy_commands.cpp" "${native}/legacy_state.cpp"
   "${native}/legacy_texture.cpp" "${native}/render_thread.cpp")
