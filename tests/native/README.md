@@ -58,6 +58,9 @@ of the GPU.
 call it) with stand-ins for the renderer and for the work on a map's light: which fog every surface of a view gets, the
 first view of a map, water, waiting, failures, and leaving a map or the game while the light is being worked out.
 
+`smooth_light` compares the engine's gamma tables and light pages with values that were recorded before smooth light
+existed, for five gamma settings, light styles, moving lights, the color filter and `gl_monolights`.
+
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the
 same through the actual dialog and its controls on macOS.

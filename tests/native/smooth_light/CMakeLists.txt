@@ -1,0 +1,51 @@
+cmake_minimum_required(VERSION 3.25)
+cmake_policy(SET CMP0091 NEW)
+project(CseSmoothLightTests LANGUAGES CXX)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+find_package(Threads REQUIRED)
+get_filename_component(CSE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+set(CSE_SRC "${CSE_ROOT}/src")
+enable_testing()
+
+# The production functions, unchanged.
+set(extract "${CSE_ROOT}/tests/fuzz/maps/extract_functions.py")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${extract}" "${CSE_SRC}/engine/view.cpp"
+    "${CSE_SRC}/engine/gl_rsurf.cpp")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${CMAKE_CURRENT_BINARY_DIR}/gamma.inc"
+    "${CSE_SRC}/engine/view.cpp" BuildGammaTable COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${CMAKE_CURRENT_BINARY_DIR}/lightmap.inc"
+    "${CSE_SRC}/engine/gl_rsurf.cpp" "line:^#define MAX_BLOCK_LIGHTS" "line:^colorVec blocklights" LightmapColor
+    R_AddDynamicLights R_BuildLightMap COMMAND_ERROR_IS_FATAL ANY)
+
+add_library(engine_light STATIC engine_light.cpp)
+target_include_directories(engine_light PUBLIC "${CMAKE_CURRENT_LIST_DIR}")
+target_include_directories(engine_light PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(engine_light SYSTEM PRIVATE "${CSE_SRC}/engine" "${CSE_SRC}/common" "${CSE_SRC}/cl_dll"
+    "${CSE_SRC}/public" "${CSE_SRC}/pm_shared" "${CSE_SRC}/external/SDL3/include" "${CSE_SRC}/external"
+    "${CSE_SRC}/utils/vgui/include")
+target_compile_definitions(engine_light PRIVATE HL25_HW_ENGINE)
+add_executable(engine_light_tests engine_light_tests.cpp)
+
+foreach(target engine_light engine_light_tests)
+    target_compile_features(${target} PRIVATE cxx_std_17)
+    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../soft_smoke")
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /WX /EHsc /fp:precise)
+        target_compile_definitions(${target} PRIVATE WIN32 NOMINMAX _CRT_SECURE_NO_WARNINGS)
+    else()
+        # Without fused operations, as in the engine.
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Werror -ffp-contract=off)
+        target_compile_definitions(${target} PRIVATE POSIX $<$<PLATFORM_ID:Darwin>:OSX>)
+    endif()
+endforeach()
+if(MSVC)
+    # Engine functions as they are, and Windows names in their headers.
+    target_compile_options(engine_light PRIVATE /w)
+else()
+    target_compile_options(engine_light PRIVATE -w -include "${CSE_SRC}/public/cse_posix_crt.h")
+endif()
+target_link_libraries(engine_light_tests PRIVATE engine_light Threads::Threads)
+
+foreach(case gamma-tables light-bytes light-sources whole-light)
+    add_test(NAME smooth-light-today-${case} COMMAND engine_light_tests ${case})
+endforeach()
