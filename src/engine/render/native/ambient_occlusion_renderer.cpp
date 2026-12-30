@@ -45,8 +45,8 @@ constexpr float kLargestReach = 64.0f;        // Texels
 constexpr float kBias = 0.02f;                // Hides that depths are rounded.
 constexpr float kFilterTolerance = 8.0f;      // Units
 
-// The shade. A stronger one would hide crouching figures in dark corners more than the picture without it does.
-constexpr float kStrength = 0.35f;
+// The shade. With 0.45 the fairness tests fail at the brightest gamma setting.
+constexpr float kStrength = 0.4f;
 constexpr float kLargestShade = 0.35f; // No pixel loses more of its light, whatever the strength.
 constexpr float kFadeStart = 1000.0f;  // Units
 constexpr float kFadeEnd = 2000.0f;

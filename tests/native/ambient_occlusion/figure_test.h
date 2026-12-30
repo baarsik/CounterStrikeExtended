@@ -164,7 +164,8 @@ struct Limits {
     double largeShare = 0.01;
     double largestChange = std::numeric_limits<double>::infinity();
     double moreWeakShare = 0.015;
-    double crossingShare = 1.0; // Of figures that go from clear to clearly weak, and of those that go the other way.
+    double lostShare = 1.0;   // Of figures that go from clear to clearly weak.
+    double gainedShare = 1.0; // Of those that go the other way.
 };
 
 struct Result {
@@ -221,7 +222,7 @@ inline bool Passes(const Result& result, const Limits& limits) {
     return result.figures > 0 && result.mean >= limits.lowestMean && result.mean <= limits.highestMean &&
         result.largeShare <= limits.largeShare && -result.lowest <= limits.largestChange &&
         result.highest <= limits.largestChange && result.weakAfter - result.weakBefore <= limits.moreWeakShare &&
-        result.lost <= limits.crossingShare && result.gained <= limits.crossingShare;
+        result.lost <= limits.lostShare && result.gained <= limits.gainedShare;
 }
 
 } // namespace figure_test

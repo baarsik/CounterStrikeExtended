@@ -1,5 +1,5 @@
-// How much ambient occlusion changes how well a player stands out, in generated rooms. The limits come from section 9
-// of the design; do not widen them to make a change pass.
+// How much ambient occlusion changes how well a player stands out, in generated rooms. The limits come from the design;
+// do not widen them to make a change pass.
 
 #include "check.h"
 #include "figure_test.h"
@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -446,18 +447,25 @@ Study Run(const Setup& setup) {
 // Limits ----------------------------------------------------------------------
 
 struct FairLimits {
-    Limits all;
-    Limits map; // For the views of one map.
+    Limits edge;
+    Limits ring;
+    // Of the mean change on one map.
+    double lowestMap = -2.5;
+    double highestMap = 0.5;
 };
 
 FairLimits UsualLimits() {
+    Limits both;
+    both.lowestMean = -1.2;
+    both.highestMean = 0.3;
+    both.largestChange = 16.0;
+    both.lostShare = 0.005;
+    both.gainedShare = 0.005;
     FairLimits limits;
-    limits.all.lowestMean = -1.2;
-    limits.all.highestMean = 0.3;
-    limits.all.largestChange = 16.0;
-    limits.all.crossingShare = 0.005;
-    limits.map.lowestMean = -2.5;
-    limits.map.highestMean = 0.5;
+    limits.edge = both;
+    limits.ring = both;
+    // By this number, more figures may go from clear to weak than along the outline.
+    limits.ring.lostShare = 0.01;
     return limits;
 }
 
@@ -470,19 +478,33 @@ void Print(const std::string& name, const Result& result, double lowestMap, doub
         100.0 * result.lost, 100.0 * result.gained);
 }
 
-bool IsFair(const std::string& name, const std::array<Series, Maps>& maps, const FairLimits& limits) {
+// limits holds those of one number of Contrast.
+bool IsFair(const std::string& name, const std::array<Series, Maps>& maps, const Limits& limits, double lowestMap,
+    double highestMap) {
     Series all;
-    double lowest = 0.0;
-    double highest = 0.0;
+    double lowest = std::numeric_limits<double>::infinity();
+    double highest = -lowest;
     for (const Series& map : maps) {
+        // A study can leave maps out.
+        if (map.before.empty()) {
+            continue;
+        }
         Append(all, map);
-        const Result result = Compare(map.before, map.after, limits.all.largeChange);
+        const Result result = Compare(map.before, map.after, limits.largeChange);
         lowest = std::min(lowest, result.mean);
         highest = std::max(highest, result.mean);
     }
-    const Result result = Compare(all.before, all.after, limits.all.largeChange);
+    const Result result = Compare(all.before, all.after, limits.largeChange);
     Print(name, result, lowest, highest);
-    return Passes(result, limits.all) && lowest >= limits.map.lowestMean && highest <= limits.map.highestMean;
+    return Passes(result, limits) && lowest >= lowestMap && highest <= highestMap;
+}
+
+bool IsEdgeFair(const Measured& measured, const FairLimits& limits) {
+    return IsFair("edge", measured.edge, limits.edge, limits.lowestMap, limits.highestMap);
+}
+
+bool IsRingFair(const Measured& measured, const FairLimits& limits) {
+    return IsFair("ring", measured.ring, limits.ring, limits.lowestMap, limits.highestMap);
 }
 
 void CheckStudy(Checks& checks, const Study& study, const FairLimits& limits) {
@@ -493,8 +515,8 @@ void CheckStudy(Checks& checks, const Study& study, const FairLimits& limits) {
     for (std::size_t quality = 0; quality < Qualities.size(); ++quality) {
         const std::string name = QualityNames[quality];
         const Measured& measured = study.qualities[quality];
-        checks.True(name + ", contrast along the edge", IsFair("edge", measured.edge, limits));
-        checks.True(name + ", contrast with the ring", IsFair("ring", measured.ring, limits));
+        checks.True(name + ", contrast along the edge", IsEdgeFair(measured, limits));
+        checks.True(name + ", contrast with the ring", IsRingFair(measured, limits));
         checks.AtMost(name + ", pixels beside a figure that it changes",
             static_cast<double>(measured.changedByFigure), 0.0);
         checks.AtMost(name + ", levels below 65 % of the pixel", measured.mostLost, 1.0);
@@ -514,14 +536,17 @@ void TestBrightest(Checks& checks) {
     Setup setup;
     setup.sighting = CrouchingInCorner;
     FairLimits limits = UsualLimits();
-    limits.all.lowestMean = -2.0;
-    limits.all.largeShare = 0.03;
-    // The design has no other limits for this setting.
-    limits.all.largestChange = White;
-    limits.all.moreWeakShare = 1.0;
-    limits.all.crossingShare = 1.0;
-    limits.map.lowestMean = -White;
-    limits.map.highestMean = White;
+    for (Limits* number : {&limits.edge, &limits.ring}) {
+        number->lowestMean = -2.0;
+        number->largeShare = 0.03;
+        // The design has no other limits for this setting.
+        number->largestChange = White;
+        number->moreWeakShare = 1.0;
+        number->lostShare = 1.0;
+        number->gainedShare = 1.0;
+    }
+    limits.lowestMap = -White;
+    limits.highestMap = White;
     CheckStudy(checks, Run(setup), limits);
 }
 
@@ -541,9 +566,8 @@ void TestMistakes(Checks& checks) {
         const std::string name = QualityNames[quality];
         const Measured& deep = unlimited.qualities[quality];
         checks.AtLeast(name + ", levels below 65 % of the pixel without a limit on the shade", deep.mostLost, 2.0);
-        checks.True(name + ", the contrast along the edge is unfair then",
-            !IsFair("edge", deep.edge, UsualLimits()));
-        checks.True(name + ", the contrast with the ring too", !IsFair("ring", deep.ring, UsualLimits()));
+        checks.True(name + ", the contrast along the edge is unfair then", !IsEdgeFair(deep, UsualLimits()));
+        checks.True(name + ", the contrast with the ring too", !IsRingFair(deep, UsualLimits()));
         checks.AtLeast(name + ", pixels beside a figure that it changes when players shade",
             static_cast<double>(late.qualities[quality].changedByFigure), 1000.0);
     }

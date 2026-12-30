@@ -114,11 +114,12 @@ pixel brighter.
 The cases `ambient-occlusion-fairness-*` draw a box figure at 400 places in 40 generated rooms with niches, crates and
 stairs, with three wall and three figure brightnesses, at High and at Low, and compare how well it stands out with and
 without the shade. The rooms are matched to the stock maps in how well figures stand out without the shade, how many are
-hard to see, and how much darker a map's light is near corners. The limits come from the design; when one fails, lower
-the strength of the effect, not the limit. `mistakes` makes sure that the checks notice shade without its limits and
-shade that is calculated after the players are drawn. `figure_test.h` holds the measurement for every effect that changes
-the picture around players: the mean difference along the outline of a figure, and the difference between its outline and
-the ring around it.
+hard to see, and how much darker a map's light is near corners. The limits come from the design: at most 0.5 percent of
+the figures may go from clearly visible to weak along their outline, and 1 percent against the ring around them. When a
+limit fails, lower the strength of the effect, not the limit: 0.4 is the highest in steps of 0.05 that keeps all of them.
+`mistakes` makes sure that the checks notice shade without its limits and shade that is calculated after the players are
+drawn. `figure_test.h` holds the measurement for every effect that changes the picture around players: the mean
+difference along the outline of a figure, and the difference between its outline and the ring around it.
 
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the

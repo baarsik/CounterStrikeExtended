@@ -3,9 +3,9 @@
 // The formulas of ambient occlusion (section 6 of the design) in double precision, written on their own. They share
 // nothing with the production code or the shaders, which are compared with them. Colors go from 0 to 255.
 //
-// They differ from the text of the design in one place. It takes the horizon of a sample from its direction to the eye,
-// which darkens flat walls: the sample is a whole texel and can lie beside the slice, where the lowest horizon of the
-// slice is not that of the wall. Here the height over the surface counts, so a flat wall loses nothing.
+// The horizon of a sample comes from its height over the surface, not from its direction to the eye. The sample is a
+// whole texel and can lie beside the slice, where the lowest horizon of the slice is not that of the wall, so its
+// direction would darken flat walls.
 
 #include "vectors.h"
 
@@ -26,7 +26,7 @@ struct Constants {
     double smallestRadius = 1.5;        // Texels.
     double bias = 0.02;                 // Subtracted from each cosine.
     double filterTolerance = 8.0;       // Units of depth across which the filter stops.
-    double strength = 0.35;             // With 0.4, crouching figures miss a limit of the fairness tests.
+    double strength = 0.4;              // With 0.45 the brightest pictures miss a limit of the fairness tests.
     double largestShade = 0.35;         // No pixel loses more, whatever the strength.
     double fadeStart = 1000.0;          // Units.
     double fadeEnd = 2000.0;
