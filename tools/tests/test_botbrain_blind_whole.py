@@ -770,6 +770,18 @@ class SourceTests(unittest.TestCase):
             self.assertIn('eventNames', (made / 'message_parser.h').read_text())
             self.assertIn('PersonOf', (made / 'message_parser.cpp').read_text())
 
+    @unittest.skipIf(sys.platform == 'win32', 'the client films on macOS, and a checkout may have other line ends here')
+    def test_the_client_patch_fits_the_engine(self):
+        changed = [line[len('--- a/'):] for line in programs.CLIENT_PATCH.read_text(encoding='utf-8').splitlines()
+                   if line.startswith('--- a/')]
+        self.assertIn('src/engine/host.cpp', changed)
+        with tempfile.TemporaryDirectory() as root:
+            for name in changed:
+                (Path(root) / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(programs.ROOT / name, Path(root) / name)
+            programs.apply_patch(programs.CLIENT_PATCH, Path(root))
+            self.assertTrue((Path(root) / 'src/engine/film.cpp').is_file())
+
     def test_a_patch_that_does_not_fit_is_told(self):
         with tempfile.TemporaryDirectory() as root:
             with self.assertRaisesRegex(settings.SettingsError, 'does not fit'):
