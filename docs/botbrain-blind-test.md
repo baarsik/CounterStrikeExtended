@@ -181,10 +181,8 @@ last choice counts.
 - With answers at random about one report in five claims something somewhere, and one in ten in
   the main questions (400 made-up tests of the default plan).
 
-The first test, of 2026-12-28, kept its key beside the pairs and did not say who is a bot.
-`analyze` reads it with `--bots NAME ...`, and `--chosen MEASURE ...` for measures that were
-named beforehand. The README in its folder says something about pairs that are not answered yet:
-do not read it if you will answer them, and do not quote it to somebody who will.
+`analyze` also reads a test whose key does not say who is a bot, with `--bots NAME ...`, or which
+measures were named beforehand, with `--chosen MEASURE ...`.
 
 ## Limits
 
