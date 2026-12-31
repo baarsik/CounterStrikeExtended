@@ -53,6 +53,7 @@ foreach(program IN ITEMS client server)
             -fno-sanitize=float-cast-overflow,signed-integer-overflow)
     endif()
 endforeach()
-target_sources(maps_client_fuzzer PRIVATE "${engine}/smooth_light_border.cpp")
+target_sources(maps_client_fuzzer PRIVATE "${engine}/smooth_light_border.cpp" "${engine}/bloom_map.cpp"
+    "${engine}/bloom_world.cpp")
 target_compile_definitions(maps_client_fuzzer PRIVATE HL25_HW_ENGINE)
 target_compile_definitions(maps_server_fuzzer PRIVATE CSE_DEDICATED_ENGINE)

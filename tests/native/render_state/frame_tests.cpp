@@ -744,6 +744,25 @@ void QuadFogGrid() {
     }
 }
 
+void QuadSceneAlpha() {
+    constexpr std::array<SceneAlpha, 3> kModes{{SceneAlpha::Kept, SceneAlpha::Smoke, SceneAlpha::Usual}};
+    Recorder recorder;
+    std::array<Vertex, 4> quad{};
+    Check(recorder.SubmitQuad(quad) == Status::Ok, "quad with the usual alpha");
+    for (const auto mode : kModes) {
+        Check(recorder.Submit(Make(Op::SceneAlpha, static_cast<std::uint32_t>(mode))) == Status::Ok,
+            "scene alpha change");
+        Check(recorder.SubmitQuad(quad) == Status::Ok && recorder.SubmitQuad(quad) == Status::Ok,
+            "two quads with one use of the alpha");
+    }
+    const auto& draws = recorder.Draws();
+    Check(draws.size() == kModes.size() + 1, "quads with different uses of the alpha must not merge");
+    for (std::size_t index = 0; index < kModes.size(); ++index) {
+        Check(draws[index + 1].raster.sceneAlpha == kModes[index] &&
+            draws[index + 1].vertices.size() == 2 * quad.size(), "quads with one use of the alpha merge and keep it");
+    }
+}
+
 void QuadSmoothColor() {
     constexpr std::array<SmoothColor, 3> kModes{{SmoothColor::Noise, SmoothColor::NoiseAndLight, SmoothColor::Off}};
     Recorder recorder;
@@ -960,6 +979,9 @@ void RejectionPolicies() {
         static_cast<std::uint32_t>(SmoothColor::NoiseAndLight) + 1);
     Check(ignoring.Submit(unknownSmoothColor) == Status::InvalidValue && ignoring.CaptureStatus() == Status::Ok &&
         ignoring.State().raster.smoothColor == SmoothColor::Off, "unknown smooth color ignored");
+    const Command unknownSceneAlpha = Make(Op::SceneAlpha, static_cast<std::uint32_t>(SceneAlpha::Smoke) + 1);
+    Check(ignoring.Submit(unknownSceneAlpha) == Status::InvalidValue && ignoring.CaptureStatus() == Status::Ok &&
+        ignoring.State().raster.sceneAlpha == SceneAlpha::Usual, "unknown scene alpha ignored");
     Check(ignoring.Submit(Make(Op::End)) == Status::InvalidOperation && ignoring.CaptureStatus() == Status::Ok,
         "end without begin ignored");
     Check(!ignoring.NearCapacity(kTriangleVertices), "empty frame has capacity");
@@ -988,6 +1010,7 @@ int main(int argc, char** argv) {
         QuadExactState();
         QuadFogGrid();
         QuadSmoothColor();
+        QuadSceneAlpha();
     } else if (name == "order") {
         Order();
     } else if (name == "owned") {

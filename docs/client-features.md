@@ -8,6 +8,7 @@ which of them its players may use. A server that knows nothing about them plays 
 | [`soft_smoke`](#soft-smoke) | Smoke grenades fade out at walls and floors instead of ending in a hard edge | Allowed | Off until you choose |
 | [`volumetric_fog`](#volumetric-fog) | Fog takes its light from the sun and sky of the map | Allowed | Off until you choose |
 | [`ambient_occlusion`](#ambient-occlusion) | Corners and the places where things touch get a soft shade | Allowed | Off until you choose |
+| [`bloom`](#bloom) | Lamps get a gentle glow. [It can show or hide players beside a lamp](#why-bloom-is-off-by-default) | Off until you choose | Off until you choose |
 
 The file also decides [whether there is fog](#fog), and which.
 
@@ -33,7 +34,8 @@ One file, `cse_features.json`, decides everything. The server creates it at the 
   "features": {
     "soft_smoke":        "allow",
     "volumetric_fog":    "require",
-    "ambient_occlusion": "allow"
+    "ambient_occlusion": "allow",
+    "bloom":             "off"
   },
 
   "fog": {
@@ -54,7 +56,7 @@ One file, `cse_features.json`, decides everything. The server creates it at the 
 
 | Value | Meaning |
 | --- | --- |
-| `"default"` | The CounterStrikeExtended server and hosted games: the built-in choice of the feature, which is "allow" unless the file says otherwise. The module: off. |
+| `"default"` | The CounterStrikeExtended server and hosted games: the built-in choice, which is "allow" for every feature but `bloom`. The module: off. |
 | `"off"` | Nobody uses the feature. |
 | `"allow"` | Each player decides. |
 | `"require"` | Every player uses it, whatever their own setting is. |
@@ -188,8 +190,8 @@ allows or requires it. Overview pictures always show the usual smoke.
 
 **Effect quality** in Options > Video, or `cl_effect_quality`, makes the smoke cheaper for slow graphics cards: `1` is
 High, the default, and `0` is Low. Low hides nearly the same. Single points can differ, mostly on thin things far away
-such as fences. A change applies at once. The option counts for volumetric fog, ambient occlusion and "Smooth colors
-and light" too, and is hidden only if the renderer can draw none of them.
+such as fences. A change applies at once. The option counts for volumetric fog, ambient occlusion, bloom and "Smooth
+colors and light" too, and is hidden only if the renderer can draw none of them.
 
 ## Volumetric fog
 
@@ -329,6 +331,97 @@ for each picture, and the memory is the median of what the graphics driver takes
 Weaker graphics cards need more time, which has not been measured. If the game gets slow, choose Low, use less
 antialiasing or turn the feature off. Maps where it is not in use need neither time nor memory.
 
+## Bloom
+
+A lamp in the game is a white patch with a hard edge. With `bloom` it gets a gentle, tight glow in its own color. The
+strength is fixed, for players and for servers.
+
+**What glows.** Only lamps, which the client finds in the map file when a map starts: surfaces whose texture is made as
+a light or that the map lights fully, bright glass beside the sprite of a glow, and such sprites without a lamp. The
+sky, a white wall in the sun, a muzzle flash, an explosion and a bright player never glow, however bright they are. A
+lamp that is switched off, broken or gone does not glow, and one that moves takes its glow along. A map without lamps
+looks as before. The client finds lamps in all 25 stock maps, from 2 in de_survivor to 350 bright surfaces in cs_siege.
+
+A player, a wall, a door or your own weapon in front of a lamp takes its share of the glow away, so nobody can be seen
+through a wall by it. Fog weakens the glow. While you are blinded, the white covers the glow as everything else.
+
+**Smoke.** Smoke takes the glow away long before it hides the lamp: smoke that covers a tenth of what is behind it
+leaves nothing of the glow. So bloom does not bring back a lamp that smoke hides, and does not show who walks in front
+of that lamp. In smoke thinner than that the glow gets weaker little by little, the thicker the smoke, and never
+stronger. There a figure before a lamp can still stand out more than without bloom, by up to about 6 of the 255 steps of
+brightness in soft smoke and 15 in the usual smoke, but everything is easy to see through smoke that thin anyway.
+
+### Why bloom is off by default
+
+The glow lies over the finished picture, so it also reaches a player who stands beside a lamp or in front of the wall
+next to it. That can change how easy this player is to see:
+
+- **Easier:** a dark figure beside a lamp can stand out more. In calculated pictures it was up to 2.9 times as easy to
+  see, and up to 11.3 of the 255 steps of brightness.
+- **Harder:** other figures beside a lamp stand out less, because the glow makes them and the wall behind them more
+  alike.
+- In pictures of real games with bots the change is small. In one check, 7 of 291 figures became more than 1.10 times
+  as easy to see, the most 1.51 times; in another one, with 171 figures in or beside a glow, none did.
+
+Bloom does not look where players are to prevent this. Whoever turns it on therefore sees a few places differently from
+the others. That is why neither the module nor the CounterStrikeExtended server nor a hosted game allows it unless you
+choose so in `cse_features.json`:
+
+```json
+{
+  "features": { "bloom": "allow" },
+  "maps": { "cs_office": { "features": { "bloom": "off" } } }
+}
+```
+
+- `"allow"` suits servers where the look counts more than equal pictures.
+- `"require"` gives everybody the same picture, but keeps out players without CounterStrikeExtended, with OpenGL, and
+  on Vulkan with an antialiasing that bloom cannot use.
+- For competitive play leave it off.
+
+### Good to know
+
+- **Renderers.** Metal, Direct3D 12 and Vulkan draw bloom; OpenGL does not. As with [soft smoke](#soft-smoke), Vulkan
+  needs 4x antialiasing or none, and `-nomsaa` turns antialiasing off. If the graphics card fails to draw it during a
+  map, the glow stays off until the next map, the console says why, and nobody has to leave.
+- **Effect quality.** There is no cheaper bloom, so Low leaves it out, at once. The line below the option then says
+  "Only with high effect quality." If the server requires bloom, Low draws it as High does.
+- **Views.** The player's view has the glow, also through a zoom, as a spectator, through HLTV and in demos. The
+  spectator's inset picture, overview pictures, `envmap`, views under water and views with fewer than 64 rows or
+  columns have none.
+- **Night vision.** While it is on, there is no bloom, whatever its style, also for a spectator who sees through the
+  eyes of a player with night vision.
+- **HLTV and demos.** The viewer's own setting decides. HLTV viewers need a server that allows or requires bloom.
+- **Time.** On an Apple M5 Max with 4x antialiasing the glow takes about 0.17 to 0.24 ms for a picture of 1920x1080 and
+  0.7 to 0.95 ms at 3840x2160 in rooms with lamps of de_train, de_nuke and cs_office. A lamp right before your eyes that
+  fills the view takes about 0.4 and 1.55 ms. Because of the limits below, no map can ask for much more than about 1.3
+  and 4 ms; these two numbers are estimates from test scenes. The processor takes 0.2 ms for the 350 lamps of a stock
+  map if all of them are in view, and less than 1 ms for any map. Slower graphics cards and processors have not been
+  measured.
+- **With ambient occlusion.** Shade makes a recessed lamp a little darker, so its glow gets weaker too. Of 97 lamps in
+  six stock maps, 88 kept at least 80 % of their glow and the others 64 to 80 %.
+- **Memory.** 9.3 MB of graphics memory for a view of 16:9, whatever its resolution. A wider one needs more: 12.5 MB for
+  21:9, 18.6 MB for 32:9 and at most 32 MB. Maps where bloom is not in use need none.
+
+**Limits of the look**
+
+- Lamps that lie behind each other cost time even where nobody sees them. The nearest ones get their glow first, as
+  long as all together take no more time than two and a half large lamps that fill the picture. The others lose theirs
+  over 80 pictures and get it back in the same way. When the picture jumps to another place, such as to another player
+  while you spectate, each lamp has the glow at once that it gets there. In 32 million calculated views of the 25 stock
+  maps no lamp lost any glow; the most was two such lamps. Only on a map that has many large lamps close together, a few
+  can still go dark at once when you walk right up to them.
+- The client uses at most 1024 bright surfaces, 64 sprites and 3072 corners of a map, and of lamps close together that
+  shine to the same side at most 12. It draws a round lamp with 8 corners. All stock maps stay below these limits.
+- A lamp narrower than about 2 pixels has no glow. The glow grows from there and is complete from 3 pixels on, so lamps
+  far away and thin tubes lose theirs.
+- The glow fades while a lamp leaves the picture, and ends with it.
+- A lamp that is slowly covered loses the last part of its glow in one step.
+- The client knows the usual smoke by the pictures that the game draws it with. Smoke with other pictures, for example
+  that of a server plugin, can leave more of the glow.
+- A map can have a lamp that the client does not take for one, or a very bright surface that it does. No such surface
+  is known in the stock maps.
+
 ## For plugin authors
 
 | Native | What it does |
@@ -374,8 +467,8 @@ the natives in full.
 
 Options > Video lists these features under **Depends on the server**. Each is **Off** or **If server allows**, which is
 the default. During a game the line below shows what the current server does with it. The console names are
-`cl_cse_<name>`: `cl_cse_soft_smoke`, `cl_cse_volumetric_fog` and `cl_cse_ambient_occlusion`. A change applies from the
-next map or connection.
+`cl_cse_<name>`: `cl_cse_soft_smoke`, `cl_cse_volumetric_fog`, `cl_cse_ambient_occlusion` and `cl_cse_bloom`. A change
+applies from the next map or connection.
 
 `cse_status` in the console shows every feature of this client, the version in use or the reason why it is off, and the
 server's fog.

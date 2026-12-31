@@ -12,6 +12,9 @@ namespace render {
 class GpuSession;
 class RenderThread;
 }
+namespace volfog {
+class VolumetricFogRenderer;
+}
 }
 
 // Gives volumetric fog the renderer that has started. Both must outlive VolumetricFog_StopRenderer. Without this call
@@ -41,6 +44,9 @@ void VolumetricFog_EndView();
 bool VolumetricFog_InView();
 // At any time, whether the views of this map have volumetric fog. Not while its light is still being worked out.
 bool VolumetricFog_IsDrawn();
+// What fills the grid of each view, or null. Only work on the render thread may use it, and none after
+// VolumetricFog_StopRenderer.
+const cse::volfog::VolumetricFogRenderer* VolumetricFog_Renderer();
 #else
 // OpenGL draws flat fog.
 inline bool VolumetricFog_CanDraw() {

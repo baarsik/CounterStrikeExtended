@@ -416,3 +416,7 @@ bool VolumetricFog_InView() {
 bool VolumetricFog_IsDrawn() {
     return VolumetricFog_MayDraw() && map.light != nullptr;
 }
+
+const cse::volfog::VolumetricFogRenderer* VolumetricFog_Renderer() {
+    return target.renderer;
+}

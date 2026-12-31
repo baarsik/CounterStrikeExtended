@@ -1,6 +1,7 @@
 #include "quakedef.h"
 #include "client.h"
 #include "ambient_occlusion.h"
+#include "bloom.h"
 #include "conprint.h"
 #include "cmd.h"
 #include "cse_client_features.h"
@@ -342,7 +343,7 @@ void Cvar_RegisterVariable(cvar_t* variable) {
 void Cmd_AddCommand(char*, xcommand_t) {
 }
 
-// Views with ambient occlusion have tests of their own.
+// Views with ambient occlusion and bloom have tests of their own.
 void AmbientOcclusion_StartRenderer(cse::render::GpuSession&, cse::render::RenderThread&) {
 }
 
@@ -360,11 +361,31 @@ bool AmbientOcclusion_MayDraw() {
     return false;
 }
 
-bool AmbientOcclusion_InView() {
+void Bloom_StartRenderer(cse::render::GpuSession&, cse::render::RenderThread&) {
+}
+
+void Bloom_StopRenderer() {
+}
+
+void Bloom_BeginView() {
+}
+
+void Bloom_DrawView() {
+}
+
+cse::EffectSupport Bloom_Support() {
+    return cse::EffectSupport::No;
+}
+
+bool Bloom_MayDraw() {
     return false;
 }
 
-void R_DrawRestWithShade() {
+bool R_DrawsSolidWorldFirst() {
+    return false;
+}
+
+void R_DrawRestAfterSolidWorld() {
 }
 
 SoftSmokeSupport SoftSmoke_Support() {

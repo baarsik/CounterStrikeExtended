@@ -1638,6 +1638,16 @@ void TestColoredSprites() {
     StopGame();
 }
 
+// Sprites that hide what is behind them, as the smoke of an explosion does, count as smoke for the glow of lamps.
+void TestSmokeSprites() {
+    StartGame();
+    ClearRecords();
+    engine::DrawSpriteEntities();
+    const std::vector<std::string> expected{"smoke sprite", "sprite", "sprite", "smoke sprite"};
+    Require(engine::TakeEvents() == expected, "each blended sprite alone counts as smoke");
+    StopGame();
+}
+
 void TestMapChange() {
     StartGame(Threading::Threaded);
     SpritePixels pixels;
@@ -1930,6 +1940,7 @@ int main(int argc, char** argv) {
         {"weather-pictures", TestWeatherPictures}, {"weather-views", TestWeatherViews},
         {"full", TestFull}, {"dead", TestDead}, {"pause", TestPause}, {"views", TestViews},
         {"camera", TestCamera}, {"sprites", TestSprites}, {"colored-sprites", TestColoredSprites},
+        {"smoke-sprites", TestSmokeSprites},
         {"map-change", TestMapChange}, {"ownership", TestOwnership}, {"nothing-to-draw", TestNothingToDraw},
         {"leftovers", TestLeftovers},
         {"culling", TestCulling}, {"resize", TestResize}, {"failure", TestFailure}, {"restart", TestRestart}};

@@ -534,6 +534,8 @@ set(cse_gpu_renderer_sources)
 if(CSE_ENABLE_GPU_RENDERER)
   set(cse_gpu_renderer_sources
     "${CSE_SDK_DIR}/engine/render/native/ambient_occlusion_renderer.cpp"
+    "${CSE_SDK_DIR}/engine/render/native/bloom_lamps.cpp"
+    "${CSE_SDK_DIR}/engine/render/native/bloom_renderer.cpp"
     "${CSE_SDK_DIR}/engine/render/native/scene_draw.cpp"
     "${CSE_SDK_DIR}/engine/render/native/gpu_device.cpp"
     "${CSE_SDK_DIR}/engine/render/native/gpu_shader_catalog.cpp"
@@ -549,6 +551,10 @@ if(CSE_ENABLE_GPU_RENDERER)
     "${CSE_SDK_DIR}/engine/render/native/soft_smoke_renderer.cpp"
     "${CSE_SDK_DIR}/engine/render/native/volumetric_fog_renderer.cpp"
     "${CSE_SDK_DIR}/engine/ambient_occlusion.cpp"
+    "${CSE_SDK_DIR}/engine/bloom.cpp"
+    "${CSE_SDK_DIR}/engine/bloom_map.cpp"
+    "${CSE_SDK_DIR}/engine/bloom_view.cpp"
+    "${CSE_SDK_DIR}/engine/bloom_world.cpp"
     "${CSE_SDK_DIR}/engine/effect_view.cpp"
     "${CSE_SDK_DIR}/engine/night_vision_gpu.cpp"
     "${CSE_SDK_DIR}/engine/smooth_light.cpp"
@@ -558,7 +564,8 @@ if(CSE_ENABLE_GPU_RENDERER)
     "${CSE_SDK_DIR}/engine/soft_smoke_shape.cpp"
     "${CSE_SDK_DIR}/engine/vgui_background_blur_gpu.cpp"
     "${CSE_SDK_DIR}/engine/volumetric_fog.cpp"
-    "${CSE_SDK_DIR}/engine/volumetric_fog_bake.cpp")
+    "${CSE_SDK_DIR}/engine/volumetric_fog_bake.cpp"
+    "${CSE_SDK_DIR}/engine/world_effect.cpp")
   if(APPLE)
     list(APPEND cse_gpu_renderer_sources "${CSE_SDK_DIR}/engine/render/native/memory_pressure_apple.cpp")
     target_sources(hw_engine PRIVATE "${CSE_SDK_DIR}/engine/render/native/metal_drawable.mm"

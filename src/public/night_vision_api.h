@@ -27,7 +27,8 @@ struct Request {
 };
 
 // Optional engine service. Available reports whether the renderer can run the effect;
-// Submit queues a request for the main view and returns false when the effect cannot draw.
+// Submit queues a request for the main view and returns false when the effect cannot draw. The engine never draws
+// Classic, so that returns false too, but the engine then knows that the client shows night vision.
 struct NightVisionApi {
     std::uint32_t size;
     std::uint32_t version;

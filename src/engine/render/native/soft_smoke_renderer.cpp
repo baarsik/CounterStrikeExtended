@@ -408,8 +408,9 @@ SDL_GPUGraphicsPipeline* SoftSmokeRenderer::Resources::CreatePipeline(GpuShaderI
             blend.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
             blend.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
             blend.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+            // The alpha of the scene keeps the same share, as SceneAlpha::Smoke does, for effects that follow.
             blend.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-            blend.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            blend.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
         }
         info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
         info.rasterizer_state.enable_depth_clip = true;

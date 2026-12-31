@@ -64,6 +64,7 @@ constexpr char SmokeCvar[] = "cl_cse_example_smoke";
 constexpr char FogFeature[] = "volumetric_fog";
 constexpr char FogCvar[] = "cl_cse_volumetric_fog";
 constexpr char OcclusionFeature[] = "ambient_occlusion";
+constexpr char BloomFeature[] = "bloom";
 constexpr char SmokeList[] = "Feature_example_smoke";
 constexpr char SmokeStatus[] = "Feature_example_smokeStatus";
 constexpr char FogList[] = "Feature_volumetric_fog";
@@ -400,7 +401,7 @@ void RequireFits(vgui2::Label& label, const char* message) {
 // Every feature of this build has a name in every language.
 void TestRealNames(Fixture& fixture) {
     Prepare();
-    featureNames = {"soft_smoke", FogFeature, OcclusionFeature};
+    featureNames = {"soft_smoke", FogFeature, OcclusionFeature, BloomFeature};
     for (const std::string& name : featureNames) {
         SetState(name.c_str(), Status::On);
     }
@@ -585,6 +586,7 @@ void TestStatusLines(Fixture& fixture) {
         {Status::Renderer, "#CSEVideo_FeatureRenderer"},
         {Status::RendererFlatFog, "#CSEVideo_FeatureRendererFlatFog"},
         {Status::Hltv, "#CSEVideo_FeatureProhibited"},
+        {Status::LowQuality, "#CSEVideo_FeatureLowQuality"},
         {static_cast<Status>(99), nullptr},
         {Status::NoServer, nullptr},
     };

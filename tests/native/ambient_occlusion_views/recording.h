@@ -1,9 +1,10 @@
 #pragma once
 
-// Stand-ins for the backend, the session and the renderer of ambient occlusion. The recorder of the draws is the
-// production one, so the engine reads real state from it.
+// Stand-ins for the backend, the session and the renderers of ambient occlusion and bloom. The recorder of the draws is
+// the production one, so the engine reads real state from it.
 
 #include "render/native/ambient_occlusion_renderer.h"
+#include "render/native/bloom_renderer.h"
 
 #include <cstddef>
 #include <string>
@@ -27,7 +28,7 @@ enum class DepthReads {
 };
 
 // Connects the graphics API, sets the map up and starts the renderer.
-void Start(Threading threading = Threading::Inline, DepthReads depth = DepthReads::Yes);
+void Start(Threading threading = Threading::Inline, DepthReads depth = DepthReads::Yes, bool hasLamps = false);
 void Stop();
 // A renderer that restarts, as after a new window.
 void Restart(DepthReads depth);
@@ -38,17 +39,30 @@ void SetSceneSize(int width, int height);
 std::vector<std::string> TakeCalls();
 std::string TakeConsoleText();
 
-// How many draws use the grid of volumetric fog, and smooth colors.
+// How many draws use the grid of volumetric fog, smooth colors and the alpha of the scene.
 struct DrawMarks {
     std::size_t draws = 0;
     std::size_t withFogGrid = 0;
     std::size_t withSmoothColor = 0;
+    // How many leave the alpha of the scene, and how many take from it what they hide.
+    std::size_t keepAlpha = 0;
+    std::size_t withSmoke = 0;
+    // Where the alpha of the scene becomes 1, as for glScissor.
+    std::vector<std::array<int, 4>> alphaClears;
 };
 // One for the draws before each shade, and one for those since the last. Without shade there is only one.
 std::vector<DrawMarks> TakeMarks();
 
 // What the renderer was asked to draw.
 std::vector<cse::occlusion::OcclusionFrame> TakeFrames();
+// What the renderer of bloom was asked to do in one view.
+struct GlowWork {
+    cse::bloom::BloomFrame frame;
+    cse::bloom::BloomLamps lamps;
+    bool isDrawn = false; // And not only looked for.
+};
+std::vector<GlowWork> TakeGlows();
+// Of either renderer.
 void FailPreparing(bool fails);
 void FailDrawing(bool fails);
 // Renderers with resources on the graphics card.

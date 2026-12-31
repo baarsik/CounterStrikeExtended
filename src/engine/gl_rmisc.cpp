@@ -1,6 +1,7 @@
 #include "render/backend.h"
 #include "gl_rmisc.h"
 
+#include "bloom.h"
 #include "client.h"
 #include "cmd.h"
 #include "common.h"
@@ -383,6 +384,7 @@ void R_NewMap()
 
     // Reads the polygons of the sky, which GL_BuildLightmaps has made.
     VolumetricFog_NewMap();
+    Bloom_NewMap();
 }
 
 /*

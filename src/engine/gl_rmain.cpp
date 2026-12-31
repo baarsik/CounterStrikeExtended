@@ -1,4 +1,5 @@
 #include "ambient_occlusion.h"
+#include "bloom.h"
 #include "client.h"
 #include "common.h"
 #include "sound.h"
@@ -590,7 +591,8 @@ void R_SetupFrame()
 	c_alias_polys = 0;
 }
 
-// The entities that belong to the solid parts of the map: they give and get shade in a view with ambient occlusion.
+// The entities that belong to the solid parts of the map: they give and get shade in a view with ambient occlusion, and
+// hide the lamps behind them in one with bloom.
 static bool R_IsSolidBrushEntity(const cl_entity_t& entity) {
     return entity.curstate.rendermode == kRenderNormal && entity.model->type == mod_brush;
 }
@@ -711,11 +713,17 @@ static bool R_DrawBrushesAndFindWater() {
     return false;
 }
 
-// After the world without sky and water. The shade comes before everything that neither gives nor gets any.
-static void R_DrawRestWithShade() {
+bool R_DrawsSolidWorldFirst() {
+    return AmbientOcclusion_InView() || Bloom_InView();
+}
+
+// After the world without sky and water. The shade comes before everything that neither gives nor gets any, and bloom
+// finds the lamps with their shade.
+static void R_DrawRestAfterSolidWorld() {
     const bool drawEntities = r_drawentities.value != 0.0f;
     const bool brushHasWater = drawEntities && R_DrawBrushesAndFindWater();
     AmbientOcclusion_DrawView();
+    Bloom_FindLamps();
     R_DrawSkyAndWaterAfterBrushes(brushHasWater);
     if (drawEntities) {
         R_DrawOtherEntities();
@@ -751,12 +759,13 @@ void R_RenderScene()
 		}
 
         AmbientOcclusion_BeginView();
+        Bloom_BeginView();
 		R_DrawWorld(); // adds static entities to the list
 
 		S_ExtraUpdate(); // don't let sound get messed up if going slow
 
-        if (AmbientOcclusion_InView()) {
-            R_DrawRestWithShade();
+        if (R_DrawsSolidWorldFirst()) {
+            R_DrawRestAfterSolidWorld();
         } else if (r_drawentities.value) {
             R_DrawEntitiesOnList();
         }
@@ -856,6 +865,7 @@ void R_RenderView()
 
 	if ( !r_refdef.onlyClientDraws )
 	{
+        Bloom_DrawView();
 		cse::nightvision::ApplyToView( glx, gly, glwidth, glheight );
 		R_PolyBlend();
 	}
@@ -1813,13 +1823,13 @@ qboolean R_CullBox( vec_t* mins, vec_t* maxs )
 	return FALSE;
 }
 
-void R_RotateForEntity( vec_t* origin, cl_entity_t* e )
+// Where the view shows an entity, between its last two updates.
+void R_PlaceEntity( const vec_t* origin, const cl_entity_t& entity, vec_t* modelpos, vec_t* angles )
 {
 	int i;
-	vec3_t angles;
-	vec3_t modelpos;
 	float f, d;
 	double frac;
+	const cl_entity_t* e = &entity;
 
 	VectorCopy( origin, modelpos );
 	VectorCopy( e->angles, angles );
@@ -1852,6 +1862,14 @@ void R_RotateForEntity( vec_t* origin, cl_entity_t* e )
 			}
 		}
 	}
+}
+
+void R_RotateForEntity( vec_t* origin, cl_entity_t* e )
+{
+	vec3_t angles;
+	vec3_t modelpos;
+
+	R_PlaceEntity( origin, *e, modelpos, angles );
 
 	qglTranslatef( modelpos[0], modelpos[1], modelpos[2] );
 

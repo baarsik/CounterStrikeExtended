@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../fog_grid.h"
+#include "../scene_alpha.h"
 #include "../smooth_color.h"
 #include <array>
 #include <cstddef>
@@ -75,6 +76,8 @@ struct RasterState {
     FogGrid fogGrid = FogGrid::None;
     // Nor is this: whether the following draws use noise and smooth light.
     SmoothColor smoothColor = SmoothColor::Off;
+    // Nor this.
+    SceneAlpha sceneAlpha = SceneAlpha::Usual;
     HintQuality fogHint = HintQuality::DontCare;
     HintQuality perspectiveHint = HintQuality::DontCare;
 };

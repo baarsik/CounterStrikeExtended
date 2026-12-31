@@ -324,6 +324,9 @@ static void InlineModelOwnership() {
         assert(mod_known[0].mins[0] == mod_known[0].submodels[0].mins[0]);
         assert(mod_known[0].submodels[0].mins[0] != mod_known[0].submodels[1].mins[0]);
         assert(inlineModelLookups == (currentMap ? 1 : 0));
+#if !defined(CSE_DEDICATED_ENGINE)
+        assert(bloomSeesMapTextures == currentMap);
+#endif
         if (currentMap) {
             assert(std::strcmp(mod_known[1].name, "*1") == 0);
             assert(mod_known[1].nummodelsurfaces == door.numfaces);

@@ -1,13 +1,16 @@
 #include "recording.h"
 #include "engine_view.h"
 #include "ambient_occlusion.h"
+#include "bloom.h"
 #include "render/backend.h"
 #include "render/native/gpu_device.h"
 #include "render/native/gpu_effect_access.h"
 #include "render/native/gpu_session.h"
 #include "render/native/legacy_dispatch.h"
 #include "render/native/render_thread.h"
+#include "render/native/volumetric_fog_renderer.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdarg>
@@ -43,6 +46,7 @@ std::string console;
 // Written by the render thread too.
 std::mutex framesMutex;
 std::vector<OcclusionFrame> frames;
+std::vector<GlowWork> glows;
 std::vector<DrawMarks> submitted;
 int readyRenderers = 0;
 bool preparingFails = false;
@@ -84,6 +88,15 @@ bool Submit(void*) {
         for (const cse::render::DrawPacket& draw : frame.draws) {
             marks.withFogGrid += draw.raster.fogGrid == cse::render::FogGrid::Surface ? 1 : 0;
             marks.withSmoothColor += draw.raster.smoothColor == cse::render::SmoothColor::Noise ? 1 : 0;
+            marks.keepAlpha += draw.raster.sceneAlpha == cse::render::SceneAlpha::Kept ? 1 : 0;
+            marks.withSmoke += draw.raster.sceneAlpha == cse::render::SceneAlpha::Smoke ? 1 : 0;
+        }
+        for (const cse::render::FrameEvent& event : frame.events) {
+            const std::array<bool, 4> kOnlyAlpha{{false, false, false, true}};
+            if (event.kind == cse::render::FrameEventKind::Clear && event.clear.mask == cse::render::kClearColor &&
+                event.clear.colorWrite == kOnlyAlpha && event.clear.color[3] == 1.0f && event.clear.scissorEnabled) {
+                marks.alphaClears.push_back(event.clear.scissor);
+            }
         }
         submitted.push_back(marks);
     }
@@ -156,6 +169,7 @@ void OpenGate() {
 
 void StartRenderer() {
     AmbientOcclusion_StartRenderer(*session, *renderThread);
+    Bloom_StartRenderer(*session, *renderThread);
 }
 
 } // namespace
@@ -244,6 +258,16 @@ void SetBackendSmoothColor(SmoothColor mode) {
     Require(SetNativeSmoothColor(mode) == Status::Ok, "the recorder takes the mark of smooth colors");
 }
 
+void SetBackendSceneAlpha(SceneAlpha mode) {
+    calls.push_back("scene alpha " + std::to_string(static_cast<int>(mode)));
+    Require(SetNativeSceneAlpha(mode) == Status::Ok, "the recorder takes the mark of the scene's alpha");
+}
+
+void ClearBackendSceneAlpha(const std::array<int, 4>& part) {
+    calls.push_back("clear scene alpha");
+    Require(ClearNativeSceneAlpha(part) == Status::Ok, "the recorder clears the alpha of the scene");
+}
+
 void SetBackendFogGrid(FogGrid mode) {
     calls.push_back("fog grid " + std::to_string(static_cast<int>(mode)));
     Require(SetNativeFogGrid(mode) == Status::Ok, "the recorder takes the mark of volumetric fog");
@@ -308,13 +332,89 @@ void AmbientOcclusionRenderer::Release() {
 }
 
 } // namespace occlusion
+
+namespace bloom {
+
+struct BloomRenderer::Resources {
+    bool ready = false;
+};
+
+BloomRenderer::BloomRenderer() : resources_(new Resources) {
+}
+
+BloomRenderer::~BloomRenderer() {
+    if (resources_->ready) {
+        std::fprintf(stderr, "a renderer goes before its resources are released\n");
+        std::abort();
+    }
+}
+
+bool BloomRenderer::Prepare(SDL_GPUDevice*, SDL_GPUTextureFormat, SDL_GPUSampleCount, std::string& error) {
+    if (preparingFails) {
+        error = "test pipeline";
+        return false;
+    }
+    readyRenderers += resources_->ready ? 0 : 1;
+    resources_->ready = true;
+    return true;
+}
+
+bool BloomRenderer::Ready() const {
+    return resources_->ready;
+}
+
+bool BloomRenderer::FindLamps(render::GpuSession& target, const render::GpuEffectAccess& access,
+    const BloomFrame& frame, const BloomLamps& lamps, std::string& error) {
+    if (&target != session.get() || !access.depth || !resources_->ready) {
+        error = "test order";
+        return false;
+    }
+    if (drawingFails) {
+        error = "test pass";
+        return false;
+    }
+    const std::lock_guard<std::mutex> lock(framesMutex);
+    glows.push_back({frame, lamps, false});
+    return true;
+}
+
+bool BloomRenderer::Draw(render::GpuSession& target, const render::GpuEffectAccess& access, const BloomFrame& frame,
+    const render::SceneFog&, std::string& error) {
+    const std::lock_guard<std::mutex> lock(framesMutex);
+    const bool isSameView = !glows.empty() && glows.back().frame.view.eye[0] == frame.view.eye[0];
+    if (&target != session.get() || !access.depth || !isSameView || glows.back().isDrawn) {
+        error = "test order";
+        return false;
+    }
+    glows.back().isDrawn = true;
+    return true;
+}
+
+void BloomRenderer::Release() {
+    if (held) {
+        std::fprintf(stderr, "a renderer is released before the work that needs it\n");
+        std::abort();
+    }
+    readyRenderers -= resources_->ready ? 1 : 0;
+    resources_->ready = false;
+}
+
+} // namespace bloom
+
+namespace volfog {
+
+render::SceneFog VolumetricFogRenderer::Current() const {
+    return {};
+}
+
+} // namespace volfog
 } // namespace cse
 
 // The controls. ----------------------------------------------------------------
 
 namespace occlusion_views {
 
-void Start(Threading threading, DepthReads depth) {
+void Start(Threading threading, DepthReads depth, bool hasLamps) {
     settings = {};
     depthReads = depth;
     SetSceneSize(kWidth, kHeight);
@@ -330,7 +430,7 @@ void Start(Threading threading, DepthReads depth) {
     std::string error;
     Require(cse::render::InstallNativeDispatch(recorder.get(), bridge, error), "the graphics API is connected");
     LogCalls();
-    SetUp(kWidth, kHeight);
+    SetUp(kWidth, kHeight, hasLamps);
     session = std::make_unique<cse::render::GpuSession>();
     renderThread = std::make_unique<cse::render::RenderThread>();
     Require(threading == Threading::Inline || renderThread->Start(), "the render thread starts");
@@ -342,6 +442,7 @@ void Stop() {
     logging = false;
     ReleaseRenderThread();
     AmbientOcclusion_StopRenderer();
+    Bloom_StopRenderer();
     Require(Submit(nullptr), "the graphics API accepts every call");
     renderThread.reset();
     session.reset();
@@ -350,6 +451,7 @@ void Stop() {
 
 void Restart(DepthReads depth) {
     AmbientOcclusion_StopRenderer();
+    Bloom_StopRenderer();
     depthReads = depth;
     StartRenderer();
 }
@@ -375,6 +477,11 @@ std::vector<DrawMarks> TakeMarks() {
 std::vector<OcclusionFrame> TakeFrames() {
     WaitForRenderThread();
     return std::exchange(frames, {});
+}
+
+std::vector<GlowWork> TakeGlows() {
+    WaitForRenderThread();
+    return std::exchange(glows, {});
 }
 
 void FailPreparing(bool fails) {
@@ -419,6 +526,7 @@ void StopHeldRenderer() {
         OpenGate();
     });
     AmbientOcclusion_StopRenderer();
+    Bloom_StopRenderer();
     opener.join();
     gate.reset();
 }

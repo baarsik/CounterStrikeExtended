@@ -140,6 +140,57 @@ it, the quality, and that queued work keeps the values of its own view. `engine_
 whose cases `occlusion-view-*` compare the pictures. `ambient_occlusion_views_tests print-calls` writes every graphics
 call of a view without shade, to compare two versions of the engine by hand.
 
+The cases `bloom-views-*` do the same for bloom over a map with a lamp on a wall, a lantern, a see-through lamp and a
+sprite: without the feature, without lamps, with night vision and with a renderer that cannot draw it, every graphics
+call is as before. They also check which lamps the renderer gets, with their places and colors, that a lamp that is
+broken, dark or faded is not among them, which draws count as smoke before a lamp, that one that moves is in its new
+place and one on a moving door where the engine draws the door, also while that starts from its place in the map, that
+lamps go on from their light in the last picture only if the view shows the same as that, so not after a jump of the
+eye, night vision, a time without a glow or a new map, but also with other views in the same frame, and that the glow
+comes after the weapon and before night vision and the colors that lie over the whole view, such as those of a flash
+bang.
+
+`bloom` holds the formulas of bloom in double precision (`bloom_reference.*`) for the tests of the GPU. It gets the
+lamps as the renderer does. The cases `bloom-*` check that nothing but lamps glows, that a lamp behind a wall or a
+player does not, that every smaller picture holds the same light, how strong the glow is beside a lamp at 720 to 2160
+rows, how much of it glass and fog leave, that smoke takes it long before the lamp is hidden, the sizes of the small
+pictures, and that no pixel gets darker or takes more than the allowed share of the way to white. Deep inside a lamp the
+glow looks at fewer depths: `bloom-large-lamps` compares it with one that looks at all, over striped lamps behind moving
+bars, and allows 2.5 levels. Four other cases move something in small steps:
+
+| Case | What must hold |
+| --- | --- |
+| `bloom-moving-lamps` | Small lamps at 48 places, at 720 to 2160 rows, among them 768, 900 and 960: the glow stays within 2.5 levels of its mean |
+| `bloom-slow-views` | A view that turns, looks up and walks through a room with five lamps: 2.5 levels from the mean of 21 pictures, and as much for a single step |
+| `bloom-picture-edge` | A lamp leaves the view: at most 6 levels for a quarter of a pixel, and the glow does not return |
+| `bloom-half-covered` | A wall or a player covers a lamp: at most 24 levels for a quarter of a pixel, most of it at the last pixel, and the glow does not return |
+
+The cases `bloom-fairness-*` draw box figures near lamps, dark figures before dark walls and figures before bright
+doors, with two seeds and at 1080 and 1440 rows, and print how much easier or harder to see the glow makes them, for
+both numbers of `../ambient_occlusion/figure_test.h`. The glow keeps no limits for that, which is why no server allows
+it unless its owner does. The cases fail when the numbers get clearly worse than those that the glow was chosen with:
+dark figures beside a lamp stand out from the ring around them up to 2.9 times and 11.3 levels more. `bright-figures`
+makes sure that bright players away from lamps get no halo, and `hidden-figures` that a figure that hardly differs from
+the lamp behind it stays hidden.
+
+The cases `bloom-lamps-*` check how the client finds the lamps of a map: what a texture shows, how bright a surface is
+lit, each rule and what must not count, the sun, the entities, and maps made to do harm. `bloom-lamps-stock-maps`
+prints a table with the lamps of the installed stock maps and their textures, and fails if their number changes much,
+if a wall that is known to look like a lamp becomes one, or if a lamp would shine into its wall. It looks for the maps
+as `smooth_light` does and is skipped without them.
+
+The cases `bloom-load-*` check the limit for what the lamps of a view cost, with the code of the renderer that cuts them
+into triangles. Lamps behind each other stay within it, the nearest ones keep their light, also among many at the same
+distance, and those of a usual view keep all of it. `bloom-load-entering` lets lamps come into a view all at once.
+`bloom-load-moving` turns, zooms and walks through 144 maps of 12 kinds that are made to do harm, at random with fixed
+seeds and with the limits that count when a map is loaded. From picture to picture, at a turn of 0.05 degrees and a walk
+of 2.5 units, no lamp in sight may change its glow by more than 2.5 levels. Maps with other seeds exist on which a lamp
+goes dark at once, because the limit of the work comes first: 8 of 15,000 ways. `bloom-load-parts` checks that the parts
+of the scene that are prepared for smoke hold every pixel that is read for a lamp, also for one that fades and for one
+as thin as a needle.
+`bloom-views-stock-maps` prints a table with the most expensive of 1.4 million views of the installed stock maps, and
+fails if one of them costs so much that a lamp would lose light.
+
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the
 same through the actual dialog and its controls on macOS.

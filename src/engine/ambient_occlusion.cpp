@@ -1,25 +1,16 @@
 #include "ambient_occlusion.h"
 #include "quakedef.h"
-#include "client.h"
 #include "conprint.h"
 #include "cse_feature_drawing.h"
 #include "effect_outcome.h"
-#include "effect_view.h"
-#include "glquake.h"
-#include "render.h"
 #include "render/backend.h"
 #include "render/native/ambient_occlusion_renderer.h"
-#include "render/native/frame_stream.h"
 #include "render/native/gpu_effect_access.h"
 #include "render/native/gpu_session.h"
 #include "render/native/render_thread.h"
-#include <cstddef>
+#include "world_effect.h"
 #include <memory>
 #include <string>
-
-extern qboolean envmap;
-extern qboolean gl_texsort;
-extern qboolean mirror;
 
 namespace cse {
 namespace occlusion {
@@ -108,30 +99,8 @@ void Draw(const Target& to, EffectOutcome& outcome, const OcclusionFrame& frame)
     }
 }
 
-// Each shaded view interrupts the drawing of the scene, so only the largest gets shade. The client's overview draws no
-// world, the developer's overview is not a perspective view, and the pictures for an environment map are for a file.
-// Deeper water than that over the eyes has a fog of its own. The last two draw the world in another order.
-bool ViewShowsShade() {
-    constexpr int kDeepestLevelWithShade = 2;
-    return R_IsMainView() && !r_refdef.onlyClientDraws && !CL_IsDevOverviewMode() && !envmap &&
-        cl.waterlevel <= kDeepestLevelWithShade && !gl_texsort && !mirror;
-}
-
-// The game decides about the fog of the next view while it draws a view, but switches it on only after the world. So
-// the first view with fog has a world without it, and the first one without fog can still have it in the world. False
-// if the world has a fog that is not known, which the shade would darken.
-bool MatchFogOfWorld(render::EffectFog& fog) {
-    const render::RasterState& raster = render::BackendRecorder()->State().raster;
-    if (!raster.enabled[static_cast<std::size_t>(render::Capability::Fog)]) {
-        fog = {};
-        return true;
-    }
-    return raster.fogMode == render::FogMode::ExponentialSquared &&
-        (fog.kind != render::EffectFogKind::None || !(raster.fogDensity > 0.0f));
-}
-
 bool DescribeFrame(OcclusionFrame& frame) {
-    if (!DescribeEffectView(target.session->Extent(), frame) || !MatchFogOfWorld(frame.fog)) {
+    if (!DescribeWorldView(target.session->Extent(), frame)) {
         return false;
     }
     frame.quality = Quality();
@@ -206,7 +175,7 @@ void AmbientOcclusion_ClearMap() {
 }
 
 void AmbientOcclusion_BeginView() {
-    view.shaded = ViewShowsShade() && AmbientOcclusion_Allowed() &&
+    view.shaded = cse::IsViewForWorldEffects() && AmbientOcclusion_Allowed() &&
         AmbientOcclusion_Support() == cse::EffectSupport::Yes;
     if (view.shaded) {
         view.frame = {};

@@ -1,6 +1,5 @@
 #include "gl_model.h"
 #include "glquake.h"
-#include "ambient_occlusion.h"
 #include "client.h"
 #include "cse_feature_drawing.h"
 #include "cvar.h"
@@ -275,7 +274,10 @@ GLuint CseRenderGenLists(GLsizei) {
     return 1;
 }
 
-bool AmbientOcclusion_InView() {
+void Bloom_DrawView() {
+}
+
+bool R_DrawsSolidWorldFirst() {
     return false;
 }
 

@@ -105,6 +105,69 @@
           "hlsl/blit.hlsl": "3002133b7e0ca8321b8793a559e8bd89255b82795023b72d549e5ec7fc41a0e4"
         }
       },
+      "bloom": {
+        "entries": {
+          "BloomComposite": {
+            "bytes": 3612,
+            "profile": "ps_5_1",
+            "sha256": "70d62fcfab5b808c6ce9f03718ab9a086b5d06c9846f0a598d251dc79c798878"
+          },
+          "BloomFindLampsSamples": {
+            "bytes": 6228,
+            "profile": "ps_5_1",
+            "sha256": "182e74202003c868a08cdd418403cdcd508a1b37cadc70e7c10fe9b724b438e5"
+          },
+          "BloomFindLampsSingle": {
+            "bytes": 4840,
+            "profile": "ps_5_1",
+            "sha256": "11f5a21318d53eee98416e29dec49a5b2b95c7f2c78c3cd542d4535bb4f429d9"
+          },
+          "BloomLampVertex": {
+            "bytes": 812,
+            "profile": "vs_5_1",
+            "sha256": "46759db3ae6ba6b6be5d7789e99e09ab86dbb5b186d9fdb5521aac7c729dfb63"
+          },
+          "BloomMix": {
+            "bytes": 3144,
+            "profile": "ps_5_1",
+            "sha256": "b85f75ff516c0177d5f63cdd84f273aa980a350e322e49a51a44454677449c1c"
+          },
+          "BloomReduce": {
+            "bytes": 2012,
+            "profile": "ps_5_1",
+            "sha256": "f78826f5dacd1ffb23424aed62d7dd225ffc5b318fdb4dc69a3a36e2a94f5433"
+          },
+          "BloomShowLampsSamples": {
+            "bytes": 9352,
+            "profile": "ps_5_1",
+            "sha256": "e628bd3765d0cb9838d0037b4a0ace078c547cd1431f3e867b9f59a91e68e823"
+          },
+          "BloomShowLampsSingle": {
+            "bytes": 7932,
+            "profile": "ps_5_1",
+            "sha256": "b68eea2a3fb8ba6fc1a2c2bf6fa00f85e2b94f0ad26147982a46cb032dca4e58"
+          },
+          "BloomVertex": {
+            "bytes": 724,
+            "profile": "vs_5_1",
+            "sha256": "8eee542e5f2d3807334024154a344e9614a2c87eb4a7c3806e898aec1d27587c"
+          }
+        },
+        "header": {
+          "file": "dxbc_bloom.h",
+          "sha256": "98b12555987e162fd0f8fbfa75b87ee17c856d485cf53a9a335b473387592cbb"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
+          "hlsl/bloom.hlsl": "ad7743c160e3e7282869e517808630488d75cb4335f28c9e99cd36121baebe9c",
+          "shared/bloom.h": "46954e291886a3b2bb8336bc37663c4baee67d084efffbd89dec4010c3555459",
+          "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
+          "shared/smooth_light.h": "77f6b633dead787ae08c4a450b1294099c98d6755bfbcd907cf0dc08c9ab6df0",
+          "shared/soft_smoke.h": "8231424a1f5995b0a39bf9128e78bc55ee790b39206d386c511cb9fa112d3193",
+          "shared/volumetric_fog.h": "bc08bf79dad995482597b63f9f8174a4bdcc008cad53e35987cc4ff609cb4d5b"
+        }
+      },
       "blur": {
         "entries": {
           "RadarBackdrop": {
@@ -708,6 +771,69 @@
         "sources": {
           "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
           "hlsl/blit.hlsl": "3002133b7e0ca8321b8793a559e8bd89255b82795023b72d549e5ec7fc41a0e4"
+        }
+      },
+      "bloom": {
+        "entries": {
+          "BloomComposite": {
+            "bytes": 4884,
+            "profile": "ps_6_0",
+            "sha256": "45d263ea840808902dca3bc90ac60f27d1d5893a8313dc60e0d75ec8261c3ddf"
+          },
+          "BloomFindLampsSamples": {
+            "bytes": 4956,
+            "profile": "ps_6_0",
+            "sha256": "85ef60c2891c78c1adb83bfa322991531b785a07c94822f327e3f5ae72c8cccc"
+          },
+          "BloomFindLampsSingle": {
+            "bytes": 5936,
+            "profile": "ps_6_0",
+            "sha256": "cb4881af774f18b69fae95a8224a703b783a96b07e5de5b80ef0cc043421e116"
+          },
+          "BloomLampVertex": {
+            "bytes": 948,
+            "profile": "vs_6_0",
+            "sha256": "8cb731313c0109d8d7308e594534aa1a3954b615a2cf99ed95a8905b9cb3eace"
+          },
+          "BloomMix": {
+            "bytes": 4220,
+            "profile": "ps_6_0",
+            "sha256": "6eff72f74ea42469cad89faac0b21bbaccfc44b5dad4c8d6b9c923119b56ed2c"
+          },
+          "BloomReduce": {
+            "bytes": 3160,
+            "profile": "ps_6_0",
+            "sha256": "d4dd8552bc977bda5ed68cfcc8c7b241472559378f227eb3954d1f16fc890b21"
+          },
+          "BloomShowLampsSamples": {
+            "bytes": 9988,
+            "profile": "ps_6_0",
+            "sha256": "4a4243a02f7588e9098c042e8d480bd6fe2575a68fdcb5dd4d10287eea549bee"
+          },
+          "BloomShowLampsSingle": {
+            "bytes": 11072,
+            "profile": "ps_6_0",
+            "sha256": "ac99375df2cbc42c5788a23ede294217c3a53a5ec4631b400fdfbc65daa0ff06"
+          },
+          "BloomVertex": {
+            "bytes": 608,
+            "profile": "vs_6_0",
+            "sha256": "59250b321e459b527043fd9d841ea1bf71df9d2ea76c8f03f20187cb3441684b"
+          }
+        },
+        "header": {
+          "file": "spirv_bloom.h",
+          "sha256": "6bb06aeaed7ab83f7c376d9d85ca5607d9b9e716e71dc33af52d23cd35c895df"
+        },
+        "sources": {
+          "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
+          "hlsl/bloom.hlsl": "ad7743c160e3e7282869e517808630488d75cb4335f28c9e99cd36121baebe9c",
+          "shared/bloom.h": "46954e291886a3b2bb8336bc37663c4baee67d084efffbd89dec4010c3555459",
+          "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
+          "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
+          "shared/smooth_light.h": "77f6b633dead787ae08c4a450b1294099c98d6755bfbcd907cf0dc08c9ab6df0",
+          "shared/soft_smoke.h": "8231424a1f5995b0a39bf9128e78bc55ee790b39206d386c511cb9fa112d3193",
+          "shared/volumetric_fog.h": "bc08bf79dad995482597b63f9f8174a4bdcc008cad53e35987cc4ff609cb4d5b"
         }
       },
       "blur": {

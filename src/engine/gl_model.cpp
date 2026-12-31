@@ -1,3 +1,4 @@
+#include "bloom.h"
 #include "render/backend.h"
 // gl_model.cpp -- model loading and caching
 
@@ -1787,6 +1788,7 @@ bool Mod_LoadTextures(lump_t* l) {
             tx->gl_texturenum = GL_LoadTexture(mt->name, GLT_WORLD, tx->width, tx->height, rawtex, TRUE,
                                                mt->name[0] == '{' ? TEX_TYPE_ALPHA : TEX_TYPE_NONE, pPal);
             gl_filter_min = GL_LINEAR;
+            Bloom_AddTexture(*tx, rawtex, pPal);
         }
 
         DT_LoadDetailTexture(mt->name, tx->gl_texturenum);
@@ -1938,6 +1940,8 @@ bool Mod_LoadBrushModel(model_t* mod, void* buffer, int fileBytes) {
     bshift = !_stricmp(com_gamedir, "bshift");
 
     Mod_LoadEntities(&header->lumps[bshift ? LUMP_PLANES : LUMP_ENTITIES]);
+    const bool ownsInlineModels = Mod_OwnsInlineModels(mod);
+    Bloom_BeginTextures(ownsInlineModels);
     if (!Mod_LoadTextures(&header->lumps[LUMP_TEXTURES])) {
         // The cleanup of the disconnect walks the surfaces of every model.
         mod->numsurfaces = 0;
@@ -1987,7 +1991,6 @@ bool Mod_LoadBrushModel(model_t* mod, void* buffer, int fileBytes) {
     //
     // set up the submodels (FIXME: this is confusing)
     //
-    const bool ownsInlineModels = Mod_OwnsInlineModels(mod);
     for (i = 0; i < mod->numsubmodels; i++) {
         bm = &mod->submodels[i];
 

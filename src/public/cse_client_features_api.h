@@ -37,6 +37,8 @@ enum class Status : std::uint32_t {
     RendererFlatFog = 9,
     // The feature does not work through HLTV. Shown like Prohibited.
     Hltv = 10,
+    // Allowed, but the player's low effect quality leaves it out.
+    LowQuality = 11,
 };
 
 // The caller sets size.

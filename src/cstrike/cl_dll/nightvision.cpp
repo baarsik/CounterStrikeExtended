@@ -28,10 +28,14 @@ constexpr int kClassicLightGreen = 20;
 constexpr int kClassicLightBlue = 1;
 constexpr float kClassicLightLifeSeconds = 0.1f;
 
-// Submits a phosphor request for this frame; false means the caller must draw Classic instead.
-bool SubmitPhosphor(cse::nightvision::Style style, int adjust) {
-    if (!nightVisionApi || !nightVisionApi->Available()) {
+// Submits the request for this frame; false means the caller must draw Classic. Classic is submitted as well, so that
+// the engine knows that night vision is on.
+bool SubmitStyle(cse::nightvision::Style style, int adjust) {
+    if (!nightVisionApi) {
         return false;
+    }
+    if (style != cse::nightvision::Style::Classic && !nightVisionApi->Available()) {
+        style = cse::nightvision::Style::Classic;
     }
     const cse::nightvision::Request request{
         sizeof(cse::nightvision::Request),
@@ -79,6 +83,10 @@ int CHudNightVision::MsgFunc_NVGToggle(const char *, int size, void *buffer)
 {
 	BEGIN_READ(buffer, size);
 	m_fOn = READ_BYTE();
+    if (m_fOn && !gEngfuncs.IsSpectateOnly()) {
+        // The world of this frame is drawn before Draw submits the style.
+        SubmitStyle(cse::nightvision::Style::Classic, m_iAlpha);
+    }
 	return 1;
 }
 
@@ -103,7 +111,7 @@ int CHudNightVision::Draw(float)
     const cse::nightvision::Style style = cse::nightvision::StyleFromCvar(m_pStyle ? m_pStyle->value : 0.0f);
     // Only the Classic overlay lights the scene. Phosphor styles skip the light: its green stacks up over frames and
     // stays visible for 0.1 s after night vision is turned off, when neither the overlay nor the pass covers it.
-    if (style == cse::nightvision::Style::Classic || !SubmitPhosphor(style, m_iAlpha)) {
+    if (!SubmitStyle(style, m_iAlpha)) {
         FillRGBA(0, 0, ScreenWidth, ScreenHeight, kClassicOverlayRed, kClassicOverlayGreen, kClassicOverlayBlue,
                  m_iAlpha);
         const float radius = static_cast<float>(

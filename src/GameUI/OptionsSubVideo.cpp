@@ -167,6 +167,8 @@ const char* FeatureStatusText(std::uint32_t status) {
         return "#CSEVideo_FeatureRenderer";
     case Status::RendererFlatFog:
         return "#CSEVideo_FeatureRendererFlatFog";
+    case Status::LowQuality:
+        return "#CSEVideo_FeatureLowQuality";
     case Status::NoServer:
     case Status::TurnedOff:
         return nullptr;

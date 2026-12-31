@@ -1,14 +1,17 @@
 // Ambient occlusion in whole views, which the engine's own functions draw through the real backend: without strength
 // the other order of drawing shows the same picture, the shade falls only on the solid parts of the map, it costs no
-// more passes than it needs, and night vision measures nearly the same brightness.
+// more passes than it needs, and night vision measures nearly the same brightness. Bloom, which shares that order,
+// gives every kind of lamp a glow and leaves the rest of the picture alone.
 #include "ambient_occlusion.h"
 #include "backend.h"
+#include "bloom.h"
 #include "engine_view.h"
 #include "gpu_session.h"
 #include "legacy_dispatch.h"
 #include "night_vision.h"
 #include "session_fixture.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdint>
@@ -68,12 +71,13 @@ using namespace cse::render;
 constexpr int kWidth = 400;
 constexpr int kHeight = 300;
 constexpr unsigned kChannels = 4;
+constexpr unsigned kColors = 3;
 constexpr int kPixels = kWidth * kHeight;
 using Picture = std::vector<std::uint8_t>;
 
 class Engine {
 public:
-    explicit Engine(unsigned samples, bool threaded = true) {
+    explicit Engine(unsigned samples, bool threaded = true, bool hasLamps = false) {
         CHECK(SDL_Init(SDL_INIT_VIDEO));
         fixture::FailOnSdlAssertions();
         window = SDL_CreateWindow("ambient occlusion", kWidth, kHeight, SDL_WINDOW_HIDDEN);
@@ -86,10 +90,14 @@ public:
         CHECK(BackendGpuSession()->EffectAccess().samples ==
             (samples == kSingleSceneSample ? SDL_GPU_SAMPLECOUNT_1 : SDL_GPU_SAMPLECOUNT_4));
         settings = {};
-        SetBackendShutdownCallback(AmbientOcclusion_StopRenderer);
+        SetBackendShutdownCallback([]() {
+            AmbientOcclusion_StopRenderer();
+            Bloom_StopRenderer();
+        });
         AmbientOcclusion_StartRenderer(*BackendGpuSession(), *BackendRenderThread());
-        CHECK(AmbientOcclusion_Support() == cse::EffectSupport::Yes);
-        SetUp(kWidth, kHeight);
+        Bloom_StartRenderer(*BackendGpuSession(), *BackendRenderThread());
+        CHECK(AmbientOcclusion_Support() == cse::EffectSupport::Yes && Bloom_Support() == cse::EffectSupport::Yes);
+        SetUp(kWidth, kHeight, hasLamps);
     }
 
     ~Engine() {
@@ -113,7 +121,7 @@ Picture DrawPicture() {
     CHECK(BackendReadPixels(false, 0, 0, kWidth, kHeight, kChannels, 1, picture.data()));
     PresentBackendFrame(false, true);
     // A shade that fails would leave the usual picture.
-    CHECK(console.empty() && AmbientOcclusion_MayDraw());
+    CHECK(console.empty() && AmbientOcclusion_MayDraw() && Bloom_MayDraw());
     return picture;
 }
 
@@ -380,6 +388,75 @@ void NightVision() {
     }
 }
 
+// What bloom changes in the colors of the view of these things. The alpha of a view with a glow belongs to smoke.
+struct Glow {
+    int brighter = 0; // Pixels.
+    int darker = 0;   // Values.
+    int left = kWidth;
+    int right = 0;
+};
+
+Glow MeasureGlow(const std::vector<std::string>& things) {
+    SetThings({things});
+    settings.bloomAllowed = false;
+    const Picture usual = DrawPicture();
+    settings.bloomAllowed = true;
+    const Picture glowing = DrawPicture();
+    Glow glow;
+    for (int pixel = 0; pixel < kPixels; ++pixel) {
+        bool isBrighter = false;
+        for (unsigned channel = 0; channel < kColors; ++channel) {
+            const int change = glowing[pixel * kChannels + channel] - usual[pixel * kChannels + channel];
+            isBrighter = isBrighter || change > 0;
+            glow.darker += change < 0 ? 1 : 0;
+        }
+        if (isBrighter) {
+            ++glow.brighter;
+            glow.left = std::min(glow.left, pixel % kWidth);
+            glow.right = std::max(glow.right, pixel % kWidth);
+        }
+    }
+    return glow;
+}
+
+// Each kind of lamp glows where the view shows it, and a lamp that is off or behind something does not.
+void Lamps() {
+    constexpr bool kThreaded = true;
+    constexpr bool kWithLamps = true;
+    constexpr int kFewestPixels = 50;
+    // The glow is tight, so most of the picture stays as it is.
+    constexpr int kMostPixels = kPixels / 10;
+    for (const unsigned samples : {kSingleSceneSample, kDefaultSceneSamples}) {
+        const Engine engine(samples, kThreaded, kWithLamps);
+        settings.allowed = false;
+        Bloom_NewMap();
+        const Glow wall = MeasureGlow({});
+        int widest = 0;
+        for (const char* name : {"lantern", "shade", "glow"}) {
+            const Glow glow = MeasureGlow({name});
+            std::printf("%u samples, %s: %d pixels brighter, columns %d to %d, %d values darker; the lamp on the wall "
+                "alone %d, columns %d to %d\n", samples, name, glow.brighter, glow.left, glow.right, glow.darker,
+                wall.brighter, wall.left, wall.right);
+            CHECK(glow.brighter > wall.brighter + kFewestPixels && glow.brighter < kMostPixels && glow.darker == 0);
+            widest = std::max(widest, glow.right - glow.left);
+        }
+        CHECK(wall.brighter > kFewestPixels && wall.darker == 0 && widest > wall.right - wall.left);
+
+        SwitchOff("lantern", true);
+        CHECK(MeasureGlow({"lantern"}).brighter == wall.brighter);
+        SwitchOff("lantern", false);
+        // Behind the crate of the world, seen from here.
+        PlaceEntity("lantern", {170, 90, 20}, {0, 0, 0});
+        CHECK(MeasureGlow({"lantern"}).brighter == wall.brighter);
+
+        // Together with the shade, whose order it shares.
+        PlaceEntity("lantern", {100, 150, 120}, {0, 0, 0});
+        settings.allowed = true;
+        const Glow both = MeasureGlow({"player", "lantern", "shade", "glow"});
+        CHECK(both.brighter > wall.brighter && both.darker == 0);
+    }
+}
+
 struct Case {
     const char* name;
     void (*run)();
@@ -390,6 +467,7 @@ constexpr Case kCases[] = {
     {"later-things", LaterThings},
     {"passes", Passes},
     {"night-vision", NightVision},
+    {"lamps", Lamps},
 };
 
 } // namespace

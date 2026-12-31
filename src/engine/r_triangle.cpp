@@ -1,3 +1,4 @@
+#include "bloom.h"
 #include "client.h"
 #include "cse_client_features.h"
 #include "engine_apiproxy.h"
@@ -149,6 +150,7 @@ int R_TriangleSpriteTexture( model_t* pSpriteModel, int frame )
 		return FALSE;
 
 	GL_Bind( pSpriteFrame->gl_texturenum );
+    Bloom_MarkSmoke(Bloom_IsSmoke(*pSpriteModel));
 	return TRUE;
 }
 
