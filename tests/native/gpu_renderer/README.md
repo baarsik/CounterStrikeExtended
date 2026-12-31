@@ -224,6 +224,9 @@ OpenGL is checked separately in the game.
 | `<driver>-fog-pictures` | Matched and free fog in five views of the test map, at both qualities: 99.9 percent of the pixels within 1 level of the calculated grid. Flat fog too, against its formula. Floors and walls pass the eye there, so their depth has to be right although some of their corners lie behind it |
 | `<driver>-fog-values` | The same for 24 fogs with any values that a server can send, and suns of any color |
 | `<driver>-fog-march` | How far the grid is from a march with 512 steps |
+| `<driver>-fog-behind-walls` | A dark hall that ends at a wall with sunlit air directly behind it looks the same to the last bit as one with dark air there, for walls at, between and just in front of the slices of the grid |
+| `<driver>-fog-open-air` | Evenly lit air within 1 level of the march, at the same depths and beyond the last slice |
+| `<driver>-fog-motion` | Points of a ceiling with sunlit air above it while the eye walks and turns in small steps: how far each is from the march may hardly change from picture to picture |
 | `<driver>-fog-last-slice` | Surfaces around the last slice and far behind it, without a jump and without the fog of the sky |
 | `<driver>-fog-viewports`, `-fog-changes` | Views in a part of the scene and beyond its edges; another size, another quality and two views in one frame |
 | `<driver>-fog-no-sun`, `-fog-no-sky`, `-fog-closed-end` | Maps without sun, views and maps without surfaces of the sky, and the air behind the sky for rising and falling rays |

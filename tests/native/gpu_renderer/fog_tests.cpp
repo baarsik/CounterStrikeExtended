@@ -1138,6 +1138,255 @@ void LastSlice() {
     session.Shutdown();
 }
 
+// Two cubes one behind the other along x, for a grid that is dark in front of a place and lit behind it.
+cse::volfog::Grid LitBehind(double place, bool lit) {
+    cse::volfog::Grid grid;
+    grid.cell = 1.0f;
+    grid.size[0] = 2;
+    grid.size[1] = 1;
+    grid.size[2] = 1;
+    // Linear between the middles of the cubes, so the light starts exactly at the place.
+    grid.origin[0] = static_cast<float>(place) - 0.5f * grid.cell;
+    grid.values = {0, static_cast<std::uint8_t>(lit ? 255 : 0)};
+    return grid;
+}
+
+MapPointer MapWithWall(double place, bool lit) {
+    const Vec toSun = smoke_test::Normalized({0.8, 0.3, 0.5});
+    auto map = std::make_shared<FogMap>();
+    map->sunGrid = LitBehind(place, lit);
+    map->skyGrid = LitBehind(place, lit);
+    map->sun.usable = true;
+    map->sun.direction[0] = static_cast<float>(toSun.x);
+    map->sun.direction[1] = static_cast<float>(toSun.y);
+    map->sun.direction[2] = static_cast<float>(toSun.z);
+    map->sun.warmth = 0.6f;
+    return map;
+}
+
+// Places between two slices, as shares of the way from one to the next.
+constexpr std::array<double, 5> kBetweenSlices{{0.0, 0.2, 0.5, 0.8, 0.99}};
+constexpr std::array<int, 12> kSomeSlices{{0, 1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 62}};
+
+double DepthBetweenSlices(int slice, double share) {
+    const double place = (slice + share) / (fog_test::Slices - 1);
+    return fog_test::GridDepth * place * place;
+}
+
+// A dark hall that ends at a wall with sunlit air directly behind it. It has to look as if that air were dark too,
+// wherever the wall lies between two slices.
+void BehindWalls() {
+    constexpr double kWall = 0.0;
+    constexpr int kSmallWidth = 96;
+    constexpr int kSmallHeight = 54;
+    constexpr Color kSurface{40, 90, 200};
+    GpuSession session;
+    VolumetricFogRenderer lit;
+    VolumetricFogRenderer dark;
+    Open(session, lit, MapWithWall(kWall, true), kSmallWidth, kSmallHeight);
+    Require(dark.Prepare(session, error), "Volumetric fog was not prepared");
+    Require(dark.SetMap(session, MapWithWall(kWall, false), error), "The dark map was not uploaded");
+    for (const int quality : kQualities) {
+        for (const auto& fog : UsualFogs()) {
+            int worst = 0;
+            double worstDepth = 0.0;
+            for (const int slice : kSomeSlices) {
+                for (const double share : kBetweenSlices) {
+                    const double depth = DepthBetweenSlices(slice, share);
+                    if (depth < kNearPlane) {
+                        continue;
+                    }
+                    const View view{"at a wall", {kWall - depth, 0, 64}, {0, 0}};
+                    const Camera camera = MakeCamera(view, kSmallWidth, kSmallHeight);
+                    const auto draw = [&](VolumetricFogRenderer& renderer) {
+                        Require(renderer.Fill(session, MakeFrame(fog, camera, quality), error),
+                            "The grid was not filled");
+                        Render(session, {DrawPolygon(camera, Across(camera, depth), kSurface, fog,
+                            Fogged::Grid, FogGrid::Surface)});
+                        return ReadPicture(session);
+                    };
+                    const Picture picture = draw(lit);
+                    const Picture expected = draw(dark);
+                    for (std::size_t offset = 0; offset < picture.size(); ++offset) {
+                        const int difference = std::abs(int(picture[offset]) - int(expected[offset]));
+                        if (difference > worst) {
+                            worst = difference;
+                            worstDepth = depth;
+                        }
+                    }
+                }
+            }
+            const std::string name = Describe(fog, quality, "light behind a wall");
+            std::printf("%s: %d levels at most, at depth %.1f\n", name.c_str(), worst, worstDepth);
+            Require(worst == 0, name + ": the wall shows light from behind it");
+        }
+    }
+    dark.Release(session);
+    lit.Release(session);
+    session.Shutdown();
+}
+
+// Sunlit air everywhere, at depths on, between and behind the slices, against the march.
+void OpenAir() {
+    constexpr double kLimit = 1.0;
+    constexpr int kSteps = 512;
+    constexpr int kSmallWidth = 96;
+    constexpr int kSmallHeight = 54;
+    constexpr Color kSurface{40, 90, 200};
+    auto map = std::make_shared<FogMap>(*MapWithWall(0.0, true));
+    std::fill(map->sunGrid.values.begin(), map->sunGrid.values.end(), std::uint8_t{255});
+    std::fill(map->skyGrid.values.begin(), map->skyGrid.values.end(), std::uint8_t{255});
+    GpuSession session;
+    VolumetricFogRenderer renderer;
+    Open(session, renderer, map, kSmallWidth, kSmallHeight);
+    const Camera camera = MakeCamera(kViews[2], kSmallWidth, kSmallHeight);
+    std::vector<double> depths{4096.0, 5000.0};
+    for (const int slice : kSomeSlices) {
+        for (const double share : kBetweenSlices) {
+            const double depth = DepthBetweenSlices(slice, share);
+            if (depth >= kNearPlane) {
+                depths.push_back(depth);
+            }
+        }
+    }
+    for (const int quality : kQualities) {
+        for (const auto& fog : UsualFogs()) {
+            const FogReference reference = MakeReference(fog, *map);
+            Require(renderer.Fill(session, MakeFrame(fog, camera, quality), error), "The grid was not filled");
+            double worst = 0.0;
+            for (const double depth : depths) {
+                Render(session, {DrawPolygon(camera, Across(camera, depth), kSurface, fog, Fogged::Grid,
+                    FogGrid::Surface)});
+                const Picture picture = ReadPicture(session);
+                std::vector<double> worstOfRow(kSmallHeight);
+                ForEachRow(kSmallHeight, [&](int y) {
+                    for (int x = 0; x < kSmallWidth; ++x) {
+                        const Ray ray = MakeRay(camera, camera.Toward((x + 0.5) / kSmallWidth,
+                            (y + 0.5) / kSmallHeight));
+                        const Haze haze = reference.March(ray, std::min(depth, fog_test::GridDepth), kSteps);
+                        const Color color = reference.OverSurface(kSurface, haze, depth);
+                        const unsigned char* drawn = picture.data() +
+                            (static_cast<std::size_t>(y) * kSmallWidth + x) * kChannels;
+                        double& most = worstOfRow[static_cast<std::size_t>(y)];
+                        most = std::max({most, std::fabs(drawn[0] - color.r), std::fabs(drawn[1] - color.g),
+                            std::fabs(drawn[2] - color.b)});
+                    }
+                });
+                worst = std::max(worst, *std::max_element(worstOfRow.begin(), worstOfRow.end()));
+            }
+            const std::string name = Describe(fog, quality, "open air against the march");
+            std::printf("%s: %.2f levels at most\n", name.c_str(), worst);
+            Require(worst <= kLimit, name + ": wrong fog");
+        }
+    }
+    renderer.Release(session);
+    session.Shutdown();
+}
+
+// Points of the hall's ceiling, under a roof in the sun, while the eye walks and turns in small steps. The fog in front
+// of them changes with the way that it fills, and by nothing else: how far each point is from the march stays.
+void Motion() {
+    struct Swing {
+        cse::fog::Fog fog;
+        double high;
+        double low;
+    };
+    const std::array<Swing, 3> limits{{{ServerFog(cse::fog::Kind::Matched, kMatchedDensity), 1.2, 1.6},
+        {ServerFog(cse::fog::Kind::Free, kThinDensity), 1.7, 3.2},
+        {ServerFog(cse::fog::Kind::Free, kThickDensity), 2.0, 3.9}}};
+    constexpr double kCeiling = 256.0;
+    constexpr int kFrames = 24;
+    constexpr int kSteps = 512;
+    constexpr int kBetweenPoints = 6; // Pixels.
+    constexpr Vec kWalk{2.3, 0.7, 0.0}; // Units in a frame.
+    constexpr double kTurn = 0.12;      // Degrees in a frame.
+    const auto cameraAt = [&](int frame) {
+        View view{"below the ceiling", {130, -220, 64}, {-14, 6}};
+        view.eye = view.eye + kWalk * frame;
+        view.angles.yaw += kTurn * frame;
+        return MakeCamera(view);
+    };
+    const auto onCeiling = [&](const Camera& camera, const Vec& toward) {
+        const Sight sight = Look(camera, toward);
+        return !sight.sky && std::fabs(camera.eye.z + toward.z * sight.depth - kCeiling) < 0.01;
+    };
+    std::vector<Vec> points;
+    const Camera middle = cameraAt(kFrames / 2);
+    for (int y = 0; y < kHeight; y += kBetweenPoints) {
+        for (int x = 0; x < kWidth; x += kBetweenPoints) {
+            const Vec toward = middle.Toward((x + 0.5) / kWidth, (y + 0.5) / kHeight);
+            if (onCeiling(middle, toward)) {
+                points.push_back(middle.eye + toward * Look(middle, toward).depth);
+            }
+        }
+    }
+    GpuSession session;
+    VolumetricFogRenderer renderer;
+    Open(session, renderer, SunnyMap());
+    for (const Swing& limit : limits) {
+        const FogReference reference = MakeReference(limit.fog, *SunnyMap());
+        for (const int quality : kQualities) {
+            constexpr double kUnknown = std::numeric_limits<double>::infinity();
+            std::vector<std::array<double, 3>> least(points.size(), {{kUnknown, kUnknown, kUnknown}});
+            std::vector<std::array<double, 3>> most(points.size(), {{-kUnknown, -kUnknown, -kUnknown}});
+            std::vector<int> seen(points.size());
+            for (int frame = 0; frame < kFrames; ++frame) {
+                const Camera camera = cameraAt(frame);
+                const Picture picture = DrawFogged(session, renderer, limit.fog, camera, quality);
+                ForEachRow(static_cast<int>(points.size()), [&](int number) {
+                    const auto index = static_cast<std::size_t>(number);
+                    const Vec line = points[index] - camera.eye;
+                    const double depth = Dot(line, camera.axes.forward);
+                    const double across = Dot(line, camera.axes.right) / depth / camera.tanHalfWidth;
+                    const double upward = Dot(line, camera.axes.up) / depth / camera.tanHalfHeight;
+                    const int x = static_cast<int>(std::floor((across + 1.0) / 2.0 * kWidth));
+                    const int y = static_cast<int>(std::floor((1.0 - upward) / 2.0 * kHeight));
+                    if (depth <= 0.0 || x < 1 || x >= kWidth - 1 || y < 1 || y >= kHeight - 1) {
+                        return;
+                    }
+                    const Vec toward = camera.Toward((x + 0.5) / kWidth, (y + 0.5) / kHeight);
+                    if (!onCeiling(camera, toward)) {
+                        return;
+                    }
+                    const Sight sight = Look(camera, toward);
+                    const Color wanted = reference.OverSurface(sight.color,
+                        reference.March(MakeRay(camera, toward), sight.depth, kSteps), sight.depth);
+                    const unsigned char* drawn = picture.data() +
+                        (static_cast<std::size_t>(y) * kWidth + x) * kChannels;
+                    const std::array<double, 3> off{{drawn[0] - wanted.r, drawn[1] - wanted.g, drawn[2] - wanted.b}};
+                    for (std::size_t channel = 0; channel < off.size(); ++channel) {
+                        least[index][channel] = std::min(least[index][channel], off[channel]);
+                        most[index][channel] = std::max(most[index][channel], off[channel]);
+                    }
+                    ++seen[index];
+                });
+            }
+            std::vector<double> swings;
+            for (std::size_t index = 0; index < points.size(); ++index) {
+                if (seen[index] < kFrames / 2) {
+                    continue;
+                }
+                double swing = 0.0;
+                for (std::size_t channel = 0; channel < least[index].size(); ++channel) {
+                    swing = std::max(swing, most[index][channel] - least[index][channel]);
+                }
+                swings.push_back(swing);
+            }
+            constexpr std::size_t kFewest = 200;
+            const std::string name = Describe(limit.fog, quality, "ceiling in motion");
+            Require(swings.size() >= kFewest, name + ": only " + std::to_string(swings.size()) + " points");
+            std::sort(swings.begin(), swings.end());
+            const double median = swings[swings.size() / 2];
+            const double usual = swings[swings.size() * 99 / 100];
+            std::printf("%s: %zu points swing by %.2f, 99 %% of them within %.2f, the worst by %.2f levels\n",
+                name.c_str(), swings.size(), median, usual, swings.back());
+            Require(usual <= (quality == FogQualityLow ? limit.low : limit.high), name + ": the fog swims");
+        }
+    }
+    renderer.Release(session);
+    session.Shutdown();
+}
+
 bool InView(const Camera& camera, int x, int y) {
     return x >= camera.viewport.x && x < camera.viewport.x + camera.viewport.width && y >= camera.Top() &&
         y < camera.Top() + camera.viewport.height;
@@ -1604,10 +1853,11 @@ struct Case {
     const char* name;
     void (*run)();
 };
-constexpr std::array<Case, 14> kCases{{{"grid", FilledGrid}, {"pictures", Pictures}, {"values", Values},
-    {"march", March}, {"last-slice", LastSlice}, {"viewports", Viewports}, {"changes", Changes}, {"no-sun", NoSun},
-    {"no-sky", NoSky}, {"closed-end", ClosedEnd}, {"large-map", LargeMap}, {"failures", Failures},
-    {"lifetime", Lifetime}, {"memory", Memory}}};
+constexpr std::array<Case, 17> kCases{{{"grid", FilledGrid}, {"pictures", Pictures}, {"values", Values},
+    {"march", March}, {"last-slice", LastSlice}, {"behind-walls", BehindWalls}, {"open-air", OpenAir},
+    {"motion", Motion}, {"viewports", Viewports}, {"changes", Changes}, {"no-sun", NoSun}, {"no-sky", NoSky},
+    {"closed-end", ClosedEnd}, {"large-map", LargeMap}, {"failures", Failures}, {"lifetime", Lifetime},
+    {"memory", Memory}}};
 
 }
 

@@ -369,8 +369,8 @@ cse_fixture_policy(volumetric_fog)
 cse_add_fixture(gpu_fog_tests SOURCES fog_tests.cpp sdl_probe.cpp "${fog_reference}/fog_reference.cpp"
   "${fog_reference}/test_map.cpp" LIBRARIES volumetric_fog)
 target_include_directories(gpu_fog_tests PRIVATE "${fog_reference}" "${smoke_reference}")
-foreach(case grid pictures values march last-slice viewports changes no-sun no-sky closed-end large-map failures
-    lifetime memory)
+foreach(case grid pictures values march last-slice behind-walls open-air motion viewports changes no-sun no-sky
+    closed-end large-map failures lifetime memory)
   cse_add_driver_test(fog-${case} COMMAND gpu_fog_tests ${case})
 endforeach()
 
