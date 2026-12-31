@@ -822,7 +822,8 @@ typedef struct bb_route_result {
     float move_speed;
     // Degrees toward the next point of the way, to walk the way where the
     // player does not walk it itself; with BB_ROUTE_PATH. Where that is a lift
-    // and the player is BB_MOVEMENT_BUSY: toward the place to wait for it.
+    // and the player is BB_MOVEMENT_BUSY: toward the place to wait for it. Where that is
+    // a gap that the player does not cross yet: toward the takeoff.
     float path_yaw;
     // BB_BUTTON_JUMP, BB_BUTTON_DUCK and, with BB_ROUTE_BREAK,
     // BB_BUTTON_ATTACK to hold. With BB_ROUTE_RIDE BB_BUTTON_USE, for the one

@@ -2006,6 +2006,25 @@ void TestGapRests() {
 
         CHECK(walker.At(goal));
     }
+
+    // One in a fight that only presses along its way, as one that fetches the bomb does, stays up there too.
+    for (const float back : { 0.0f, 12.0f, 24.0f }) {
+        for (const float speed : { 0.0f, 100.0f, 200.0f }) {
+            Walker walker(BoxesMap(boxes, {}, spawn), Vec3(East - back, 0.0f, Top));
+            walker.followsYaw = true;
+            walker.state.staminaMs = JustJumped;
+            walker.state.velocity.x = speed;
+            walker.flags = BB_MOVEMENT_BUSY;
+            walker.route.SetGoal(goal);
+            const float end = walker.time + MostSeconds;
+            while (!walker.At(goal) && walker.time < end) {
+                walker.Frame();
+                CHECK(walker.output.hasPath && walker.state.origin.z > Top);
+            }
+
+            CHECK(walker.At(goal));
+        }
+    }
 }
 
 // From a sill before a wall, where there is no room to run up, a player jumps down over a gap

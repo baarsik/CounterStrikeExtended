@@ -1977,6 +1977,7 @@ void Route::Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map
 
         // A jump that did not cross says nothing of the gap from the ground: it waits until it stands again.
         if (move == NavMove::Gap && m_missesInAir) {
+            RestUnlessBusy(input, output);
             return;
         }
 
@@ -1986,6 +1987,7 @@ void Route::Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map
             && !ChooseGap(*map, PlayerOf(input), input.movement, takeoff, landing, m_gap, m_gapProgress, frameBudget)) {
             if (!input.onGround) {
                 m_missesInAir = true;
+                RestUnlessBusy(input, output);
                 return;
             }
 
@@ -2278,8 +2280,10 @@ void Route::Rest(const RouteInput &input, RouteOutput &output) const {
     output.moveSpeed = speed > RestBrakeAbove ? std::min(RestBrakeSpeed, input.movement.maxSpeed) : 0.0f;
 }
 
-// One in a fight moves as it likes meanwhile, and the gap stays open to it.
-void Route::RestUnlessBusy(const RouteInput &input, RouteOutput &output) const {
+// One in a fight moves as it likes meanwhile, and the gap stays open to it. Where it only follows the way,
+// that leads it to the takeoff, not over the gap.
+void Route::RestUnlessBusy(const RouteInput &input, RouteOutput &output) {
+    m_staysOffGap = true;
     if ((input.flags & BB_MOVEMENT_BUSY) == 0) {
         Rest(input, output);
     }
@@ -3685,6 +3689,7 @@ void Route::Update(const NavGraph &graph, const RouteInput &input, RouteOutput &
     NavLive *live) {
     m_asks = false;
     m_missesInAir = m_missesInAir && !input.onGround;
+    m_staysOffGap = false;
     Lead(graph, input, output, map, live);
     m_askedJump = output.jump;
     LeaveLadder(graph, input, map, output);
@@ -3888,9 +3893,11 @@ void Route::Lead(const NavGraph &graph, const RouteInput &input, RouteOutput &ou
         float left = input.reach;
         bool placed = false;
         // One that fights stays beside a lift: the way over it leads under it, or
-        // into its shaft.
+        // into its shaft. So does one before a gap that it does not cross yet.
         const bool staysOff = m_hasLive && !m_held && (input.flags & BB_MOVEMENT_BUSY) != 0;
         if (staysOff && m_points[m_next].move == NavMove::Ride) {
+            yaw = YawTo(input.feet, from);
+        } else if (m_staysOffGap && m_points[m_next].move == NavMove::Gap) {
             yaw = YawTo(input.feet, from);
         }
 
