@@ -3352,8 +3352,11 @@ In 54 simulated games of 6 minutes on de_dust2, de_inferno and de_nuke with `2`,
 | Enemies that come into sight more than 30 degrees off the crosshair | 14.4 % | 16.3 % (+1.9 ± 2.8) | 12 to 13 % |
 
 Being stuck, kills, planted bombs, the time to turn to a new enemy and where bots stand did not get worse by more than
-the error. Bots that kept to their way with a teammate 100 to 200 units ahead ran into him more often. No game on a
-server has been played with it yet, so it is off.
+the error. Bots that kept to their way with a teammate 100 to 200 units ahead ran into him more often.
+
+In 18 games of 20 minutes on a server with `2` and 18 with `0`, on the same maps, bots went there and back 2.12 ± 0.09
+times a minute instead of 2.36 ± 0.12, and the straight distance rose from 57.1 to 59.8 % (+2.7 ± 2.0). Nothing got
+worse by more than the error, but that is a third of the way to people where half was asked for. So the setting is `0`.
 
 ### Places
 
@@ -5515,8 +5518,20 @@ which the share was fitted to:
 
 The last two rows are the price. In the 54 games that the share was fitted to, walks to and fro went down by
 0.4 ± 0.8, and over all 108 they changed by +0.3 ± 0.5. Hits, kills, planted bombs and blocked bots did not change by
-more than the error; the detector knew the bots by 0.0025 ± 0.0016 more. A door counts as closed. No game on a server
-has been played with it yet.
+more than the error; the detector knew the bots by 0.0025 ± 0.0016 more. A door counts as closed.
+
+In 18 games of 20 minutes on a server with it and 18 without, on the same maps:
+
+| | Without | With | Professionals |
+| --- | --- | --- | --- |
+| 20 s stretches with 2 s or more of standing in the open or facing something within 150 units | 21.9 ± 1.9 % | 17.7 ± 2.0 % | about 14 % |
+| Looking at a wall within 150 units for 1.5 s or more, of the time with no enemy about | 12.3 ± 0.8 % | 10.5 ± 0.7 % | 7.4 % |
+| Standing in cover, facing something within 150 units, of that time | 35 % | 25 % | 17 % |
+| The same, 150 to 600 units | 37 % | 44 % | 24 % |
+| The same, more than 600 units | 28 % | 32 % | 59 % |
+
+Nothing else got worse by more than the error. But most looks that left a near wall went to one further off: with a
+limit of 600 units in place of 150 the first row does not change.
 
 ##### How likely an enemy comes at all
 
