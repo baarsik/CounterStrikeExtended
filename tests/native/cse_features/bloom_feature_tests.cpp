@@ -112,22 +112,27 @@ void TestTable() {
     const cse::features::Feature& feature = table.data[kNumber - 1];
     assert(feature.number == kNumber && feature.name == kBloom);
     assert(feature.minVersion == 1 && feature.maxVersion == 1);
-    assert(feature.hltv && !feature.fog && !feature.allowedByDefault && !feature.reason.empty());
+    assert(feature.hltv && !feature.fog && feature.allowedByDefault && feature.reason.empty());
 }
 
-// Without a choice of the owner nobody has bloom, neither on our own server nor with the module.
+// Without a choice of the owner our own server allows bloom, and the module does not. The file says what it can change.
 void TestDefaults() {
     const FeatureTable table = cse::features::Features();
     const std::string created = cse::features::DefaultFeatureFile(table);
-    const std::string reason = "    // Off by default: a dark player beside a lamp can be easier or harder to see.\n";
-    assert(created.find(reason + "    \"bloom\": \"default\"") != std::string::npos);
+    const std::string note = "It can make a player beside a lamp easier or harder to see.\n";
+    assert(created.find(note + "    \"bloom\": \"default\"") != std::string::npos);
     for (const std::string& text : {created, std::string("{}"), FileText("default")}) {
-        for (const bool ownServer : {kOwnServer, kModule}) {
-            const Decision decision = DecideOn(text, ownServer);
-            assert(ChoiceOf(decision.policy, kNumber).version == 0 && !decision.required);
-            Join(decision);
-            RequireState(Status::Prohibited, true);
-        }
+        const Decision own = DecideOn(text, kOwnServer);
+        assert(ChoiceOf(own.policy, kNumber).version == 1 && !own.required);
+        Join(own);
+        RequireState(Status::On, false);
+        Join(own, Drawing::Full, 0.0f);
+        RequireState(Status::TurnedOff, false);
+
+        const Decision byModule = DecideOn(text, kModule);
+        assert(ChoiceOf(byModule.policy, kNumber).version == 0 && !byModule.required);
+        Join(byModule);
+        RequireState(Status::Prohibited, true);
     }
     // A file from before this feature stays valid, and one note shows the line to add.
     std::vector<Message> messages;

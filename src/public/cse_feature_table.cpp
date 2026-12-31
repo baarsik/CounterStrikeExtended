@@ -16,8 +16,8 @@ constexpr Feature kFeatures[] = {
      "Fog takes its light from the sun and sky of the map. \"fog\" below decides whether there is any.", ""},
     {3, "ambient_occlusion", 1, 1, true, false, true,
      "Corners and the places where things touch get a soft shade.", ""},
-    {4, "bloom", 1, 1, true, false, false, "Lamps get a gentle glow.",
-     "a dark player beside a lamp can be easier or harder to see."},
+    {4, "bloom", 1, 1, true, false, true,
+     "Lamps get a gentle glow. It can make a player beside a lamp easier or harder to see.", ""},
 };
 }
 

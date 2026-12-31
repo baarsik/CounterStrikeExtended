@@ -8,7 +8,7 @@ which of them its players may use. A server that knows nothing about them plays 
 | [`soft_smoke`](#soft-smoke) | Smoke grenades fade out at walls and floors instead of ending in a hard edge | Allowed | Off until you choose |
 | [`volumetric_fog`](#volumetric-fog) | Fog takes its light from the sun and sky of the map | Allowed | Off until you choose |
 | [`ambient_occlusion`](#ambient-occlusion) | Corners and the places where things touch get a soft shade | Allowed | Off until you choose |
-| [`bloom`](#bloom) | Lamps get a gentle glow. [It can show or hide players beside a lamp](#why-bloom-is-off-by-default) | Off until you choose | Off until you choose |
+| [`bloom`](#bloom) | Lamps get a gentle glow. [It can show or hide players beside a lamp](#players-beside-a-lamp) | Allowed | Off until you choose |
 
 The file also decides [whether there is fog](#fog), and which.
 
@@ -56,7 +56,7 @@ One file, `cse_features.json`, decides everything. The server creates it at the 
 
 | Value | Meaning |
 | --- | --- |
-| `"default"` | The CounterStrikeExtended server and hosted games: the built-in choice, which is "allow" for every feature but `bloom`. The module: off. |
+| `"default"` | The CounterStrikeExtended server and hosted games: the built-in choice, which is "allow" for every feature. The module: off. |
 | `"off"` | Nobody uses the feature. |
 | `"allow"` | Each player decides. |
 | `"require"` | Every player uses it, whatever their own setting is. |
@@ -351,7 +351,7 @@ of that lamp. In smoke thinner than that the glow gets weaker little by little, 
 stronger. There a figure before a lamp can still stand out more than without bloom, by up to about 6 of the 255 steps of
 brightness in soft smoke and 15 in the usual smoke, but everything is easy to see through smoke that thin anyway.
 
-### Why bloom is off by default
+### Players beside a lamp
 
 The glow lies over the finished picture, so it also reaches a player who stands beside a lamp or in front of the wall
 next to it. That can change how easy this player is to see:
@@ -364,8 +364,9 @@ next to it. That can change how easy this player is to see:
   as easy to see, the most 1.51 times; in another one, with 171 figures in or beside a glow, none did.
 
 Bloom does not look where players are to prevent this. Whoever turns it on therefore sees a few places differently from
-the others. That is why neither the module nor the CounterStrikeExtended server nor a hosted game allows it unless you
-choose so in `cse_features.json`:
+the others. The CounterStrikeExtended server and hosted games allow it all the same, because the look counts more there
+and each player can turn it off. The module allows it only if you choose so. To turn it off for everybody, or only on
+some maps, change `cse_features.json`:
 
 ```json
 {
@@ -375,9 +376,9 @@ choose so in `cse_features.json`:
 ```
 
 - `"allow"` suits servers where the look counts more than equal pictures.
+- `"off"` gives everybody the picture without a glow. Choose it for competitive play.
 - `"require"` gives everybody the same picture, but keeps out players without CounterStrikeExtended, with OpenGL, and
   on Vulkan with an antialiasing that bloom cannot use.
-- For competitive play leave it off.
 
 ### Good to know
 

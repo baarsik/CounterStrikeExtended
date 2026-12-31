@@ -167,11 +167,11 @@ bars, and allows 2.5 levels. Four other cases move something in small steps:
 
 The cases `bloom-fairness-*` draw box figures near lamps, dark figures before dark walls and figures before bright
 doors, with two seeds and at 1080 and 1440 rows, and print how much easier or harder to see the glow makes them, for
-both numbers of `../ambient_occlusion/figure_test.h`. The glow keeps no limits for that, which is why no server allows
-it unless its owner does. The cases fail when the numbers get clearly worse than those that the glow was chosen with:
-dark figures beside a lamp stand out from the ring around them up to 2.9 times and 11.3 levels more. `bright-figures`
-makes sure that bright players away from lamps get no halo, and `hidden-figures` that a figure that hardly differs from
-the lamp behind it stays hidden.
+both numbers of `../ambient_occlusion/figure_test.h`. The glow keeps no limits for that, which is why the module does
+not allow it unless its owner does. The cases fail when the numbers get clearly worse than those that the glow was
+chosen with: dark figures beside a lamp stand out from the ring around them up to 2.9 times and 11.3 levels more.
+`bright-figures` makes sure that bright players away from lamps get no halo, and `hidden-figures` that a figure that
+hardly differs from the lamp behind it stays hidden.
 
 The cases `bloom-lamps-*` check how the client finds the lamps of a map: what a texture shows, how bright a surface is
 lit, each rule and what must not count, the sun, the entities, and maps made to do harm. `bloom-lamps-stock-maps`
