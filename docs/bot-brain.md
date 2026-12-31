@@ -221,7 +221,9 @@ point, it is led back onto the line, and if a wall hides all of that it gets a n
 after half a second. Along a wall to a doorway it presses into the wall too for the last 40
 units, and so slides in: one that turned only once it was there ran past by all it runs
 until it reacts, turned back and ran past again, for good. At rest against the edge of an opening
-it steps aside by as much as it takes. A bot that runs for 1.25 s and does not come 32 units
+it steps aside by as much as it takes. A step whose face is a little off upright, as some on de_chateau,
+holds a player that starts from a stand before it, while one that runs is over it: at rest there the bot
+goes back for up to 0.35 s and runs up, once a second at most. A bot that runs for 1.25 s and does not come 32 units
 nearer to its goal is led straight from point to point for 2 s, unless the goal itself moved
 on, as a teammate does that it follows. Walking stays the policy's;
 through a jump, crouch jump, gap, drop, ladder, lift or teleport the route moves the bot

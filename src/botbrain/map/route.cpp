@@ -756,6 +756,81 @@ bool FindSidestep(const Vec3 &feet, const Vec3 &next, Hull body, const Bsp &map,
     return false;
 }
 
+// How long a player at rest may take for its first bit of way. With nothing before it, it has
+// gone several units by then.
+constexpr float StartSeconds = 0.1f;
+constexpr float StartedDistance = 0.5f;
+// Nearer than this to what is before it, a player touches it.
+constexpr float TouchDistance = 1.0f;
+// A run-up for a step takes no longer than this, and the run over it no longer than that.
+constexpr float RunUpSeconds = 0.35f;
+constexpr float RunOnSeconds = 0.6f;
+// From one run-up to the next: the time for one, and to run into the step again.
+constexpr float RunUpGapSeconds = 1.0f;
+
+// Moves a player by its keys for some seconds, or until it is far enough from where along
+// ahead, of length 1. Returns whether it got that far.
+bool RunsAhead(const PlayerMover &mover, PlayerMoveState &player, const Vec3 &where, const Vec3 &ahead, float enough,
+    float seconds) {
+    MoveInput keys;
+    keys.heading = ahead;
+    keys.forward = mover.Params().maxSpeed;
+    const int frames = static_cast<int>(std::lround(seconds / mover.Params().frameSeconds));
+    for (int frame = 0; frame < frames; frame++) {
+        mover.Step(player, keys);
+        if (Dot(player.origin - where, ahead) >= enough) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// Whether a standing player at rest does not get going along ahead, of length 1, though nothing it
+// could not walk over is there. A step whose face is a little off upright does that: the player's
+// first moves are so short that they end on the face and are taken back, for good.
+bool IsHeld(const PlayerMover &mover, const PlayerMoveState &player, const Vec3 &ahead, const Bsp &map) {
+    const TraceResult touch =
+        map.Trace(player.origin, player.origin + ahead * TouchDistance, Hull::Standing, TraceMask::Navigation);
+    PlayerMoveState starts = player;
+    return !touch.startSolid && touch.fraction < 1.0f
+        && !RunsAhead(mover, starts, player.origin, ahead, StartedDistance, StartSeconds);
+}
+
+// Finds how such a player runs up for the step, on which it then is over the face in one move:
+// the shortest run-up that does it, straight back or, with a wall there, to a side.
+bool FindRunUp(const PlayerMover &mover, const PlayerMoveState &standing, const Vec3 &ahead, float distance,
+    float &yaw, float &seconds) {
+    // On the step past its edge, or at the end of the way before that.
+    constexpr float Over = 16.0f;
+    constexpr float Diagonal = 0.70710678f;
+    constexpr int Parts = 3;
+    constexpr float Endless = std::numeric_limits<float>::infinity();
+    const float enough = std::min(Over, std::max(distance, 2.0f * TouchDistance));
+    const Vec3 aside(-ahead.y, ahead.x, 0.0f);
+    const Vec3 ways[] = { ahead * -1.0f, (aside - ahead) * Diagonal, (aside + ahead) * -Diagonal, aside,
+        aside * -1.0f };
+    for (const Vec3 &back : ways) {
+        PlayerMoveState player = standing;
+        for (int part = 1; part <= Parts; part++) {
+            RunsAhead(mover, player, standing.origin, back, Endless, RunUpSeconds / static_cast<float>(Parts));
+            // Not off a ledge.
+            if (!player.onGround || std::fabs(player.origin.z - standing.origin.z) > StepHeight) {
+                break;
+            }
+
+            PlayerMoveState runs = player;
+            if (RunsAhead(mover, runs, standing.origin, ahead, enough, RunOnSeconds) && runs.onGround) {
+                yaw = YawTo(Vec3(), back);
+                seconds = RunUpSeconds * static_cast<float>(part) / static_cast<float>(Parts);
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 // Whether the map has a floor under a player at feet, standing or ducked, not
 // under bottom.
 bool HasFloor(const Vec3 &feet, float bottom, const Bsp *map) {
@@ -3322,6 +3397,35 @@ void Route::FollowHeadway(const RouteInput &input, float remaining, float elapse
     }
 }
 
+bool Route::RunsUp(const RouteInput &input, const Vec3 &next, const Bsp &map) {
+    // One from before the clock went back does not count.
+    const float since = input.time - m_runUpAt;
+    if (since >= 0.0f && since < RunUpGapSeconds) {
+        return since < m_runUpSeconds;
+    }
+
+    // Whoever starts to run is faster after one command.
+    constexpr float RestSpeed = 5.0f;
+    const Vec3 way(next.x - input.feet.x, next.y - input.feet.y, 0.0f);
+    const float distance = Length2D(way);
+    if (input.ducked || Length2D(input.velocity) >= RestSpeed || !(distance > 0.0f)) {
+        return false;
+    }
+
+    PlayerMoveState player = PlayerOf(input);
+    player.velocity = Vec3();
+    const Vec3 ahead = way * (1.0f / distance);
+    const PlayerMover mover(map, input.movement, TraceMask::Navigation);
+    if (!IsHeld(mover, player, ahead, map)) {
+        return false;
+    }
+
+    // Where there is no run-up it is not looked for all the time.
+    m_runUpAt = input.time;
+    m_runUpSeconds = 0.0f;
+    return FindRunUp(mover, player, ahead, distance, m_runUpYaw, m_runUpSeconds);
+}
+
 float Route::WayYaw(const RouteInput &input, const Bsp *map, const NavLive *live) {
     m_wallAhead = false;
     if (m_next == 0 || m_next >= m_points.size()) {
@@ -3351,6 +3455,10 @@ float Route::WayYaw(const RouteInput &input, const Bsp *map, const NavLive *live
         }
 
         if (IsClearAhead(input.feet, next, body, map, brushes)) {
+            if (map != nullptr && body == Hull::Standing && RunsUp(input, next, *map)) {
+                return m_runUpYaw;
+            }
+
             const Vec3 &beyond = m_points[bends ? m_next + 1 : m_next].point;
             return YawTo(input.feet, bends ? LeanIn(input.feet, next, beyond, body, map, brushes) : next);
         }

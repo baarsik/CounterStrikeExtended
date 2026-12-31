@@ -267,7 +267,7 @@ inline std::vector<std::uint8_t> RoomMap(NodeLinks links = NodeLinks::Tree, cons
 
 // A box standing on the floor, east of the pillar, turned about its middle by
 // some radians. Its top may rise by so much a unit along the axes; top is its
-// height in the middle.
+// height in the middle. With a cut nothing of it is higher than that.
 struct TestBox {
     float x0;
     float y0;
@@ -277,6 +277,7 @@ struct TestBox {
     float turn = 0.0f;
     float slopeX = 0.0f;
     float slopeY = 0.0f;
+    float cut = 0.0f;
 };
 
 // Appends a box grown to the sides and up by a hull: `inside` within it and
@@ -309,6 +310,10 @@ inline int AddBox(MapBuilder &builder, std::vector<TestNode> &nodes, const TestB
     if (box.slopeX == 0.0f && box.slopeY == 0.0f) {
         nodes.push_back({ builder.Plane(2, box.top + lift), outside, inside });
         return first;
+    }
+
+    if (box.cut != 0.0f) {
+        nodes.push_back({ builder.Plane(2, box.cut + lift), outside, static_cast<int>(nodes.size()) + 1 });
     }
 
     // The hull touches a slope with a corner of its bottom.
@@ -417,10 +422,11 @@ inline std::vector<std::uint8_t> BoxesMap(const std::vector<TestBox> &boxes, con
     constexpr int RoomNodes = 10;
     constexpr int BoxNodes = 5;
     // A room's boxes follow its ten nodes, each box's outside leading to the
-    // next box.
+    // next box. A cut takes one node more.
     const auto addBoxes = [&](std::vector<TestNode> &tree, float grow, float lift, int solid, int empty) {
         for (std::size_t index = 0; index < boxes.size(); index++) {
-            const int next = index + 1 < boxes.size() ? static_cast<int>(tree.size()) + BoxNodes : empty;
+            const int size = BoxNodes + (boxes[index].cut != 0.0f ? 1 : 0);
+            const int next = index + 1 < boxes.size() ? static_cast<int>(tree.size()) + size : empty;
             AddBox(builder, tree, boxes[index], grow, lift, solid, next);
         }
     };

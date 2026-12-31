@@ -1780,6 +1780,58 @@ void TestFollowsRunner() {
     CHECK(others == 0);
 }
 
+// A step whose face is a little off upright holds a player that stands before it, as one on de_chateau
+// does: its first move ends on the face. One that runs is over that in a frame. So whoever is led
+// up from a stand takes a run-up, and nobody else turns away from the step.
+void TestStepFromStand() {
+    constexpr float Face = 200.0f;
+    constexpr float FaceDepth = 0.5f;
+    constexpr float Rise = 17.0f;
+    constexpr float HalfWidth = 200.0f;
+    constexpr float MostSeconds = 2.0f;
+    constexpr float RunSeconds = 1.5f;
+    constexpr float Near = 1.0f;
+    const std::vector<std::uint8_t> file = BoxesMap({
+        { Face, -HalfWidth, Face + FaceDepth, HalfWidth, Rise * 0.5f, 0.0f, Rise / FaceDepth, 0.0f, Rise },
+        { Face + FaceDepth, -HalfWidth, Face + 200.0f, HalfWidth, Rise },
+    });
+    const Vec3 goal(Face + 100.0f, 0.0f, Rise);
+    for (const float side : { 0.0f, 90.0f }) {
+        const Vec3 foot(Face - HullHalfWidth - Near, side, 0.0f);
+        Walker walker(file, foot);
+        walker.followsYaw = true;
+        walker.route.SetGoal(goal);
+        // It does stand there without help.
+        PlayerMoveState still = walker.state;
+        MoveInput ahead;
+        ahead.yaw = std::atan2(goal.y - foot.y, goal.x - foot.x) * DegreesPerRadian;
+        ahead.forward = walker.params.maxSpeed;
+        for (int frame = 0; frame < 100; frame++) {
+            PlayerMover(walker.map, walker.params).Step(still, ahead);
+        }
+
+        CHECK(std::fabs(still.origin.x - walker.state.origin.x) <= Near);
+        const float end = walker.time + MostSeconds;
+        while (!walker.At(goal) && walker.time < end) {
+            walker.Frame();
+        }
+
+        CHECK(walker.At(goal));
+    }
+
+    // One that comes running is led straight on.
+    Walker runner(file, Vec3(100.0f, 0.0f, 0.0f));
+    runner.followsYaw = true;
+    runner.route.SetGoal(goal);
+    const float end = runner.time + RunSeconds;
+    while (!runner.At(goal) && runner.time < end) {
+        runner.Frame();
+        CHECK(runner.At(goal) || std::fabs(runner.output.pathYaw) < 1.0f);
+    }
+
+    CHECK(runner.At(goal));
+}
+
 // A gap that takes a run-up, for players that stand anywhere near its takeoff: they run
 // up from where there is room for that. Nobody is sent over one that no run-up is enough for.
 void TestGapRunUp() {
@@ -9045,6 +9097,7 @@ int main() {
     TestBrokenAreCheap();
     TestWalksNowhere();
     TestLateThroughDoorway();
+    TestStepFromStand();
     TestFallsOffAgain();
     TestOnlyWayAgain();
     TestFollowsRunner();

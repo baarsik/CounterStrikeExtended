@@ -384,6 +384,9 @@ private:
     bool IsLedPlainly(float time) const;
     // Watches whether a bot that walks gets on along its way, remaining units long.
     void FollowHeadway(const RouteInput &input, float remaining, float elapsed);
+    // Whether a bot that a step holds as long as it starts from a stand takes a run-up for it now,
+    // along m_runUpYaw.
+    bool RunsUp(const RouteInput &input, const Vec3 &next, const Bsp &map);
     // Toward the next point of the way (degrees).
     float WayYaw(const RouteInput &input, const Bsp *map, const NavLive *live);
     // Finds the step of the path the bot has to take next, from the area it
@@ -623,6 +626,10 @@ private:
     // Where its goal was when that began.
     Vec3 m_headwayGoal;
     float m_plainUntil = std::numeric_limits<float>::lowest();
+    // The last run-up for a step: when it began (long ago before the first), for how long, and which way.
+    float m_runUpAt = std::numeric_limits<float>::lowest();
+    float m_runUpSeconds = 0.0f;
+    float m_runUpYaw = 0.0f;
     // For Flight: where the bot stood in the update before, whether on the ground and
     // since when (long ago when nobody saw it land), and whether the route had it jump.
     Vec3 m_lastFeet;
