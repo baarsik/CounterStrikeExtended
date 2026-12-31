@@ -1369,8 +1369,8 @@ The adapter keeps some of ZBot's judgement over the policy:
 - **Blocked bots.** A bot that presses movement keys yet stays below 20
   units/s for 0.3 s, mostly against a teammate, moves as ZBot moves it until it
   runs freely again, for at least half a second; it keeps looking where the
-  policy looks. One that [a door carries to and fro](#blocked) moves along its route for
-  at least 1 s, which the log counts as `walk-on`. Players in the demos are rarely blocked, so the policy never
+  policy looks. One that [a door carries to and fro](#blocked) gets other keys for a
+  moment, whoever moves it. Players in the demos are rarely blocked, so the policy never
   learned to step aside. A bot moving toward a teammate within 80 units
   whose body overlaps its line of movement bends its movement away from
   them, the more the closer they are, at the same speed, as players step
@@ -4277,8 +4277,10 @@ within 16 units for 1.5 s. One that has held keys within 45° of one direction f
 meanwhile and is still within 48 units of where that began is freed in the same way, along its route in any
 case, and counts as free 48 units away, because the door alone moves it up to 43. In 17 hours of
 recorded people this told of two moments.
-Bots whose model draws no turns, the shipped one among them, are told by the same test and then move along
-their route for at least 1 s.
+Bots whose model draws no turns, the shipped one among them, are freed from this in the same way. For them
+the test looks at the keys that are about to be pressed, also those of the route or of ZBot: past that door
+the route presses nearly the way the bot pressed anyway, so to follow it alone would not free one. The log
+counts it as `unstick`.
 
 #### The file
 

@@ -11,6 +11,7 @@ namespace {
 
 using cse::botbrain_blocked::BlockedSeconds;
 using cse::botbrain_blocked::BlockTest;
+using cse::botbrain_blocked::Frees;
 using cse::botbrain_blocked::Moment;
 using cse::botbrain_blocked::MoveKeys;
 
@@ -261,6 +262,55 @@ void TestCarried() {
     }
 }
 
+void TestOnlyCarried() {
+    // One that is to be freed from being carried alone holds its keys against a wall for as long as it likes,
+    constexpr float Long = 20.0f;
+    constexpr float Soon = 2.5f;
+    {
+        BlockTest test { Frees::Carried };
+        Moment moment = Pressing();
+        CHECK(SecondsUntilFreed(test, moment, Long, [](Moment &) {}) < 0.0f);
+    }
+
+    // and is freed from a door that carries it, as often as that happens, also where its way leads as it presses:
+    // then the other sides follow.
+    BlockTest test { Frees::Carried };
+    Moment moment = Pressing();
+    moment.hasWay = true;
+    moment.wayYaw = moment.viewYaw + 8.0f;
+    for (int time = 0; time < 3; time++) {
+        const float seconds = SecondsUntilFreed(test, moment, Long, Swing);
+        CHECK(seconds >= 0.0f && seconds < Soon);
+        bool sideways = false;
+        while (const std::optional<MoveKeys> keys = test.Follow(moment)) {
+            sideways = sideways || keys->forward == 0;
+            moment.time += Step;
+            Swing(moment);
+        }
+
+        CHECK(sideways);
+    }
+
+    // Forgetting what it saw does not make it free others.
+    test.Reset();
+    Moment still = Pressing();
+    CHECK(SecondsUntilFreed(test, still, Long, [](Moment &) {}) < 0.0f);
+}
+
+void TestNearestKeys() {
+    static constexpr float Speed = 250.0f;
+    static constexpr float RadiansPerDegree = 0.0174532925f;
+    const auto toward = [](float degrees) {
+        const float turn = degrees * RadiansPerDegree;
+        return cse::botbrain_blocked::NearestKeys(Speed * std::cos(turn), -Speed * std::sin(turn));
+    };
+    // A few degrees to either side are still straight on.
+    CHECK(Same(toward(8.0f), 1, 0) && Same(toward(-8.0f), 1, 0));
+    CHECK(Same(toward(30.0f), 1, -1) && Same(toward(-60.0f), 1, 1));
+    CHECK(Same(toward(90.0f), 0, -1) && Same(toward(-170.0f), -1, 0));
+    CHECK(Same(cse::botbrain_blocked::NearestKeys(0.0f, 0.0f), 0, 0));
+}
+
 } // namespace
 
 int main() {
@@ -268,5 +318,7 @@ int main() {
     TestHow();
     TestUntilFree();
     TestCarried();
+    TestOnlyCarried();
+    TestNearestKeys();
     return g_failures == 0 ? 0 : 1;
 }

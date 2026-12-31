@@ -282,8 +282,8 @@ struct BrainSlot {
     float blockedSince = 0.0f;
     // The same for a bot that plays as its network draws.
     cse::botbrain_blocked::BlockTest blockTest;
-    // Whether something carries another learned bot to and fro while it holds its keys.
-    cse::botbrain_blocked::CarryTest carryTest;
+    // Frees another learned bot that something carries to and fro, whoever moves it.
+    cse::botbrain_blocked::BlockTest carryTest { cse::botbrain_blocked::Frees::Carried };
     // Keeps the bot's shots from teammates in its line of fire.
     MateGuard mateGuard;
     // ZBot moves the bot since zbotMovesSince, to free it, for at least
@@ -2402,12 +2402,20 @@ cse::botbrain_blocked::Moment MomentOf(const BrainSlot &slot, CBot *bot, const u
     return moment;
 }
 
+// Presses these movement keys at full speed.
+void PressMoveKeys(CBot *bot, const cse::botbrain_blocked::MoveKeys &keys, usercmd_t &cmd) {
+    constexpr float DiagonalShare = 0.70710678f;
+    const bool diagonal = keys.forward != 0 && keys.side != 0;
+    const float speed = bot->pev->maxspeed * (diagonal ? DiagonalShare : 1.0f);
+    cmd.forwardmove = static_cast<float>(keys.forward) * speed;
+    cmd.sidemove = static_cast<float>(keys.side) * speed;
+}
+
 // A bot that presses movement keys and stands is blocked, mostly by a
 // teammate in its way: players in the demos rarely are, so the policy never
 // learned to step aside. Once blocked a moment, ZBot moves the bot, avoiding
-// friends and getting unstuck as it does, until it runs freely again. One that is
-// carried to and fro goes along its route meanwhile. Sets mover, for the log, when
-// a rule moves the bot. Returns the parts of the command replaced.
+// friends and getting unstuck as it does, until it runs freely again. Sets mover,
+// for the log, when a rule moves the bot. Returns the parts of the command replaced.
 uint32_t FreeBlockedBot(BrainSlot &slot, CBot *bot, const usercmd_t &zbot, usercmd_t &cmd, BotMover &mover) {
     // Slower than this, a bot pressing keys is not getting anywhere.
     constexpr float BlockedSpeed = 20.0f;
@@ -2477,15 +2485,6 @@ uint32_t FreeBlockedBot(BrainSlot &slot, CBot *bot, const usercmd_t &zbot, userc
         slot.stalledSince = now;
     }
 
-    // A door can carry a bot that leans on its end to and fro: it moves, so it is not blocked, and gets nowhere.
-    bool carried = false;
-    if (slot.zbotMoves || CSGameRules()->IsFreezePeriod() || RouteTakesMove(slot) || csBot->IsAttacking()
-        || BotBrainGrenades_Throwing(static_cast<CCSBot *>(bot))) {
-        slot.carryTest.Reset();
-    } else {
-        carried = slot.carryTest.Follow(MomentOf(slot, bot, cmd));
-    }
-
     if (CSGameRules()->IsFreezePeriod()) {
         slot.blocked = false;
         slot.zbotMoves = false;
@@ -2515,12 +2514,6 @@ uint32_t FreeBlockedBot(BrainSlot &slot, CBot *bot, const usercmd_t &zbot, userc
         slot.zbotMovesSince = now;
         const float moveOn = opening ? OpeningMoveSeconds : ZBotMoveSeconds;
         slot.zbotMoveSeconds = farFromGoal ? moveOn : ZBotWalkOnSeconds;
-    } else if (carried) {
-        // Pressed on as before, it would be carried on.
-        slot.zbotMoves = true;
-        slot.routeMoves = (slot.routeResult.flags & BB_ROUTE_PATH) != 0;
-        slot.zbotMovesSince = now;
-        slot.zbotMoveSeconds = ZBotMoveSeconds;
     } else if (moving || !pressing) {
         slot.blocked = false;
     } else if (!slot.blocked) {
@@ -2587,20 +2580,50 @@ uint32_t FreeStuckBot(BrainSlot &slot, CCSBot *bot, usercmd_t &cmd, BotMover &mo
         return 0;
     }
 
-    constexpr float DiagonalShare = 0.70710678f;
-    const bool diagonal = keys->forward != 0 && keys->side != 0;
-    const float speed = bot->pev->maxspeed * (diagonal ? DiagonalShare : 1.0f);
-    cmd.forwardmove = static_cast<float>(keys->forward) * speed;
-    cmd.sidemove = static_cast<float>(keys->side) * speed;
+    PressMoveKeys(bot, *keys, cmd);
     slot.stall.reset = StallReset::TookOver;
     slot.stall.resetAt = gpGlobals->time;
     mover = BotMover::Unstick;
     return BB_PART_MOVE;
 }
 
-// Frees a bot by the rule that goes with its model.
+// Frees a bot that a door carries to and fro: it moves, so FreeBlockedBot does not take it for a blocked one,
+// and its route and ZBot may press into the door as the policy does. So this looks at the keys that are about
+// to be pressed, whoever chose them. One in a fight, throwing, climbing or led by its route is left alone. Sets
+// mover, for the log, when it does. Returns the parts of the command replaced.
+uint32_t FreeCarriedBot(BrainSlot &slot, CCSBot *bot, usercmd_t &cmd, BotMover &mover) {
+    if (bot->IsAttacking() || CSGameRules()->IsFreezePeriod() || RouteTakesMove(slot) || bot->IsOnLadder()
+        || BotBrainGrenades_Throwing(bot)) {
+        slot.carryTest.Reset();
+        return 0;
+    }
+
+    // A route moves its bot in any direction: a few degrees to either side of the view are not other keys.
+    cse::botbrain_blocked::Moment moment = MomentOf(slot, bot, cmd);
+    moment.keys = cse::botbrain_blocked::NearestKeys(cmd.forwardmove, cmd.sidemove);
+    const std::optional<cse::botbrain_blocked::MoveKeys> keys = slot.carryTest.Follow(moment);
+    if (!keys.has_value()) {
+        return 0;
+    }
+
+    // What moved it until now is over, and the view is not to follow these keys.
+    slot.blocked = false;
+    slot.zbotMoves = false;
+    slot.routeMoves = false;
+    PressMoveKeys(bot, *keys, cmd);
+    mover = BotMover::Unstick;
+    return BB_PART_MOVE;
+}
+
+// Frees a bot by the rules that go with its model.
 uint32_t FreeBot(BrainSlot &slot, CCSBot *bot, const usercmd_t &zbot, usercmd_t &cmd, BotMover &mover) {
-    return PlaysAsDrawn(slot) ? FreeStuckBot(slot, bot, cmd, mover) : FreeBlockedBot(slot, bot, zbot, cmd, mover);
+    uint32_t parts =
+        PlaysAsDrawn(slot) ? FreeStuckBot(slot, bot, cmd, mover) : FreeBlockedBot(slot, bot, zbot, cmd, mover);
+    if (!PlaysAsDrawn(slot)) {
+        parts |= FreeCarriedBot(slot, bot, cmd, mover);
+    }
+
+    return parts;
 }
 
 // No stall rule has a say while something other than the policy has the bot.
@@ -4759,7 +4782,7 @@ void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {
             policyLeads = true;
             const bool asDrawn = PlaysAsDrawn(slot);
             overruled |= FreeBot(slot, csBot, zbotCommand, cmd, mover);
-            if (!asDrawn && !slot.zbotMoves) {
+            if (!asDrawn && !slot.zbotMoves && mover != BotMover::Unstick) {
                 overruled |= RunWhenHurrying(slot, csBot, seconds, cmd);
                 // What it returns also tells of a jump taken away.
                 const bool hurried = cmd.forwardmove != policyForward || cmd.sidemove != policySide;

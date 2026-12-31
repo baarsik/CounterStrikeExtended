@@ -56,6 +56,14 @@ float Away(const Moment &moment, const bb_vec3 &place) {
 
 } // namespace
 
+MoveKeys NearestKeys(float forward, float side) {
+    if (forward == 0.0f && side == 0.0f) {
+        return MoveKeys();
+    }
+
+    return KeysToward(std::atan2(-side, forward) / RadiansPerDegree, 0.0f);
+}
+
 void CarryTest::Reset() {
     *this = CarryTest();
 }
@@ -95,7 +103,7 @@ bool CarryTest::Follow(const Moment &moment) {
 }
 
 void BlockTest::Reset() {
-    *this = BlockTest();
+    *this = BlockTest(m_frees);
 }
 
 void BlockTest::Watch(const Moment &moment) {
@@ -143,7 +151,8 @@ std::optional<MoveKeys> BlockTest::Follow(const Moment &moment) {
         Watch(moment);
         m_time = moment.time;
         const bool carried = m_carry.Follow(moment);
-        const bool blocked = m_held >= BlockedSeconds && (moment.keys.forward != 0 || moment.keys.side != 0);
+        const bool blocked = m_frees == Frees::Stuck && m_held >= BlockedSeconds
+            && (moment.keys.forward != 0 || moment.keys.side != 0);
         if (!carried && !blocked) {
             return std::nullopt;
         }

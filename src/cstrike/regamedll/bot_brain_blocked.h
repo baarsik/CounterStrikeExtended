@@ -22,6 +22,9 @@ struct MoveKeys {
     int side = 0;
 };
 
+// The keys nearest to a movement in any direction, as a bot's route makes it; none for one that stands.
+MoveKeys NearestKeys(float forward, float side);
+
 // One command of a bot.
 struct Moment {
     float time = 0.0f;
@@ -59,12 +62,23 @@ private:
     float m_keysTime = 0.0f;
 };
 
+// Whom a BlockTest frees: every bot that gets nowhere, or only one that is carried to and fro.
+enum class Frees {
+    Stuck,
+    Carried,
+};
+
 // Watches one bot. One that is blocked or carried takes other keys for a moment, its view and its other buttons
 // being left alone: first along its way, if it pressed elsewhere or was carried, then to the side nearer to that,
 // to the other side and back, each until it has come away from the spot or for TrySeconds. Then its own keys
 // count again, and the clock starts anew.
 class BlockTest {
 public:
+    BlockTest() = default;
+
+    explicit BlockTest(Frees frees) : m_frees(frees) {
+    }
+
     void Reset();
     // Takes the bot's next command and returns the keys to press instead of its own, if any.
     std::optional<MoveKeys> Follow(const Moment &moment);
@@ -84,6 +98,7 @@ private:
     void Watch(const Moment &moment);
     void PlanTries(const Moment &moment, bool carried);
 
+    Frees m_frees = Frees::Stuck;
     bool m_known = false;
     float m_time = 0.0f;
     // Where the bot was when its clock started, how long it held keys since, and when it last did.
