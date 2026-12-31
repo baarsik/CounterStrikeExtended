@@ -201,9 +201,9 @@ feature see the game's own flat fog. It works through HLTV and in demos too, whe
 
 **Fairness.** Matched fog hides nearly the same as flat fog of the same density: in calculated pictures distant players
 in front of a wall were 0.81 to 1.07 times as visible, and in front of the sky down to 0.75 times. Free fog is
-different. At the default density a distant player was typically 0.87 times as visible as for players without the
-feature, and one in ten only about half as visible. The extremes were 0.29 and 1.43 times. Use `"require"` with free fog
-if everybody has to see the same.
+different. At the default density a distant player was typically 0.86 times as visible as for players without the
+feature, and one in ten only about half as visible. The extremes were 0.29 and 1.44 times. These numbers are the same at
+Low and High. Use `"require"` with free fog if everybody has to see the same.
 
 **Radar.** While fog cannot be turned off, the radar of CounterStrikeExtended does not mark an enemy or an objective of
 which less than 5 % is visible through the fog. That also holds for players who see flat fog, but not for eyes under
@@ -235,8 +235,22 @@ seconds for matched and up to 5 seconds for free fog on one core of an Apple M5 
 needed at most 0.7 seconds there, so only free fog on a slow processor can take noticeably longer to load. Without fog
 nothing is worked out and no memory is used.
 
-**Effect quality** makes the fog cheaper as well. With Low the edges between light and shade are coarser, above all in
-free fog. A change applies at once, except for the detail of the sunlight in free fog, which changes with the next map.
+**Time.** What the graphics chip of an Apple M5 Max needs more for each picture than with flat fog, with Metal at the
+full clock of the chip, in two views of de_airstrip in free fog and with the other effects on. Matched fog takes about
+the same time.
+
+| Size | Antialiasing | Time at Low | Time at High |
+| --- | --- | --- | --- |
+| 1920x1080 | 4x | 0.23 to 0.27 ms | 0.40 to 0.46 ms |
+| 1920x1080 | none | 0.23 to 0.28 ms | 0.34 to 0.45 ms |
+| 3840x2160 | 4x | 0.74 ms | 0.74 to 0.81 ms |
+| 3840x2160 | none | 0.70 to 0.75 ms | 0.78 ms |
+
+Weaker graphics cards need more time, which has not been measured.
+
+**Effect quality** makes the fog cheaper as well, but at 3840x2160 only a little. With Low the edges between light and
+shade are coarser, above all in free fog, and faint light on dark ceilings can still shift slightly while you move. A
+change applies at once, except for the detail of the sunlight in free fog, which changes with the next map.
 
 ## Ambient occlusion
 
