@@ -43,7 +43,8 @@ CSE_CONSTANT int kFogSkyLayer = 64;
 CSE_CONSTANT float kFogLastSlice = 63.0f;
 CSE_CONSTANT float kFogLayers = 65.0f;
 // The layers are added up in two passes, first within blocks and then across them. In one pass the last layers would
-// have to read all others. The layer of the sky is a block of its own. Has to be a power of two.
+// have to read all others. kFogSkyLayer has to be a multiple of the size of a block, which makes the layer of the sky a
+// block of its own.
 CSE_CONSTANT int kFogBlock = 8;
 
 // The target of the sky's depth is cleared to this, the largest value of a half float. It stays where a view shows no
@@ -292,9 +293,9 @@ float FogSkyEnd(float depth, float nearest) {
     return clamp(depth >= kFogNoSky ? nearest : depth, kFogNearestSky, kFogGridDepth);
 }
 
-// The first layer of a block.
+// The first layer of the block that a layer belongs to. The compiler for Direct3D refuses to divide signed numbers.
 int FogBlockStart(int layer) {
-    return layer - (layer & (kFogBlock - 1));
+    return int(uint(layer) / uint(kFogBlock)) * kFogBlock;
 }
 
 // The number of whole slices in front of the sky.
@@ -368,11 +369,13 @@ float FogRestDepth(FogRest rest, float share) {
     return rest.from + share * (rest.to - rest.from);
 }
 
-// The finished fog in front of the depth. sum is the grid at the slice of the rest. The light of the sun has edges and
-// is read twice, a quarter from both ends; that of the sky is read in the middle.
+// Where on that way the light is read. That of the sun has edges and is read twice, a quarter from both ends; that of
+// the sky is read in the middle.
 CSE_CONSTANT float2 kFogRestSun = float2(0.25f, 0.75f);
 CSE_CONSTANT float kFogRestSky = 0.5f;
 
+// The finished fog in front of the depth of a rest: the sum of the whole slices and the way behind them. sum is the
+// grid at the slice of the rest, sun and sky are the light grids at the places above.
 float4 FogBeforeDepth(float4 sum, float2 sun, float sky, FogRest rest, FogFillConstants constants) {
     FogAmount front;
     front.light = sum.rgb;

@@ -81,7 +81,7 @@
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
           "shared/smooth_light.h": "77f6b633dead787ae08c4a450b1294099c98d6755bfbcd907cf0dc08c9ab6df0",
           "shared/soft_smoke.h": "3a3f2f8297852cc93329662e12e689dfb2ac741ae1858ee26afef660e2486642",
-          "shared/volumetric_fog.h": "6889c4ee607ba6b4604094cd21c072238e8b32c86ea9b4a5e2ae8b4250b28eb2"
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       },
       "blit": {
@@ -167,7 +167,7 @@
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
           "shared/smooth_light.h": "77f6b633dead787ae08c4a450b1294099c98d6755bfbcd907cf0dc08c9ab6df0",
           "shared/soft_smoke.h": "3a3f2f8297852cc93329662e12e689dfb2ac741ae1858ee26afef660e2486642",
-          "shared/volumetric_fog.h": "6889c4ee607ba6b4604094cd21c072238e8b32c86ea9b4a5e2ae8b4250b28eb2"
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       },
       "blur": {
@@ -396,7 +396,7 @@
           "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
           "shared/smooth_light.h": "77f6b633dead787ae08c4a450b1294099c98d6755bfbcd907cf0dc08c9ab6df0",
-          "shared/volumetric_fog.h": "6889c4ee607ba6b4604094cd21c072238e8b32c86ea9b4a5e2ae8b4250b28eb2"
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       },
       "legacy_vertex": {
@@ -618,15 +618,15 @@
           "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
           "shared/soft_smoke.h": "3a3f2f8297852cc93329662e12e689dfb2ac741ae1858ee26afef660e2486642",
-          "shared/volumetric_fog.h": "6889c4ee607ba6b4604094cd21c072238e8b32c86ea9b4a5e2ae8b4250b28eb2"
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       },
       "volumetric_fog": {
         "entries": {
           "FogBlocks": {
-            "bytes": 1856,
+            "bytes": 1824,
             "profile": "ps_5_1",
-            "sha256": "99c5dcc1528f8af712219f15f946bd51b44749016fab8497d5ffb2ea2d4be96c"
+            "sha256": "44a60c8c9133b7405aed762d9e700d5bf5b09f61c9fe1d617c69519515b7120c"
           },
           "FogLight": {
             "bytes": 8564,
@@ -656,14 +656,14 @@
         },
         "header": {
           "file": "dxbc_volumetric_fog.h",
-          "sha256": "93525e0be3e4b605a631a9859b710240227682f050552297515888534bca9864"
+          "sha256": "faf2f03861487a7cf7e0410c7ccbd5123187e05c83a0ab3e6979a383e9a0e337"
         },
         "sources": {
           "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
-          "hlsl/volumetric_fog.hlsl": "410ad6627bde337e74f42f14d96a0ca93563ee84a8e780a2eeb51790cce5737b",
+          "hlsl/volumetric_fog.hlsl": "a44b125c4071cecd8bb028bf91fbc2233161740f33661dc70074a227671072f7",
           "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
-          "shared/volumetric_fog.h": "6889c4ee607ba6b4604094cd21c072238e8b32c86ea9b4a5e2ae8b4250b28eb2"
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       }
     },
@@ -758,7 +758,7 @@
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
           "shared/smooth_light.h": "77f6b633dead787ae08c4a450b1294099c98d6755bfbcd907cf0dc08c9ab6df0",
           "shared/soft_smoke.h": "3a3f2f8297852cc93329662e12e689dfb2ac741ae1858ee26afef660e2486642",
-          "shared/volumetric_fog.h": "6889c4ee607ba6b4604094cd21c072238e8b32c86ea9b4a5e2ae8b4250b28eb2"
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       },
       "blit": {
@@ -844,7 +844,7 @@
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
           "shared/smooth_light.h": "77f6b633dead787ae08c4a450b1294099c98d6755bfbcd907cf0dc08c9ab6df0",
           "shared/soft_smoke.h": "3a3f2f8297852cc93329662e12e689dfb2ac741ae1858ee26afef660e2486642",
-          "shared/volumetric_fog.h": "6889c4ee607ba6b4604094cd21c072238e8b32c86ea9b4a5e2ae8b4250b28eb2"
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       },
       "blur": {
@@ -1073,7 +1073,7 @@
           "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
           "shared/smooth_light.h": "77f6b633dead787ae08c4a450b1294099c98d6755bfbcd907cf0dc08c9ab6df0",
-          "shared/volumetric_fog.h": "6889c4ee607ba6b4604094cd21c072238e8b32c86ea9b4a5e2ae8b4250b28eb2"
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       },
       "legacy_vertex": {
@@ -1295,15 +1295,15 @@
           "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
           "shared/soft_smoke.h": "3a3f2f8297852cc93329662e12e689dfb2ac741ae1858ee26afef660e2486642",
-          "shared/volumetric_fog.h": "6889c4ee607ba6b4604094cd21c072238e8b32c86ea9b4a5e2ae8b4250b28eb2"
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       },
       "volumetric_fog": {
         "entries": {
           "FogBlocks": {
-            "bytes": 2972,
+            "bytes": 3004,
             "profile": "ps_6_0",
-            "sha256": "30cd9b969769c52dc25485c129243691a39283ba6ba5ecfdbbd7958367871598"
+            "sha256": "6a3fa01be3a077a06df43293e705f067737ad5ef82deed76e088d2348b4cf5c1"
           },
           "FogLight": {
             "bytes": 10816,
@@ -1333,14 +1333,14 @@
         },
         "header": {
           "file": "spirv_volumetric_fog.h",
-          "sha256": "2081f9c2347d20fc5580d3cdb96fb5fe3796da027629ae2d00fdc07e58e1e6ca"
+          "sha256": "a4518a192955f1e85382aba6550f82ed93384d41baacc3bc6c0400040e96faef"
         },
         "sources": {
           "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
-          "hlsl/volumetric_fog.hlsl": "410ad6627bde337e74f42f14d96a0ca93563ee84a8e780a2eeb51790cce5737b",
+          "hlsl/volumetric_fog.hlsl": "a44b125c4071cecd8bb028bf91fbc2233161740f33661dc70074a227671072f7",
           "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
-          "shared/volumetric_fog.h": "6889c4ee607ba6b4604094cd21c072238e8b32c86ea9b4a5e2ae8b4250b28eb2"
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       }
     },

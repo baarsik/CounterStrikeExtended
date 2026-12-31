@@ -38,7 +38,7 @@ inline std::array<SDL_GPUTextureSamplerBinding, 3> EffectFogTextures(const Scene
     if (!scene.grid) {
         return {{unread, unread, unread}};
     }
-    return {{{scene.grid, scene.sampler}, {scene.sunGrid, scene.sampler}, {scene.skyGrid, scene.sampler}}};
+    return scene.Textures();
 }
 
 // The uniform blocks of the fog variants behind that of the effect itself.

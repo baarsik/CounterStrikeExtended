@@ -2636,9 +2636,7 @@ bool GpuSession::RenderBatch(const FrameSnapshot& frame, std::size_t firstEvent,
         }
         if (draw.fogGrid && fogSlot != samplerCount) {
             fogSlot = static_cast<Uint32>(samplerCount);
-            const SceneFog& fog = state.fog;
-            const std::array<SDL_GPUTextureSamplerBinding, 3> grids{{{fog.grid, fog.sampler},
-                {fog.sunGrid, fog.sampler}, {fog.skyGrid, fog.sampler}}};
+            const auto grids = state.fog.Textures();
             SDL_BindGPUFragmentSamplers(pass, fogSlot, grids.data(), static_cast<Uint32>(grids.size()));
         }
         if (draw.fogGrid && !fogConstantsPushed) {

@@ -124,7 +124,8 @@ FogAmount SumBefore(int2 cell, int slice) {
     return FogBehind(amount, LayerAmount(cell, slice), fill);
 }
 
-// Only the fog in front of the sky is finished here. Readers at a depth add a rest first.
+// Only the fog in front of the sky is finished here. Whoever reads a slice adds the fog from there to its own depth and
+// then finishes it, see FogBeforeDepth.
 float4 FogSum(float4 position : SV_Position) : SV_Target0 {
     const uint2 texel = uint2(position.xy);
     const int layer = FogLayer(texel, fill);

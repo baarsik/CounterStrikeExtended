@@ -161,6 +161,11 @@ struct SceneFog {
     SDL_GPUSampler* sampler = nullptr;
     FogSurfaceConstants constants;
     FogFillConstants fill;
+
+    // In the order in which every fog shader has them.
+    std::array<SDL_GPUTextureSamplerBinding, 3> Textures() const {
+        return {{{grid, sampler}, {sunGrid, sampler}, {skyGrid, sampler}}};
+    }
 };
 
 constexpr int kBaselineSystemRamMiB = 8 * 1024;

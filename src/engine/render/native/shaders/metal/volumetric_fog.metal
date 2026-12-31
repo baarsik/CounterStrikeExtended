@@ -3,6 +3,7 @@
 #include "../shared/volumetric_fog.h"
 
 static_assert(sizeof(FogFillConstants) == 224, "Fog uniform layout");
+static_assert(kFogSkyLayer % kFogBlock == 0, "The layer of the sky has to start a block");
 
 // Depth of the sky ----------------------------------------------------------------------------------------------------
 
@@ -113,7 +114,8 @@ static FogAmount SumBefore(texture2d<float> blocks, int2 cell, int slice, consta
     return FogBehind(amount, LayerAmount(blocks, cell, slice, fill), fill);
 }
 
-// Only the fog in front of the sky is finished here. Readers at a depth add a rest first.
+// Only the fog in front of the sky is finished here. Whoever reads a slice adds the fog from there to its own depth and
+// then finishes it, see FogBeforeDepth.
 fragment float4 FogSum(FogVarying input [[stage_in]], constant FogFillConstants& fill [[buffer(0)]],
     texture2d<float> blocks [[texture(0)]], texture2d<float> skyDepths [[texture(1)]]) {
     const uint2 texel = uint2(input.position.xy);
