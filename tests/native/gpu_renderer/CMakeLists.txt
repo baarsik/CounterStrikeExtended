@@ -98,8 +98,8 @@ function(cse_add_driver_test name)
       list(APPEND environment "SDL_VULKAN_LIBRARY=${CSE_GPU_TEST_VULKAN_LIBRARY}")
     endif()
     add_test(NAME ${prefix}-${name} COMMAND ${case_COMMAND})
-    # Direct3D 12 in software takes four minutes for the pictures of smoke in fog.
-    set_tests_properties(${prefix}-${name} PROPERTIES ENVIRONMENT "${environment}" LABELS "${prefix}" TIMEOUT 600)
+    # Direct3D 12 in software takes seven minutes for ambient occlusion in fog, and longer beside other tests.
+    set_tests_properties(${prefix}-${name} PROPERTIES ENVIRONMENT "${environment}" LABELS "${prefix}" TIMEOUT 1500)
     if(case_GL_PARITY)
       set_tests_properties(${prefix}-${name} PROPERTIES SKIP_RETURN_CODE ${gl_parity_skip_code})
     endif()

@@ -733,6 +733,13 @@ bool SameColor(const Color& first, const Color& second) {
     return first.r == second.r && first.g == second.g && first.b == second.b;
 }
 
+// Whether a picture without fog has the color of the surface at a pixel.
+bool Shows(const Picture& plain, std::size_t pixel, const Sight& sight) {
+    const unsigned char* drawn = plain.data() + pixel * kChannels;
+    return std::fabs(drawn[0] - sight.color.r) <= 1.0 && std::fabs(drawn[1] - sight.color.g) <= 1.0 &&
+        std::fabs(drawn[2] - sight.color.b) <= 1.0;
+}
+
 std::vector<Expected> Calculate(const Camera& camera, const Picture& plain, const PixelColor& color,
     bool roundsCorners) {
     std::vector<Expected> result(static_cast<std::size_t>(camera.width) * camera.height);
@@ -744,13 +751,11 @@ std::vector<Expected> Calculate(const Camera& camera, const Picture& plain, cons
                 continue;
             }
             const auto pixel = static_cast<std::size_t>(y) * camera.width + x;
-            const unsigned char* drawn = plain.data() + pixel * kChannels;
             const Vec toward = camera.Toward(across, down);
             const Sight sight = Look(camera, toward);
             Expected& expected = result[pixel];
             expected.inView = true;
-            expected.known = std::fabs(drawn[0] - sight.color.r) <= 1.0 &&
-                std::fabs(drawn[1] - sight.color.g) <= 1.0 && std::fabs(drawn[2] - sight.color.b) <= 1.0;
+            expected.known = Shows(plain, pixel, sight);
             if (!expected.known) {
                 continue;
             }
@@ -1365,6 +1370,10 @@ void Motion() {
     GpuSession session;
     VolumetricFogRenderer renderer;
     Open(session, renderer, SunnyMap());
+    std::vector<Picture> plain;
+    for (int frame = 0; frame < kFrames; ++frame) {
+        plain.push_back(DrawPlain(session, cameraAt(frame)));
+    }
     for (const Swing& limit : limits) {
         const FogReference reference = MakeReference(limit.fog, *SunnyMap());
         for (const int quality : kQualities) {
@@ -1391,10 +1400,13 @@ void Motion() {
                         return;
                     }
                     const Sight sight = Look(camera, toward);
+                    const std::size_t pixel = static_cast<std::size_t>(y) * kWidth + x;
+                    if (!Shows(plain[static_cast<std::size_t>(frame)], pixel, sight)) {
+                        return; // The graphics card rounded an edge to the other side.
+                    }
                     const Color wanted = reference.OverSurface(sight.color,
                         reference.March(MakeRay(camera, toward), sight.depth, kSteps), sight.depth);
-                    const unsigned char* drawn = picture.data() +
-                        (static_cast<std::size_t>(y) * kWidth + x) * kChannels;
+                    const unsigned char* drawn = picture.data() + pixel * kChannels;
                     const std::array<double, 3> off{{drawn[0] - wanted.r, drawn[1] - wanted.g, drawn[2] - wanted.b}};
                     for (std::size_t channel = 0; channel < off.size(); ++channel) {
                         least[index][channel] = std::min(least[index][channel], off[channel]);
