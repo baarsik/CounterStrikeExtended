@@ -479,7 +479,7 @@ nothing of the engine, decides what to tell of and writes the text:
 
 ```
 bot_brain: map de_dust2 crc 451b6da9 ways 77 graph 673d9294
-bot_brain: settings de_dust2 log 2 brain 2 type bbot model bc81af88 model-t 0 temperature 1 onset 1 odds-off 15 pace 1 team 1 nav 1 lookout 0 hurry 0 sidestep 0 senses 1 any-weapon 0 break 1 blocks 0 ladders 1 ways 1 ride 0 nade-presence 1 nade-places 0 nade-lead 1 nade-run 0 looks 2 looks-rein 0.3 looks-model 9db74dd8
+bot_brain: settings de_dust2 log 2 brain 2 type bbot model bc81af88 model-t 0 temperature 1 onset 1 odds-off 15 pace 1 team 1 nav 1 lookout 0 hurry 0 sidestep 0 senses 1 any-weapon 0 break 1 blocks 0 ladders 1 ways 1 ride 0 nade-presence 1 nade-places 0 nade-lead 1 nade-run 0 stops 1 way 0 looks 2 looks-rein 0.3 looks-model 9db74dd8 wall-looks 1
 bot_brain: skill de_dust2 3 team ct reaction 0.268 settle 0.331 preaim-cut 0.73
 bot_brain: failed de_dust2 (1158 2587 96) -> (1294 2595 129) way time after 2.5 s enemy no tries 1 took-off (1181 2589 96) speed 157 rest 9.9 rose 45/33 touched (1216 2597 96) at (1248 2598 96)
 bot_brain: landed de_dust2 (-1368 2568 10) -> (-1368 2584 64) crouchjump after 1.4 s enemy no tries 1 took-off (-1371 2567 10) speed 154 rest 1.5 rose 54/54 touched (-1367 2576 64) at (-1368 2583 64)
@@ -1183,7 +1183,7 @@ The adapter keeps some of ZBot's judgement over the policy:
   hunted (`cse.patch` lets it keep one the adapter planned). ZBot takes a
   grenade out in the early part of the round; a learned bot puts it away.
 
-  Five settings change or watch this. Presence, lead and run are 1 by default, the others 0:
+  Five settings change or watch this. Presence and lead are 1 by default, the others 0:
   - `bot_brain_grenade_presence 1` with `maps/<map>.bbpresence`
     ([presence](#presence)): the throws ahead and the smokes also need an enemy likely
     near. In half or more of people's games a living enemy was within 1000 units of the
@@ -2529,8 +2529,9 @@ their checksums: that counts as unknown, not as another setup, both here and in 
 report.
 
 **Reporting.** `report` names the games that do not count and why: one that is not
-finished or shorter than asked, whose log shows no learned bots, or fewer than 30
-decisions for each second a bot lived (those in the `round` lines of
+finished or shorter than asked, whose log shows no learned bots, or fewer than 94 % of
+the decisions that a side's model makes in the time its bots lived (30 of 32 a second, or
+of the `decision-rate` in the settings; both are in the lines of
 [`bot_brain_nav_log`](#looking-at-it)), one in which fewer bots than `bot_quota`
 played in any round after the first, and one whose play record does not cover it. The
 server does not tell when it fails to write a record, so the record must begin and end
@@ -3415,8 +3416,9 @@ its middle and half size, as features are, in the library and in the tool alike.
 A byte is the root of a share, 255 for the largest of its row, and the reader makes the rows add up to 1
 again. On 1,600 rows from recordings of the four maps this moved the 30 numbers by 0.0007 on average and by
 0.06 at most; bytes that hold the shares themselves would move them by 0.0026. The chance of a yaw bin, as
-three networks gave it, moved by 0.0001 in all on average and by 0.0023 at most. The four files have 0.9 to
-1.9 MB.
+three networks gave it, moved by 0.0001 in all on average and by 0.0023 at most. The files made for
+de_dust2, de_inferno, de_nuke and de_train have 0.9 to 1.9 MB. None comes with the game, as the
+shipped model is not told of places.
 
 ### People's grenade places
 
