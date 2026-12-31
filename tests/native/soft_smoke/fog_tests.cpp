@@ -448,9 +448,9 @@ void TestAgainstToday(Checks& checks) {
                     Rgb{figure, figure, figure}};
                 for (std::size_t color = 0; color < Colors.size(); ++color) {
                     const fog_test::Ray fogRay{Eye, direction, 1.0 / rayLength};
-                    const auto column = fogs[color].MakeColumn(fogRay, fog_test::HighSteps);
+                    const auto slices = fogs[color].MakeColumn(fogRay, fog_test::HighSteps);
                     const auto hazeAt = [&](double depth) {
-                        return fogs[color].ReadColumn(column, fogRay, depth);
+                        return fogs[color].ReadColumn(slices, fogRay, depth);
                     };
                     const fog_test::Color plain{static_cast<double>(Colors[color][0]),
                         static_cast<double>(Colors[color][1]), static_cast<double>(Colors[color][2])};
