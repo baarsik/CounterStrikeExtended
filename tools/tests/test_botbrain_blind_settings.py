@@ -139,6 +139,12 @@ class CommandTests(unittest.TestCase):
         status, said, _ = self.run_step('pick', '--measures')
         self.assertEqual((status, len(said.splitlines())), (0, len(MEASURES)))
 
+    def test_steps_load_without_fcntl(self):
+        """Windows has none: there too every step says what is missing."""
+        code = ('import sys; sys.modules["fcntl"] = None; sys.path.insert(0, sys.argv[1]); '
+                'from botbrain_blind import check, film, pick, record')
+        subprocess.run([sys.executable, '-B', '-c', code, str(TOOLS)], check=True, timeout=60)
+
     def test_the_page_needs_no_numpy(self):
         code = ('import sys; sys.modules["numpy"] = None; sys.path.insert(0, sys.argv[1]); '
                 'from botbrain_blind import cli, server')

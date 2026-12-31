@@ -5,7 +5,6 @@ names. sealed/logs/<id>.log tells where the picture was and looked in each frame
 is not filmed again. Clips are made recording by recording, the recordings in random order, and no id is printed but of
 clips that failed: clips named one after another would be of one source. Their files hold no dates.
 """
-import fcntl
 import json
 import os
 import random
@@ -200,6 +199,8 @@ def film(folder, dry=False, spares=True):
         raise SettingsError('the client that films is not built: python3 tools/botbrain_blind.py build client')
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     folder.work.mkdir(parents=True, exist_ok=True)
+    # Not on Windows, where the other steps load this file too.
+    import fcntl
     client, failed = Client(folder), []
     # Two at once, even of two tests, would stop each other's client.
     with open(programs.OUT / 'film.lock', 'w') as lock:
