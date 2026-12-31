@@ -280,7 +280,7 @@ if(APPLE)
   cse_add_fixture_metal(gpu_smoke_tests "${CMAKE_CURRENT_SOURCE_DIR}/shaders/metal/depth_read.metal" kMetalDepthRead)
 endif()
 foreach(case single multisample passes random-views players floors sample-counts sizes many-puffs depth-ranges scene-continues
-    no-puffs lifetime fog fog-edges fog-cover fog-changes)
+    no-puffs lifetime fog fog-edges fog-cover fog-light fog-changes)
   cse_add_driver_test(smoke-${case} COMMAND gpu_smoke_tests ${case})
 endforeach()
 
@@ -303,7 +303,7 @@ if(APPLE)
     kMetalDepthRead)
 endif()
 foreach(case single multisample sample-counts sizes depth-ranges gradient scene-continues darkest passes fog
-    fog-changes memory lifetime)
+    fog-light fog-changes memory lifetime)
   cse_add_driver_test(occlusion-${case} COMMAND gpu_occlusion_tests ${case})
 endforeach()
 

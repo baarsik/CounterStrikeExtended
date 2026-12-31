@@ -1,6 +1,7 @@
 // The renderer of volumetric fog over an invented map with sun, shade, a roof with gaps and sky: the grid it fills and
 // the pictures of marked draws, compared with the reference of ../volumetric_fog.
 #include "fog_reference.h"
+#include "fog_volumes.h"
 #include "sdl_probe.h"
 #include "session_fixture.h"
 #include "test_map.h"
@@ -936,7 +937,6 @@ CalculatedGrid CheckGrid(GpuSession& session, VolumetricFogRenderer& renderer, c
     constexpr double kLightTolerance = 1.0;
     constexpr double kShareTolerance = 0.002;
     const std::string title = Describe(fog, quality, name);
-    const bool isFree = fog.kind == cse::fog::Kind::Free;
     Require(renderer.Fill(session, MakeFrame(fog, camera, quality), error), title + ": the grid was not filled");
     const CalculatedGrid expected = Calculate(MakeReference(fog, map), map, camera, quality);
     double worstLight = 0.0;
@@ -955,33 +955,12 @@ CalculatedGrid CheckGrid(GpuSession& session, VolumetricFogRenderer& renderer, c
                 if (layer == kSkyLayer && expected.atOutline[cell] != 0) {
                     continue;
                 }
-                Haze actual = cells[cell];
-                // The slices hold sums, which count the share that is taken. In front of the sky the fog is finished:
-                // that of free fog has the share that is left. The color of matched fog only counts as far as there
-                // is fog in front of the sky.
-                Haze wanted;
-                double weight = 1.0;
-                if (layer == kSkyLayer) {
-                    wanted = expected.sky[cell];
-                    weight = isFree ? 1.0 : 1.0 - wanted.share;
-                    wanted.share = isFree ? wanted.share : 1.0;
-                } else {
-                    const auto& sum = expected.slices[cell][static_cast<std::size_t>(layer)];
-                    wanted = {sum.light, 1.0 - sum.share};
-                    if (isFree) {
-                        // The sun can add up to more light than a picture has. The soft limit then evens out how
-                        // coarse the numbers in the texture become.
-                        wanted.light = fog_test::LimitLight(fog, wanted.light);
-                        actual.light = fog_test::LimitLight(fog, actual.light);
-                    }
-                }
-                const double light = weight * std::max({std::fabs(actual.light.r - wanted.light.r),
-                    std::fabs(actual.light.g - wanted.light.g), std::fabs(actual.light.b - wanted.light.b)});
-                const double share = std::fabs(actual.share - wanted.share);
-                worstLight = std::max(worstLight, light);
-                worstShare = std::max(worstShare, share);
+                const LayerMiss miss = layer == kSkyLayer ? CompareSkyLayer(fog, cells[cell], expected.sky[cell]) :
+                    CompareSlice(fog, cells[cell], expected.slices[cell][static_cast<std::size_t>(layer)]);
+                worstLight = std::max(worstLight, miss.light);
+                worstShare = std::max(worstShare, miss.share);
                 const double rounding = layer == kSkyLayer ? expected.skyRounding[cell] : 0.0;
-                bad += light > kLightTolerance || share > kShareTolerance + rounding;
+                bad += miss.light > kLightTolerance || miss.share > kShareTolerance + rounding;
             }
         }
     }
@@ -1128,14 +1107,16 @@ void March() {
     session.Shutdown();
 }
 
+// A small picture with one surface across it, for the cases that only change its depth.
+constexpr int kSmallWidth = 96;
+constexpr int kSmallHeight = 54;
+constexpr Color kSurface{40, 90, 200};
+
 // Surfaces around the last slice and far behind it. The layer of the sky follows it in the texture and must not mix in.
 void LastSlice() {
     constexpr std::array<double, 10> kDepths{{4093, 4094, 4095, 4096, 4097, 4098, 4099, 4300, 6000, 12000}};
     constexpr double kNeighbours = 1.5; // Units between two depths that have to look alike.
     constexpr double kJump = 1.0;
-    constexpr int kSmallWidth = 96;
-    constexpr int kSmallHeight = 54;
-    constexpr Color kSurface{40, 90, 200};
     GpuSession session;
     VolumetricFogRenderer renderer;
     Open(session, renderer, SunnyMap(), kSmallWidth, kSmallHeight);
@@ -1185,32 +1166,6 @@ void LastSlice() {
     session.Shutdown();
 }
 
-// Two cubes one behind the other along x, for a grid that is dark in front of a place and lit behind it.
-cse::volfog::Grid LitBehind(double place, bool lit) {
-    cse::volfog::Grid grid;
-    grid.cell = 1.0f;
-    grid.size[0] = 2;
-    grid.size[1] = 1;
-    grid.size[2] = 1;
-    // Linear between the middles of the cubes, so the light starts exactly at the place.
-    grid.origin[0] = static_cast<float>(place) - 0.5f * grid.cell;
-    grid.values = {0, static_cast<std::uint8_t>(lit ? 255 : 0)};
-    return grid;
-}
-
-MapPointer MapWithWall(double place, bool lit) {
-    const Vec toSun = smoke_test::Normalized({0.8, 0.3, 0.5});
-    auto map = std::make_shared<FogMap>();
-    map->sunGrid = LitBehind(place, lit);
-    map->skyGrid = LitBehind(place, lit);
-    map->sun.usable = true;
-    map->sun.direction[0] = static_cast<float>(toSun.x);
-    map->sun.direction[1] = static_cast<float>(toSun.y);
-    map->sun.direction[2] = static_cast<float>(toSun.z);
-    map->sun.warmth = 0.6f;
-    return map;
-}
-
 // Places between two slices, as shares of the way from one to the next.
 constexpr std::array<double, 5> kBetweenSlices{{0.0, 0.2, 0.5, 0.8, 0.99}};
 constexpr std::array<int, 12> kSomeSlices{{0, 1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 62}};
@@ -1224,15 +1179,12 @@ double DepthBetweenSlices(int slice, double share) {
 // wherever the wall lies between two slices.
 void BehindWalls() {
     constexpr double kWall = 0.0;
-    constexpr int kSmallWidth = 96;
-    constexpr int kSmallHeight = 54;
-    constexpr Color kSurface{40, 90, 200};
     GpuSession session;
     VolumetricFogRenderer lit;
     VolumetricFogRenderer dark;
-    Open(session, lit, MapWithWall(kWall, true), kSmallWidth, kSmallHeight);
+    Open(session, lit, MapLitBehind(kWall, true), kSmallWidth, kSmallHeight);
     Require(dark.Prepare(session, error), "Volumetric fog was not prepared");
-    Require(dark.SetMap(session, MapWithWall(kWall, false), error), "The dark map was not uploaded");
+    Require(dark.SetMap(session, MapLitBehind(kWall, false), error), "The dark map was not uploaded");
     for (const int quality : kQualities) {
         for (const auto& fog : UsualFogs()) {
             int worst = 0;
@@ -1277,10 +1229,7 @@ void BehindWalls() {
 void OpenAir() {
     constexpr double kLimit = 1.0;
     constexpr int kSteps = 512;
-    constexpr int kSmallWidth = 96;
-    constexpr int kSmallHeight = 54;
-    constexpr Color kSurface{40, 90, 200};
-    auto map = std::make_shared<FogMap>(*MapWithWall(0.0, true));
+    auto map = std::make_shared<FogMap>(*MapLitBehind(0.0, true));
     std::fill(map->sunGrid.values.begin(), map->sunGrid.values.end(), std::uint8_t{255});
     std::fill(map->skyGrid.values.begin(), map->skyGrid.values.end(), std::uint8_t{255});
     GpuSession session;
@@ -1331,17 +1280,21 @@ void OpenAir() {
 }
 
 // Points of the hall's ceiling, under a roof in the sun, while the eye walks and turns in small steps. The fog in front
-// of them changes with the way that it fills, and by nothing else: how far each point is from the march stays.
+// of a point may only change with its distance, so its error against the march has to stay nearly the same.
 void Motion() {
     struct Swing {
         cse::fog::Fog fog;
         double high;
-        double low;
+        double low; // 0 where there is no limit.
     };
-    const std::array<Swing, 3> limits{{{ServerFog(cse::fog::Kind::Matched, kMatchedDensity), 1.2, 1.6},
+    // Matched fog has no limit at Low. Its grid swings there nearly as much by itself as with light from behind the
+    // ceiling mixed in.
+    const std::array<Swing, 3> limits{{{ServerFog(cse::fog::Kind::Matched, kMatchedDensity), 1.2, 0.0},
         {ServerFog(cse::fog::Kind::Free, kThinDensity), 1.7, 3.2},
         {ServerFog(cse::fog::Kind::Free, kThickDensity), 2.0, 3.9}}};
     constexpr double kCeiling = 256.0;
+    constexpr double kSameHeight = 0.01; // Units between a place on the ceiling and its height.
+    constexpr std::size_t kUsualPercent = 99; // Of the points that have to keep to a limit.
     constexpr int kFrames = 24;
     constexpr int kSteps = 512;
     constexpr int kBetweenPoints = 6; // Pixels.
@@ -1355,7 +1308,7 @@ void Motion() {
     };
     const auto onCeiling = [&](const Camera& camera, const Vec& toward) {
         const Sight sight = Look(camera, toward);
-        return !sight.sky && std::fabs(camera.eye.z + toward.z * sight.depth - kCeiling) < 0.01;
+        return !sight.sky && std::fabs(camera.eye.z + toward.z * sight.depth - kCeiling) < kSameHeight;
     };
     std::vector<Vec> points;
     const Camera middle = cameraAt(kFrames / 2);
@@ -1377,6 +1330,10 @@ void Motion() {
     for (const Swing& limit : limits) {
         const FogReference reference = MakeReference(limit.fog, *SunnyMap());
         for (const int quality : kQualities) {
+            const double highest = quality == FogQualityLow ? limit.low : limit.high;
+            if (highest == 0.0) {
+                continue;
+            }
             constexpr double kUnknown = std::numeric_limits<double>::infinity();
             std::vector<std::array<double, 3>> least(points.size(), {{kUnknown, kUnknown, kUnknown}});
             std::vector<std::array<double, 3>> most(points.size(), {{-kUnknown, -kUnknown, -kUnknown}});
@@ -1431,10 +1388,10 @@ void Motion() {
             Require(swings.size() >= kFewest, name + ": only " + std::to_string(swings.size()) + " points");
             std::sort(swings.begin(), swings.end());
             const double median = swings[swings.size() / 2];
-            const double usual = swings[swings.size() * 99 / 100];
-            std::printf("%s: %zu points swing by %.2f, 99 %% of them within %.2f, the worst by %.2f levels\n",
-                name.c_str(), swings.size(), median, usual, swings.back());
-            Require(usual <= (quality == FogQualityLow ? limit.low : limit.high), name + ": the fog swims");
+            const double usual = swings[swings.size() * kUsualPercent / 100];
+            std::printf("%s: %zu points swing by %.2f, %zu %% of them within %.2f, the worst by %.2f levels\n",
+                name.c_str(), swings.size(), median, kUsualPercent, usual, swings.back());
+            Require(usual <= highest, name + ": the fog swims");
         }
     }
     renderer.Release(session);

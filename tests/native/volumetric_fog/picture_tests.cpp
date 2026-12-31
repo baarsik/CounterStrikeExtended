@@ -304,6 +304,8 @@ void ViewGrid(Checks& checks) {
     for (const Kind kind : {Kind::Matched, Kind::Free}) {
         const std::string name = kind == Kind::Free ? "free: " : "matched: ";
         const FogReference reference = RoughReference(MakeFog(kind, 500), random);
+        constexpr double Close = 1.0e-6; // Units from the end of a slice.
+        constexpr int ManySteps = 2000;
         double slices = 0.0;
         double between = 0.0;
         double share = 0.0;
@@ -319,9 +321,9 @@ void ViewGrid(Checks& checks) {
             const double depth = fog_test::SliceDepth(slice);
             // Just in front of the end of a slice the rest of the way is all of that slice, and behind it nothing.
             const Haze at = reference.ReadColumn(column, ray, depth);
-            const Haze before = reference.ReadColumn(column, ray, depth - 1.0e-6);
+            const Haze before = reference.ReadColumn(column, ray, depth - Close);
             const double way = depth - fog_test::SliceDepth(slice - 1);
-            slices = std::max(slices, difference(at, reference.ReadColumn(column, ray, depth + 1.0e-6)));
+            slices = std::max(slices, difference(at, reference.ReadColumn(column, ray, depth + Close)));
             // Over a short way the few reads of the rest find nearly the same light as the steps of the grid.
             constexpr double ShortWay = 32.0;
             if (way < ShortWay) {
@@ -330,7 +332,7 @@ void ViewGrid(Checks& checks) {
             // T does not depend on the light, so there the steps of the grid and the rest have to agree.
             const double halfway = fog_test::SliceDepth(slice) - way / 2.0;
             share = std::max(share, std::fabs(reference.ReadColumn(column, ray, halfway).share -
-                reference.March(ray, halfway, 2000).share));
+                reference.March(ray, halfway, ManySteps).share));
             if (kind == Kind::Matched) {
                 // Without a closed end the slice of the sky at the depth of a slice is that slice.
                 sky = std::max(sky, difference(reference.MakeSkySlice(ray, depth, fog_test::HighSteps), at));

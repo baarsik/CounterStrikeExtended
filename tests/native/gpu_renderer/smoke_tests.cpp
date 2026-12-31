@@ -1,6 +1,7 @@
 // Soft smoke as the renderer draws it, against the formulas of the design in double precision (../soft_smoke), and what
 // the pass must not do: draw or create something without puffs, change the depth, or fail with an odd size.
 #include "depth_read.h"
+#include "fog_volumes.h"
 #include "session_fixture.h"
 #include "smoke_frame.h"
 #include "soft_smoke_renderer.h"
@@ -2305,6 +2306,59 @@ void CoverInFog() {
     session.Shutdown();
 }
 
+// Flat smoke between two slices of the grid, in dark air that is lit from somewhere on.
+void LightInFog() {
+    constexpr int kWidth = 160;
+    constexpr int kHeight = 90;
+    constexpr int kSlice = 32;
+    constexpr double kSide = 24;
+    constexpr double kStep = 8;
+    constexpr int kPuffsAtEachSide = 4;
+    constexpr double kHalfWidth = kStep * kPuffsAtEachSide;
+    constexpr std::size_t kPuffsAtOnePlace = 6;
+    constexpr int kAlpha = 200;
+    constexpr int kGrey = 150;
+    constexpr int kVisible = 8; // Levels
+    const Fog fog = SunnyFog();
+    // Several at each place, so that they hide what is behind them.
+    std::vector<smoke_test::Puff> puffs;
+    for (int row = -kPuffsAtEachSide; row <= kPuffsAtEachSide; ++row) {
+        for (int column = -kPuffsAtEachSide; column <= kPuffsAtEachSide; ++column) {
+            puffs.insert(puffs.end(), kPuffsAtOnePlace, {{0, kStep * column, kStep * row}, kSide, 0, 0, kAlpha, kGrey});
+        }
+    }
+    GpuSession session;
+    CHECK(OpenSession(session, nullptr, error));
+    CHECK(session.Resize(kWidth, kHeight, 1, error));
+    softsmoke::SoftSmokeRenderer renderer;
+    CHECK(Prepare(renderer, session));
+    VolumetricFogRenderer fogRenderer;
+    CHECK(fogRenderer.Prepare(session, error));
+    for (const LitAir& air : LightBetweenSlices(kSlice, kSide)) {
+        const Camera camera = MakeCamera({-air.thing, 0, 0}, {0, 0, 0}, kHalfWidth / air.thing, kWidth, kHeight);
+        for (const int quality : {softsmoke::SmokeQualityHigh, softsmoke::SmokeQualityLow}) {
+            const auto draw = [&](bool lit) {
+                CHECK(fogRenderer.SetMap(session, MapLitBehind(air.light - air.thing, lit), error));
+                FillGrid(session, fogRenderer, fog, camera, quality);
+                return DrawSmoke(session, renderer, {}, camera,
+                    MakeFrame(puffs, camera, quality, DescribeFog(fog, true)));
+            };
+            const Picture inDark = draw(false);
+            const Picture inLight = draw(true);
+            int most = 0;
+            for (std::size_t offset = 0; offset < inDark.size(); ++offset) {
+                most = std::max(most, std::abs(int(inLight[offset]) - int(inDark[offset])));
+            }
+            const std::string name = std::string(QualityName(quality)) + ", " + air.name;
+            std::printf("%s: changes the smoke by %d levels\n", name.c_str(), most);
+            Require(air.shows ? most >= kVisible : most == 0, name + ": the smoke has the wrong fog");
+        }
+    }
+    renderer.Release();
+    fogRenderer.Release(session);
+    session.Shutdown();
+}
+
 // Everything that can change around the smoke while there is fog.
 void ChangesInFog() {
     constexpr int kWidth = 400;
@@ -2435,7 +2489,7 @@ struct Mode {
     void (*run)();
 };
 
-constexpr std::array<Mode, 17> kModes{{
+constexpr std::array<Mode, 18> kModes{{
     {"single", SinglePicture},
     {"multisample", MultisamplePicture},
     {"sample-counts", OtherSampleCounts},
@@ -2452,6 +2506,7 @@ constexpr std::array<Mode, 17> kModes{{
     {"fog", PicturesInFog},
     {"fog-edges", EdgesInFog},
     {"fog-cover", CoverInFog},
+    {"fog-light", LightInFog},
     {"fog-changes", ChangesInFog},
 }};
 

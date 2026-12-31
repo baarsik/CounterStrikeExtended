@@ -60,7 +60,7 @@ double FromHalf(std::uint16_t bits) {
 
 // Textures ------------------------------------------------------------------------------------------------------------
 
-SDL_GPUTexture* MakeTarget(SDL_GPUDevice* device, SDL_GPUTextureFormat format, const VolumeSize& size) {
+SDL_GPUTexture* MakeTarget(SDL_GPUDevice* device, SDL_GPUTextureFormat format, const TextureSize& size) {
     SDL_GPUTextureCreateInfo info{};
     info.type = SDL_GPU_TEXTURETYPE_2D;
     info.format = format;
@@ -92,7 +92,7 @@ public:
                 }
             }
         }
-        const VolumeSize size{static_cast<Uint32>(width), static_cast<Uint32>(height), kLayers};
+        const TextureSize size{static_cast<Uint32>(width), static_cast<Uint32>(height), kLayers};
         texture = MakeVolume(device, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, size, halves.data(),
             halves.size() * sizeof(halves[0]));
         sun = MakeVolume(device, sunLight);
@@ -696,7 +696,7 @@ struct Filled {
 // Reads a texture of half floats back.
 class Download {
 public:
-    Download(SDL_GPUDevice* owner, SDL_GPUCopyPass* copy, SDL_GPUTexture* texture, const VolumeSize& size,
+    Download(SDL_GPUDevice* owner, SDL_GPUCopyPass* copy, SDL_GPUTexture* texture, const TextureSize& size,
         Uint32 channels)
         : device(owner), values(static_cast<std::size_t>(size.width) * size.height * channels) {
         SDL_GPUTransferBufferCreateInfo info{};
@@ -745,8 +745,8 @@ private:
 Filled Fill(GpuSession& session, const FogFillConstants& constants, const cse::volfog::FogMap& map) {
     constexpr auto kLight = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
     constexpr auto kDepth = SDL_GPU_TEXTUREFORMAT_R16_FLOAT;
-    const VolumeSize cells{kFillColumns, kFillRows};
-    const VolumeSize atlas{kFillColumns * kTilesAcross, kFillRows * kTilesDown};
+    const TextureSize cells{kFillColumns, kFillRows};
+    const TextureSize atlas{kFillColumns * kTilesAcross, kFillRows * kTilesDown};
     auto* device = session.EffectAccess().device;
     auto* sampler = MakeLinearSampler(device);
     auto* sun = MakeVolume(device, map.sunGrid);
@@ -911,7 +911,6 @@ void CheckFill(GpuSession& session, const cse::fog::Fog& fog, int steps, double 
     // Of the light in the grid and of its share. Filtering has at least 8 bits for the place between two cubes.
     constexpr double kLightTolerance = 1.0;
     constexpr double kShareTolerance = 0.002;
-    const bool isFree = fog.kind == cse::fog::Kind::Free;
     cse::volfog::FogMap map;
     const Vec toSun = smoke_test::Normalized(Vec{0.4, 0.5, 0.7});
     map.sun.usable = true;
@@ -951,42 +950,23 @@ void CheckFill(GpuSession& session, const cse::fog::Fog& fog, int steps, double 
                 const bool sky = layer == kSkyLayer;
                 const int x = layer % kTilesAcross * kFillColumns + column;
                 const int y = layer / kTilesAcross * kFillRows + row;
-                Haze actual = atlas[static_cast<std::size_t>(y * kFillColumns * kTilesAcross + x)];
-                // The slices hold sums, which count the share that is taken. In front of the sky the fog is finished:
-                // that of free fog has the share that is left, that of matched fog always 1. The color of matched fog
-                // only counts as far as there is fog in front of the sky.
-                Haze expected;
-                double weight = 1.0;
-                if (sky) {
-                    expected = reference.MakeSkySlice(ray, SkyEnd(depths, column, row), steps);
-                    weight = isFree ? 1.0 : 1.0 - expected.share;
-                    expected.share = isFree ? expected.share : 1.0;
-                } else {
-                    const auto& sum = slices[static_cast<std::size_t>(layer)];
-                    expected = {sum.light, 1.0 - sum.share};
-                    if (isFree) {
-                        // Light that a picture cannot show is stored in coarse steps, which the soft limit evens out.
-                        expected.light = fog_test::LimitLight(fog, expected.light);
-                        actual.light = fog_test::LimitLight(fog, actual.light);
-                    }
-                }
-                const double light = Difference(actual.light, expected.light) * weight;
-                const double share = std::fabs(actual.share - expected.share);
-                worstLight = std::max(worstLight, light);
-                worstShare = std::max(worstShare, share);
-                if (light > kLightTolerance || share > kShareTolerance) {
+                const Haze& actual = atlas[static_cast<std::size_t>(y * kFillColumns * kTilesAcross + x)];
+                const LayerMiss miss = sky ?
+                    CompareSkyLayer(fog, actual, reference.MakeSkySlice(ray, SkyEnd(depths, column, row), steps)) :
+                    CompareSlice(fog, actual, slices[static_cast<std::size_t>(layer)]);
+                worstLight = std::max(worstLight, miss.light);
+                worstShare = std::max(worstShare, miss.share);
+                if (miss.light > kLightTolerance || miss.share > kShareTolerance) {
                     Fail("Cell " + std::to_string(column) + "," + std::to_string(row) + ", layer " +
-                        std::to_string(layer) + ": light " + std::to_string(actual.light.r) + "," +
-                        std::to_string(actual.light.g) + "," + std::to_string(actual.light.b) + " instead of " +
-                        std::to_string(expected.light.r) + "," + std::to_string(expected.light.g) + "," +
-                        std::to_string(expected.light.b) + ", share " + std::to_string(actual.share) +
-                        " instead of " + std::to_string(expected.share));
+                        std::to_string(layer) + ": light is off by " + std::to_string(miss.light) + ", share by " +
+                        std::to_string(miss.share));
                 }
             }
         }
     }
     std::printf("%s fog, density %d, falloff %d, base %d, yaw %.0f, pitch %.0f: light %.3f, share %.5f off at most\n",
-        isFree ? "Free" : "Matched", fog.density, fog.falloff, fog.base, yaw, pitch, worstLight, worstShare);
+        fog.kind == cse::fog::Kind::Free ? "Free" : "Matched", fog.density, fog.falloff, fog.base, yaw, pitch,
+        worstLight, worstShare);
 }
 
 // How free fog thins out with height.

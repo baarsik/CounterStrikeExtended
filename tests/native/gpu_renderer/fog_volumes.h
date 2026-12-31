@@ -8,12 +8,14 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
+#include <memory>
 #include <string>
 
 namespace cse::render::fixture {
 
-struct VolumeSize {
+struct TextureSize {
     Uint32 width = 0;
     Uint32 height = 0;
     Uint32 layers = 1;
@@ -25,7 +27,7 @@ inline void RequireMade(bool made, const char* what) {
     }
 }
 
-inline SDL_GPUTexture* MakeVolume(SDL_GPUDevice* device, SDL_GPUTextureFormat format, const VolumeSize& size,
+inline SDL_GPUTexture* MakeVolume(SDL_GPUDevice* device, SDL_GPUTextureFormat format, const TextureSize& size,
     const void* data, std::size_t bytes) {
     constexpr std::size_t kSmallestTransfer = 4;
     SDL_GPUTextureCreateInfo info{};
@@ -68,7 +70,7 @@ inline SDL_GPUTexture* MakeVolume(SDL_GPUDevice* device, SDL_GPUTextureFormat fo
 
 // A light grid of a map.
 inline SDL_GPUTexture* MakeVolume(SDL_GPUDevice* device, const cse::volfog::Grid& grid) {
-    const VolumeSize size{static_cast<Uint32>(grid.size[0]), static_cast<Uint32>(grid.size[1]),
+    const TextureSize size{static_cast<Uint32>(grid.size[0]), static_cast<Uint32>(grid.size[1]),
         static_cast<Uint32>(grid.size[2])};
     return MakeVolume(device, SDL_GPU_TEXTUREFORMAT_R8_UNORM, size, grid.values.data(), grid.values.size());
 }
@@ -80,6 +82,62 @@ inline cse::volfog::Grid EvenLight(std::uint8_t light) {
     grid.cell = 1.0f;
     grid.values = {light};
     return grid;
+}
+
+// Two cubes one behind the other along x, for a grid that is dark in front of a place and lit behind it.
+inline cse::volfog::Grid LitBehind(double place, bool lit) {
+    cse::volfog::Grid grid;
+    grid.cell = 1.0f;
+    grid.size[0] = 2;
+    grid.size[1] = 1;
+    grid.size[2] = 1;
+    // Linear between the middles of the cubes, so the light starts exactly at the place.
+    grid.origin[0] = static_cast<float>(place) - 0.5f * grid.cell;
+    grid.values = {0, static_cast<std::uint8_t>(lit ? 255 : 0)};
+    return grid;
+}
+
+// A map with such light of the sun and of the sky, or with none at all.
+inline std::shared_ptr<cse::volfog::FogMap> MapLitBehind(double place, bool lit) {
+    const fog_test::Vec toSun = smoke_test::Normalized({0.8, 0.3, 0.5});
+    auto map = std::make_shared<cse::volfog::FogMap>();
+    map->sunGrid = LitBehind(place, lit);
+    map->skyGrid = LitBehind(place, lit);
+    map->sun.usable = true;
+    map->sun.direction[0] = static_cast<float>(toSun.x);
+    map->sun.direction[1] = static_cast<float>(toSun.y);
+    map->sun.direction[2] = static_cast<float>(toSun.z);
+    map->sun.warmth = 0.6f;
+    return map;
+}
+
+// Where a thing stands between two slices of the grid, and from where on the air is lit. All are depths.
+struct LitAir {
+    const char* name;
+    double thing;
+    double light;
+    bool shows; // The light in front of the thing.
+};
+
+// Two places that show how the fog in front of a thing is read, which reaches from behind the slice to its depth. Light
+// behind it must not show, although the next slice holds it. Light that begins at the slice has to show, although that
+// slice does not hold it yet.
+inline std::array<LitAir, 2> LightBetweenSlices(int slice, double thickness) {
+    constexpr double kApart = 1.0;
+    const double start = fog_test::SliceDepth(slice);
+    const double end = fog_test::SliceDepth(slice + 1);
+    const double front = start + thickness + kApart;
+    return {{{"light behind it", front, front, false}, {"light in front of it", end - kApart, start, true}}};
+}
+
+// Free fog in strong sun, where the light between two slices shows best.
+inline cse::fog::Fog SunnyFog() {
+    cse::fog::Fog fog;
+    fog.kind = cse::fog::Kind::Free;
+    fog.color = {{255, 220, 100}};
+    fog.density = 900;
+    fog.sun = cse::fog::kSunRange.highest;
+    return fog;
 }
 
 inline SDL_GPUSampler* MakeLinearSampler(SDL_GPUDevice* device) {
@@ -146,6 +204,42 @@ inline FogFillConstants MakeFillConstants(const cse::fog::Fog& fog, const cse::v
     constants.tiles = row({static_cast<double>(view.columns), static_cast<double>(view.rows),
         static_cast<double>(view.tilesAcross)}, view.steps);
     return constants;
+}
+
+// How far a texel of a filled grid is from what it has to hold.
+struct LayerMiss {
+    double light = 0.0; // Levels
+    double share = 0.0;
+};
+
+inline LayerMiss CompareTexels(const fog_test::Haze& actual, const fog_test::Haze& expected) {
+    return {std::max({std::fabs(actual.light.r - expected.light.r), std::fabs(actual.light.g - expected.light.g),
+        std::fabs(actual.light.b - expected.light.b)}), std::fabs(actual.share - expected.share)};
+}
+
+// The slices hold sums, which count the share that is taken. In free fog the sun can add up to more light than a
+// picture has. The soft limit then evens out how coarse the numbers in the texture become.
+inline LayerMiss CompareSlice(const cse::fog::Fog& fog, fog_test::Haze actual,
+    const fog_test::FogReference::Sum& expected) {
+    fog_test::Haze wanted{expected.light, 1.0 - expected.share};
+    if (fog.kind == cse::fog::Kind::Free) {
+        wanted.light = fog_test::LimitLight(fog, wanted.light);
+        actual.light = fog_test::LimitLight(fog, actual.light);
+    }
+    return CompareTexels(actual, wanted);
+}
+
+// In front of the sky the fog is finished: that of free fog has the share that is left, that of matched fog always 1.
+// The color of matched fog only counts as far as there is fog in front of the sky.
+inline LayerMiss CompareSkyLayer(const cse::fog::Fog& fog, const fog_test::Haze& actual, fog_test::Haze expected) {
+    double weight = 1.0;
+    if (fog.kind != cse::fog::Kind::Free) {
+        weight = 1.0 - expected.share;
+        expected.share = 1.0;
+    }
+    LayerMiss miss = CompareTexels(actual, expected);
+    miss.light *= weight;
+    return miss;
 }
 
 } // namespace cse::render::fixture
