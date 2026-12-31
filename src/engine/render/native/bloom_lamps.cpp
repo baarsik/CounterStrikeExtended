@@ -27,6 +27,7 @@ constexpr double kPi = 3.14159265358979323846;
 
 constexpr int kPartColumns = 16; // The parts with lamps are put together from as many fields of the view.
 constexpr int kPartRows = 9;
+constexpr double kReadSpread = 0.25; // Texels, as kBloomReadSpread in shaders/shared/bloom.h.
 constexpr double kReadBeyond = 2.0; // Pixels, because a read is moved to the middle of a pixel and mixes neighbors.
 
 // What a view costs the graphics card is counted in small pictures whose texels all lie near the edge of a lamp. Deep
@@ -242,35 +243,39 @@ public:
     }
 
     void See(const BloomLamps& lamps, const BloomLamp& lamp) {
-        if (!FindPoints(lamps, lamp)) {
-            return;
-        }
-        RemoveStraightCorners(points_);
-        if (points_.size() >= 3 && AreaOf(points_) > kSmallestArea) {
+        if (FindShape(lamps, lamp)) {
             AddOutline(lamp);
         }
     }
 
-    // Marks the fields that hold a pixel between the first and the last column and row of the lamp, or one near them.
+    // Marks the fields that hold a pixel between the first and the last column and row of the lamp as it is drawn, or
+    // one near them. At a sharp corner that reaches far beyond the lamp.
     void MarkFields(const BloomLamps& lamps, const BloomLamp& lamp,
         std::array<bool, kPartColumns * kPartRows>& fields) {
-        if (!FindPoints(lamps, lamp) || points_.empty() || AreaOf(points_) <= 0.0) {
+        if (!FindShape(lamps, lamp)) {
             return;
         }
-        const auto byX = std::minmax_element(points_.begin(), points_.end(), [](const Point& a, const Point& b) {
+        FindEdges();
+        if (halfWidth_ <= kNarrowest) {
+            return;
+        }
+        FindWhole();
+        if (whole_.empty()) {
+            return;
+        }
+        const auto byX = std::minmax_element(whole_.begin(), whole_.end(), [](const Point& a, const Point& b) {
             return a.x < b.x;
         });
-        const auto byY = std::minmax_element(points_.begin(), points_.end(), [](const Point& a, const Point& b) {
+        const auto byY = std::minmax_element(whole_.begin(), whole_.end(), [](const Point& a, const Point& b) {
             return a.y < b.y;
         });
-        const double around = grid_.pixels + kReadBeyond;
+        // From half a texel beyond the edge a texel reads as far inside as any other.
+        const double inward = grid_.pixels / 2.0 + kReadInside + kReadInsideTexel * grid_.pixels;
+        const double around = inward + kReadSpread * grid_.pixels + kReadBeyond;
         const double left = byX.first->x - around;
         const double right = byX.second->x + around;
         const double top = byY.first->y - around;
         const double bottom = byY.second->y + around;
-        if (!(right > 0.0 && left < width_ && bottom > 0.0 && top < height_)) {
-            return;
-        }
         const auto fieldOf = [](double pixel, double size, int count) {
             return static_cast<int>(std::clamp(std::floor(pixel * count / size), 0.0, count - 1.0));
         };
@@ -309,6 +314,15 @@ public:
     }
 
 private:
+    // The corners between the edges of the lamp in the view, or false for a lamp that is too small or cannot be drawn.
+    bool FindShape(const BloomLamps& lamps, const BloomLamp& lamp) {
+        if (!FindPoints(lamps, lamp)) {
+            return false;
+        }
+        RemoveStraightCorners(points_);
+        return points_.size() >= 3 && AreaOf(points_) > kSmallestArea;
+    }
+
     // The corners of the lamp in the view, or false for a lamp that cannot be drawn.
     bool FindPoints(const BloomLamps& lamps, const BloomLamp& lamp) {
         if (lamp.firstCorner > lamps.corners.size() || lamp.corners > lamps.corners.size() - lamp.firstCorner) {
@@ -447,18 +461,23 @@ private:
         }
     }
 
-    void CutPieces(const BloomLamp& lamp, double light, LampTriangles& triangles) {
-        const double share = std::clamp((halfWidth_ - kNarrowest) / kNarrowRange, 0.0, 1.0) * light;
-        if (share <= 0.0) {
-            return;
-        }
-        // A texel whose middle lies beyond the edge by less than half of it still belongs to the lamp.
+    // The part of the picture that is drawn for the lamp. A texel whose middle lies beyond the edge by less than half
+    // a texel still belongs to the lamp.
+    void FindWhole() {
         const double beyond = grid_.pixels / 2.0;
         whole_ = {{0.0, 0.0}, {grid_.columns * grid_.pixels, 0.0},
             {grid_.columns * grid_.pixels, grid_.rows * grid_.pixels}, {0.0, grid_.rows * grid_.pixels}};
         for (const Even& edge : edges_) {
             ClipEven(whole_, spare_, {edge.atOrigin + beyond, edge.x, edge.y});
         }
+    }
+
+    void CutPieces(const BloomLamp& lamp, double light, LampTriangles& triangles) {
+        const double share = std::clamp((halfWidth_ - kNarrowest) / kNarrowRange, 0.0, 1.0) * light;
+        if (share <= 0.0) {
+            return;
+        }
+        FindWhole();
         for (const Point& point : whole_) {
             triangles.left = std::min(triangles.left, point.x);
             triangles.top = std::min(triangles.top, point.y);

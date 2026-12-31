@@ -186,7 +186,8 @@ distance, and those of a usual view keep all of it. `bloom-load-entering` lets l
 seeds and with the limits that count when a map is loaded. From picture to picture, at a turn of 0.05 degrees and a walk
 of 2.5 units, no lamp in sight may change its glow by more than 2.5 levels. Maps with other seeds exist on which a lamp
 goes dark at once, because the limit of the work comes first: 8 of 15,000 ways. `bloom-load-parts` checks that the parts
-of the scene that are prepared for smoke hold every pixel that is read for a lamp, also for one that fades.
+of the scene that are prepared for smoke hold every pixel that is read for a lamp, also for one that fades and for one
+as thin as a needle.
 `bloom-views-stock-maps` prints a table with the most expensive of 1.4 million views of the installed stock maps, and
 fails if one of them costs so much that a lamp would lose light.
 

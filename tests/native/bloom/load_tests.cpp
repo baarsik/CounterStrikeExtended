@@ -305,6 +305,14 @@ void CheckParts(const BloomLamps& lamps, const LampTriangles& triangles, const E
             return (texelOf(b, 0) - texelOf(a, 0)) * (y - texelOf(a, 1)) -
                 (texelOf(b, 1) - texelOf(a, 1)) * (x - texelOf(a, 0));
         };
+        const auto inwardAt = [&](double x, double y) {
+            const double across[] = {side(0, x, y), side(1, x, y), side(2, x, y)};
+            const double all = across[0] + across[1] + across[2];
+            // The share of a corner is that of the side across from it.
+            const double edge = all > 0 ? (across[1] * corners[0].edge[0] + across[2] * corners[1].edge[0] +
+                across[0] * corners[2].edge[0]) / all : corners[0].edge[0];
+            return std::max(corners[0].edge[3] - edge, 0.0);
+        };
         const auto range = [&](int axis) {
             return std::minmax({texelOf(corners[0], axis), texelOf(corners[1], axis), texelOf(corners[2], axis)});
         };
@@ -320,13 +328,17 @@ void CheckParts(const BloomLamps& lamps, const LampTriangles& triangles, const E
                 }
                 ++held.read;
                 const double around = kReadTexels * grid.pixels + kReadPixels;
-                for (const double right : {-around, around}) {
-                    for (const double down : {-around, around}) {
-                        const int pixelX = std::clamp(static_cast<int>(std::floor(x * grid.pixels + right)), 0,
-                            width - 1);
-                        const int pixelY = std::clamp(static_cast<int>(std::floor(y * grid.pixels + down)), 0,
-                            height - 1);
-                        held.missed += parts[static_cast<std::size_t>(pixelY) * width + pixelX] == 0;
+                // A texel near the edge of the lamp reads farther inside, see BloomScenePlace.
+                const double inward = inwardAt(x, y);
+                for (const double moved : {0.0, inward}) {
+                    const double middleX = x * grid.pixels + corners[0].edge[1] * moved;
+                    const double middleY = y * grid.pixels + corners[0].edge[2] * moved;
+                    for (const double right : {-around, around}) {
+                        for (const double down : {-around, around}) {
+                            const double pixelX = std::clamp(std::floor(middleX + right), 0.0, width - 1.0);
+                            const double pixelY = std::clamp(std::floor(middleY + down), 0.0, height - 1.0);
+                            held.missed += parts[static_cast<std::size_t>(pixelY * width + pixelX)] == 0;
+                        }
                     }
                 }
             }
@@ -363,6 +375,27 @@ BloomLamps MixedLamps(smoke_test::Random& random) {
     return lamps;
 }
 
+// A lamp on a wall ahead that is as thin as a needle. The texels that its two long edges share reach far beyond its
+// tip.
+LampSet Needle(smoke_test::Random& random) {
+    constexpr float kDistance = 600;
+    const double angle = random.Between(0, 360) * kDegree;
+    const double length = random.Between(30, 300);
+    const double halfWide = length * random.Between(0.01, 0.15);
+    const double right = random.Between(-500, 500);
+    const double up = random.Between(-250, 250);
+    // Along it and across, to the right and up.
+    const double along[] = {std::sin(angle), std::cos(angle)};
+    const double across[] = {along[1], -along[0]};
+    const auto place = [&](double ahead, double aside) {
+        return Place{{kDistance, static_cast<float>(-(right + along[0] * ahead + across[0] * aside)),
+            static_cast<float>(up + along[1] * ahead + across[1] * aside)}};
+    };
+    LampSet lamps;
+    lamps.Add({place(length, 0), place(0, halfWide), place(0, -halfWide)});
+    return lamps;
+}
+
 // The parts of the scene with lamps hold every pixel that is read for a lamp, once, and little more. A lamp that fades
 // is read as any other.
 void Parts(Checks& checks) {
@@ -380,6 +413,15 @@ void Parts(Checks& checks) {
     checks.True("the lamps have texels", usual.read > 10000);
     checks.True("no part misses a pixel", usual.missed == 0);
     checks.True("no two parts share a pixel", usual.twice == 0);
+
+    constexpr int kNeedles = 1000;
+    PartsHeld sharp;
+    for (int index = 0; index < kNeedles; ++index) {
+        const LampSet lamps = Needle(random);
+        CheckParts(lamps.All(), DrawOnce(lamps).triangles, LookAhead(), sharp);
+    }
+    checks.True("needles have texels", sharp.read > 10000);
+    checks.AtMost("pixels of needles that no part holds", sharp.missed, 0);
 
     constexpr int kPictures = 120;
     constexpr int kEvery = 12; // It takes a while to look at every texel of a picture.
