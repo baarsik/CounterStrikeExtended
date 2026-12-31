@@ -257,12 +257,14 @@ LampSet MakeHostileMap(HostileKind kind, unsigned seed) {
         const double number = static_cast<double>(index);
         const double radius = size * random.Scale(0.7, 1.4);
         const double side = index % 2 ? 1 : -1;
+        // Compilers calculate the arguments of a call in different orders, so only one of them may use random.
         switch (kind) {
-        case HostileKind::Room:
-            add({random.Between(-1500, 2500), random.Between(-1500, 1500), random.Between(-300, 300)},
-                {random.Between(-1, 1), random.Between(-1, 1), random.Between(-0.3, 0.3)}, radius, radius, corners,
-                random.Between(0, 2 * kPi));
+        case HostileKind::Room: {
+            const Vector middle{random.Between(-1500, 2500), random.Between(-1500, 1500), random.Between(-300, 300)};
+            const Vector direction{random.Between(-1, 1), random.Between(-1, 1), random.Between(-0.3, 0.3)};
+            add(middle, direction, radius, radius, corners, random.Between(0, 2 * kPi));
             break;
+        }
         case HostileKind::Stack:
             add({200 + gap * number, 0, 0}, {-1, 0, 0}, 2 * radius, 2 * radius, corners);
             break;
@@ -277,14 +279,17 @@ LampSet MakeHostileMap(HostileKind kind, unsigned seed) {
             add({random.Between(0, 2500), side * 120, random.Between(-40, 60)}, {0, -side, 0}, radius, radius / 2,
                 corners);
             break;
-        case HostileKind::Closet:
-            add({random.Between(500, 600), random.Between(250, 350), random.Between(-50, 50)},
-                {-1, random.Between(-0.5, 0.5), random.Between(-0.2, 0.2)}, radius / 3, radius / 3, corners);
+        case HostileKind::Closet: {
+            const Vector middle{random.Between(500, 600), random.Between(250, 350), random.Between(-50, 50)};
+            add(middle, {-1, random.Between(-0.5, 0.5), random.Between(-0.2, 0.2)}, radius / 3, radius / 3, corners);
             break;
-        case HostileKind::NearCloset:
-            add({start + random.Between(0, width), random.Between(-width, width), random.Between(-width, width)},
-                {-1, random.Between(-0.3, 0.3), random.Between(-0.2, 0.2)}, radius / 3, radius / 3, corners);
+        }
+        case HostileKind::NearCloset: {
+            const Vector middle{start + random.Between(0, width), random.Between(-width, width),
+                random.Between(-width, width)};
+            add(middle, {-1, random.Between(-0.3, 0.3), random.Between(-0.2, 0.2)}, radius / 3, radius / 3, corners);
             break;
+        }
         case HostileKind::BehindWall:
             add({random.Between(-300, 1200), -40 - random.Between(0, 60), random.Between(-60, 60)}, {0, 1, 0},
                 radius / 2, radius / 2, corners);
