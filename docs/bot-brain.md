@@ -260,8 +260,9 @@ Over a gap a bot goes at once if it comes running fast enough along it. Any othe
 back first, 24 to 96 units as there is ground for, runs up and jumps at the edge, or from a
 stand where only that lands. It ducks in the air where only that gets it up there, and
 brakes to come down where it should.
-The route tries by the game's rules which of these lands from where the bot is; if none
-does, it takes another way for 20 s without a jump.
+The route tries by the game's rules which of these lands from where the bot is. If only legs
+that are tired from a jump keep it from that, it rests at the takeoff, 1.3 s at most; if none
+lands anyway, it takes another way for 20 s without a jump.
 
 A move that landed twice within 15 s leads to where the bot falls off again. For the next 20 s
 plans count it as open only after those, with moves up to 48 units beside it: the bot takes

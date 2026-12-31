@@ -104,7 +104,8 @@ Straight walks end for places far off and for ones that are no numbers, and one 
 breakables, of which one is gone, costs no more than a few traces.
 
 A gap that takes a run-up is crossed from anywhere near its takeoff, and not tried where
-there is no room to run, unless a jump from a stand does it, as down from a sill.
+there is no room to run, unless a jump from a stand does it, as down from a sill. Legs
+that are tired from a jump rest before one that needs them.
 
 Ducked, a player hops off a high ledge and over the edge above a ladder instead of
 creeping, but creeps where the height of the hop would make the landing hurt.

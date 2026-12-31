@@ -261,7 +261,10 @@ private:
     // Leads the bot over a jump or crouch jump under way, until it stands on top
     // or fails.
     void TakeHop(const NavGraph &graph, const RouteInput &input, const Bsp *map, NavLive *live, RouteOutput &output);
-    // The same over a gap, until it stands on the other side.
+    // Whether a rested bot would cross the gap ahead, and this one only is not: then it rests first.
+    bool RestsForGap(const RouteInput &input, const Bsp &map, const Vec3 &takeoff, const Vec3 &landing);
+    void Rest(const RouteInput &input, RouteOutput &output) const;
+    // Leads the bot over a gap, until it stands on the other side.
     void TakeGap(const NavGraph &graph, const RouteInput &input, const Bsp &map, NavLive *live, RouteOutput &output);
     // Has the bot do what a hop or a gap asks next, or ends that.
     void FollowSteps(const NavGraph &graph, const RouteInput &input, NavLive *live, HopOutcome outcome,
@@ -512,6 +515,9 @@ private:
     // The same for a gap.
     GapPlan m_gap;
     GapProgress m_gapProgress;
+    // The gap the bot rests before, and until when.
+    NavKey m_restsFor;
+    float m_restsUntil = 0.0f;
     float m_hopSeenAt = 0.0f;
     // The run at the ledge the hop was last placed for, by number.
     int m_hopRun = NoHopRun;

@@ -1875,6 +1875,34 @@ void TestGapRunUp() {
     CHECK(!ChooseGap(narrow.map, narrow.state, narrow.params, takeoff, landing, plan, progress));
 }
 
+// Straight after a jump the legs do not carry a player over a gap that they cross with a little rest:
+// it rests at the takeoff and does not give the gap up.
+void TestGapRests() {
+    constexpr float Top = 100.0f;
+    constexpr float Edge = 240.0f;
+    constexpr float South = 150.0f;
+    constexpr float North = 350.0f;
+    constexpr float Middle = (South + North) * 0.5f;
+    constexpr float Wide = 165.0f;
+    constexpr float JustJumped = 1315.0f;
+    constexpr float MostSeconds = 6.0f;
+    const std::vector<std::uint8_t> file =
+        BoxesMap({ { 60.0f, South, Edge, North, Top }, { Edge + Wide, South, 500.0f, North, Top } });
+    const Vec3 goal(460.0f, Middle, Top);
+    for (const float staminaMs : { 0.0f, JustJumped }) {
+        Walker walker(file, Vec3(Edge - 4.0f, Middle, Top));
+        walker.state.staminaMs = staminaMs;
+        walker.route.SetGoal(goal);
+        const float end = walker.time + MostSeconds;
+        while (!walker.At(goal) && walker.time < end) {
+            walker.Frame();
+            CHECK(walker.output.hasPath);
+        }
+
+        CHECK(walker.At(goal));
+    }
+}
+
 // From a sill before a wall, where there is no room to run up, a player jumps down over a gap
 // from a stand.
 void TestGapFromSill() {
@@ -9147,6 +9175,7 @@ int main() {
     TestFollowsRunner();
     TestGapUp();
     TestGapRunUp();
+    TestGapRests();
     TestGapFromSill();
     TestDuckedDrop();
     TestDuckedDropUnhurt();

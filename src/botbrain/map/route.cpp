@@ -82,6 +82,10 @@ constexpr float MaxDuckedDropSeconds = 12.0f;
 // A failed move is planned around this long: planned again at once, a bot
 // that could not make a jump tried the same one for good.
 constexpr float FailureSeconds = 20.0f;
+// One that rests before a gap brakes with this speed while it is faster than that.
+constexpr float RestBrakeAbove = 60.0f;
+constexpr float RestBrakeSpeed = 100.0f;
+constexpr float MillisecondsPerSecond = 1000.0f;
 // A bot on a learned way that moved less than this in this time is held up, for
 // the most part by others that want to begin where it does.
 constexpr float WayHeldDistance = 8.0f;
@@ -1965,9 +1969,20 @@ void Route::Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map
             return;
         }
 
+        if (move == NavMove::Gap && m_restsFor == m_points[m_next].key && input.time < m_restsUntil
+            && input.staminaMs > 0.0f && input.onGround) {
+            Rest(input, output);
+            return;
+        }
+
         // Nor over a gap that it would not cross from here, with any run-up there is room for.
         if (move == NavMove::Gap && map != nullptr
             && !ChooseGap(*map, PlayerOf(input), input.movement, takeoff, landing, m_gap, m_gapProgress)) {
+            if (RestsForGap(input, *map, takeoff, landing)) {
+                Rest(input, output);
+                return;
+            }
+
             Shut(graph, m_points[m_next].key, input.time, FailureSeconds, SameMoveDistance, true);
             m_plannedAt = std::min(m_plannedAt, input.time - ReplanSeconds);
             return;
@@ -2222,6 +2237,33 @@ void Route::TakeHop(const NavGraph &graph, const RouteInput &input, const Bsp *m
     }
 
     FollowSteps(graph, input, live, outcome, steps, output);
+}
+
+// Whether only tired legs keep the bot from crossing the gap ahead: then it rests until they are not.
+bool Route::RestsForGap(const RouteInput &input, const Bsp &map, const Vec3 &takeoff, const Vec3 &landing) {
+    if (!input.movement.stamina || input.staminaMs <= 0.0f || !input.onGround) {
+        return false;
+    }
+
+    PlayerMoveState rested = PlayerOf(input);
+    rested.staminaMs = 0.0f;
+    rested.velocity = Vec3();
+    if (!ChooseGap(map, rested, input.movement, takeoff, landing, m_gap, m_gapProgress)) {
+        return false;
+    }
+
+    m_restsFor = m_points[m_next].key;
+    m_restsUntil = input.time + input.staminaMs / MillisecondsPerSecond;
+    return true;
+}
+
+// Comes to a stand, and stays there.
+void Route::Rest(const RouteInput &input, RouteOutput &output) const {
+    const float speed = Length2D(input.velocity);
+    output.steering = true;
+    output.walks = false;
+    output.moveYaw = std::atan2(-input.velocity.y, -input.velocity.x) * DegreesPerRadian;
+    output.moveSpeed = speed > RestBrakeAbove ? std::min(RestBrakeSpeed, input.movement.maxSpeed) : 0.0f;
 }
 
 void Route::TakeGap(const NavGraph &graph, const RouteInput &input, const Bsp &map, NavLive *live,
