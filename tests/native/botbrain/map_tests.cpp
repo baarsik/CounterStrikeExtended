@@ -1920,6 +1920,8 @@ void TestGapRests() {
     constexpr float Wide = 84.0f;
     constexpr float JustJumped = 1315.0f;
     constexpr float RestSeconds = 1.3f;
+    constexpr float JumpsAfter = 0.3f;
+    constexpr float JumpHeld = 0.05f;
     constexpr float MostSeconds = 6.0f;
     const std::string spawn = "{\n\"classname\" \"info_player_start\"\n\"origin\" \"200 0 187\"\n}\n";
     const std::vector<TestBox> boxes = {
@@ -1933,13 +1935,16 @@ void TestGapRests() {
         walker.state.staminaMs = JustJumped;
         walker.route.SetGoal(goal);
         const float rested = walker.time + RestSeconds;
+        const float jumps = walker.time + JumpsAfter;
         walker.flags = fights ? BB_MOVEMENT_BUSY : 0;
         while (walker.time < rested) {
             walker.Update();
             CHECK(walker.output.hasPath && walker.output.steering != fights);
             if (fights) {
-                // It stands and shoots.
+                // It stands and shoots, and jumps once.
                 walker.output = RouteOutput();
+                walker.output.steering = true;
+                walker.output.jump = walker.time >= jumps && walker.time < jumps + JumpHeld;
             }
 
             walker.Move();

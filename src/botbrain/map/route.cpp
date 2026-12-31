@@ -1969,8 +1969,10 @@ void Route::Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map
             return;
         }
 
-        if (move == NavMove::Gap && m_restsFor == m_points[m_next].key && input.time < m_restsUntil
-            && input.staminaMs > 0.0f && input.onGround) {
+        // It rests, or jumps in a fight meanwhile.
+        const bool busy = (input.flags & BB_MOVEMENT_BUSY) != 0;
+        const bool stillRests = input.onGround ? input.staminaMs > 0.0f : busy;
+        if (move == NavMove::Gap && m_restsFor == m_points[m_next].key && input.time < m_restsUntil && stillRests) {
             RestUnlessBusy(input, output);
             return;
         }

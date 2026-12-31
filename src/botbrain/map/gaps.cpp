@@ -52,8 +52,10 @@ constexpr float TestFrameSeconds = 1.0f / 30.0f;
 constexpr float LongTestFrameSeconds = 0.04f;
 constexpr float TestSeconds = 4.0f;
 constexpr float TestAside = 24.0f;
-// More frames than a choice has at the 10 ms of a bot's moves.
-constexpr int ChooseFrames = 13000;
+// A bot has little time to choose: a way to a start that takes longer than this counts as none.
+constexpr float ChooseLineUpSeconds = 1.5f;
+// And no choice may take more frames, at the 10 ms of a bot's moves. On 25 maps that cost 1 of 280 ways over.
+constexpr int ChooseFrames = 1600;
 
 // A player as its gap sees it, along the line from the takeoff to the landing.
 struct GapView {
@@ -121,9 +123,15 @@ void SteerOver(const GapPlan &plan, const GapView &view, const PlayerMoveState &
     steps.duck = plan.ducks && player.velocity.z < 0.0f;
 }
 
+enum class Trial {
+    NoJump = 0,    // it failed before it jumped, where a duck in the air changes nothing
+    Missed,
+    Crossed,
+};
+
 // Whether a player that begins in this state crosses, and after how long.
-bool Crosses(const PlayerMover &mover, const GapPlan &plan, PlayerMoveState state, GapProgress progress,
-    float &seconds, int &frameBudget) {
+Trial Crosses(const PlayerMover &mover, const GapPlan &plan, PlayerMoveState state, GapProgress progress,
+    float lineUpSeconds, float &seconds, int &frameBudget) {
     const MovementParams &params = mover.Params();
     const int frames = static_cast<int>(std::lround(TestSeconds / params.frameSeconds));
     for (int frame = 0; frame <= frames && frameBudget > 0; frame++) {
@@ -133,7 +141,15 @@ bool Crosses(const PlayerMover &mover, const GapPlan &plan, PlayerMoveState stat
             SteerGap(plan, state, params, frame == 0 ? 0.0f : params.frameSeconds, progress, steps);
         if (outcome != HopOutcome::UnderWay) {
             seconds = static_cast<float>(frame) * params.frameSeconds;
-            return outcome == HopOutcome::Landed;
+            if (outcome == HopOutcome::Landed) {
+                return Trial::Crossed;
+            }
+
+            break;
+        }
+
+        if (progress.phase == GapPhase::LineUp && progress.phaseSeconds > lineUpSeconds) {
+            break;
         }
 
         MoveInput input;
@@ -145,13 +161,13 @@ bool Crosses(const PlayerMover &mover, const GapPlan &plan, PlayerMoveState stat
         mover.Step(state, input);
     }
 
-    return false;
+    return progress.phase == GapPhase::Air ? Trial::Missed : Trial::NoJump;
 }
 
 // Finds a way over for a player in this state: at once, then by each run-up there is ground
 // for, then from a stand at the takeoff, each without a duck first.
 bool Choose(const Bsp &map, const PlayerMover &mover, const PlayerMoveState &player, const Vec3 &takeoff,
-    const Vec3 &landing, GapPlan &plan, GapProgress &progress, float &seconds, int &frameBudget) {
+    const Vec3 &landing, float lineUpSeconds, GapPlan &plan, GapProgress &progress, float &seconds, int &frameBudget) {
     plan = GapPlan();
     plan.start = takeoff;
     plan.takeoff = takeoff;
@@ -161,11 +177,12 @@ bool Choose(const Bsp &map, const PlayerMover &mover, const PlayerMoveState &pla
     const auto crosses = [&]() {
         for (const bool ducks : { landing.z > takeoff.z, true }) {
             plan.ducks = ducks;
-            if (Crosses(mover, plan, player, progress, seconds, frameBudget)) {
+            const Trial trial = Crosses(mover, plan, player, progress, lineUpSeconds, seconds, frameBudget);
+            if (trial == Trial::Crossed) {
                 return true;
             }
 
-            if (landing.z > takeoff.z) {
+            if (trial == Trial::NoJump || landing.z > takeoff.z) {
                 break;
             }
         }
@@ -205,7 +222,7 @@ bool ChooseGap(const Bsp &map, const PlayerMoveState &player, const MovementPara
     const PlayerMover mover(map, params, TraceMask::Navigation);
     float unused = 0.0f;
     int frameBudget = ChooseFrames;
-    return Choose(map, mover, player, takeoff, landing, plan, progress, unused, frameBudget);
+    return Choose(map, mover, player, takeoff, landing, ChooseLineUpSeconds, plan, progress, unused, frameBudget);
 }
 
 HopOutcome SteerGap(const GapPlan &plan, const PlayerMoveState &player, const MovementParams &params, float seconds,
@@ -281,14 +298,15 @@ float TestGap(const Bsp &map, const Vec3 &takeoff, const Vec3 &landing, const Mo
     GapPlan plan;
     GapProgress progress;
     seconds = 0.0f;
-    if (!Choose(map, mover, mover.Stand(takeoff), takeoff, landing, plan, progress, seconds, frameBudget)) {
+    const PlayerMoveState stand = mover.Stand(takeoff);
+    if (!Choose(map, mover, stand, takeoff, landing, TestSeconds, plan, progress, seconds, frameBudget)) {
         seconds = 0.0f;
         return 0.0f;
     }
 
     int starts = 1;
     int landed = 1;
-    const Vec3 along = ViewGap(plan, mover.Stand(takeoff)).along;
+    const Vec3 along = ViewGap(plan, stand).along;
     const Vec3 left(-along.y, along.x, 0.0f);
     for (const Vec3 &side : { left, left * -1.0f }) {
         Vec3 feet;
@@ -299,9 +317,10 @@ float TestGap(const Bsp &map, const Vec3 &takeoff, const Vec3 &landing, const Mo
         GapPlan other;
         float unused = 0.0f;
         starts++;
-        landed += Choose(map, slower, slower.Stand(feet), takeoff, landing, other, progress, unused, frameBudget)
-            ? 1
-            : 0;
+        const PlayerMoveState start = slower.Stand(feet);
+        const bool lands =
+            Choose(map, slower, start, takeoff, landing, TestSeconds, other, progress, unused, frameBudget);
+        landed += lands ? 1 : 0;
     }
 
     return static_cast<float>(landed) / static_cast<float>(starts);
