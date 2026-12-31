@@ -266,7 +266,22 @@ bool Model::Load(const std::uint8_t *data, std::size_t size, std::string &error)
     return true;
 }
 
+bool Model::LoadForEvaluate(const std::uint8_t *data, std::size_t size, std::string &error) {
+    if (!Load(data, size, error)) {
+        return false;
+    }
+
+    if (m_turnNetwork != nullptr) {
+        m_turnNetwork.reset();
+        error = "a model of version 2 cannot be evaluated on single decisions";
+        return false;
+    }
+
+    return true;
+}
+
 void Model::Evaluate(const Features &features, Outputs &outputs) const {
+    assert(m_turnNetwork == nullptr);
     outputs.fill(0.0f);
     if (m_layers.empty()) {
         return;

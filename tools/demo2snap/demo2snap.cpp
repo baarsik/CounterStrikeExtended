@@ -597,7 +597,7 @@ int Evaluate(const char *modelPath, char **trainingPaths, int trainingCount) {
     std::string error;
     std::vector<std::uint8_t> bytes;
     Model model;
-    if (!ReadWholeFile(modelPath, bytes, error) || !model.Load(bytes.data(), bytes.size(), error)) {
+    if (!ReadWholeFile(modelPath, bytes, error) || !model.LoadForEvaluate(bytes.data(), bytes.size(), error)) {
         std::fprintf(stderr, "demo2snap: %s: %s\n", modelPath, error.c_str());
         return ExitFailure;
     }

@@ -228,6 +228,11 @@ bool Replayer::Create(const ReplayInput &input, const SnapshotFileHeader &header
     }
 
     if (!input.rolloutPath.empty()) {
+        if (bb_model_version(m_model.get()) > 1) {
+            error = input.modelPath + ": a bot with a model of version 2 writes no rollout";
+            return false;
+        }
+
         bb_recorder *recorder = nullptr;
         if (bb_recorder_create(input.rolloutPath.c_str(), &recorder) != BB_OK) {
             error = "cannot create " + input.rolloutPath;

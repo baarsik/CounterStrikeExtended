@@ -66,6 +66,9 @@ public:
     // Reads a model file from memory, of version 1 or 2; on failure the model stays empty.
     bool Load(const std::uint8_t *data, std::size_t size, std::string &error);
 
+    // The same for whoever calls Evaluate: refuses one of version 2, whose network goes by past turns too.
+    bool LoadForEvaluate(const std::uint8_t *data, std::size_t size, std::string &error);
+
     bool Loaded() const {
         return !m_layers.empty() || m_turnNetwork != nullptr;
     }

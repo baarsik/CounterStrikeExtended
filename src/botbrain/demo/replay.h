@@ -31,7 +31,7 @@ struct ReplayInput {
     std::uint32_t seed = 1;
     // Where to write a rollout file (rollout.h), or empty for none. It holds what
     // the bot saw at each decision and how its rules shifted the odds, which
-    // shows a change also where the same action was drawn.
+    // shows a change also where the same action was drawn. A model of version 2 is refused with it.
     std::string rolloutPath;
 };
 

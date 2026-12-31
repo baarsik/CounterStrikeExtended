@@ -1737,7 +1737,7 @@ void TestModel() {
     Model model;
     std::string error;
     std::vector<std::uint8_t> file = ConstantModel();
-    CHECK(model.Load(file.data(), file.size(), error));
+    CHECK(model.LoadForEvaluate(file.data(), file.size(), error));
     CHECK(model.Loaded());
     Features features {};
     features.fill(3.0f);

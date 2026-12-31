@@ -4569,7 +4569,8 @@ M-series machine.
 
 The `--evaluate` modes of the trainer and of `demo2snap` report the same mean
 losses for the same files; matching numbers show the server evaluates the
-model the trainer built. The trainer skips duplicate and empty files there
+model the trainer built. Both refuse a model of version 2, which decides by past turns too.
+The trainer skips duplicate and empty files there
 too, so compare them on distinct files. One decision costs about 10 µs to observe, and
 14 µs to evaluate with hidden layers of 512 × 512 on an Apple M-series core. The
 library adds up the inputs of a layer for all its outputs side by side, leaving
@@ -4595,6 +4596,7 @@ last bit. Compare the [rollout](#rollout-file) too: the text shows only what the
 bot did, and a small change of the odds seldom changes that, while the rollout
 has what the bot saw at each decision and how its rules shifted the odds. It is
 about 40 MB for a match, and recording it changes nothing of what the bot does.
+A bot with a model of version 2 writes no rollout, so `--rollout` refuses one.
 The bot has the temperature, the onset, the rules left out, the mode of looks and the stops that servers give it
 by default, and its route their default movement flags. The maps directory is the one `--train` takes. The
 coordinators use the model `coordinator.bbteam` in the policy's folder, and the bot the looks in `looks.bbintent` and the

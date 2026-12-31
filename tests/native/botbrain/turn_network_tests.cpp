@@ -381,6 +381,17 @@ void TestPastTurns() {
     CHECK(past.Count() == 0);
 }
 
+// It has no outputs for one decision by itself: whoever wants those is told.
+void TestNotForEvaluate() {
+    Random random(1);
+    const Bytes file = FileOf(MadeUpNetwork(random));
+    Model model;
+    std::string error;
+    CHECK(model.Load(file.data(), file.size(), error) && model.Loaded());
+    CHECK(!model.LoadForEvaluate(file.data(), file.size(), error) && !model.Loaded());
+    CHECK(error.find("version 2") != std::string::npos);
+}
+
 void TestRefused() {
     Random random(1);
     const Bytes whole = FileOf(MadeUpNetwork(random));
@@ -1790,6 +1801,12 @@ void TestReplayPlaces(const std::string &parent, std::uint32_t mapCrc) {
     constexpr std::size_t CrcAt = 12;
     Set(table, CrcAt, mapCrc);
     CHECK(WriteBytes(mapBase + ".bbplaces", table));
+    // Such a bot writes no decisions to a rollout file, so none is begun.
+    input.rolloutPath = directory + "/result.bbroll";
+    demo::ReplayStats refused;
+    CHECK(!ReplayRecording(input, output, refused, error) && error.find("version 2") != std::string::npos);
+    CHECK(!std::filesystem::exists(input.rolloutPath));
+    input.rolloutPath.clear();
     demo::ReplayStats told;
     CHECK(ReplayRecording(input, output, told, error));
     CHECK(told.knowsPlaces && told.hasPlaces && !byShape.empty() && ReadBytes(output) != byShape);
@@ -1879,6 +1896,7 @@ int main(int argumentCount, char **arguments) {
     TestNumbers(withPlaces, TabledFileDigest, TabledLogits, { 0, 1, 2, 3, 5, 8, 12, 16 }, &table);
     TestPastTurns();
     TestRefused();
+    TestNotForEvaluate();
     TestToldRefused();
     TestPlacedRefused();
     TestPlacesRefused();
