@@ -112,6 +112,7 @@
     SHADER(FogSkyDepth, VolumetricFog, FRAGMENT, 0, 0) \
     SHADER(FogVertex, VolumetricFog, VERTEX, 0, 0) \
     SHADER(FogLight, VolumetricFog, FRAGMENT, 3, 1) \
+    SHADER(FogBlocks, VolumetricFog, FRAGMENT, 1, 1) \
     SHADER(FogSum, VolumetricFog, FRAGMENT, 2, 1) \
     SHADER(OcclusionVertex, AmbientOcclusion, VERTEX, 0, 0) \
     SHADER(OcclusionDepthSamples, AmbientOcclusion, FRAGMENT, 1, 1) \

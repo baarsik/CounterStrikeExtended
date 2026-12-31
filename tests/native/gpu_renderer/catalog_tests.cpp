@@ -393,7 +393,7 @@ void TestPipelines() {
     }
     pipelines.Create({GpuShaderId::FogSkyVertex, {kFloat3}}, GpuShaderId::FogSkyDepth,
         SDL_GPU_TEXTUREFORMAT_R16_FLOAT);
-    for (const auto fragment : {GpuShaderId::FogLight, GpuShaderId::FogSum}) {
+    for (const auto fragment : {GpuShaderId::FogLight, GpuShaderId::FogBlocks, GpuShaderId::FogSum}) {
         pipelines.Create({GpuShaderId::FogVertex, {}}, fragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
     }
     const VertexLayout occlusion{GpuShaderId::OcclusionVertex, {}};

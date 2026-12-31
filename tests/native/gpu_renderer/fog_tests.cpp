@@ -1815,12 +1815,12 @@ void Lifetime() {
         auto after = ActivityOf(session);
         CHECK(after.passes == before.passes && after.copies == before.copies && after.uploads == before.uploads);
 
-        // Three passes and the copy into the 3D texture, whatever the quality.
+        // Four passes and the copy into the 3D texture, whatever the quality.
         for (const int quality : kQualities) {
             before = ActivityOf(session);
             CHECK(renderer.Fill(session, MakeFrame(fog, camera, quality), error));
             after = ActivityOf(session);
-            CHECK(after.passes - before.passes == 3 && after.copies - before.copies == 1);
+            CHECK(after.passes - before.passes == 4 && after.copies - before.copies == 1);
             CHECK(after.effects - before.effects == 1 && after.uploads == before.uploads);
         }
 

@@ -295,8 +295,10 @@ struct VolumetricFogRenderer::Resources {
     // What a view is drawn into.
     struct ViewTextures {
         SDL_GPUTexture* skyDepth = nullptr;
-        SDL_GPUTexture* light = nullptr;
-        SDL_GPUTexture* sum = nullptr;
+        // Atlases that take turns: the light of each layer in the first, the sums of blocks in the second, and then
+        // the sums from the eye on in the first again.
+        SDL_GPUTexture* layers = nullptr;
+        SDL_GPUTexture* blocks = nullptr;
         // The one that marked draws read. Views of one frame fill it one after another, each before its own draws.
         SDL_GPUTexture* grid = nullptr;
     };
@@ -348,6 +350,7 @@ private:
     SDL_GPUSampler* nearest = nullptr;
     SDL_GPUGraphicsPipeline* skyDepthPipeline = nullptr;
     SDL_GPUGraphicsPipeline* lightPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* blockPipeline = nullptr;
     SDL_GPUGraphicsPipeline* sumPipeline = nullptr;
     // All or none exist, in the size of this quality.
     ViewTextures view;
@@ -363,6 +366,7 @@ VolumetricFogRenderer::Resources::~Resources() {
     ReleaseMap();
     Release(SDL_ReleaseGPUGraphicsPipeline, skyDepthPipeline);
     Release(SDL_ReleaseGPUGraphicsPipeline, lightPipeline);
+    Release(SDL_ReleaseGPUGraphicsPipeline, blockPipeline);
     Release(SDL_ReleaseGPUGraphicsPipeline, sumPipeline);
     Release(SDL_ReleaseGPUSampler, linear);
     Release(SDL_ReleaseGPUSampler, nearest);
@@ -370,8 +374,8 @@ VolumetricFogRenderer::Resources::~Resources() {
 
 void VolumetricFogRenderer::Resources::ReleaseView() {
     Release(SDL_ReleaseGPUTexture, view.skyDepth);
-    Release(SDL_ReleaseGPUTexture, view.light);
-    Release(SDL_ReleaseGPUTexture, view.sum);
+    Release(SDL_ReleaseGPUTexture, view.layers);
+    Release(SDL_ReleaseGPUTexture, view.blocks);
     Release(SDL_ReleaseGPUTexture, view.grid);
 }
 
@@ -447,7 +451,9 @@ bool VolumetricFogRenderer::Resources::CreateFixedParts(std::string& error) {
     skyDepthPipeline = CreatePipeline(GpuShaderId::FogSkyVertex, GpuShaderId::FogSkyDepth, kSkyDepthFormat, true);
     lightPipeline = skyDepthPipeline ? CreatePipeline(GpuShaderId::FogVertex, GpuShaderId::FogLight, kLightFormat,
         false) : nullptr;
-    sumPipeline = lightPipeline ? CreatePipeline(GpuShaderId::FogVertex, GpuShaderId::FogSum, kLightFormat, false) :
+    blockPipeline = lightPipeline ? CreatePipeline(GpuShaderId::FogVertex, GpuShaderId::FogBlocks, kLightFormat,
+        false) : nullptr;
+    sumPipeline = blockPipeline ? CreatePipeline(GpuShaderId::FogVertex, GpuShaderId::FogSum, kLightFormat, false) :
         nullptr;
     if (!sumPipeline) {
         return SdlFailure(error, "Create volumetric fog pipelines");
@@ -465,12 +471,12 @@ bool VolumetricFogRenderer::Resources::PrepareView(std::size_t quality, std::str
     const Uint32 atlasWidth = size.columns * kTilesPerRow;
     const Uint32 atlasHeight = size.rows * kTileRows;
     view.skyDepth = CreateSkyDepth(device, size);
-    view.light = view.skyDepth ? CreateTexture(device, SDL_GPU_TEXTURETYPE_2D, kLightFormat, kTargetUsage, atlasWidth,
-        atlasHeight, 1) : nullptr;
-    view.sum = view.light ? CreateTexture(device, SDL_GPU_TEXTURETYPE_2D, kLightFormat, kTargetUsage, atlasWidth,
-        atlasHeight, 1) : nullptr;
-    view.grid = view.sum ? CreateTexture(device, SDL_GPU_TEXTURETYPE_3D, kLightFormat, SDL_GPU_TEXTUREUSAGE_SAMPLER,
-        size.columns, size.rows, kLayers) : nullptr;
+    view.layers = view.skyDepth ? CreateTexture(device, SDL_GPU_TEXTURETYPE_2D, kLightFormat, kTargetUsage,
+        atlasWidth, atlasHeight, 1) : nullptr;
+    view.blocks = view.layers ? CreateTexture(device, SDL_GPU_TEXTURETYPE_2D, kLightFormat, kTargetUsage,
+        atlasWidth, atlasHeight, 1) : nullptr;
+    view.grid = view.blocks ? CreateTexture(device, SDL_GPU_TEXTURETYPE_3D, kLightFormat,
+        SDL_GPU_TEXTUREUSAGE_SAMPLER, size.columns, size.rows, kLayers) : nullptr;
     if (!view.grid) {
         SdlFailure(error, "Create volumetric fog textures");
         ReleaseView();
@@ -614,7 +620,7 @@ bool VolumetricFogRenderer::Resources::CopyLayers(render::GpuSession& session, S
     }
     for (Uint32 layer = 0; layer < kLayers; ++layer) {
         SDL_GPUTextureLocation source{};
-        source.texture = view.sum;
+        source.texture = view.layers;
         source.x = layer % kTilesPerRow * size.columns;
         source.y = layer / kTilesPerRow * size.rows;
         SDL_GPUTextureLocation target{};
@@ -642,12 +648,14 @@ bool VolumetricFogRenderer::Resources::FillView(render::GpuSession& session, con
     const FogFillConstants constants = MakeFillConstants(frame, *map, size);
     const std::array<SDL_GPUTextureSamplerBinding, 3> lightInputs{{{sunGrid, linear}, {skyGrid, linear},
         {view.skyDepth, nearest}}};
-    const std::array<SDL_GPUTextureSamplerBinding, 2> sumInputs{{{view.light, nearest}, {view.skyDepth, nearest}}};
+    const SDL_GPUTextureSamplerBinding blockInput{view.layers, nearest};
+    const std::array<SDL_GPUTextureSamplerBinding, 2> sumInputs{{{view.blocks, nearest}, {view.skyDepth, nearest}}};
     if (!DrawSkyDepth(session, command, constants, error) ||
-        !DrawAtlas(session, command, lightPipeline, view.light, lightInputs.data(),
+        !DrawAtlas(session, command, lightPipeline, view.layers, lightInputs.data(),
             static_cast<Uint32>(lightInputs.size()), constants, error) ||
-        !DrawAtlas(session, command, sumPipeline, view.sum, sumInputs.data(), static_cast<Uint32>(sumInputs.size()),
-            constants, error) ||
+        !DrawAtlas(session, command, blockPipeline, view.blocks, &blockInput, 1, constants, error) ||
+        !DrawAtlas(session, command, sumPipeline, view.layers, sumInputs.data(),
+            static_cast<Uint32>(sumInputs.size()), constants, error) ||
         !CopyLayers(session, command, size, error)) {
         return false;
     }

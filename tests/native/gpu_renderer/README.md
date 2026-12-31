@@ -95,8 +95,9 @@ screen nor the keyboard.
 `<driver>-fog-shader-*` draws with a grid of volumetric fog. Draws without a mark, or without a grid, have to stay the
 same to the last bit and cost the same; a grid of the server's own color has to give today's flat fog exactly for each
 fragment shader and sample count. The other cases compare places, sky, additive draws, the way from the last whole slice
-to a surface (`rest`) and the passes that fill a grid with the reference of `../volumetric_fog`. Debug builds leave out the pixels where two triangles meet for masked
-surfaces with MSAA: there the Metal driver treats shaders that were not optimized differently.
+to a surface (`rest`) and the passes that fill a grid with the reference of `../volumetric_fog`. Debug builds leave out
+the pixels where two triangles meet for masked surfaces with MSAA: there the Metal driver treats shaders that were not
+optimized differently.
 `<driver>-smooth-light-*` draws with noise and smooth light. Draws without a mark, and those that never change, have to
 stay the same to the last bit and cost the same.
 `<driver>-mesh-pages` counts both GPU and transfer-buffer ownership/capacity.

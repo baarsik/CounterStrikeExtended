@@ -753,10 +753,11 @@ Filled Fill(GpuSession& session, const FogFillConstants& constants, const cse::v
     auto* sky = MakeVolume(device, map.skyGrid);
     auto* depth = MakeTarget(device, kDepth, cells);
     auto* light = MakeTarget(device, kLight, atlas);
-    auto* sum = MakeTarget(device, kLight, atlas);
-    const std::array<SDL_GPUGraphicsPipeline*, 3> pipelines{{
+    auto* blocks = MakeTarget(device, kLight, atlas);
+    const std::array<SDL_GPUGraphicsPipeline*, 4> pipelines{{
         MakePipeline(device, GpuShaderId::FogSkyVertex, GpuShaderId::FogSkyDepth, kDepth, true),
         MakePipeline(device, GpuShaderId::FogVertex, GpuShaderId::FogLight, kLight, false),
+        MakePipeline(device, GpuShaderId::FogVertex, GpuShaderId::FogBlocks, kLight, false),
         MakePipeline(device, GpuShaderId::FogVertex, GpuShaderId::FogSum, kLight, false)}};
     SDL_GPUBufferBinding triangles{};
     CHECK(session.UploadEffectVertices(map.skyTriangles.data(), map.skyTriangles.size() * sizeof(float), triangles,
@@ -788,18 +789,29 @@ Filled Fill(GpuSession& session, const FogFillConstants& constants, const cse::v
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     SDL_EndGPURenderPass(pass);
 
-    target.texture = sum;
+    target.texture = blocks;
     pass = SDL_BeginGPURenderPass(command, &target, 1, nullptr);
     CHECK(pass);
     SDL_BindGPUGraphicsPipeline(pass, pipelines[2]);
-    const std::array<SDL_GPUTextureSamplerBinding, 2> sumInputs{{{light, sampler}, {depth, sampler}}};
+    const SDL_GPUTextureSamplerBinding blockInput{light, sampler};
+    SDL_BindGPUFragmentSamplers(pass, 0, &blockInput, 1);
+    SDL_PushGPUFragmentUniformData(command, 0, &constants, sizeof(constants));
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
+
+    // The sums replace the light, as in the renderer.
+    target.texture = light;
+    pass = SDL_BeginGPURenderPass(command, &target, 1, nullptr);
+    CHECK(pass);
+    SDL_BindGPUGraphicsPipeline(pass, pipelines[3]);
+    const std::array<SDL_GPUTextureSamplerBinding, 2> sumInputs{{{blocks, sampler}, {depth, sampler}}};
     SDL_BindGPUFragmentSamplers(pass, 0, sumInputs.data(), static_cast<Uint32>(sumInputs.size()));
     SDL_PushGPUFragmentUniformData(command, 0, &constants, sizeof(constants));
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     SDL_EndGPURenderPass(pass);
 
     auto* copy = SDL_BeginGPUCopyPass(command);
-    const Download sumDownload(device, copy, sum, atlas, static_cast<Uint32>(kChannels));
+    const Download sumDownload(device, copy, light, atlas, static_cast<Uint32>(kChannels));
     const Download depthDownload(device, copy, depth, cells, 1);
     SDL_EndGPUCopyPass(copy);
     CHECK(session.Finish(error));
@@ -812,7 +824,7 @@ Filled Fill(GpuSession& session, const FogFillConstants& constants, const cse::v
     for (auto* pipeline : pipelines) {
         SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
     }
-    for (auto* texture : {sun, sky, depth, light, sum}) {
+    for (auto* texture : {sun, sky, depth, light, blocks}) {
         SDL_ReleaseGPUTexture(device, texture);
     }
     SDL_ReleaseGPUSampler(device, sampler);

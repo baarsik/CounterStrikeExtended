@@ -42,6 +42,9 @@ CSE_CONSTANT int kFogSlices = 64;
 CSE_CONSTANT int kFogSkyLayer = 64;
 CSE_CONSTANT float kFogLastSlice = 63.0f;
 CSE_CONSTANT float kFogLayers = 65.0f;
+// The layers are added up in two passes, first within blocks and then across them. In one pass the last layers would
+// have to read all others. The layer of the sky is a block of its own. Has to be a power of two.
+CSE_CONSTANT int kFogBlock = 8;
 
 // The target of the sky's depth is cleared to this, the largest value of a half float. It stays where a view shows no
 // surface of the sky.
@@ -287,6 +290,11 @@ FogAmount FogStep(float3 ray, float from, float to, float3 light, FogFillConstan
 // belongs to the picture's edge between sky and wall, where a pixel can still show the sky.
 float FogSkyEnd(float depth, float nearest) {
     return clamp(depth >= kFogNoSky ? nearest : depth, kFogNearestSky, kFogGridDepth);
+}
+
+// The first layer of a block.
+int FogBlockStart(int layer) {
+    return layer - (layer & (kFogBlock - 1));
 }
 
 // The number of whole slices in front of the sky.

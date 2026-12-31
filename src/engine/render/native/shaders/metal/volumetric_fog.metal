@@ -62,7 +62,8 @@ fragment float4 FogLight(FogVarying input [[stage_in]], constant FogFillConstant
     FogAmount amount = FogNone();
     if (layer <= kFogSkyLayer) {
         const int2 cell = FogCell(texel, fill);
-        const float2 range = FogLayerRange(layer, SkyEnd(skyDepths, cell, fill));
+        const float skyDepth = layer == kFogSkyLayer ? SkyEnd(skyDepths, cell, fill) : kFogGridDepth;
+        const float2 range = FogLayerRange(layer, skyDepth);
         const float3 ray = FogRay(cell, fill);
         const float phase = FogPhase(ray, fill);
         const int steps = int(fill.tiles.w);
@@ -81,32 +82,56 @@ fragment float4 FogLight(FogVarying input [[stage_in]], constant FogFillConstant
 
 // Sum of all layers in front ------------------------------------------------------------------------------------------
 
+// The first of these passes reads the light of each layer, the second what the first has made of it.
+
 static FogAmount LayerAmount(texture2d<float> layers, int2 cell, int layer, constant FogFillConstants& fill) {
     const float4 stored = layers.read(uint2(FogTexel(cell, layer, fill)));
     return {stored.rgb, stored.a};
 }
 
-// Only the fog in front of the sky is finished here. Readers at a depth add a rest first.
-fragment float4 FogSum(FogVarying input [[stage_in]], constant FogFillConstants& fill [[buffer(0)]],
-    texture2d<float> layers [[texture(0)]], texture2d<float> skyDepths [[texture(1)]]) {
+// From the start of a block to the end of each layer in it.
+fragment float4 FogBlocks(FogVarying input [[stage_in]], constant FogFillConstants& fill [[buffer(0)]],
+    texture2d<float> layers [[texture(0)]]) {
     const uint2 texel = uint2(input.position.xy);
     const int layer = FogLayer(texel, fill);
-    const bool sky = layer == kFogSkyLayer;
     FogAmount amount = FogNone();
     if (layer <= kFogSkyLayer) {
         const int2 cell = FogCell(texel, fill);
-        const float skyDepth = SkyEnd(skyDepths, cell, fill);
-        const int slices = sky ? FogSlicesBefore(skyDepth) : layer + 1;
-        for (int slice = 0; slice < slices; ++slice) {
+        for (int slice = FogBlockStart(layer); slice <= layer; ++slice) {
             amount = FogBehind(amount, LayerAmount(layers, cell, slice, fill), fill);
         }
-        if (sky) {
-            const float3 ray = FogRay(cell, fill);
-            amount = FogBehind(amount, LayerAmount(layers, cell, kFogSkyLayer, fill), fill);
-            if (fill.eye.w != 0.0f) {
-                amount = FogWithClosedEnd(amount, ray, skyDepth, FogPhase(ray, fill), fill);
-            }
-        }
     }
-    return sky ? FogStored(amount, fill) : float4(amount.light, amount.taken);
+    return float4(amount.light, amount.taken);
+}
+
+// From the eye to the end of a slice: all blocks in front, and the start of its own.
+static FogAmount SumBefore(texture2d<float> blocks, int2 cell, int slice, constant FogFillConstants& fill) {
+    FogAmount amount = FogNone();
+    for (int last = kFogBlock - 1; last < slice; last += kFogBlock) {
+        amount = FogBehind(amount, LayerAmount(blocks, cell, last, fill), fill);
+    }
+    return FogBehind(amount, LayerAmount(blocks, cell, slice, fill), fill);
+}
+
+// Only the fog in front of the sky is finished here. Readers at a depth add a rest first.
+fragment float4 FogSum(FogVarying input [[stage_in]], constant FogFillConstants& fill [[buffer(0)]],
+    texture2d<float> blocks [[texture(0)]], texture2d<float> skyDepths [[texture(1)]]) {
+    const uint2 texel = uint2(input.position.xy);
+    const int layer = FogLayer(texel, fill);
+    const int2 cell = FogCell(texel, fill);
+    float4 result = float4(0.0f);
+    if (layer < kFogSkyLayer) {
+        const FogAmount amount = SumBefore(blocks, cell, layer, fill);
+        result = float4(amount.light, amount.taken);
+    } else if (layer == kFogSkyLayer) {
+        const float skyDepth = SkyEnd(skyDepths, cell, fill);
+        FogAmount amount = FogBehind(SumBefore(blocks, cell, FogSlicesBefore(skyDepth) - 1, fill),
+            LayerAmount(blocks, cell, kFogSkyLayer, fill), fill);
+        if (fill.eye.w != 0.0f) {
+            const float3 ray = FogRay(cell, fill);
+            amount = FogWithClosedEnd(amount, ray, skyDepth, FogPhase(ray, fill), fill);
+        }
+        result = FogStored(amount, fill);
+    }
+    return result;
 }
