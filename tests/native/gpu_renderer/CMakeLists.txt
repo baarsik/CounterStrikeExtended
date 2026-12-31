@@ -98,8 +98,8 @@ function(cse_add_driver_test name)
       list(APPEND environment "SDL_VULKAN_LIBRARY=${CSE_GPU_TEST_VULKAN_LIBRARY}")
     endif()
     add_test(NAME ${prefix}-${name} COMMAND ${case_COMMAND})
-    # Direct3D 12 in software takes four minutes for the pictures of smoke in fog.
-    set_tests_properties(${prefix}-${name} PROPERTIES ENVIRONMENT "${environment}" LABELS "${prefix}" TIMEOUT 600)
+    # Direct3D 12 in software takes seven minutes for ambient occlusion in fog, and longer beside other tests.
+    set_tests_properties(${prefix}-${name} PROPERTIES ENVIRONMENT "${environment}" LABELS "${prefix}" TIMEOUT 1500)
     if(case_GL_PARITY)
       set_tests_properties(${prefix}-${name} PROPERTIES SKIP_RETURN_CODE ${gl_parity_skip_code})
     endif()
@@ -280,7 +280,7 @@ if(APPLE)
   cse_add_fixture_metal(gpu_smoke_tests "${CMAKE_CURRENT_SOURCE_DIR}/shaders/metal/depth_read.metal" kMetalDepthRead)
 endif()
 foreach(case single multisample passes random-views players floors sample-counts sizes many-puffs depth-ranges scene-continues
-    no-puffs lifetime fog fog-edges fog-cover fog-changes)
+    no-puffs lifetime fog fog-edges fog-cover fog-light fog-changes)
   cse_add_driver_test(smoke-${case} COMMAND gpu_smoke_tests ${case})
 endforeach()
 
@@ -303,7 +303,7 @@ if(APPLE)
     kMetalDepthRead)
 endif()
 foreach(case single multisample sample-counts sizes depth-ranges gradient scene-continues darkest passes fog
-    fog-changes memory lifetime)
+    fog-light fog-changes memory lifetime)
   cse_add_driver_test(occlusion-${case} COMMAND gpu_occlusion_tests ${case})
 endforeach()
 
@@ -313,8 +313,9 @@ add_library(bloom STATIC "${native}/bloom_lamps.cpp" "${native}/bloom_renderer.c
 target_link_libraries(bloom PUBLIC gpu_session)
 cse_fixture_policy(bloom)
 cse_add_fixture(gpu_bloom_tests SOURCES bloom_tests.cpp sdl_probe.cpp "${bloom_reference}/bloom_reference.cpp"
-  "${smoke_reference}/sprite.cpp" LIBRARIES bloom soft_smoke)
-target_include_directories(gpu_bloom_tests PRIVATE "${bloom_reference}" "${smoke_reference}")
+  "${smoke_reference}/sprite.cpp" "${fog_reference}/fog_reference.cpp" LIBRARIES bloom soft_smoke)
+target_include_directories(gpu_bloom_tests PRIVATE "${bloom_reference}" "${smoke_reference}" "${fog_reference}"
+  "${CSE_ROOT}/src/engine" "${CSE_ROOT}/src/public")
 if(APPLE)
   cse_add_fixture_metal(gpu_bloom_tests "${CMAKE_CURRENT_SOURCE_DIR}/shaders/metal/depth_read.metal" kMetalDepthRead)
 endif()
@@ -346,7 +347,7 @@ target_include_directories(gpu_fog_shader_tests PRIVATE "${fog_reference}" "${sm
   "${CSE_ROOT}/src/engine" "${CSE_ROOT}/src/public")
 # Metal shaders are not optimized in this configuration, see WithoutSeam.
 target_compile_definitions(gpu_fog_shader_tests PRIVATE $<$<CONFIG:Debug>:CSE_DEBUG_SHADERS=1>)
-foreach(case untouched constant other-fog additive free places sky mixed noise fill lifetime)
+foreach(case untouched constant other-fog additive free rest places sky mixed noise fill lifetime)
   cse_add_driver_test(fog-shader-${case} COMMAND gpu_fog_shader_tests ${case})
 endforeach()
 
@@ -369,8 +370,8 @@ cse_fixture_policy(volumetric_fog)
 cse_add_fixture(gpu_fog_tests SOURCES fog_tests.cpp sdl_probe.cpp "${fog_reference}/fog_reference.cpp"
   "${fog_reference}/test_map.cpp" LIBRARIES volumetric_fog)
 target_include_directories(gpu_fog_tests PRIVATE "${fog_reference}" "${smoke_reference}")
-foreach(case grid pictures values march last-slice viewports changes no-sun no-sky closed-end large-map failures
-    lifetime memory)
+foreach(case grid pictures values march last-slice behind-walls open-air motion viewports changes no-sun no-sky
+    closed-end large-map failures lifetime memory)
   cse_add_driver_test(fog-${case} COMMAND gpu_fog_tests ${case})
 endforeach()
 

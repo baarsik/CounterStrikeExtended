@@ -53,10 +53,10 @@ public:
     // the textures of the views, so that a map without fog takes no memory for it.
     bool SetMap(render::GpuSession& session, std::shared_ptr<const FogMap> map, std::string& error);
     // Fills the grid for a view, outside any pass of the caller, and gives it to the session for the marked draws that
-    // follow. Needs Prepare and SetMap. The first view of a map or of another quality creates the textures for it, 8.7
-    // MB at High and 3.9 MB at Low. After a false the error says why, and marked draws have flat fog.
+    // follow. Needs Prepare and SetMap. The first view of a map or of another quality creates the textures for it, 24.1
+    // MB at High and 8.7 MB at Low. After a false the error says why, and marked draws have flat fog.
     bool Fill(render::GpuSession& session, const FogViewFrame& frame, std::string& error);
-    // The fog of the last filled view, for soft smoke. Without a grid if there is none.
+    // The fog of the last filled view, for bloom. Without a grid if there is none.
     render::SceneFog Current() const;
     // Call it while the device still exists, so before GpuSession::Shutdown. Takes the fog from the session too.
     void Release(render::GpuSession& session);

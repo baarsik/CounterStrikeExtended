@@ -2,12 +2,12 @@
 // testing. Only the variants with software borders pay for GL_CLAMP. The coverage variants replace the alpha test of
 // opaque surfaces in multisampled scenes. The entries ending in Fog take their fog from the grid of volumetric fog.
 // Those ending in Smooth can add noise and read the light in unit 1 smoothly, and so can the ones ending in Fog.
+#include "fog_grid.h"
 #include "legacy_border.h"
 #include "legacy_types.h"
 #include "../shared/compare.h"
 #include "../shared/legacy_shading.h"
 #include "../shared/smooth_light.h"
-#include "../shared/volumetric_fog.h"
 
 static_assert(sizeof(FogSurfaceConstants) == 64, "Fog uniform layout");
 
@@ -169,11 +169,13 @@ fragment float4 LegacyWaterFragment(LegacyVarying input [[stage_in]],
 
 // Fog from the grid ---------------------------------------------------------------------------------------------------
 
+template<int First>
 float4 ApplyFogGrid(float4 color, LegacyVarying input, constant LegacyFragmentConstants& constants,
-    constant FogSurfaceConstants& fog, texture3d<float> grid, sampler state) {
-    const float3 place = FogSurfacePlace(input.position.xy, input.eyeDepth, fog);
-    return AddNoise(FogOverSurface(color, input.eyeDepth, grid.sample(state, place, level(0)), constants.FogColor,
-        constants.Fog, constants.FogAlpha, fog), input, constants);
+    constant FogSurfaceConstants& fog, constant FogFillConstants& fill, FogTextures<First> textures) {
+    const float2 place = FogViewPlace(input.position.xy, fog.viewport);
+    const float4 haze = ReadFog(place, input.eyeDepth, textures, fill);
+    return AddNoise(FogOverSurface(color, input.eyeDepth, haze, constants.FogColor, constants.Fog, constants.FogAlpha,
+        fog), input, constants);
 }
 
 float4 AlphaTestResult(float4 color, constant LegacyFragmentConstants& constants) {
@@ -185,90 +187,90 @@ float4 AlphaTestResult(float4 color, constant LegacyFragmentConstants& constants
 
 fragment float4 LegacyFragmentFog(LegacyVarying input [[stage_in]],
     constant LegacyFragmentConstants& constants [[buffer(0)]], constant FogSurfaceConstants& fog [[buffer(1)]],
-    texture2d<float> Texture0 [[texture(0)]], texture2d<float> Texture1 [[texture(1)]],
-    texture2d<float> Texture2 [[texture(2)]], texture3d<float> FogGrid [[texture(3)]],
+    constant FogFillConstants& fill [[buffer(2)]], texture2d<float> Texture0 [[texture(0)]],
+    texture2d<float> Texture1 [[texture(1)]], texture2d<float> Texture2 [[texture(2)]],
     sampler Sampler0 [[sampler(0)]], sampler Sampler1 [[sampler(1)]], sampler Sampler2 [[sampler(2)]],
-    sampler FogSampler [[sampler(3)]]) {
+    FogTextures<3> fogTextures) {
     const float4 color = ApplyTextures<true>(input, constants, Texture0, Texture1, Texture2, Sampler0, Sampler1,
         Sampler2);
-    return ApplyFogGrid(color, input, constants, fog, FogGrid, FogSampler);
+    return ApplyFogGrid(color, input, constants, fog, fill, fogTextures);
 }
 
 fragment float4 LegacyFragmentAlphaTestFog(LegacyVarying input [[stage_in]],
     constant LegacyFragmentConstants& constants [[buffer(0)]], constant FogSurfaceConstants& fog [[buffer(1)]],
-    texture2d<float> Texture0 [[texture(0)]], texture2d<float> Texture1 [[texture(1)]],
-    texture2d<float> Texture2 [[texture(2)]], texture3d<float> FogGrid [[texture(3)]],
+    constant FogFillConstants& fill [[buffer(2)]], texture2d<float> Texture0 [[texture(0)]],
+    texture2d<float> Texture1 [[texture(1)]], texture2d<float> Texture2 [[texture(2)]],
     sampler Sampler0 [[sampler(0)]], sampler Sampler1 [[sampler(1)]], sampler Sampler2 [[sampler(2)]],
-    sampler FogSampler [[sampler(3)]]) {
+    FogTextures<3> fogTextures) {
     const float4 color = ApplyTextures<true>(input, constants, Texture0, Texture1, Texture2, Sampler0, Sampler1,
         Sampler2);
-    return AlphaTestResult(ApplyFogGrid(color, input, constants, fog, FogGrid, FogSampler), constants);
+    return AlphaTestResult(ApplyFogGrid(color, input, constants, fog, fill, fogTextures), constants);
 }
 
 fragment float4 LegacyFragmentHardwareSamplingFog(LegacyVarying input [[stage_in]],
     constant LegacyFragmentConstants& constants [[buffer(0)]], constant FogSurfaceConstants& fog [[buffer(1)]],
-    texture2d<float> Texture0 [[texture(0)]], texture2d<float> Texture1 [[texture(1)]],
-    texture2d<float> Texture2 [[texture(2)]], texture3d<float> FogGrid [[texture(3)]],
+    constant FogFillConstants& fill [[buffer(2)]], texture2d<float> Texture0 [[texture(0)]],
+    texture2d<float> Texture1 [[texture(1)]], texture2d<float> Texture2 [[texture(2)]],
     sampler Sampler0 [[sampler(0)]], sampler Sampler1 [[sampler(1)]], sampler Sampler2 [[sampler(2)]],
-    sampler FogSampler [[sampler(3)]]) {
+    FogTextures<3> fogTextures) {
     const float4 color = ApplyTextures<false, true>(input, constants, Texture0, Texture1, Texture2, Sampler0, Sampler1,
         Sampler2);
-    return ApplyFogGrid(color, input, constants, fog, FogGrid, FogSampler);
+    return ApplyFogGrid(color, input, constants, fog, fill, fogTextures);
 }
 
 fragment float4 LegacyFragmentAlphaTestHardwareSamplingFog(LegacyVarying input [[stage_in]],
     constant LegacyFragmentConstants& constants [[buffer(0)]], constant FogSurfaceConstants& fog [[buffer(1)]],
-    texture2d<float> Texture0 [[texture(0)]], texture2d<float> Texture1 [[texture(1)]],
-    texture2d<float> Texture2 [[texture(2)]], texture3d<float> FogGrid [[texture(3)]],
+    constant FogFillConstants& fill [[buffer(2)]], texture2d<float> Texture0 [[texture(0)]],
+    texture2d<float> Texture1 [[texture(1)]], texture2d<float> Texture2 [[texture(2)]],
     sampler Sampler0 [[sampler(0)]], sampler Sampler1 [[sampler(1)]], sampler Sampler2 [[sampler(2)]],
-    sampler FogSampler [[sampler(3)]]) {
+    FogTextures<3> fogTextures) {
     const float4 color = ApplyTextures<false, true>(input, constants, Texture0, Texture1, Texture2, Sampler0, Sampler1,
         Sampler2);
-    return AlphaTestResult(ApplyFogGrid(color, input, constants, fog, FogGrid, FogSampler), constants);
+    return AlphaTestResult(ApplyFogGrid(color, input, constants, fog, fill, fogTextures), constants);
 }
 
 fragment float4 LegacyFragmentCoverageFog(LegacyVarying input [[stage_in]],
     constant LegacyFragmentConstants& constants [[buffer(0)]], constant FogSurfaceConstants& fog [[buffer(1)]],
-    texture2d<float> Texture0 [[texture(0)]], texture2d<float> Texture1 [[texture(1)]],
-    texture2d<float> Texture2 [[texture(2)]], texture3d<float> FogGrid [[texture(3)]],
+    constant FogFillConstants& fill [[buffer(2)]], texture2d<float> Texture0 [[texture(0)]],
+    texture2d<float> Texture1 [[texture(1)]], texture2d<float> Texture2 [[texture(2)]],
     sampler Sampler0 [[sampler(0)]], sampler Sampler1 [[sampler(1)]], sampler Sampler2 [[sampler(2)]],
-    sampler FogSampler [[sampler(3)]]) {
+    FogTextures<3> fogTextures) {
     const float4 color = ApplyTextures<false, true>(input, constants, Texture0, Texture1, Texture2, Sampler0, Sampler1,
         Sampler2);
-    return CoverageResult(ApplyFogGrid(color, input, constants, fog, FogGrid, FogSampler), constants);
+    return CoverageResult(ApplyFogGrid(color, input, constants, fog, fill, fogTextures), constants);
 }
 
 fragment float4 LegacySingleTextureFragmentFog(LegacyVarying input [[stage_in]],
     constant LegacyFragmentConstants& constants [[buffer(0)]], constant FogSurfaceConstants& fog [[buffer(1)]],
-    texture2d<float> image [[texture(0)]], texture3d<float> grid [[texture(1)]], sampler state [[sampler(0)]],
-    sampler gridState [[sampler(1)]]) {
+    constant FogFillConstants& fill [[buffer(2)]], texture2d<float> image [[texture(0)]],
+    sampler state [[sampler(0)]], FogTextures<1> fogTextures) {
     const float4 color = ApplyTexture<false>(input.color, image, state, input.uv0, constants, 0);
-    return ApplyFogGrid(color, input, constants, fog, grid, gridState);
+    return ApplyFogGrid(color, input, constants, fog, fill, fogTextures);
 }
 
 fragment float4 LegacySingleTextureFragmentAlphaTestFog(LegacyVarying input [[stage_in]],
     constant LegacyFragmentConstants& constants [[buffer(0)]], constant FogSurfaceConstants& fog [[buffer(1)]],
-    texture2d<float> image [[texture(0)]], texture3d<float> grid [[texture(1)]], sampler state [[sampler(0)]],
-    sampler gridState [[sampler(1)]]) {
+    constant FogFillConstants& fill [[buffer(2)]], texture2d<float> image [[texture(0)]],
+    sampler state [[sampler(0)]], FogTextures<1> fogTextures) {
     const float4 color = ApplyTexture<false>(input.color, image, state, input.uv0, constants, 0);
-    return AlphaTestResult(ApplyFogGrid(color, input, constants, fog, grid, gridState), constants);
+    return AlphaTestResult(ApplyFogGrid(color, input, constants, fog, fill, fogTextures), constants);
 }
 
 fragment float4 LegacySingleTextureFragmentCoverageFog(LegacyVarying input [[stage_in]],
     constant LegacyFragmentConstants& constants [[buffer(0)]], constant FogSurfaceConstants& fog [[buffer(1)]],
-    texture2d<float> image [[texture(0)]], texture3d<float> grid [[texture(1)]], sampler state [[sampler(0)]],
-    sampler gridState [[sampler(1)]]) {
+    constant FogFillConstants& fill [[buffer(2)]], texture2d<float> image [[texture(0)]],
+    sampler state [[sampler(0)]], FogTextures<1> fogTextures) {
     const float4 color = ApplyTexture<false>(input.color, image, state, input.uv0, constants, 0);
-    return CoverageResult(ApplyFogGrid(color, input, constants, fog, grid, gridState), constants);
+    return CoverageResult(ApplyFogGrid(color, input, constants, fog, fill, fogTextures), constants);
 }
 
 fragment float4 LegacyWaterFragmentFog(LegacyVarying input [[stage_in]],
     constant LegacyFragmentConstants& constants [[buffer(0)]], constant FogSurfaceConstants& fog [[buffer(1)]],
-    texture2d<float> image [[texture(0)]], texture3d<float> grid [[texture(1)]], sampler state [[sampler(0)]],
-    sampler gridState [[sampler(1)]]) {
+    constant FogFillConstants& fill [[buffer(2)]], texture2d<float> image [[texture(0)]],
+    sampler state [[sampler(0)]], FogTextures<1> fogTextures) {
     const float2 uv = WaterCoordinate(input.uv0.xy / input.uv0.w, constants.Unit[0].w);
     const float4 color = ApplyTexture<false>(input.color, image, state, float4(uv, 0, 1), constants, 0);
-    const float4 result = ApplyFogGrid(color, input, constants, fog, grid, gridState);
+    const float4 result = ApplyFogGrid(color, input, constants, fog, fill, fogTextures);
     if (constants.FogAlpha.y != 0.0f && !AlphaTest(result.a, constants)) {
         discard_fragment();
     }

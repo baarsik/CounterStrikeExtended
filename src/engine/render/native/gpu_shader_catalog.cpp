@@ -66,15 +66,15 @@
     SHADER(LegacySingleTextureFragmentAlphaTest, LegacyFragment, FRAGMENT, 1, 1) \
     SHADER(LegacySingleTextureFragmentCoverage, LegacyFragment, FRAGMENT, 1, 1) \
     SHADER(LegacyWaterFragment, LegacyFragment, FRAGMENT, 1, 1) \
-    SHADER(LegacyFragmentHardwareSamplingFog, LegacyFragment, FRAGMENT, 4, 2) \
-    SHADER(LegacyFragmentAlphaTestHardwareSamplingFog, LegacyFragment, FRAGMENT, 4, 2) \
-    SHADER(LegacyFragmentFog, LegacyFragment, FRAGMENT, 4, 2) \
-    SHADER(LegacyFragmentAlphaTestFog, LegacyFragment, FRAGMENT, 4, 2) \
-    SHADER(LegacyFragmentCoverageFog, LegacyFragment, FRAGMENT, 4, 2) \
-    SHADER(LegacySingleTextureFragmentFog, LegacyFragment, FRAGMENT, 2, 2) \
-    SHADER(LegacySingleTextureFragmentAlphaTestFog, LegacyFragment, FRAGMENT, 2, 2) \
-    SHADER(LegacySingleTextureFragmentCoverageFog, LegacyFragment, FRAGMENT, 2, 2) \
-    SHADER(LegacyWaterFragmentFog, LegacyFragment, FRAGMENT, 2, 2) \
+    SHADER(LegacyFragmentHardwareSamplingFog, LegacyFragment, FRAGMENT, 6, 3) \
+    SHADER(LegacyFragmentAlphaTestHardwareSamplingFog, LegacyFragment, FRAGMENT, 6, 3) \
+    SHADER(LegacyFragmentFog, LegacyFragment, FRAGMENT, 6, 3) \
+    SHADER(LegacyFragmentAlphaTestFog, LegacyFragment, FRAGMENT, 6, 3) \
+    SHADER(LegacyFragmentCoverageFog, LegacyFragment, FRAGMENT, 6, 3) \
+    SHADER(LegacySingleTextureFragmentFog, LegacyFragment, FRAGMENT, 4, 3) \
+    SHADER(LegacySingleTextureFragmentAlphaTestFog, LegacyFragment, FRAGMENT, 4, 3) \
+    SHADER(LegacySingleTextureFragmentCoverageFog, LegacyFragment, FRAGMENT, 4, 3) \
+    SHADER(LegacyWaterFragmentFog, LegacyFragment, FRAGMENT, 4, 3) \
     SHADER(LegacySkyFragmentFog, LegacyFragment, FRAGMENT, 2, 2) \
     SHADER(LegacyFragmentHardwareSamplingSmooth, LegacyFragment, FRAGMENT, 3, 1) \
     SHADER(LegacyFragmentAlphaTestHardwareSamplingSmooth, LegacyFragment, FRAGMENT, 3, 1) \
@@ -105,13 +105,14 @@
     SHADER(SmokeCompositeUsualSamples, SoftSmoke, FRAGMENT, 7, 1) \
     SHADER(SmokeCompositeSingle, SoftSmoke, FRAGMENT, 7, 1) \
     SHADER(SmokeVolumeFog, SoftSmoke, FRAGMENT, 5, 1) \
-    SHADER(SmokeCompositeSamplesFog, SoftSmoke, FRAGMENT, 9, 2) \
-    SHADER(SmokeCompositeUsualSamplesFog, SoftSmoke, FRAGMENT, 9, 2) \
-    SHADER(SmokeCompositeSingleFog, SoftSmoke, FRAGMENT, 9, 2) \
+    SHADER(SmokeCompositeSamplesFog, SoftSmoke, FRAGMENT, 11, 3) \
+    SHADER(SmokeCompositeUsualSamplesFog, SoftSmoke, FRAGMENT, 11, 3) \
+    SHADER(SmokeCompositeSingleFog, SoftSmoke, FRAGMENT, 11, 3) \
     SHADER(FogSkyVertex, VolumetricFog, VERTEX, 0, 1) \
     SHADER(FogSkyDepth, VolumetricFog, FRAGMENT, 0, 0) \
     SHADER(FogVertex, VolumetricFog, VERTEX, 0, 0) \
     SHADER(FogLight, VolumetricFog, FRAGMENT, 3, 1) \
+    SHADER(FogBlocks, VolumetricFog, FRAGMENT, 1, 1) \
     SHADER(FogSum, VolumetricFog, FRAGMENT, 2, 1) \
     SHADER(OcclusionVertex, AmbientOcclusion, VERTEX, 0, 0) \
     SHADER(OcclusionDepthSamples, AmbientOcclusion, FRAGMENT, 1, 1) \
@@ -122,15 +123,15 @@
     SHADER(OcclusionCompositeUsualSamples, AmbientOcclusion, FRAGMENT, 4, 1) \
     SHADER(OcclusionCompositeFirstSample, AmbientOcclusion, FRAGMENT, 4, 1) \
     SHADER(OcclusionCompositeSingle, AmbientOcclusion, FRAGMENT, 4, 1) \
-    SHADER(OcclusionCompositeUsualSamplesFog, AmbientOcclusion, FRAGMENT, 5, 2) \
-    SHADER(OcclusionCompositeFirstSampleFog, AmbientOcclusion, FRAGMENT, 5, 2) \
-    SHADER(OcclusionCompositeSingleFog, AmbientOcclusion, FRAGMENT, 5, 2) \
+    SHADER(OcclusionCompositeUsualSamplesFog, AmbientOcclusion, FRAGMENT, 7, 3) \
+    SHADER(OcclusionCompositeFirstSampleFog, AmbientOcclusion, FRAGMENT, 7, 3) \
+    SHADER(OcclusionCompositeSingleFog, AmbientOcclusion, FRAGMENT, 7, 3) \
     SHADER(BloomVertex, Bloom, VERTEX, 0, 0) \
     SHADER(BloomLampVertex, Bloom, VERTEX, 0, 0) \
     SHADER(BloomFindLampsSamples, Bloom, FRAGMENT, 2, 1) \
     SHADER(BloomFindLampsSingle, Bloom, FRAGMENT, 2, 1) \
-    SHADER(BloomShowLampsSamples, Bloom, FRAGMENT, 4, 2) \
-    SHADER(BloomShowLampsSingle, Bloom, FRAGMENT, 4, 2) \
+    SHADER(BloomShowLampsSamples, Bloom, FRAGMENT, 6, 3) \
+    SHADER(BloomShowLampsSingle, Bloom, FRAGMENT, 6, 3) \
     SHADER(BloomReduce, Bloom, FRAGMENT, 1, 1) \
     SHADER(BloomMix, Bloom, FRAGMENT, 2, 1) \
     SHADER(BloomComposite, Bloom, FRAGMENT, 1, 1)

@@ -53,7 +53,7 @@ code of the client library and the engine with and without a server's fog. `test
 `volumetric_fog` checks what volumetric fog reads from a map (the sun, and the grids of sun and sky) against plain
 traces and values worked out by hand, how fast it stops, broken and costly map data, the limits of matched fog and
 how much of a point is visible through fog. Its `fog_reference.*` holds the formulas in double precision for the tests
-of the GPU.
+of the GPU: the steps that fill the view grid and how a reader finishes the fog in front of a surface.
 
 `volumetric_fog_views` runs the engine's side of volumetric fog (`volumetric_fog.cpp` and the parts of the engine that
 call it) with stand-ins for the renderer and for the work on a map's light: which fog every surface of a view gets, the

@@ -157,9 +157,16 @@ double ReadGrid(const cse::volfog::Grid& grid, Vec place) {
 }
 
 double SliceDepth(int slice) {
-    constexpr double FirstDepth = 0.5;
     const double place = static_cast<double>(slice) / (Slices - 1);
-    return slice == 0 ? FirstDepth : GridDepth * place * place;
+    return GridDepth * place * place;
+}
+
+int SliceBefore(double depth) {
+    int slice = 0;
+    while (slice + 1 < Slices && SliceDepth(slice + 1) <= depth) {
+        ++slice;
+    }
+    return slice;
 }
 
 FogReference::FogReference(const Fog& fog, const cse::volfog::FogMap& map)
@@ -178,17 +185,19 @@ Color FogReference::LightOf(const Ray& ray, double sunShare, double skyShare) co
                                   : MatchedLight(fog, warmth, sunShare, skyShare, toward);
 }
 
-// From one depth to the next.
+void FogReference::Step(const Ray& ray, double from, double to, double sunShare, double skyShare, Sum& sum) const {
+    double share = FlatShare(DensityOf(fog), to);
+    if (fog.kind == Kind::Free) {
+        const Vec middle = ray.eye + ray.direction * ((from + to) / 2.0 / ray.depthPerUnit);
+        share = sum.share * std::exp(-FreeDensity(fog, middle.z) * (to - from) / ray.depthPerUnit);
+    }
+    sum.light = sum.light + LightOf(ray, sunShare, skyShare) * (sum.share - share);
+    sum.share = share;
+}
+
 void FogReference::Step(const Ray& ray, double from, double to, Sum& sum) const {
     const Vec middle = ray.eye + ray.direction * ((from + to) / 2.0 / ray.depthPerUnit);
-    if (fog.kind == Kind::Free) {
-        sum.thickness += FreeDensity(fog, middle.z) * (to - from) / ray.depthPerUnit;
-    } else {
-        sum.thickness = std::pow(DensityOf(fog) * to, 2.0);
-    }
-    const double share = std::exp(-sum.thickness);
-    sum.light = sum.light + LightOf(ray, sun(middle), sky(middle)) * (sum.share - share);
-    sum.share = share;
+    Step(ray, from, to, sun(middle), sky(middle), sum);
 }
 
 Haze FogReference::Finish(const Sum& sum) const {
@@ -222,8 +231,8 @@ void FogReference::AddClosedEnd(const Ray& ray, double surfaceDepth, Sum& sum) c
         const double column = height > 0.0 ? fog.falloff * std::exp(-height / fog.falloff) : fog.falloff - height;
         end = DensityOf(fog) * column / ray.direction.z;
     }
-    sum.thickness += std::min(end, std::max(LargestThickness - sum.thickness, 0.0));
-    const double share = std::exp(-sum.thickness);
+    const double inFront = -std::log(sum.share);
+    const double share = sum.share * std::exp(-std::min(end, std::max(LargestThickness - inFront, 0.0)));
     sum.light = sum.light + LightOf(ray, 1.0, 1.0) * (sum.share - share);
     sum.share = share;
 }
@@ -242,45 +251,51 @@ Haze FogReference::MarchToSky(const Ray& ray, double surfaceDepth, int steps) co
 }
 
 // From the end of the slice before to the given depth.
-void FogReference::Slice(const Ray& ray, int slice, double end, Sum& sum) const {
+void FogReference::Slice(const Ray& ray, int slice, double end, int steps, Sum& sum) const {
     const double start = slice > 0 ? SliceDepth(slice - 1) : 0.0;
-    const double middle = (start + end) / 2.0;
-    Step(ray, start, middle, sum);
-    Step(ray, middle, end, sum);
+    for (int step = 0; step < steps; ++step) {
+        Step(ray, start + (end - start) * step / steps, start + (end - start) * (step + 1) / steps, sum);
+    }
 }
 
-FogReference::Column FogReference::MakeColumn(const Ray& ray) const {
+FogReference::Column FogReference::MakeColumn(const Ray& ray, int stepsPerSlice) const {
     Column column;
     Sum sum;
     for (int slice = 0; slice < Slices; ++slice) {
-        Slice(ray, slice, SliceDepth(slice), sum);
-        column[static_cast<std::size_t>(slice)] = Finish(sum);
+        Slice(ray, slice, SliceDepth(slice), stepsPerSlice, sum);
+        column[static_cast<std::size_t>(slice)] = sum;
     }
     return column;
 }
 
-Haze FogReference::MakeSkySlice(const Ray& ray, double surfaceDepth) const {
+Haze FogReference::MakeSkySlice(const Ray& ray, double surfaceDepth, int stepsPerSlice) const {
     const double depth = std::min(surfaceDepth, GridDepth);
     Sum sum;
     int slice = 0;
     while (slice < Slices && SliceDepth(slice) <= depth) {
-        Slice(ray, slice, SliceDepth(slice), sum);
+        Slice(ray, slice, SliceDepth(slice), stepsPerSlice, sum);
         ++slice;
     }
     if (slice < Slices) {
-        Slice(ray, slice, depth, sum);
+        Slice(ray, slice, depth, stepsPerSlice, sum);
     }
     AddClosedEnd(ray, depth, sum);
     return Finish(sum);
 }
 
-Haze FogReference::ReadColumn(const Column& column, double depth) {
-    const double place = std::sqrt(std::clamp(depth / GridDepth, 0.0, 1.0)) * (Slices - 1);
-    const int first = std::min(static_cast<int>(place), Slices - 2);
-    const double share = place - first;
-    const Haze& near = column[static_cast<std::size_t>(first)];
-    const Haze& far = column[static_cast<std::size_t>(first) + 1];
-    return {Mix(near.light, far.light, share), near.share * (1.0 - share) + far.share * share};
+Haze FogReference::AddRest(Sum sum, const Ray& ray, double depth) const {
+    const double to = std::clamp(depth, 0.0, GridDepth);
+    const double from = SliceDepth(SliceBefore(to));
+    const auto place = [&](double share) {
+        return ray.eye + ray.direction * ((from + (to - from) * share) / ray.depthPerUnit);
+    };
+    // The edges of sunlight are sharp, so it is read twice.
+    Step(ray, from, to, (sun(place(0.25)) + sun(place(0.75))) / 2.0, sky(place(0.5)), sum);
+    return Finish(sum);
+}
+
+Haze FogReference::ReadColumn(const Column& column, const Ray& ray, double depth) const {
+    return AddRest(column[static_cast<std::size_t>(SliceBefore(depth))], ray, depth);
 }
 
 Color FogReference::OverSurface(Color surface, const Haze& haze, double depth) const {

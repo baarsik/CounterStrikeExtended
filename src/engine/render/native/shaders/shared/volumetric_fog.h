@@ -1,7 +1,7 @@
-// The formulas of volumetric fog. The passes of volumetric_fog.{hlsl,metal} fill a grid that follows the view; the fog
-// variants of legacy_fragment.{hlsl,metal} read it. gpu_session.h and volumetric_fog_renderer.h mirror the uniform
-// blocks. A depth is the distance along the view direction, in units. Colours run from 0 to 255, light grids and
-// percentages from 0 to 1.
+// The formulas of volumetric fog. The passes of volumetric_fog.{hlsl,metal} fill a grid that follows the view. The fog
+// variants of legacy_fragment, soft_smoke, ambient_occlusion and bloom read it, all of them through
+// fog_grid.{hlsli,h}. gpu_session.h mirrors the uniform blocks. A depth is the distance along the view direction, in
+// units. Colours run from 0 to 255, light grids and percentages from 0 to 1.
 #ifndef CSE_SHADER_VOLUMETRIC_FOG_H
 #define CSE_SHADER_VOLUMETRIC_FOG_H
 
@@ -16,7 +16,7 @@ struct FogSurfaceConstants {
     float4 spread;   // Tangent of half the width and of half the height, unused, unused
 };
 
-// The uniform block of all passes that fill the grid.
+// The uniform block of all passes that fill the grid, and the third one of everything that reads it at a depth.
 struct FogFillConstants {
     float4 eye;       // w = 1 for free fog and 0 for matched
     float4 forward;   // w = q, how far matched fog follows the light: min(light, 255/max(r, g, b) - 1), at least 0
@@ -31,18 +31,21 @@ struct FogFillConstants {
     float4 sunScale;  // 1/(edge of a cube * number of cubes) for each axis
     float4 skyOrigin; // The same for the sky grid
     float4 skyScale;
-    float4 tiles;     // Columns and rows of the view grid, tiles in a row of an atlas, unused
+    float4 tiles;     // Columns and rows of the view grid, tiles in a row of an atlas, steps in each layer
 };
 
-// Layers 0 to 63 hold the fog up to the depths of FogSliceDepth, the last one the fog in front of the sky. An atlas has
-// one tile for each layer.
+// Layers 0 to 63 hold the sums of a FogAmount up to the depths of FogSliceDepth. The last one holds the finished fog in
+// front of the sky, see FogStored. An atlas has one tile for each layer.
 CSE_CONSTANT float kFogGridDepth = 4096.0f;
-CSE_CONSTANT float kFogFirstDepth = 0.5f;
+CSE_CONSTANT float kFogNearestSky = 0.5f;
 CSE_CONSTANT int kFogSlices = 64;
 CSE_CONSTANT int kFogSkyLayer = 64;
 CSE_CONSTANT float kFogLastSlice = 63.0f;
 CSE_CONSTANT float kFogLayers = 65.0f;
-CSE_CONSTANT int kFogStepsPerSlice = 2;
+// The layers are added up in two passes, first within blocks and then across them. In one pass the last layers would
+// have to read all others. kFogSkyLayer has to be a multiple of the size of a block, which makes the layer of the sky a
+// block of its own.
+CSE_CONSTANT int kFogBlock = 8;
 
 // The target of the sky's depth is cleared to this, the largest value of a half float. It stays where a view shows no
 // surface of the sky.
@@ -84,31 +87,29 @@ float FogLargestShare(float3 start, float3 change, float3 low, float3 high) {
     return saturate(min(shares.x, min(shares.y, shares.z)));
 }
 
+// Where a slice ends. The first one is empty, so the sum in front of a depth always exists.
 float FogSliceDepth(int slice) {
     const float place = float(slice) / kFogLastSlice;
-    return slice == 0 ? kFogFirstDepth : kFogGridDepth * place * place;
+    return kFogGridDepth * place * place;
 }
 
-// Reading the grid ----------------------------------------------------------------------------------------------------
+// Laying the fog over the scene ---------------------------------------------------------------------------------------
 
-// Third coordinate of the texture. Filtering never mixes the last slice with the layer of the sky.
-float FogDepthCoordinate(float depth) {
-    return (sqrt(saturate(depth / kFogGridDepth)) * kFogLastSlice + 0.5f) / kFogLayers;
-}
-
+// From 0 to 1, to the right and down.
 float2 FogViewPlace(float2 pixel, float4 viewport) {
     return (pixel - viewport.xy) * viewport.zw;
 }
 
-float3 FogSurfacePlace(float2 pixel, float depth, FogSurfaceConstants constants) {
-    return float3(FogViewPlace(pixel, constants.viewport), FogDepthCoordinate(depth));
+// In the grid, at the middle of a layer, so that filtering never mixes two layers.
+float3 FogLayerPlace(float2 place, int layer) {
+    return float3(place, (float(layer) + 0.5f) / kFogLayers);
 }
 
 float3 FogSkyPlace(float2 pixel, FogSurfaceConstants constants) {
-    return float3(FogViewPlace(pixel, constants.viewport), (float(kFogSkyLayer) + 0.5f) / kFogLayers);
+    return FogLayerPlace(FogViewPlace(pixel, constants.viewport), kFogSkyLayer);
 }
 
-// Lays the fog over a surface. haze is the grid at FogSurfacePlace; the others are members of LegacyFragmentConstants.
+// Lays the fog over a surface. haze comes from FogBeforeDepth; the others are members of LegacyFragmentConstants.
 // The alpha of the fog color scales what the fog adds, so additive draws with 0 there only lose light.
 float4 FogOverSurface(float4 color, float eyeDepth, float4 haze, float4 fogColor, float4 fog, float4 fogAlpha,
     FogSurfaceConstants constants) {
@@ -205,10 +206,24 @@ int2 FogTexel(int2 cell, int layer, FogFillConstants constants) {
     return cell + int2(tile) * int2(constants.tiles.xy);
 }
 
-// Through the middle of a cell. One unit long along the view direction.
-float3 FogRay(int2 cell, FogFillConstants constants) {
-    const float2 across = (float2(cell) + 0.5f) / constants.tiles.xy * 2.0f - 1.0f;
+// Through a place of the view, as FogViewPlace gives it. One unit long along the view direction.
+float3 FogRayThrough(float2 place, FogFillConstants constants) {
+    const float2 across = place * 2.0f - 1.0f;
     return constants.forward.xyz + constants.right.xyz * across.x - constants.up.xyz * across.y;
+}
+
+// Through the middle of a cell.
+float3 FogRay(int2 cell, FogFillConstants constants) {
+    return FogRayThrough((float2(cell) + 0.5f) / constants.tiles.xy, constants);
+}
+
+// In the light grids of the map, for a place on a ray.
+float3 FogSunPlace(float3 ray, float depth, FogFillConstants constants) {
+    return (constants.eye.xyz + ray * depth - constants.sunOrigin.xyz) * constants.sunScale.xyz;
+}
+
+float3 FogOpenSkyPlace(float3 ray, float depth, FogFillConstants constants) {
+    return (constants.eye.xyz + ray * depth - constants.skyOrigin.xyz) * constants.skyScale.xyz;
 }
 
 float FogScattering(float toward, float forwardness) {
@@ -275,7 +290,12 @@ FogAmount FogStep(float3 ray, float from, float to, float3 light, FogFillConstan
 // Where the ray of a cell ends. nearest is the smallest depth of its neighbours: a cell without a surface of the sky
 // belongs to the picture's edge between sky and wall, where a pixel can still show the sky.
 float FogSkyEnd(float depth, float nearest) {
-    return clamp(depth >= kFogNoSky ? nearest : depth, kFogFirstDepth, kFogGridDepth);
+    return clamp(depth >= kFogNoSky ? nearest : depth, kFogNearestSky, kFogGridDepth);
+}
+
+// The first layer of the block that a layer belongs to. The compiler for Direct3D refuses to divide signed numbers.
+int FogBlockStart(int layer) {
+    return int(uint(layer) / uint(kFogBlock)) * kFogBlock;
 }
 
 // The number of whole slices in front of the sky.
@@ -308,8 +328,8 @@ FogAmount FogWithClosedEnd(FogAmount front, float3 ray, float skyDepth, float ph
     return FogBehind(front, behind, constants);
 }
 
-// What the grid holds. Matched fog: its color in front of a surface. Free fog: the light it adds, below the soft
-// limit, and the share of the light behind it that is left.
+// The finished fog of a sum from the eye on. Matched fog: its color in front of a surface. Free fog: the light it adds,
+// below the soft limit, and the share of the light behind it that is left.
 float4 FogStored(FogAmount amount, FogFillConstants constants) {
     float4 stored;
     if (constants.eye.w != 0.0f) {
@@ -321,6 +341,48 @@ float4 FogStored(FogAmount amount, FogFillConstants constants) {
         stored = float4(amount.light / max(amount.taken, kFogSmallestAmount), 1.0f);
     }
     return stored;
+}
+
+// Reading the grid at a depth -----------------------------------------------------------------------------------------
+
+// The way from the end of the last whole slice in front of a depth to that depth. Whoever reads the grid adds its fog
+// to the sum of the whole slices. Mixing in the slice behind would show light from behind a surface on it, and more or
+// less of that as the slices move with the eye.
+struct FogRest {
+    float3 ray; // From FogRayThrough
+    int slice;
+    float from;
+    float to;
+};
+
+FogRest FogRestBefore(float2 place, float depth, FogFillConstants constants) {
+    FogRest rest;
+    rest.ray = FogRayThrough(place, constants);
+    rest.to = clamp(depth, 0.0f, kFogGridDepth);
+    rest.slice = int(sqrt(rest.to / kFogGridDepth) * kFogLastSlice);
+    rest.from = min(FogSliceDepth(rest.slice), rest.to);
+    return rest;
+}
+
+// A place on that way, from 0 to 1.
+float FogRestDepth(FogRest rest, float share) {
+    return rest.from + share * (rest.to - rest.from);
+}
+
+// Where on that way the light is read. That of the sun has edges and is read twice, a quarter from both ends; that of
+// the sky is read in the middle.
+CSE_CONSTANT float2 kFogRestSun = float2(0.25f, 0.75f);
+CSE_CONSTANT float kFogRestSky = 0.5f;
+
+// The finished fog in front of the depth of a rest: the sum of the whole slices and the way behind them. sum is the
+// grid at the slice of the rest, sun and sky are the light grids at the places above.
+float4 FogBeforeDepth(float4 sum, float2 sun, float sky, FogRest rest, FogFillConstants constants) {
+    FogAmount front;
+    front.light = sum.rgb;
+    front.taken = sum.a;
+    const float3 light = FogLightAt(0.5f * (sun.x + sun.y), sky, FogPhase(rest.ray, constants), constants);
+    const FogAmount behind = FogStep(rest.ray, rest.from, rest.to, light, constants);
+    return FogStored(FogBehind(front, behind, constants), constants);
 }
 
 #endif

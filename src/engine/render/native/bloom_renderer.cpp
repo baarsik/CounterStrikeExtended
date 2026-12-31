@@ -186,6 +186,11 @@ private:
         Extent size;
     };
     enum class Blend { None, Add, OverScene };
+    // The fog in front of the lamps: of the view, and of the scene, which has the grid.
+    struct LampFog {
+        const render::EffectFog& view;
+        const render::SceneFog& scene;
+    };
 
     SDL_GPUGraphicsPipeline* CreatePipeline(GpuShaderId fragment, SDL_GPUTextureFormat target,
         SDL_GPUSampleCount targetSamples, Blend blending) const;
@@ -199,7 +204,7 @@ private:
     // Draws the first triangles of the lamps on black.
     bool DrawLamps(render::GpuSession& session, SDL_GPUGraphicsPipeline* pipeline, const Picture& target,
         std::size_t vertices, const SDL_GPUTextureSamplerBinding* textures, Uint32 textureCount,
-        const BloomConstants& constants, const render::EffectFogConstants* fog, std::string& error) const;
+        const BloomConstants& constants, const LampFog* fog, std::string& error) const;
     // Draws one triangle over a small picture. first is read smoothly; the second source is optional.
     bool DrawPicture(render::GpuSession& session, SDL_GPUGraphicsPipeline* pipeline, const Picture& target,
         const Picture& first, const Picture* second, BloomConstants constants, std::string& error) const;
@@ -215,7 +220,7 @@ private:
     }
 
     SDL_GPUSampler* smooth = nullptr;
-    // Takes the place of the grid in a view without one, whose shader has a slot for it and does not read it.
+    // Takes the place of the three grids in a view without them, whose shader does not read its slots for them.
     SDL_GPUTexture* noGrid = nullptr;
 
     // The color of the lamps before anything is drawn over them.
@@ -392,7 +397,7 @@ bool BloomRenderer::Resources::EnsurePictures(Extent largest, std::string& error
 
 bool BloomRenderer::Resources::DrawLamps(render::GpuSession& session, SDL_GPUGraphicsPipeline* pipeline,
     const Picture& target, std::size_t vertices, const SDL_GPUTextureSamplerBinding* textures, Uint32 textureCount,
-    const BloomConstants& constants, const render::EffectFogConstants* fog, std::string& error) const {
+    const BloomConstants& constants, const LampFog* fog, std::string& error) const {
     SDL_GPUBufferBinding binding{};
     if (!session.UploadEffectVertices(triangles.vertices.data(), vertices * sizeof(LampVertex), binding, error)) {
         return false;
@@ -417,7 +422,7 @@ bool BloomRenderer::Resources::DrawLamps(render::GpuSession& session, SDL_GPUGra
     SDL_BindGPUVertexBuffers(pass.Handle(), 0, &binding, 1);
     SDL_PushGPUFragmentUniformData(command, 0, &constants, sizeof(constants));
     if (fog) {
-        SDL_PushGPUFragmentUniformData(command, 1, fog, sizeof(*fog));
+        render::PushEffectFog(command, fog->view, fog->scene);
     }
     SDL_DrawGPUPrimitives(pass.Handle(), static_cast<Uint32>(vertices), 1, 0, 0);
     return true;
@@ -480,12 +485,12 @@ bool BloomRenderer::Resources::DrawPasses(render::GpuSession& session, const Blo
     }
     const render::GpuEffectAccess access = session.EffectAccess();
     BloomConstants constants = MakeSceneConstants(frame, access, grid);
-    const std::array<SDL_GPUTextureSamplerBinding, 4> textures{{{access.color, smooth}, {access.depth, smooth},
-        {found.texture, smooth},
-        fog.grid ? SDL_GPUTextureSamplerBinding{fog.grid, fog.sampler} : SDL_GPUTextureSamplerBinding{noGrid, smooth}}};
-    const render::EffectFogConstants fogConstants = render::MakeEffectFogConstants(frame.view.fog, fog);
+    const auto fogTextures = render::EffectFogTextures(fog, {noGrid, smooth});
+    const std::array<SDL_GPUTextureSamplerBinding, 6> textures{{{access.color, smooth}, {access.depth, smooth},
+        {found.texture, smooth}, fogTextures[0], fogTextures[1], fogTextures[2]}};
+    const LampFog lampFog{frame.view.fog, fog};
     if (!DrawLamps(session, showLamps, shown, triangles.vertices.size(), textures.data(),
-        static_cast<Uint32>(textures.size()), constants, &fogConstants, error)) {
+        static_cast<Uint32>(textures.size()), constants, &lampFog, error)) {
         return false;
     }
     const Picture* larger = &shown;

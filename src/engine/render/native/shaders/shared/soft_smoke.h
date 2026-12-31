@@ -473,7 +473,7 @@ struct SmokeHaze {
     float share;  // Of the light behind the fog that gets through
 };
 
-// grid is the grid of the view at that depth, which flat fog does not read.
+// grid is the finished fog that ReadFog gives for that depth. Flat fog does without it.
 SmokeHaze SmokeHazeAt(float depth, float4 grid, SmokeFogConstants fog) {
     SmokeHaze haze;
     if (fog.kind.x == kSmokeFreeFog) {

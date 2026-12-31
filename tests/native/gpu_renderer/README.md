@@ -94,9 +94,10 @@ as an unready drawable. A frame that finds no drawable ready leaves its turn to 
 screen nor the keyboard.
 `<driver>-fog-shader-*` draws with a grid of volumetric fog. Draws without a mark, or without a grid, have to stay the
 same to the last bit and cost the same; a grid of the server's own color has to give today's flat fog exactly for each
-fragment shader and sample count. The other cases compare places, sky, additive draws and the passes that fill a grid
-with the reference of `../volumetric_fog`. Debug builds leave out the pixels where two triangles meet for masked
-surfaces with MSAA: there the Metal driver treats shaders that were not optimized differently.
+fragment shader and sample count. The other cases compare places, sky, additive draws, the way from the last whole slice
+to a surface (`rest`) and the passes that fill a grid with the reference of `../volumetric_fog`. Debug builds leave out
+the pixels where two triangles meet for masked surfaces with MSAA: there the Metal driver treats shaders that were not
+optimized differently.
 `<driver>-smooth-light-*` draws with noise and smooth light. Draws without a mark, and those that never change, have to
 stay the same to the last bit and cost the same.
 `<driver>-mesh-pages` counts both GPU and transfer-buffer ownership/capacity.
@@ -185,6 +186,7 @@ OpenGL is checked separately in the game.
 | `<driver>-smoke-fog` | The limits of the pictures without fog in flat, matched and free fog, against the calculated light of the smoke in fog: near, inside, above, from far away and from beyond the end of the fog's grid, one cloud over the rim of another, figures between two clouds in strong fog, and views in a part of the picture, at one and four samples. The scene behind the smoke stays plain |
 | `<driver>-smoke-fog-edges` | Two clouds, one far behind the other: fog adds at most 5 levels to a step between two neighbouring pixels, so the rim of the near one, which hides nothing yet, shows no edge |
 | `<driver>-smoke-fog-cover` | Smoke without light of its own over a white scene looks the same in every fog as without fog, so fog does not change how much it hides. At most 10 values in a million may be one level brighter |
+| `<driver>-smoke-fog-light` | Smoke between two slices of the fog's grid: sunlit air behind it does not change it, and sunlit air between the slice and the smoke changes it by 8 levels or more |
 | `<driver>-smoke-fog-changes` | Fog costs one texture and no pass, only while there is fog and smoke; without fog the picture stays byte for byte. A missing grid, one that comes, changes its quality or goes with the map, a failing texture, which only costs the smoke its hue, two views with different fogs in one command buffer and another size |
 | `<driver>-occlusion-single`, `-occlusion-multisample` | Ambient occlusion over a hall with crates, stairs, a slope, posts and pickets thinner than a pixel, at 1366x768 and both qualities, against the picture that the reference of [ambient_occlusion](../ambient_occlusion) calculates from the scene's depth samples: 99.9 percent of the shaded pixels within 1 level, none off by more than 3, and a mean error of at most 0.03 levels. These and the pictures of the next four cases also check that no pixel gets brighter, and that alpha and every pixel outside the view stay byte for byte |
 | `<driver>-occlusion-sample-counts` | The same with two and eight samples, where the backend can read their depth |
@@ -195,6 +197,7 @@ OpenGL is checked separately in the game.
 | `<driver>-occlusion-darkest` | The effect has the strength of the reference. At full strength the darkest corners lose 35 percent of their light and no pixel more, and strength 0 changes nothing |
 | `<driver>-occlusion-passes` | A view costs four passes, and a copy with one sample. With more samples it costs a fifth pass, unless the scene has been resolved already, and the picture is the same |
 | `<driver>-occlusion-fog` | Full strength in flat, matched and free fog, usual and dense, against the calculated picture within 1 level and against walls that were shaded before the fog within 2.25. Without regard to the fog, the shade would miss them by 2.5 or more. Pixels that show nothing but fog keep their color, and none gets brighter by more than 1 level |
+| `<driver>-occlusion-fog-light` | A wall with crates between two slices of the fog's grid, once in dark and once in partly sunlit air: the light in the air adds the same with the shade as without, within 4 levels. Light behind the wall adds nothing |
 | `<driver>-occlusion-fog-changes` | Matched fog without a grid counts as flat fog, a grid can come and go, only the fog that needs it reads it, and two views in different fog do not disturb each other. Fog costs no pass |
 | `<driver>-occlusion-memory` | The textures that the renderer keeps for each size, sample count, quality and scene format, and none after its release |
 | `<driver>-occlusion-lifetime` | A failure of each texture, pipeline and shader leaves the renderer not ready, unusable frames are refused with a reason, a draw that fails leaves the scene as it was, and qualities, sizes, sample counts and devices can change |
@@ -214,22 +217,25 @@ OpenGL is checked separately in the game.
 | `<driver>-bloom-large-lamps` | A lamp that fills most of the view, behind things of several sizes, and two such lamps behind each other, against the reference. A hundred behind each other give the picture of the nearest one, byte for byte |
 | `<driver>-bloom-entering` | While a view turns, small, round and large lamps behind a wall come into it. The glow of a lamp in sight changes by at most 5 levels from picture to picture. It stays, except beside the large ones, which need so much that it has to fade |
 | `<driver>-bloom-new-view` | A lamp that is fading looks in a new view, after a view of strength 0 and after one that is too small as in the first view of all, byte for byte |
-| `<driver>-bloom-fog` | Flat, matched and free fog against the reference, the last two with a grid and without. Fog takes its share of the glow, and thick bright fog leaves none |
+| `<driver>-bloom-fog` | Flat, matched and free fog against the reference, the last two with a grid and without. The slices of the grid hold sums, so a glow that skips the rest of the way or the soft limit differs. Fog takes its share of the glow, and thick bright fog leaves none |
 | `<driver>-bloom-unchanged` | Strength 0, a view without lamps, lamps that are out of sight, narrower than a pixel or no polygon, and lamps that are switched off leave every byte as it is. All but the last also draw, copy and create nothing |
 | `<driver>-bloom-scene-continues` | What is drawn after the glow covers it, and two views in one frame keep their own lamps |
 | `<driver>-bloom-passes` | Finding the lamps costs one pass and drawing the glow ten, and each uploads its triangles once. With more samples each costs another pass, unless the scene has been resolved already, and the picture is the same |
 | `<driver>-bloom-memory` | Eleven textures with at most 11 MiB for each size and sample count, more only for views wider than 16:9 and never more than 32 MiB, and none after the release of the renderer |
 | `<driver>-bloom-lifetime` | A failure of each texture, pipeline and shader leaves the renderer without a glow and the scene as it was, unusable frames are refused with a reason, a glow needs the lamps of its own view, and sizes, sample counts and devices can change |
-| `<driver>-fog-grid` | The grid that `VolumetricFogRenderer` fills, layer for layer, against the one that the reference of [volumetric_fog](../volumetric_fog) calculates: light within 1 level, its share within 0.002 |
+| `<driver>-fog-grid` | The grid that `VolumetricFogRenderer` fills, layer for layer, against the one that the reference of [volumetric_fog](../volumetric_fog) calculates: light within 1 level, its share within 0.002. The slices hold sums and only the layer of the sky holds finished fog |
 | `<driver>-fog-pictures` | Matched and free fog in five views of the test map, at both qualities: 99.9 percent of the pixels within 1 level of the calculated grid. Flat fog too, against its formula. Floors and walls pass the eye there, so their depth has to be right although some of their corners lie behind it |
 | `<driver>-fog-values` | The same for 24 fogs with any values that a server can send, and suns of any color |
-| `<driver>-fog-march` | How far the grid is from a march with 512 steps |
+| `<driver>-fog-march` | How far the grid is from a march with 512 steps: 99.9 percent of the pixels within 0.9 levels in matched and 2 in free fog at High, and free fog within 2.9 at Low |
+| `<driver>-fog-behind-walls` | A dark hall that ends at a wall with sunlit air directly behind it looks the same to the last bit as one with dark air there, for walls at, between and just in front of the slices of the grid |
+| `<driver>-fog-open-air` | Evenly lit air within 1 level of the march, at the same depths and beyond the last slice |
+| `<driver>-fog-motion` | Points of a ceiling with sunlit air above it while the eye walks and turns in small steps: how far each is from the march may hardly change over 24 pictures, in matched fog at High and in free fog |
 | `<driver>-fog-last-slice` | Surfaces around the last slice and far behind it, without a jump and without the fog of the sky |
 | `<driver>-fog-viewports`, `-fog-changes` | Views in a part of the scene and beyond its edges; another size, another quality and two views in one frame |
 | `<driver>-fog-no-sun`, `-fog-no-sky`, `-fog-closed-end` | Maps without sun, views and maps without surfaces of the sky, and the air behind the sky for rising and falling rays |
 | `<driver>-fog-large-map` | A light grid that does not fit into one upload |
 | `<driver>-fog-failures`, `-fog-lifetime` | Every failed allocation and unusable frame is refused with a reason, and the renderer can start, stop and change its map |
-| `<driver>-fog-memory` | The textures of a view take 8.7 MB at High and 3.9 MB at Low, exist only while a map with fog is on, and name the color that a pass clears them to for Direct3D 12 |
+| `<driver>-fog-memory` | The textures of a view take 24.1 MB at High and 8.7 MB at Low, exist only while a map with fog is on, and name the color that a pass clears them to for Direct3D 12 |
 | `<driver>-fog-shader-noise` | Noise and smooth light over fog from the grid look as over flat fog of the same color: at most one value in a hundred is one level off. Surfaces with software borders get none, the sky gets noise |
 | `<driver>-smooth-light-untouched` | Unmarked draws, and marked ones that are blended, without depth test or color, lines or with software borders, stay byte for byte at each sample count and cost the same. They create no shader |
 | `<driver>-smooth-light-shaders` | Noise changes colors by at most one level in each fragment shader, keeps alpha and the alpha test, and costs no draw, pass, copy or binding |

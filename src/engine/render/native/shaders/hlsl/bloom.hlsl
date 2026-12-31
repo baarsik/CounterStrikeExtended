@@ -1,5 +1,6 @@
 // The passes of bloom in the order in which bloom_renderer.cpp draws them. shared/bloom.h has the formulas.
 #include "bindings.hlsli"
+#include "fog_grid.hlsli"
 #include "../shared/bloom.h"
 
 cbuffer BloomFragmentConstants : register(b0, space3) {
@@ -8,6 +9,10 @@ cbuffer BloomFragmentConstants : register(b0, space3) {
 
 cbuffer BloomFogFragmentConstants : register(b1, space3) {
     SmokeFogConstants fog;
+};
+
+cbuffer BloomFogRestConstants : register(b2, space3) {
+    FogFillConstants fogFill;
 };
 
 // One triangle that covers the target; the scissor selects the part.
@@ -40,7 +45,7 @@ CSE_TEXTURE(Scene, 0, space2);
 CSE_TEXTURE_TYPED(Texture2DMS<float>, SceneDepthSamples, 1, space2);
 CSE_TEXTURE_TYPED(Texture2D<float>, SceneDepth, 1, space2);
 CSE_TEXTURE(Found, 2, space2);
-CSE_TEXTURE_TYPED(Texture3D<float4>, FogGrid, 3, space2);
+CSE_FOG_TEXTURES(FogGrid, 3, 4, 5);
 
 BloomLamp LampOf(BloomLampVarying input) {
     BloomLamp lamp;
@@ -119,8 +124,7 @@ float4 LightOf(float2 position, BloomLamp lamp, float4 found, BloomSight finishe
         float4 grid = float4(0.0f, 0.0f, 0.0f, 1.0f);
         [branch] if (fog.kind.x == kSmokeMatchedFog || fog.kind.x == kSmokeFreeFog) {
             const float2 place = u.scene.xy + position * u.lamps.x;
-            grid = FogGrid.SampleLevel(FogGridSampler,
-                float3(FogViewPlace(place, fog.viewport), FogDepthCoordinate(depth)), 0.0f);
+            grid = ReadFog(FogViewPlace(place, fog.viewport), depth, CSE_FOG_TEXTURE_ARGUMENTS(FogGrid), fogFill);
         }
         light = BloomLight(early, SmokeHazeAt(depth, grid, fog)) *
             (clear * BloomThroughSmoke(finished.color.w) * finished.shown * BloomCoverage(lamp, u) *

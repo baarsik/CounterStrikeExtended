@@ -3,6 +3,7 @@
 // upper left corner on.
 // Where a view has fog, the entries that end in Fog take the place of the others. They cover the scene in the same way
 // and only calculate the light of the smoke differently.
+#include "fog_grid.h"
 #include "../shared/soft_smoke.h"
 
 static_assert(sizeof(SmokeConstants) == 144, "Smoke uniform layout");
@@ -243,8 +244,7 @@ struct NoFog {
 
 struct FogSource {
     texture2d<float> visible [[texture(7)]];
-    texture3d<float> grid [[texture(8)]];
-    sampler gridSampler [[sampler(8)]];
+    FogTextures<8> textures;
 };
 
 struct ViewFog {
@@ -252,6 +252,7 @@ struct ViewFog {
 
     FogSource source;
     constant SmokeFogConstants& constants;
+    constant FogFillConstants& fill;
 
     // From the texels that ReadCorners takes.
     float VisibleDepth(float2 place, SmokeCorners corners, float4 shares, float depth,
@@ -269,9 +270,8 @@ struct ViewFog {
         constant SmokeConstants& u) const {
         float4 grid = float4(0.0f, 0.0f, 0.0f, 1.0f);
         if (constants.kind.x != kSmokeFlatFog) {
-            const float3 gridPlace = float3(FogViewPlace(place + u.viewport.xy, constants.viewport),
-                FogDepthCoordinate(visibleDepth));
-            grid = source.grid.sample(source.gridSampler, gridPlace, level(0.0f));
+            grid = ReadFog(FogViewPlace(place + u.viewport.xy, constants.viewport), visibleDepth, source.textures,
+                fill);
         }
         return SmokeOverFoggedScene(transmission, shading, SmokeHazeAt(visibleDepth, grid, constants));
     }
@@ -307,11 +307,12 @@ fragment float4 SmokeCompositeSingle(SmokeVarying input [[stage_in]], constant S
 }
 
 fragment float4 SmokeCompositeSingleFog(SmokeVarying input [[stage_in]], constant SmokeConstants& u [[buffer(0)]],
-    constant SmokeFogConstants& fog [[buffer(1)]], PuffSource source, texture2d<float> depthRange [[texture(4)]],
-    texture2d<float> smoke [[texture(5)]], depth2d<float> sceneDepth [[texture(6)]], FogSource fogSource) {
+    constant SmokeFogConstants& fog [[buffer(1)]], constant FogFillConstants& fill [[buffer(2)]], PuffSource source,
+    texture2d<float> depthRange [[texture(4)]], texture2d<float> smoke [[texture(5)]],
+    depth2d<float> sceneDepth [[texture(6)]], FogSource fogSource) {
     const float depth = SmokeEyeDepth(sceneDepth.read(uint2(input.position.xy)), u.depthRange);
     return SmokeBefore(depth, input.position.xy - u.viewport.xy, u, source, depthRange, smoke,
-        ViewFog{fogSource, fog});
+        ViewFog{fogSource, fog, fill});
 }
 
 struct SmokeSamples {
@@ -360,17 +361,17 @@ fragment SmokeSamples SmokeCompositeUsualSamples(SmokeVarying input [[stage_in]]
 }
 
 fragment SmokeSamples SmokeCompositeSamplesFog(SmokeVarying input [[stage_in]],
-    constant SmokeConstants& u [[buffer(0)]], constant SmokeFogConstants& fog [[buffer(1)]], PuffSource source,
-    texture2d<float> depthRange [[texture(4)]], texture2d<float> smoke [[texture(5)]],
-    depth2d_ms<float> sceneDepth [[texture(6)]], FogSource fogSource) {
+    constant SmokeConstants& u [[buffer(0)]], constant SmokeFogConstants& fog [[buffer(1)]],
+    constant FogFillConstants& fill [[buffer(2)]], PuffSource source, texture2d<float> depthRange [[texture(4)]],
+    texture2d<float> smoke [[texture(5)]], depth2d_ms<float> sceneDepth [[texture(6)]], FogSource fogSource) {
     return CoverSamples(input.position.xy, int(u.right.w), u, source, depthRange, smoke, sceneDepth,
-        ViewFog{fogSource, fog});
+        ViewFog{fogSource, fog, fill});
 }
 
 fragment SmokeSamples SmokeCompositeUsualSamplesFog(SmokeVarying input [[stage_in]],
-    constant SmokeConstants& u [[buffer(0)]], constant SmokeFogConstants& fog [[buffer(1)]], PuffSource source,
-    texture2d<float> depthRange [[texture(4)]], texture2d<float> smoke [[texture(5)]],
-    depth2d_ms<float> sceneDepth [[texture(6)]], FogSource fogSource) {
+    constant SmokeConstants& u [[buffer(0)]], constant SmokeFogConstants& fog [[buffer(1)]],
+    constant FogFillConstants& fill [[buffer(2)]], PuffSource source, texture2d<float> depthRange [[texture(4)]],
+    texture2d<float> smoke [[texture(5)]], depth2d_ms<float> sceneDepth [[texture(6)]], FogSource fogSource) {
     return CoverSamples(input.position.xy, kSmokeUsualSamples, u, source, depthRange, smoke, sceneDepth,
-        ViewFog{fogSource, fog});
+        ViewFog{fogSource, fog, fill});
 }

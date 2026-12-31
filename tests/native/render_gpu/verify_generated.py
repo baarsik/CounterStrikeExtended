@@ -20,6 +20,7 @@ FOG_SURFACE_BYTES = 64
 FOG_FILL_BYTES = 224
 OCCLUSION_BYTES = 96
 BLOOM_BYTES = 96
+FOG_GRIDS = ['3D', '3D', '3D']  # Of the view, of the sun and of the sky, as fog_grid.hlsli declares them
 
 # Component counts of the vertex attributes in location order, as the pipelines in gpu_session.cpp and
 # radar_renderer_gpu_resources.cpp declare them.
@@ -73,15 +74,15 @@ def uniform_blocks(entry):
     if entry.startswith('Legacy'):
         if entry.endswith('Vertex'):
             return [LEGACY_VERTEX_BYTES]
-        return [LEGACY_FRAGMENT_BYTES, FOG_SURFACE_BYTES] if entry.endswith('Fog') else [LEGACY_FRAGMENT_BYTES]
+        return [LEGACY_FRAGMENT_BYTES, FOG_SURFACE_BYTES, FOG_FILL_BYTES]
     if entry.startswith('Smoke'):
-        return [SMOKE_BYTES, SMOKE_FOG_BYTES]
+        return [SMOKE_BYTES, SMOKE_FOG_BYTES, FOG_FILL_BYTES]
     if entry.startswith('Fog'):
         return [FOG_FILL_BYTES]
     if entry.startswith('Occlusion'):
-        return [OCCLUSION_BYTES, SMOKE_FOG_BYTES]
+        return [OCCLUSION_BYTES, SMOKE_FOG_BYTES, FOG_FILL_BYTES]
     if entry.startswith('Bloom'):
-        return [BLOOM_BYTES, SMOKE_FOG_BYTES]
+        return [BLOOM_BYTES, SMOKE_FOG_BYTES, FOG_FILL_BYTES]
     return [BLIT_BYTES] if entry.startswith('Blit') else [EFFECT_BYTES]
 
 
@@ -278,24 +279,26 @@ def expected_bindings(stage, samplers, uniforms, combined):
 
 
 def expected_dimensions(entry, samplers):
-    """The view grid stands behind the textures of a surface, the grids of the map in the first two slots.
+    """The view grid and the two light grids of the map stand in the last three slots of everything that reads fog.
 
-    Ambient occlusion reads the depth of the scene in the first slot and in fog the view grid in the last. The passes that
-    draw the lamps of bloom read the depth in the second slot and the view grid in the fourth.
+    The sky reads the view grid alone, and the pass that lights the view grid has the grids of the map in its first two
+    slots. Ambient occlusion reads the depth of the scene in the first slot, the lamps of bloom in the second.
     """
     if entry == 'FogLight':
         return ['3D', '3D', '2D']
-    if entry.startswith('Legacy') and entry.endswith('Fog'):
+    if entry == 'LegacySkyFragmentFog':
         return ['2D'] * (samplers - 1) + ['3D']
+    if entry.startswith('Legacy') and entry.endswith('Fog'):
+        return ['2D'] * (samplers - len(FOG_GRIDS)) + FOG_GRIDS
     if entry.startswith('Occlusion'):
         dimensions = ['2D'] * samplers
         if 'Sample' in entry:
             dimensions[0] = '2DMS'
         if entry.endswith('Fog'):
-            dimensions[-1] = '3D'
+            dimensions[-len(FOG_GRIDS):] = FOG_GRIDS
         return dimensions
     if entry.startswith('Bloom') and 'Lamps' in entry:
-        return ['2D', '2DMS' if entry.endswith('Samples') else '2D', '2D', '3D'][:samplers]
+        return ['2D', '2DMS' if entry.endswith('Samples') else '2D', '2D', *FOG_GRIDS][:samplers]
     return ['2D'] * samplers
 
 
@@ -311,7 +314,7 @@ def check_common(entry, info, row, combined):
     if entry.startswith(('Legacy', 'Fog', 'Occlusion', 'Bloom')):
         assert info['dimensions'] == expected_dimensions(entry, samplers), (entry, info['dimensions'])
     if entry.startswith('SmokeComposite') and entry.endswith('Fog'):
-        assert info['dimensions'][-1] == '3D', (entry, info['dimensions'])
+        assert info['dimensions'][-len(FOG_GRIDS):] == FOG_GRIDS, (entry, info['dimensions'])
 
 
 def check_locations(entry, elements, expected):
@@ -372,7 +375,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.parse_args()
     rows = catalog()
-    assert len(rows) == 83, 'could not read the catalog'
+    assert len(rows) == 84, 'could not read the catalog'
     print('PASS', verify_dxbc(rows), 'DXBC and', verify_spirv(rows), 'SPIR-V modules match the catalog')
 
 

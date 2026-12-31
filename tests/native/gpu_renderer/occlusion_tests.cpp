@@ -2,6 +2,7 @@
 // the passes must not do: brighten a pixel, change the depth, touch pixels outside the view or leave half a picture.
 #include "ambient_occlusion_renderer.h"
 #include "depth_read.h"
+#include "fog_volumes.h"
 #include "session_fixture.h"
 #include "volumetric_fog_renderer.h"
 
@@ -1014,8 +1015,8 @@ const std::vector<FogCase> kFogCases{{"flat", ServerFog(Kind::Matched, {{255, 17
     {"flat-dense", ServerFog(Kind::Matched, {{200, 190, 170}}, 10000), false},
     {"matched", ServerFog(Kind::Matched, {{120, 140, 200}}, 1500), true},
     {"matched-dense", ServerFog(Kind::Matched, {{120, 140, 200}}, 10000), true},
-    {"free", ServerFog(Kind::Free, {{150, 190, 140}}, 500), true},
-    {"free-dense", ServerFog(Kind::Free, {{90, 100, 140}}, 1000), true}};
+    {"free", ServerFog(Kind::Free, {{150, 190, 140}}, 700), true},
+    {"free-dense", ServerFog(Kind::Free, {{110, 125, 175}}, 1000), true}};
 
 // As the engine describes it. Without the grid it is the flat fog that takes its place.
 EffectFog DescribeFog(const FogCase& fogCase) {
@@ -1050,12 +1051,14 @@ FogOfView MakeFog(const FogCase& fogCase, const Camera& camera) {
         auto known = std::make_shared<std::optional<fog_test::FogReference::Column>>();
         return [=](double depth) {
             constexpr double kSmallestHaze = 0.001;
+            const Vec toward = camera.look.Direction(column + 0.5, row + 0.5);
+            const double length = Length(toward);
+            const fog_test::Ray ray{camera.look.eye, toward * (1 / length), 1 / length};
             if (!*known) {
-                const Vec ray = camera.look.Direction(column + 0.5, row + 0.5);
-                const double length = Length(ray);
-                *known = reference->MakeColumn({camera.look.eye, ray * (1 / length), 1 / length});
+                // Low adds up the light in fewer steps, which makes no difference worth another picture.
+                *known = reference->MakeColumn(ray, fog_test::HighSteps);
             }
-            const fog_test::Haze haze = fog_test::FogReference::ReadColumn(**known, depth);
+            const fog_test::Haze haze = reference->ReadColumn(**known, ray, depth);
             const bool isFree = fog.kind == Kind::Free;
             const double scale = isFree ? 1 / std::max(1 - haze.share, kSmallestHaze) : 1;
             return occlusion_test::Haze{{{haze.light.r * scale, haze.light.g * scale, haze.light.b * scale}},
@@ -1219,6 +1222,81 @@ void PicturesInFog() {
     std::printf("%zu pixels show nothing but fog\n", hidden);
     Require(hidden >= kLeastHidden, "Too few pixels show nothing but fog");
     Require(passes, "The shade in fog differs too much from the calculated one");
+}
+
+// A wall with crates between two slices of the grid, in dark air that is lit from somewhere on. The shade darkens the
+// wall and not the fog, so the light in the air has to add the same with the shade as without.
+void LightInFog() {
+    constexpr int kWidth = 320;
+    constexpr int kHeight = 240;
+    constexpr int kSlice = 28; // Near enough for the whole shade.
+    constexpr double kThickness = 20;
+    constexpr double kCrate = 40;
+    constexpr double kStep = 64;
+    constexpr int kCratesAtEachSide = 4;
+    constexpr double kFieldOfView = 30;
+    constexpr double kFarAway = 1000;
+    constexpr int kVisible = 50; // Levels
+    constexpr int kLeastShade = 10;
+    constexpr int kRounding = 4; // Up to one level in each of the four pictures: of the samples and of their mean.
+    const FogCase fogCase{"free", SunnyFog(), true};
+    FogOfView fog;
+    fog.frame = DescribeFog(fogCase);
+    Solids solids;
+    solids.Add(occlusion_test::MakeBox({0, -kFarAway, -kFarAway}, {kThickness, kFarAway, kFarAway}));
+    for (int row = -kCratesAtEachSide; row <= kCratesAtEachSide; ++row) {
+        for (int column = -kCratesAtEachSide; column <= kCratesAtEachSide; ++column) {
+            const Vec corner{-kThickness, kStep * column, kStep * row};
+            solids.Add(occlusion_test::MakeBox(corner, corner + Vec{kThickness, kCrate, kCrate}));
+        }
+    }
+    GpuSession session;
+    CHECK(OpenSession(session, nullptr, error));
+    AmbientOcclusionRenderer renderer;
+    VolumetricFogRenderer fogRenderer;
+    for (const std::uint32_t samples : {1u, kMultisample}) {
+        CHECK(session.Resize(kWidth, kHeight, samples, error));
+        CHECK(Prepare(renderer, session));
+        CHECK(fogRenderer.Prepare(session, error));
+        for (const LitAir& air : LightBetweenSlices(kSlice, kThickness)) {
+            const Camera camera = MakeCamera({"wall", {-air.thing, 0, 0}, {0, 0, 0}, kFieldOfView}, kWidth, kHeight,
+                samples);
+            for (const OcclusionQuality quality : kQualities) {
+                Shading shading = quality;
+                shading.strength = 1;
+                shading.fog = &fog;
+                std::array<Picture, 2> plain;
+                std::array<Picture, 2> shaded;
+                for (const bool lit : {false, true}) {
+                    CHECK(fogRenderer.SetMap(session, MapLitBehind(air.light - air.thing, lit), error));
+                    FillGrid(session, fogRenderer, fogCase.fog, camera, quality);
+                    CHECK(session.Render(DrawScene(solids, camera, {BrushColor, SmoothColor::Off, fog.frame}), error));
+                    plain[lit] = ReadPicture(session);
+                    Shade(session, renderer, camera, shading);
+                    shaded[lit] = ReadPicture(session);
+                }
+                int light = 0;
+                int shade = 0;
+                int miss = 0;
+                for (std::size_t offset = 0; offset < plain[0].size(); ++offset) {
+                    const int added = int(plain[1][offset]) - int(plain[0][offset]);
+                    const int addedInShade = int(shaded[1][offset]) - int(shaded[0][offset]);
+                    light = std::max(light, std::abs(added));
+                    shade = std::max(shade, int(plain[0][offset]) - int(shaded[0][offset]));
+                    miss = std::max(miss, std::abs(addedInShade - added));
+                }
+                const std::string name = std::to_string(samples) + "x, " + NameOf(quality) + ", " + air.name;
+                std::printf("%s: %d levels of light, %d of shade, the light is off by %d in the shade\n",
+                    name.c_str(), light, shade, miss);
+                Require(shade >= kLeastShade, name + ": there is too little shade");
+                Require(air.shows ? light >= kVisible : light == 0, name + ": the wall has the wrong fog");
+                Require(miss <= kRounding, name + ": the shade has the wrong fog");
+            }
+        }
+    }
+    renderer.Release();
+    fogRenderer.Release(session);
+    session.Shutdown();
 }
 
 // The grid can be missing, come and go, and every view has fog of its own. Fog costs no pass.
@@ -1486,7 +1564,7 @@ struct Mode {
     void (*run)();
 };
 
-constexpr std::array<Mode, 13> kModes{{
+constexpr std::array<Mode, 14> kModes{{
     {"single", SinglePicture},
     {"multisample", MultisamplePicture},
     {"sample-counts", OtherSampleCounts},
@@ -1497,6 +1575,7 @@ constexpr std::array<Mode, 13> kModes{{
     {"darkest", Darkest},
     {"passes", Passes},
     {"fog", PicturesInFog},
+    {"fog-light", LightInFog},
     {"fog-changes", ChangesInFog},
     {"memory", Memory},
     {"lifetime", Lifetime},

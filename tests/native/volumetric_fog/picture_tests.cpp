@@ -279,9 +279,12 @@ FogReference RoughReference(const Fog& fog, Random& random) {
 }
 
 void ViewGrid(Checks& checks) {
-    Near(checks, "depth of slice 0", fog_test::SliceDepth(0), 0.5, 0.0);
+    Near(checks, "depth of slice 0", fog_test::SliceDepth(0), 0.0, 0.0);
     Near(checks, "depth of slice 1", fog_test::SliceDepth(1), 4096.0 / 3969.0, 1.0e-12);
     Near(checks, "depth of slice 63", fog_test::SliceDepth(63), 4096.0, 0.0);
+    checks.True("slices in front of a depth", fog_test::SliceBefore(0.0) == 0 && fog_test::SliceBefore(1.0) == 0 &&
+        fog_test::SliceBefore(fog_test::SliceDepth(9)) == 9 &&
+        fog_test::SliceBefore(fog_test::SliceDepth(9) - 0.01) == 8 && fog_test::SliceBefore(9000.0) == 63);
 
     // Two cubes along x with 0 and 255. Their middles are at 16 and 48.
     cse::volfog::Grid grid;
@@ -301,33 +304,45 @@ void ViewGrid(Checks& checks) {
     for (const Kind kind : {Kind::Matched, Kind::Free}) {
         const std::string name = kind == Kind::Free ? "free: " : "matched: ";
         const FogReference reference = RoughReference(MakeFog(kind, 500), random);
+        constexpr double Close = 1.0e-6; // Units from the end of a slice.
+        constexpr int ManySteps = 2000;
         double slices = 0.0;
         double between = 0.0;
+        double share = 0.0;
         double sky = 0.0;
         for (int index = 0; index < 50; ++index) {
             const Ray ray = RandomRay(random);
-            const FogReference::Column column = reference.MakeColumn(ray);
+            const FogReference::Column column = reference.MakeColumn(ray, fog_test::HighSteps);
             const auto difference = [](const Haze& a, const Haze& b) {
                 return std::max({std::fabs(a.light.r - b.light.r), std::fabs(a.light.g - b.light.g),
                     std::fabs(a.light.b - b.light.b), 255.0 * std::fabs(a.share - b.share)});
             };
             const int slice = random.Below(fog_test::Slices - 2) + 1;
             const double depth = fog_test::SliceDepth(slice);
-            const Haze& at = column[static_cast<std::size_t>(slice)];
-            const Haze& next = column[static_cast<std::size_t>(slice) + 1];
-            slices = std::max(slices, difference(FogReference::ReadColumn(column, depth), at));
-            // Halfway between two slices, counted in square roots of the depth.
-            const double halfway = fog_test::GridDepth * std::pow((slice + 0.5) / 63.0, 2.0);
-            const Haze middle = FogReference::ReadColumn(column, halfway);
-            between = std::max(between, std::fabs(middle.light.g - (at.light.g + next.light.g) / 2.0));
+            // Just in front of the end of a slice the rest of the way is all of that slice, and behind it nothing.
+            const Haze at = reference.ReadColumn(column, ray, depth);
+            const Haze before = reference.ReadColumn(column, ray, depth - Close);
+            const double way = depth - fog_test::SliceDepth(slice - 1);
+            slices = std::max(slices, difference(at, reference.ReadColumn(column, ray, depth + Close)));
+            // Over a short way the few reads of the rest find nearly the same light as the steps of the grid.
+            constexpr double ShortWay = 32.0;
+            if (way < ShortWay) {
+                between = std::max(between, difference(at, before));
+            }
+            // T does not depend on the light, so there the steps of the grid and the rest have to agree.
+            const double halfway = fog_test::SliceDepth(slice) - way / 2.0;
+            share = std::max(share, std::fabs(reference.ReadColumn(column, ray, halfway).share -
+                reference.March(ray, halfway, ManySteps).share));
             if (kind == Kind::Matched) {
                 // Without a closed end the slice of the sky at the depth of a slice is that slice.
-                sky = std::max(sky, difference(reference.MakeSkySlice(ray, depth), at));
-                sky = std::max(sky, difference(reference.MakeSkySlice(ray, 9000.0), column.back()));
+                sky = std::max(sky, difference(reference.MakeSkySlice(ray, depth, fog_test::HighSteps), at));
+                sky = std::max(sky, difference(reference.MakeSkySlice(ray, 9000.0, fog_test::HighSteps),
+                    reference.ReadColumn(column, ray, 9000.0)));
             }
         }
-        checks.AtMost(name + "reading at the depth of a slice", slices, 1.0e-6);
-        checks.AtMost(name + "reading between two slices", between, 1.0e-6);
+        checks.AtMost(name + "reading around the end of a slice", slices, 1.0e-3);
+        checks.AtMost(name + "the rest of the way against a short slice", between, 1.0);
+        checks.AtMost(name + "T between two slices", share, 1.0e-4);
         checks.AtMost(name + "slice of the sky", sky, 1.0e-6);
     }
 
@@ -335,7 +350,7 @@ void ViewGrid(Checks& checks) {
     const FogReference even(MakeFog(Kind::Free, 400), {-0.8, 0.0, 0.6}, 1.0, Everywhere, Everywhere);
     const Ray up = {{}, {0.6, 0.0, 0.8}, 0.9};
     for (const double depth : {0.2, 700.0, 4095.0, 6000.0}) {
-        const Haze few = even.MakeSkySlice(up, depth);
+        const Haze few = even.MakeSkySlice(up, depth, fog_test::LowSteps);
         const Haze many = even.MarchToSky(up, depth, 4000);
         Near(checks, "sky surface at " + std::to_string(depth) + ", T", few.share, many.share, 1.0e-4);
         Near(checks, "sky surface at " + std::to_string(depth) + ", S", few.light, many.light, 0.05);
@@ -372,7 +387,7 @@ void MatchedLimits(Checks& checks) {
                 const FogReference reference = RoughReference(fog, random);
                 for (int index = 0; index < Rays; ++index) {
                     const Ray ray = RandomRay(random);
-                    const FogReference::Column column = reference.MakeColumn(ray);
+                    const FogReference::Column column = reference.MakeColumn(ray, fog_test::HighSteps);
                     for (int pair = 0; pair < PairsPerRay; ++pair) {
                         double nearDepth = fog_test::GridDepth * std::pow(random.Between(0.0, 1.0), 2.0);
                         double farDepth = fog_test::GridDepth * std::pow(random.Between(0.0, 1.0), 2.0);
@@ -381,8 +396,8 @@ void MatchedLimits(Checks& checks) {
                         }
                         const Haze marched[] = {
                             reference.March(ray, nearDepth, Steps), reference.March(ray, farDepth, Steps)};
-                        const Haze read[] = {FogReference::ReadColumn(column, nearDepth),
-                            FogReference::ReadColumn(column, farDepth)};
+                        const Haze read[] = {reference.ReadColumn(column, ray, nearDepth),
+                            reference.ReadColumn(column, ray, farDepth)};
                         const double depths[] = {nearDepth, farDepth};
                         const Color surfaces[] = {
                             {random.Between(0.0, 255.0), random.Between(0.0, 255.0), random.Between(0.0, 255.0)},
@@ -478,11 +493,10 @@ void FreeShare(Checks& checks) {
             const Vec forward = ray.direction * ray.depthPerUnit;
             const double closed = ShareBetween(MakeFog(Kind::Free, density), true, ray.eye, end, forward);
             error = std::max(error, std::fabs(reference.March(ray, depth, Steps).share - closed));
-            const FogReference::Column column = reference.MakeColumn(ray);
             double before = 1.0;
-            for (const Haze& haze : column) {
-                rise = std::max(rise, haze.share - before);
-                before = haze.share;
+            for (const FogReference::Sum& sum : reference.MakeColumn(ray, fog_test::HighSteps)) {
+                rise = std::max(rise, sum.share - before);
+                before = sum.share;
             }
         }
         checks.AtMost(DensityName(density) + ", march against the closed form", error, Limit);

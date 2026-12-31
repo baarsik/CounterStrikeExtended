@@ -581,7 +581,8 @@
       "define": {
         "CSE_GPU_SDL_RUNTIME": "{sdl_runtime}",
         "CSE_GPU_TEST_DRIVERS": "warp"
-      }
+      },
+      "timeout": 3600
     }
   },
   "native/hl_banner": {

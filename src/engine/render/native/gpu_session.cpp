@@ -1819,7 +1819,8 @@ bool GpuSession::PrepareSceneFog(std::string& error) {
 
 void GpuSession::SetSceneFog(const SceneFog& fog) {
     std::string ignored;
-    impl_->fog = fog.grid && fog.sampler && PrepareSceneFog(ignored) ? fog : SceneFog{};
+    const bool complete = fog.grid && fog.sunGrid && fog.skyGrid && fog.sampler;
+    impl_->fog = complete && PrepareSceneFog(ignored) ? fog : SceneFog{};
 }
 
 const SceneFog& GpuSession::CurrentSceneFog() const {
@@ -2520,9 +2521,11 @@ bool GpuSession::RenderBatch(const FrameSnapshot& frame, std::size_t firstEvent,
     SDL_Rect previousScissor{};
     SDL_GPUBufferBinding previousVertexBinding{};
     SDL_GPUBuffer* previousIndexBuffer = nullptr;
-    // The grid of volumetric fog lies behind the textures of a draw, of which there are three or one.
+    // The grid of volumetric fog and the light of the map lie behind the textures of a draw, of which there are three
+    // or one. The sky reads only the grid, and the others do not disturb it.
     constexpr Uint32 kNoFogSlot = 0;
     constexpr Uint32 kFogConstantsSlot = 1;
+    constexpr Uint32 kFogFillSlot = 2;
     Uint32 fogSlot = kNoFogSlot;
     bool fogConstantsPushed = false;
     for (std::size_t drawIndex = 0; drawIndex < draws.size(); ++drawIndex) {
@@ -2633,12 +2636,13 @@ bool GpuSession::RenderBatch(const FrameSnapshot& frame, std::size_t firstEvent,
         }
         if (draw.fogGrid && fogSlot != samplerCount) {
             fogSlot = static_cast<Uint32>(samplerCount);
-            const SDL_GPUTextureSamplerBinding grid{state.fog.grid, state.fog.sampler};
-            SDL_BindGPUFragmentSamplers(pass, fogSlot, &grid, 1);
+            const auto grids = state.fog.Textures();
+            SDL_BindGPUFragmentSamplers(pass, fogSlot, grids.data(), static_cast<Uint32>(grids.size()));
         }
         if (draw.fogGrid && !fogConstantsPushed) {
-            const auto& constants = state.fog.constants;
-            SDL_PushGPUFragmentUniformData(command, kFogConstantsSlot, &constants, sizeof(constants));
+            const SceneFog& fog = state.fog;
+            SDL_PushGPUFragmentUniformData(command, kFogConstantsSlot, &fog.constants, sizeof(fog.constants));
+            SDL_PushGPUFragmentUniformData(command, kFogFillSlot, &fog.fill, sizeof(fog.fill));
             fogConstantsPushed = true;
         }
         if (!previous || !SameBits(previous->data.fragment, data.fragment)) {

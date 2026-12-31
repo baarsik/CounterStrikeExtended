@@ -13,9 +13,9 @@
             "sha256": "1774b1a56f2fb3276bb2e050175c8d5d700167bb11bd6fd12f0ae91246d08f86"
           },
           "OcclusionCompositeFirstSampleFog": {
-            "bytes": 5884,
+            "bytes": 11820,
             "profile": "ps_5_1",
-            "sha256": "c8b971edf88127b0390da7f31138ca31ee435451673a082061f82b9db8649356"
+            "sha256": "3015c285c9c1fbcaa4473afaa9b29ab6a3fabfe25d19d31f648a9f61d23654f6"
           },
           "OcclusionCompositeSingle": {
             "bytes": 4608,
@@ -23,9 +23,9 @@
             "sha256": "0899de23085975ecedacf02c234d2b4895640594e4ee04d5e9af9ec209b779e1"
           },
           "OcclusionCompositeSingleFog": {
-            "bytes": 5868,
+            "bytes": 11804,
             "profile": "ps_5_1",
-            "sha256": "978a7e048b14198af62d22fac1457ee18c2c3024fd12cb3e6acd0bf91bd6ab0a"
+            "sha256": "dacd036033e9dd69ed13e4390209a88715b258eccf0acb40b7039c4f45b70dfe"
           },
           "OcclusionCompositeUsualSamples": {
             "bytes": 16040,
@@ -33,9 +33,9 @@
             "sha256": "c194b9474b02757646998d2ea77bda9781a6a590d5d4eed552bf798e746ea2fc"
           },
           "OcclusionCompositeUsualSamplesFog": {
-            "bytes": 20752,
+            "bytes": 47484,
             "profile": "ps_5_1",
-            "sha256": "1bf68728cfb3f6026837243cd642b262e4a6ff4b8f675c469fe320428bce8827"
+            "sha256": "45aed613c334e397def9cd5c518ac951fda70ed559cba29336773132d6be4336"
           },
           "OcclusionDepthSamples": {
             "bytes": 1444,
@@ -70,17 +70,18 @@
         },
         "header": {
           "file": "dxbc_ambient_occlusion.h",
-          "sha256": "32ba89313e6640c93837c96f0dbff11da37ad091fbb7db602c2a439074681246"
+          "sha256": "d370354864d20ead9b8d85a68958a1b74c6569914e8054f3d18e5739e2be7c4d"
         },
         "sources": {
-          "hlsl/ambient_occlusion.hlsl": "76639fd53f47628a871a25764af2b7ee334654bfc6fa7e13f1d96d2750f40406",
+          "hlsl/ambient_occlusion.hlsl": "b7c3047b5e232e1a429364bff2a81cc83357e30abfe726fe23bb4103ee2e86f6",
           "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
+          "hlsl/fog_grid.hlsli": "3051d616f44d00597d9fbddfa7ff730f36682081cdefe020df5e739c242a414e",
           "shared/ambient_occlusion.h": "fafb1733b316a2159c3b2dd5f94e9b67b3d9aa2d4084c28205cfb56c4b1d8942",
           "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
           "shared/smooth_light.h": "77f6b633dead787ae08c4a450b1294099c98d6755bfbcd907cf0dc08c9ab6df0",
-          "shared/soft_smoke.h": "8231424a1f5995b0a39bf9128e78bc55ee790b39206d386c511cb9fa112d3193",
-          "shared/volumetric_fog.h": "bc08bf79dad995482597b63f9f8174a4bdcc008cad53e35987cc4ff609cb4d5b"
+          "shared/soft_smoke.h": "3a3f2f8297852cc93329662e12e689dfb2ac741ae1858ee26afef660e2486642",
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       },
       "blit": {
@@ -138,14 +139,14 @@
             "sha256": "f78826f5dacd1ffb23424aed62d7dd225ffc5b318fdb4dc69a3a36e2a94f5433"
           },
           "BloomShowLampsSamples": {
-            "bytes": 9352,
+            "bytes": 15272,
             "profile": "ps_5_1",
-            "sha256": "e628bd3765d0cb9838d0037b4a0ace078c547cd1431f3e867b9f59a91e68e823"
+            "sha256": "3df97604be3486dd55a18e045dbb3355bb7950761738c4c7253f77e2040c22fc"
           },
           "BloomShowLampsSingle": {
-            "bytes": 7932,
+            "bytes": 13852,
             "profile": "ps_5_1",
-            "sha256": "b68eea2a3fb8ba6fc1a2c2bf6fa00f85e2b94f0ad26147982a46cb032dca4e58"
+            "sha256": "10c5dacc8f2eaf402f2f97b46362caf8710d0e1ce29c4d899dbc8c6f634ba742"
           },
           "BloomVertex": {
             "bytes": 724,
@@ -155,17 +156,18 @@
         },
         "header": {
           "file": "dxbc_bloom.h",
-          "sha256": "98b12555987e162fd0f8fbfa75b87ee17c856d485cf53a9a335b473387592cbb"
+          "sha256": "918e26d1d7c7248e45a2749dbcb4c61e1b2af977a7143626d6bfaa03afd0b532"
         },
         "sources": {
           "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
-          "hlsl/bloom.hlsl": "ad7743c160e3e7282869e517808630488d75cb4335f28c9e99cd36121baebe9c",
+          "hlsl/bloom.hlsl": "830a14826bdc1e260c3df2d9294c482c0d1613a770317d10c62220a1340203b6",
+          "hlsl/fog_grid.hlsli": "3051d616f44d00597d9fbddfa7ff730f36682081cdefe020df5e739c242a414e",
           "shared/bloom.h": "46954e291886a3b2bb8336bc37663c4baee67d084efffbd89dec4010c3555459",
           "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
           "shared/smooth_light.h": "77f6b633dead787ae08c4a450b1294099c98d6755bfbcd907cf0dc08c9ab6df0",
-          "shared/soft_smoke.h": "8231424a1f5995b0a39bf9128e78bc55ee790b39206d386c511cb9fa112d3193",
-          "shared/volumetric_fog.h": "bc08bf79dad995482597b63f9f8174a4bdcc008cad53e35987cc4ff609cb4d5b"
+          "shared/soft_smoke.h": "3a3f2f8297852cc93329662e12e689dfb2ac741ae1858ee26afef660e2486642",
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       },
       "blur": {
@@ -258,9 +260,9 @@
             "sha256": "e792fd5a36811491aba0a067e7955c1c30b84644a5ca00c3dc98924b51cb7433"
           },
           "LegacyFragmentAlphaTestFog": {
-            "bytes": 43920,
+            "bytes": 49816,
             "profile": "ps_5_1",
-            "sha256": "885b53c0aa68161823c6e6f72a28478bd69dd54b85d805ba600d845d02ebcd31"
+            "sha256": "b52030055f1fedb0557e7f5dd0bb06167cde3c541bb076990553bcccffe25676"
           },
           "LegacyFragmentAlphaTestHardwareSampling": {
             "bytes": 4844,
@@ -268,9 +270,9 @@
             "sha256": "564563ddd77491d0998c984ef351dc95c3dc20663294e51c2ea2a61f218df46c"
           },
           "LegacyFragmentAlphaTestHardwareSamplingFog": {
-            "bytes": 6652,
+            "bytes": 12548,
             "profile": "ps_5_1",
-            "sha256": "0723bda86734cd79729e01b7da77805aa24d06b4875370555d8f34888b488c81"
+            "sha256": "b0869e3912e0d8cec9fb241bc7d34726c88c0203c46b8966508d0d22faf22dd5"
           },
           "LegacyFragmentAlphaTestHardwareSamplingSmooth": {
             "bytes": 5780,
@@ -283,9 +285,9 @@
             "sha256": "4494c0527436bf1bef9862f93a4ca77e5b6cbaf866174ca87dbe32478d068b0a"
           },
           "LegacyFragmentCoverageFog": {
-            "bytes": 6592,
+            "bytes": 12488,
             "profile": "ps_5_1",
-            "sha256": "8ed74c6ba270217afc7f586d0fcf42111f616830ed62d87c78f20fa8c2081e04"
+            "sha256": "cf11f4314d7f6226642ed4ad23abc9a2953f56c7b6f14352379e2479ab9003ff"
           },
           "LegacyFragmentCoverageSmooth": {
             "bytes": 5720,
@@ -293,9 +295,9 @@
             "sha256": "665231b2083adf30d82bccbcd813b48375620c0c7026ed0426d425a19f5392fa"
           },
           "LegacyFragmentFog": {
-            "bytes": 43472,
+            "bytes": 49368,
             "profile": "ps_5_1",
-            "sha256": "795bb337016481f35b1d2e6c4a8b83a0696a9e66d40c62962e6ba7a06c2d5ba4"
+            "sha256": "2c89311ec63d948d60f8566fbe2113265b5137767b61c938f241af1fdc1e372f"
           },
           "LegacyFragmentHardwareSampling": {
             "bytes": 4396,
@@ -303,9 +305,9 @@
             "sha256": "8efce6dc8e514270f45e0699ef217847d107b04c5160c9f6f661a0aaf9c1c026"
           },
           "LegacyFragmentHardwareSamplingFog": {
-            "bytes": 6204,
+            "bytes": 12100,
             "profile": "ps_5_1",
-            "sha256": "c7d98d4465fdb6df1bed98a9b8db35ac1ce2ad7aa7907cd1b2668b4527b79d96"
+            "sha256": "a23bbffcfb3eb8e722c3b7d31d8bd46716ced8137e17f4905374360ec5715532"
           },
           "LegacyFragmentHardwareSamplingSmooth": {
             "bytes": 5332,
@@ -323,9 +325,9 @@
             "sha256": "68423cc3cddffe48baa89857d594d3987038f5d74095c3baf3eb6d664b108e1d"
           },
           "LegacySingleTextureFragmentAlphaTestFog": {
-            "bytes": 4308,
+            "bytes": 10256,
             "profile": "ps_5_1",
-            "sha256": "3d17021a2221ff5ce4b0882a49867f6e753b0138d1162197f6b946a173730896"
+            "sha256": "17f89ea9f527ed54a02a83ce18b44c6d7f0729c17b6fbc8d1df9ea9336e90bf3"
           },
           "LegacySingleTextureFragmentAlphaTestSmooth": {
             "bytes": 3408,
@@ -338,9 +340,9 @@
             "sha256": "795728841f621c598c2d21c560be7b321df34791325dcdbb4afc7031a7e98f67"
           },
           "LegacySingleTextureFragmentCoverageFog": {
-            "bytes": 4248,
+            "bytes": 10196,
             "profile": "ps_5_1",
-            "sha256": "665b6e6ec06a353558a877ae38fa7ceae022d6853669cb9d230e31e9cbfa06a2"
+            "sha256": "6919f715e325ed469e672943115e76c070fc56bb7d7be0008db0846e7935a7e0"
           },
           "LegacySingleTextureFragmentCoverageSmooth": {
             "bytes": 3348,
@@ -348,9 +350,9 @@
             "sha256": "7f87533ea32077a3a64a0dbe25750341b84e2768194c3c5ee7279ec4c4d9e1a3"
           },
           "LegacySingleTextureFragmentFog": {
-            "bytes": 3860,
+            "bytes": 9808,
             "profile": "ps_5_1",
-            "sha256": "c3624dc193f4857c1615a18748b6c7e34fe5fbf252dc096b4e4ae5b09040a238"
+            "sha256": "6ddf5c828b167cf82f2873f71517e7fbce58bca0fe5130ca7606e2681fe594d2"
           },
           "LegacySingleTextureFragmentSmooth": {
             "bytes": 2960,
@@ -368,9 +370,9 @@
             "sha256": "af48fdc239d03630d59c6e0e3c76f7c7fc27d29fb836cebce83a5bf60932c565"
           },
           "LegacyWaterFragmentFog": {
-            "bytes": 4568,
+            "bytes": 10516,
             "profile": "ps_5_1",
-            "sha256": "f4e58ab78c818384f7fed696d7d4d28f917910d5a849a6a43a70e76a0554f13d"
+            "sha256": "6e1f5c335b2c0d4461dec91971f1009fe96e282d80f0aa97972b68688593b2b5"
           },
           "LegacyWaterFragmentSmooth": {
             "bytes": 3668,
@@ -380,12 +382,13 @@
         },
         "header": {
           "file": "dxbc_legacy_fragment.h",
-          "sha256": "52489697e8d61467e7007a55f6e77a6c725905077d914dea8c4efa870c074906"
+          "sha256": "aad231b5142e74a9c28fc3234301b649d5adbae26b7282e5e6f948bd9025c56e"
         },
         "sources": {
           "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
+          "hlsl/fog_grid.hlsli": "3051d616f44d00597d9fbddfa7ff730f36682081cdefe020df5e739c242a414e",
           "hlsl/legacy_border.hlsli": "51a8fe5473992728832cad12ceae04bb4313f728757de9039ade417a12ae3b21",
-          "hlsl/legacy_fragment.hlsl": "a9f77b3e7f3d6587a607cbd1e6d571c01387725a6ec8eeace6d323674fab99bc",
+          "hlsl/legacy_fragment.hlsl": "d9c69a74241ed106bf2e0792a5214d46eafd4654f2c089194c0f67971c37bb94",
           "hlsl/legacy_types.hlsli": "a7d5472d009c796ffdc5586e8909875f87029cb8ef6a613ddbdfb457a75f8029",
           "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
           "shared/legacy_constants.h": "8025cff80f492ee3a183edce3564abda9221708fc99d754f542f25337243d9f4",
@@ -393,7 +396,7 @@
           "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
           "shared/smooth_light.h": "77f6b633dead787ae08c4a450b1294099c98d6755bfbcd907cf0dc08c9ab6df0",
-          "shared/volumetric_fog.h": "bc08bf79dad995482597b63f9f8174a4bdcc008cad53e35987cc4ff609cb4d5b"
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       },
       "legacy_vertex": {
@@ -544,9 +547,9 @@
             "sha256": "5087c06530c342dbd5e8ffa30a8ae099b93ba50f674174876d6625edc43c9379"
           },
           "SmokeCompositeSamplesFog": {
-            "bytes": 27596,
+            "bytes": 33556,
             "profile": "ps_5_1",
-            "sha256": "cdbdcf5e4fce671918b2511763283eb5e1b595c40296809145feb55f9c34f8f9"
+            "sha256": "77725ec9d46fab546561ddac24fbd44c72af8d23f01e677f2f9ade2a46f2e0b4"
           },
           "SmokeCompositeSingle": {
             "bytes": 21248,
@@ -554,9 +557,9 @@
             "sha256": "38cb48f7a5a28e5dae00c52b0f92a933f56353cc6a9eca53e93c0310f2e5043a"
           },
           "SmokeCompositeSingleFog": {
-            "bytes": 26484,
+            "bytes": 32444,
             "profile": "ps_5_1",
-            "sha256": "c87622892e082499e175ec4d69af812adee95c4aa3e76e9aad291f25252d7b50"
+            "sha256": "9bb31e006a0761ebddfd162675fee2233f2cd220e298d845d6ae9f5ffadbce03"
           },
           "SmokeCompositeUsualSamples": {
             "bytes": 22068,
@@ -564,9 +567,9 @@
             "sha256": "401345232cc6d5a58abdaa11d458c7a88aed2fcfb550b2c8c4b7e390dea21749"
           },
           "SmokeCompositeUsualSamplesFog": {
-            "bytes": 27444,
+            "bytes": 33396,
             "profile": "ps_5_1",
-            "sha256": "46008ee064871782042b62c2ef1545d10d066a83953f3214080cedabc9b5808e"
+            "sha256": "77ecd2f2abedc99225758c029509f0ba5d375f69f8954dd6f9d4b984d436e6c9"
           },
           "SmokeDepthRangeReduce": {
             "bytes": 1844,
@@ -606,23 +609,29 @@
         },
         "header": {
           "file": "dxbc_soft_smoke.h",
-          "sha256": "7b478acb4ba50984a0224faa7906cf22ea341e5a19effc5105d74605914893ac"
+          "sha256": "efcb2064cabad389ad0cdad9581a503b0f102bf403c56a768a00a45064b824fe"
         },
         "sources": {
           "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
-          "hlsl/soft_smoke.hlsl": "956a99252d533e11a903929b25a3dc4df2500f39c7d258cc5b3333aebc431cc5",
+          "hlsl/fog_grid.hlsli": "3051d616f44d00597d9fbddfa7ff730f36682081cdefe020df5e739c242a414e",
+          "hlsl/soft_smoke.hlsl": "f5f1f4a6534dbe506ed221de3bebd255d6ef4b451ddc71314d0ab27801202d9a",
           "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
-          "shared/soft_smoke.h": "8231424a1f5995b0a39bf9128e78bc55ee790b39206d386c511cb9fa112d3193",
-          "shared/volumetric_fog.h": "bc08bf79dad995482597b63f9f8174a4bdcc008cad53e35987cc4ff609cb4d5b"
+          "shared/soft_smoke.h": "3a3f2f8297852cc93329662e12e689dfb2ac741ae1858ee26afef660e2486642",
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       },
       "volumetric_fog": {
         "entries": {
-          "FogLight": {
-            "bytes": 11644,
+          "FogBlocks": {
+            "bytes": 1824,
             "profile": "ps_5_1",
-            "sha256": "62a9d6a9abf378d2f1d4bb9fdc0cb8474d266ab0653f8ef27a133d600e651ed8"
+            "sha256": "44a60c8c9133b7405aed762d9e700d5bf5b09f61c9fe1d617c69519515b7120c"
+          },
+          "FogLight": {
+            "bytes": 8564,
+            "profile": "ps_5_1",
+            "sha256": "ea072c1e4d815cd5b370deda229eaa877ef4e400ab159d58f37ec80aef45bd2e"
           },
           "FogSkyDepth": {
             "bytes": 556,
@@ -635,9 +644,9 @@
             "sha256": "3d70569caff7bd8ee6fd989d73bd88686745e9d0a1b589867bd91e264861b542"
           },
           "FogSum": {
-            "bytes": 6488,
+            "bytes": 7412,
             "profile": "ps_5_1",
-            "sha256": "57a081cf0c21e6a989db99a99bbfab4f3e0a098f556864ff529bab9efc02e0ad"
+            "sha256": "5f724dde5de55ca223f838b9794ea865349f5dd0470298be75f83c3c910b65d1"
           },
           "FogVertex": {
             "bytes": 724,
@@ -647,14 +656,14 @@
         },
         "header": {
           "file": "dxbc_volumetric_fog.h",
-          "sha256": "484b19a8f1013ab7aaf3f41b30e445e9bc633065a727f1be17dc2ea0855035f8"
+          "sha256": "faf2f03861487a7cf7e0410c7ccbd5123187e05c83a0ab3e6979a383e9a0e337"
         },
         "sources": {
           "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
-          "hlsl/volumetric_fog.hlsl": "3f9c150153e9a581d49cd35887accdc5c28f69078817c7d23960f1afa48ba317",
+          "hlsl/volumetric_fog.hlsl": "a44b125c4071cecd8bb028bf91fbc2233161740f33661dc70074a227671072f7",
           "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
-          "shared/volumetric_fog.h": "bc08bf79dad995482597b63f9f8174a4bdcc008cad53e35987cc4ff609cb4d5b"
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       }
     },
@@ -678,32 +687,32 @@
           "OcclusionCompositeFirstSample": {
             "bytes": 6284,
             "profile": "ps_6_0",
-            "sha256": "927362c2ff257e74ede4193631e5066f240b2ff2fcfe1cea467331e364777978"
+            "sha256": "1e7ec8bf572db6a389e424f75d00bc9e882e7941b40d6d5ef6abf5ebf6e1dd1a"
           },
           "OcclusionCompositeFirstSampleFog": {
-            "bytes": 8236,
+            "bytes": 15096,
             "profile": "ps_6_0",
-            "sha256": "86d7eefad1c9e5e2a0e423c7b08037da4e990bab5fa7808145f850e41d356457"
+            "sha256": "a2a44370d440ce2aeb945ec94b2700e4a8bc6e6db60e13482c65f82045d592cb"
           },
           "OcclusionCompositeSingle": {
             "bytes": 6164,
             "profile": "ps_6_0",
-            "sha256": "7cd9545f210580ad5eed80f06e0430a30373ba826b0100726bf8647c11d2859c"
+            "sha256": "80628719bc803ab01515ba9e119d565349187d42dad15c9be8b2e45f14c4aba9"
           },
           "OcclusionCompositeSingleFog": {
-            "bytes": 8108,
+            "bytes": 14968,
             "profile": "ps_6_0",
-            "sha256": "44c4fdb6aa16fcc8731ebaf1967dab819ba25cd539c4820ee09639ce26aaf8c1"
+            "sha256": "2ed6c8ad607fc3ce9418b39eef89ce0c48b8202e0866ac5edc74aa5eae9e2352"
           },
           "OcclusionCompositeUsualSamples": {
             "bytes": 19664,
             "profile": "ps_6_0",
-            "sha256": "3795c96a01e5699756fa78971ab92108b6fb3d853fd65be0275984d882ccd99b"
+            "sha256": "a4593ce21166991391627d5933d86719c5ddfb0f08ccc03c347ef0b80d1db8cc"
           },
           "OcclusionCompositeUsualSamplesFog": {
-            "bytes": 26656,
+            "bytes": 54380,
             "profile": "ps_6_0",
-            "sha256": "dbef45f0d40ad01499d0a517b50be12ecfe73817554057df43324bedd5460fd3"
+            "sha256": "ca592365bde99784d932c2e59b15f47aec4a5ed404d56c3ec47173f447529a0b"
           },
           "OcclusionDepthSamples": {
             "bytes": 1900,
@@ -718,17 +727,17 @@
           "OcclusionFilter": {
             "bytes": 13680,
             "profile": "ps_6_0",
-            "sha256": "7f12bfdc9bc0f5e4fa1f38bd83a60bdfc29e9fd562b9a8da4dcb026c1303e41c"
+            "sha256": "1f9a522268d83219ab6b8b4df466d7a3dee350aa5684c7db8f33d02bc5551b25"
           },
           "OcclusionSearchHigh": {
             "bytes": 42276,
             "profile": "ps_6_0",
-            "sha256": "da10aa936ad8b1627feba5cbdcbebee37dec19e7420f58c4b20f16d5bed3a2ab"
+            "sha256": "91becee90aff07f2c6c30384545176102e2f8a570b64c6f720e81a99ac897942"
           },
           "OcclusionSearchLow": {
             "bytes": 32348,
             "profile": "ps_6_0",
-            "sha256": "1cea8c23740dd79c670a963461ade6fca47384b67cc89bc2cbbecd5247fd3265"
+            "sha256": "04ea78fb11f4db091bbae49e2a60827d6b1e0b170586f36b343f0b0945391141"
           },
           "OcclusionVertex": {
             "bytes": 616,
@@ -738,17 +747,18 @@
         },
         "header": {
           "file": "spirv_ambient_occlusion.h",
-          "sha256": "c3ca592e165a8e7f676000ccb0f50deb559b27b2b2366c9a51dcbf45365c9147"
+          "sha256": "83be6961f913c0a8990825b52bc70abbce05f15aa29bc38dc0b938a6c6114a0a"
         },
         "sources": {
-          "hlsl/ambient_occlusion.hlsl": "76639fd53f47628a871a25764af2b7ee334654bfc6fa7e13f1d96d2750f40406",
+          "hlsl/ambient_occlusion.hlsl": "b7c3047b5e232e1a429364bff2a81cc83357e30abfe726fe23bb4103ee2e86f6",
           "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
+          "hlsl/fog_grid.hlsli": "3051d616f44d00597d9fbddfa7ff730f36682081cdefe020df5e739c242a414e",
           "shared/ambient_occlusion.h": "fafb1733b316a2159c3b2dd5f94e9b67b3d9aa2d4084c28205cfb56c4b1d8942",
           "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
           "shared/smooth_light.h": "77f6b633dead787ae08c4a450b1294099c98d6755bfbcd907cf0dc08c9ab6df0",
-          "shared/soft_smoke.h": "8231424a1f5995b0a39bf9128e78bc55ee790b39206d386c511cb9fa112d3193",
-          "shared/volumetric_fog.h": "bc08bf79dad995482597b63f9f8174a4bdcc008cad53e35987cc4ff609cb4d5b"
+          "shared/soft_smoke.h": "3a3f2f8297852cc93329662e12e689dfb2ac741ae1858ee26afef660e2486642",
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       },
       "blit": {
@@ -778,17 +788,17 @@
           "BloomComposite": {
             "bytes": 4884,
             "profile": "ps_6_0",
-            "sha256": "45d263ea840808902dca3bc90ac60f27d1d5893a8313dc60e0d75ec8261c3ddf"
+            "sha256": "79db3734a51f6f9e0586e134af77a5bf08261f7c6e5f897622a05365f70cd8d5"
           },
           "BloomFindLampsSamples": {
             "bytes": 4956,
             "profile": "ps_6_0",
-            "sha256": "85ef60c2891c78c1adb83bfa322991531b785a07c94822f327e3f5ae72c8cccc"
+            "sha256": "f1b01bbf104574d77a31ec863466c1e55d625cd3b589dec368a0d65e20f358b8"
           },
           "BloomFindLampsSingle": {
             "bytes": 5936,
             "profile": "ps_6_0",
-            "sha256": "cb4881af774f18b69fae95a8224a703b783a96b07e5de5b80ef0cc043421e116"
+            "sha256": "a22b8e8e0e5f52fec58fb1b7e148b308b3f8ff78253e998d547fdfee5f1bcac5"
           },
           "BloomLampVertex": {
             "bytes": 948,
@@ -806,14 +816,14 @@
             "sha256": "d4dd8552bc977bda5ed68cfcc8c7b241472559378f227eb3954d1f16fc890b21"
           },
           "BloomShowLampsSamples": {
-            "bytes": 9988,
+            "bytes": 16688,
             "profile": "ps_6_0",
-            "sha256": "4a4243a02f7588e9098c042e8d480bd6fe2575a68fdcb5dd4d10287eea549bee"
+            "sha256": "489b753cbd76bce975db3d7fcce51e1afa76c0f68cb5f30f9f6bd689abc98271"
           },
           "BloomShowLampsSingle": {
-            "bytes": 11072,
+            "bytes": 17772,
             "profile": "ps_6_0",
-            "sha256": "ac99375df2cbc42c5788a23ede294217c3a53a5ec4631b400fdfbc65daa0ff06"
+            "sha256": "80d7dcc8fec42ce2229f31c58a26c907404fc195be1f918de230bc69e8d5d71a"
           },
           "BloomVertex": {
             "bytes": 608,
@@ -823,17 +833,18 @@
         },
         "header": {
           "file": "spirv_bloom.h",
-          "sha256": "6bb06aeaed7ab83f7c376d9d85ca5607d9b9e716e71dc33af52d23cd35c895df"
+          "sha256": "1235984984c94964e33a2648ed6f87ca49b90952b6f57482a9aeea98f7177730"
         },
         "sources": {
           "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
-          "hlsl/bloom.hlsl": "ad7743c160e3e7282869e517808630488d75cb4335f28c9e99cd36121baebe9c",
+          "hlsl/bloom.hlsl": "830a14826bdc1e260c3df2d9294c482c0d1613a770317d10c62220a1340203b6",
+          "hlsl/fog_grid.hlsli": "3051d616f44d00597d9fbddfa7ff730f36682081cdefe020df5e739c242a414e",
           "shared/bloom.h": "46954e291886a3b2bb8336bc37663c4baee67d084efffbd89dec4010c3555459",
           "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
           "shared/smooth_light.h": "77f6b633dead787ae08c4a450b1294099c98d6755bfbcd907cf0dc08c9ab6df0",
-          "shared/soft_smoke.h": "8231424a1f5995b0a39bf9128e78bc55ee790b39206d386c511cb9fa112d3193",
-          "shared/volumetric_fog.h": "bc08bf79dad995482597b63f9f8174a4bdcc008cad53e35987cc4ff609cb4d5b"
+          "shared/soft_smoke.h": "3a3f2f8297852cc93329662e12e689dfb2ac741ae1858ee26afef660e2486642",
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       },
       "blur": {
@@ -918,142 +929,143 @@
           "LegacyFragment": {
             "bytes": 63920,
             "profile": "ps_6_0",
-            "sha256": "8568b20df851a14a1b3ee493c1568674a54ddec7b8ed19affcc332660010a4e3"
+            "sha256": "17bf132fb5ba057f4509d0f539bec14fc97d621981ce37becdf7235f913c1704"
           },
           "LegacyFragmentAlphaTest": {
             "bytes": 64560,
             "profile": "ps_6_0",
-            "sha256": "167ac7115c5db950fe2fe634731bc7dc34766f59b98d15a3504e09eb5de86a21"
+            "sha256": "e7890c9a27dfe80b3937dbdf35f5c30ae69fb906cc7e211910d603681a64aa25"
           },
           "LegacyFragmentAlphaTestFog": {
-            "bytes": 66732,
+            "bytes": 73496,
             "profile": "ps_6_0",
-            "sha256": "f53ba4cbd1efb2bbd295d4a931b7a878afb7c018fc835f1b00b69ec62f8df3f8"
+            "sha256": "133a7d3c3cadbe01d150f3f344408e3e40822b11cb991dafff3f7d0bb80277f0"
           },
           "LegacyFragmentAlphaTestHardwareSampling": {
             "bytes": 8816,
             "profile": "ps_6_0",
-            "sha256": "9c2f84c4c39524309db3cd8a0628192ea974b43ad6fe445d94c395d1e57c8aaf"
+            "sha256": "b5ba64987b1047f5966d586906a596c2b4e816a9923f7bfc007db4c1432676ea"
           },
           "LegacyFragmentAlphaTestHardwareSamplingFog": {
-            "bytes": 11872,
+            "bytes": 18668,
             "profile": "ps_6_0",
-            "sha256": "8bc62ac6738d240f4052d8999786a327c88f0ed6c97dc75cadd3d9f386fcb902"
+            "sha256": "62653646cc749a5edcd5ae468dd272bdc10586a33626b9c373667e88120fefbf"
           },
           "LegacyFragmentAlphaTestHardwareSamplingSmooth": {
             "bytes": 10260,
             "profile": "ps_6_0",
-            "sha256": "8a48ec45f29b40cb978d606c578141a542fa6a8989f3a1f926559692829acc49"
+            "sha256": "2b52c6ec4285af376b2fde326836c422365bb528e5875553d0902cf110fa5223"
           },
           "LegacyFragmentCoverage": {
             "bytes": 8644,
             "profile": "ps_6_0",
-            "sha256": "d4cbf5ce173064a68f3cb8664fc8dfd3d035542798cd825fdb1270a86bd37386"
+            "sha256": "a40569aface9edfec7a8e122e7919c71fbdb3f61bd74530cdccb1281a844a70a"
           },
           "LegacyFragmentCoverageFog": {
-            "bytes": 11596,
+            "bytes": 18392,
             "profile": "ps_6_0",
-            "sha256": "9cc4e7918726c1c90e8c4a8426438f2e9a1bd35f8759f9e017ad2bb52cd2e5eb"
+            "sha256": "65f25999381a29975c58d712a19924cf93d9290143c942a57b11e4605260d8ce"
           },
           "LegacyFragmentCoverageSmooth": {
             "bytes": 9984,
             "profile": "ps_6_0",
-            "sha256": "b983204af772532bd78c2448667e1f4cdecf9fda5dd2e9e9bd01382a7f58dd70"
+            "sha256": "3f8a4f839afecb7059488408bda2491513c7db5fb05344fbd8021819aae2f95b"
           },
           "LegacyFragmentFog": {
-            "bytes": 66112,
+            "bytes": 72876,
             "profile": "ps_6_0",
-            "sha256": "12d7e1bcebe4bd4079d8d20080898cba230f9e004600fe3cb4759fb1c3d5c8ae"
+            "sha256": "3e939aa69df810c0d66bb5bae9b5c076bba43b3798f1b35810b15f54c8e09f42"
           },
           "LegacyFragmentHardwareSampling": {
             "bytes": 8176,
             "profile": "ps_6_0",
-            "sha256": "cd06d7b050fc70b07f0624882765b6d392291499f6f0b392918e65058abf0d2f"
+            "sha256": "0709c778e3fa7c7617c6d69a30b8285bdda1a0c4e7c81ec69aa72bb85293521b"
           },
           "LegacyFragmentHardwareSamplingFog": {
-            "bytes": 11252,
+            "bytes": 18048,
             "profile": "ps_6_0",
-            "sha256": "d6e2d5f427cd5b6102ca7e113b243c2f3939128df24c7731b8e46f44e73ba256"
+            "sha256": "84fc6af072e3e4cf7bb7af52fbe07c27bdd6e142071cede5c919228d3666b92b"
           },
           "LegacyFragmentHardwareSamplingSmooth": {
             "bytes": 9640,
             "profile": "ps_6_0",
-            "sha256": "9a52c6b3203053eff013ce12496b5c02596e80db0f6f365f63680a4697cf434a"
+            "sha256": "5ba2c512fce87c4c6dd52728fc5b3443cb09225104cfc5cd1e78df3452532eff"
           },
           "LegacySingleTextureFragment": {
             "bytes": 4440,
             "profile": "ps_6_0",
-            "sha256": "5b4a7105d457366bfab4b242a0e0e07b66c079aac31ecc2126c00b8691fa8f58"
+            "sha256": "a85cf5fcdad1f8199227c03b382547a260719a699c30f3c5878cc80b8323b98d"
           },
           "LegacySingleTextureFragmentAlphaTest": {
             "bytes": 5088,
             "profile": "ps_6_0",
-            "sha256": "4649a0ea95d2c8b7efc5d38551fead440c71f0c2a30d7f1a713274ef181e6e27"
+            "sha256": "99ed5eab3efa0f3006e4d1feeda07de190f3a89f39bfaa1d293a9ceff499169d"
           },
           "LegacySingleTextureFragmentAlphaTestFog": {
-            "bytes": 7300,
+            "bytes": 14152,
             "profile": "ps_6_0",
-            "sha256": "2a5716dda15e626eb0c485d334dd02190a4942a9748d504fb72fa3326df4d607"
+            "sha256": "5c39d8560b2ab888132fceed115ec0b20c4e70e3532353320b6b022ac6f4d3d0"
           },
           "LegacySingleTextureFragmentAlphaTestSmooth": {
             "bytes": 5640,
             "profile": "ps_6_0",
-            "sha256": "6a319513fcbec53bd1ef066b53fb739c6305add5988a40d18e50a9ff9b464026"
+            "sha256": "d4f93b254ae62a2025b9765d62196446f2ffb378998058412d9a51d75efd44e0"
           },
           "LegacySingleTextureFragmentCoverage": {
             "bytes": 4940,
             "profile": "ps_6_0",
-            "sha256": "bc22a4831ccf501d49a440a7cece696a05c374aaa96192b93c65fdb52ddccea1"
+            "sha256": "bbd35ad47a39b80bc916153e77b90f010b329fcac18f1eae83a2d2d88209108b"
           },
           "LegacySingleTextureFragmentCoverageFog": {
-            "bytes": 7056,
+            "bytes": 13908,
             "profile": "ps_6_0",
-            "sha256": "2a5b86a6351d1f100e18947f5a14b75ac07299c084b29fdfff4625da5df6ce8e"
+            "sha256": "75c0fab63690935f6f832f061b9f7f0dadd3888246e8153f8bea61d29ce2b004"
           },
           "LegacySingleTextureFragmentCoverageSmooth": {
             "bytes": 5412,
             "profile": "ps_6_0",
-            "sha256": "fceebf541447ef9c1c471fad437e5387abb931755343332dc7fe2e38309fb048"
+            "sha256": "a7ee0013b38b154d89a089cccc492236978ff556dbcbb51e2802ad3642e6c0c0"
           },
           "LegacySingleTextureFragmentFog": {
-            "bytes": 6680,
+            "bytes": 13532,
             "profile": "ps_6_0",
-            "sha256": "56e89790aba8d7ea7eebaffef88aea1fc8bef94a22b446d57f8fdc1a565da0df"
+            "sha256": "5cdc9174cafce2a3e1a224e69d129a36661b6ddf0d357e3e2a557977f21db75a"
           },
           "LegacySingleTextureFragmentSmooth": {
             "bytes": 5020,
             "profile": "ps_6_0",
-            "sha256": "75f609eef3cbd89005a6e2448e403c626c6d0f5f36d23b89596e00c5dd67707d"
+            "sha256": "4c7e77d1c9969d60e1d7e660fa6b6e8b85e7f57c35019c5773f02d1eea383b17"
           },
           "LegacySkyFragmentFog": {
             "bytes": 7080,
             "profile": "ps_6_0",
-            "sha256": "77afcd6bad88c7a694c9e2c2b329da45ce421e5c68c3f6266d06fce2bd65a2cc"
+            "sha256": "d684d221e51ea80d513da8cee98e6172b2f0e0635d90f2c2ddc551d88df39ac1"
           },
           "LegacyWaterFragment": {
             "bytes": 5476,
             "profile": "ps_6_0",
-            "sha256": "0828c0a6639c4d502f02c18403d3107bcacb56188d5db447590a7476b8452f10"
+            "sha256": "a3051beb17cf4d9b7e800fe7ee533b0ae042070d13847cb4cc2b2950aeaf94ff"
           },
           "LegacyWaterFragmentFog": {
-            "bytes": 7696,
+            "bytes": 14548,
             "profile": "ps_6_0",
-            "sha256": "c037713c3f9b0c5ea4f7274e9aa46332aceaeb3ed35c00afd8fd2576dcb4ac22"
+            "sha256": "d6e42e36f5b07cebab8a33645a4938cbf64094733d5ed08fe6a3464d45747f9b"
           },
           "LegacyWaterFragmentSmooth": {
             "bytes": 6036,
             "profile": "ps_6_0",
-            "sha256": "4633d6f6600ba9ce319e9d79ce81f70f56bcbbe2b972b0819ae0a7fa00db7f09"
+            "sha256": "662053b969b489f76dae9188eb7e5a595229b56cffce0690791b8919c653c691"
           }
         },
         "header": {
           "file": "spirv_legacy_fragment.h",
-          "sha256": "99a1916eb3c61890b28cd1d3627db21f4031a525a348447364e69dc7ab494acc"
+          "sha256": "b742597c4cb24131e69cdd4062b9174b00e96dbe79ebf7f26cafc427ab5ee3f4"
         },
         "sources": {
           "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
+          "hlsl/fog_grid.hlsli": "3051d616f44d00597d9fbddfa7ff730f36682081cdefe020df5e739c242a414e",
           "hlsl/legacy_border.hlsli": "51a8fe5473992728832cad12ceae04bb4313f728757de9039ade417a12ae3b21",
-          "hlsl/legacy_fragment.hlsl": "a9f77b3e7f3d6587a607cbd1e6d571c01387725a6ec8eeace6d323674fab99bc",
+          "hlsl/legacy_fragment.hlsl": "d9c69a74241ed106bf2e0792a5214d46eafd4654f2c089194c0f67971c37bb94",
           "hlsl/legacy_types.hlsli": "a7d5472d009c796ffdc5586e8909875f87029cb8ef6a613ddbdfb457a75f8029",
           "shared/compare.h": "4687503b8f03ca22f3020000d13c6d876b8086d568a7fa1489f6970007314626",
           "shared/legacy_constants.h": "8025cff80f492ee3a183edce3564abda9221708fc99d754f542f25337243d9f4",
@@ -1061,7 +1073,7 @@
           "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
           "shared/smooth_light.h": "77f6b633dead787ae08c4a450b1294099c98d6755bfbcd907cf0dc08c9ab6df0",
-          "shared/volumetric_fog.h": "bc08bf79dad995482597b63f9f8174a4bdcc008cad53e35987cc4ff609cb4d5b"
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       },
       "legacy_vertex": {
@@ -1209,52 +1221,52 @@
           "SmokeCompositeSamples": {
             "bytes": 27052,
             "profile": "ps_6_0",
-            "sha256": "b0743c9f4fe5bfa2715ad8e23f58862378f72aaf347275aceb41e70095715b95"
+            "sha256": "51940708b53d3b5f4578c6b385dcfd3f7cf4544565b5e30ee66f8cc437750463"
           },
           "SmokeCompositeSamplesFog": {
-            "bytes": 32664,
+            "bytes": 39180,
             "profile": "ps_6_0",
-            "sha256": "b080195a04dbef2c4cfd49bfc8c5d2bef09e660063bf9103738d75cb2b30d43b"
+            "sha256": "69040408975b92159d10606ec130e3d9f56bf3747da5fb6cbc2b000da9827c39"
           },
           "SmokeCompositeSingle": {
             "bytes": 25888,
             "profile": "ps_6_0",
-            "sha256": "a68197bc91abea1c6c81f9d7c6b8245925b972dbcf929000967963e26633c221"
+            "sha256": "9a45914588247af32d03be72b7b19b5afa7a65159d88d67c35180e33a9c23367"
           },
           "SmokeCompositeSingleFog": {
-            "bytes": 31492,
+            "bytes": 38008,
             "profile": "ps_6_0",
-            "sha256": "bd5c06b41db6283a1f44bb51fc58169b70a13853a9de36177453da36d89b4fdf"
+            "sha256": "0fe6bbc021d3f10d3f1672a3852d73245fc7367207dd4c96de492a3e5e1e78b8"
           },
           "SmokeCompositeUsualSamples": {
             "bytes": 26924,
             "profile": "ps_6_0",
-            "sha256": "7d254d6d4bf2aeb632e53bf4075763877c155aa869d70a32071a716701bae664"
+            "sha256": "330f954f9fd9270c7cd3ca785b1e9ef97d5cb037924f375996047c710e505d09"
           },
           "SmokeCompositeUsualSamplesFog": {
-            "bytes": 32536,
+            "bytes": 39052,
             "profile": "ps_6_0",
-            "sha256": "764e9a2294d14413262899c9f4aeeee2c54ec2340aaa65cf97392e2f98b51a52"
+            "sha256": "434fa22224813365c2ca4755548d2104c5da2eb80e0b72193dc9dc33df3d27d0"
           },
           "SmokeDepthRangeReduce": {
             "bytes": 2732,
             "profile": "ps_6_0",
-            "sha256": "86d3752d1a0418bf11eeef16aa9d9473ff6ca69a9a4e1a0eaad22a6a12a5a142"
+            "sha256": "e99aa6ac40c9ce755ebd5e6b52844a09180d931b35fd199bf4614d6abe0a851c"
           },
           "SmokeDepthRangeSamples": {
             "bytes": 3152,
             "profile": "ps_6_0",
-            "sha256": "d262e9ed7066fcc33acfed5e0bbbcb8c61977d721882ea1eeb6024e527becdf9"
+            "sha256": "1f23fa07a980b1fd8996cf9d31acbf7a199a79e9a7c29f983ad35f141926d054"
           },
           "SmokeDepthRangeSingle": {
             "bytes": 3344,
             "profile": "ps_6_0",
-            "sha256": "198a24a1769958da5ad073cf470912cbef933f8a9a75290107a8deeae590672b"
+            "sha256": "cb0c9586d0105f0666559c2a740bb6a12a41381643e711be23eedece8e3ae6b3"
           },
           "SmokeDepthRangeUsualSamples": {
             "bytes": 3068,
             "profile": "ps_6_0",
-            "sha256": "2afd77cd1621999f1168d0a1a53a877621f3e354b9ec552fd30fad59a0e8c44c"
+            "sha256": "f10403dc9ffd9bc3d9d1685dfd5b520b9ab83968e95f096b8304712982411911"
           },
           "SmokeVertex": {
             "bytes": 608,
@@ -1264,33 +1276,39 @@
           "SmokeVolume": {
             "bytes": 17452,
             "profile": "ps_6_0",
-            "sha256": "f3d5da7e2ac1a75df02fa7bf7bf2eb8bbe34f025e4e5188f4ff6fd1321ac148a"
+            "sha256": "aff353ba75c23e551dd02778d02b3c103f151f93f492e49c350e4b517cb4d488"
           },
           "SmokeVolumeFog": {
             "bytes": 18388,
             "profile": "ps_6_0",
-            "sha256": "18f2935fcac0ea3fd21c96d918e80261bc1c3267a42ec8cec644af956365f26f"
+            "sha256": "c612f68e58e7489b67ce26c4b7d7490d9a2e7dacd04b55b6e0154285199d91e8"
           }
         },
         "header": {
           "file": "spirv_soft_smoke.h",
-          "sha256": "f16acacd09eda0e27a825207de5e5fe4d89940e1e50f003b03fa18c3c6c5566e"
+          "sha256": "d098074a9d9d1a757b0f18d73d6c754e12fd2e3aed308053f596e71756b7f537"
         },
         "sources": {
           "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
-          "hlsl/soft_smoke.hlsl": "956a99252d533e11a903929b25a3dc4df2500f39c7d258cc5b3333aebc431cc5",
+          "hlsl/fog_grid.hlsli": "3051d616f44d00597d9fbddfa7ff730f36682081cdefe020df5e739c242a414e",
+          "hlsl/soft_smoke.hlsl": "f5f1f4a6534dbe506ed221de3bebd255d6ef4b451ddc71314d0ab27801202d9a",
           "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
-          "shared/soft_smoke.h": "8231424a1f5995b0a39bf9128e78bc55ee790b39206d386c511cb9fa112d3193",
-          "shared/volumetric_fog.h": "bc08bf79dad995482597b63f9f8174a4bdcc008cad53e35987cc4ff609cb4d5b"
+          "shared/soft_smoke.h": "3a3f2f8297852cc93329662e12e689dfb2ac741ae1858ee26afef660e2486642",
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       },
       "volumetric_fog": {
         "entries": {
-          "FogLight": {
-            "bytes": 13196,
+          "FogBlocks": {
+            "bytes": 3004,
             "profile": "ps_6_0",
-            "sha256": "bde67c974cf6a420a7dc03a9a3c3f8b39d985da7aa92e9f7515489a5a31509de"
+            "sha256": "6a3fa01be3a077a06df43293e705f067737ad5ef82deed76e088d2348b4cf5c1"
+          },
+          "FogLight": {
+            "bytes": 10816,
+            "profile": "ps_6_0",
+            "sha256": "ba9f30a18fe6508c9d3cd59cc0b05a33b6bcd8c86c0af137bb0b8ea519799b23"
           },
           "FogSkyDepth": {
             "bytes": 424,
@@ -1300,12 +1318,12 @@
           "FogSkyVertex": {
             "bytes": 1912,
             "profile": "vs_6_0",
-            "sha256": "a216c60e005450108e28ae1a834ade4bae6cabbfa10b0c32f8506f1fb8c87190"
+            "sha256": "550ed8707baaa145fd1fc93f374595e139e34e21bc565d7b031c52a40af1dd0d"
           },
           "FogSum": {
-            "bytes": 9960,
+            "bytes": 11712,
             "profile": "ps_6_0",
-            "sha256": "1f8a6feeb8c75ca0893795f8b06d276db225db2ee8814f39f9c8df7110205058"
+            "sha256": "67638237c61a89dbf3f06c377fa7828064b8d9a16472208d80382e24a09a0877"
           },
           "FogVertex": {
             "bytes": 608,
@@ -1315,14 +1333,14 @@
         },
         "header": {
           "file": "spirv_volumetric_fog.h",
-          "sha256": "349c1a81266febb330d7ee3277f5f5200110809d701e52bb03f83726588c8c58"
+          "sha256": "a4518a192955f1e85382aba6550f82ed93384d41baacc3bc6c0400040e96faef"
         },
         "sources": {
           "hlsl/bindings.hlsli": "46b579f19ead7c9d33ee4438e2938b39efb07d90c5862325d51021392c92212b",
-          "hlsl/volumetric_fog.hlsl": "3f9c150153e9a581d49cd35887accdc5c28f69078817c7d23960f1afa48ba317",
+          "hlsl/volumetric_fog.hlsl": "a44b125c4071cecd8bb028bf91fbc2233161740f33661dc70074a227671072f7",
           "shared/legacy_shading.h": "5b8534c07a79818e49753abce07d68f460db7e18224ec7ad5301bb05fd621741",
           "shared/shader_language.h": "64c2fb924e25a569efc4cc578b21d39783ac405687e91a546f23e3f7c2e1ba98",
-          "shared/volumetric_fog.h": "bc08bf79dad995482597b63f9f8174a4bdcc008cad53e35987cc4ff609cb4d5b"
+          "shared/volumetric_fog.h": "b938f42521163ac31be01bffff39ef4756d9e6a6aa690fddaa3d40f0d42e1713"
         }
       }
     },

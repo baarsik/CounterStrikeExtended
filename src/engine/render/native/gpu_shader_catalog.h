@@ -71,6 +71,7 @@ enum class GpuShaderId : std::uint8_t {
     FogSkyDepth,
     FogVertex,
     FogLight,
+    FogBlocks,
     FogSum,
     OcclusionVertex,
     OcclusionDepthSamples,

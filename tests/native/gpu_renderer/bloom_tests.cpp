@@ -2,6 +2,7 @@
 // darken a pixel, let anything but the lamps of the world glow, touch pixels outside the view or leave half a picture.
 #include "bloom_renderer.h"
 #include "depth_read.h"
+#include "fog_volumes.h"
 #include "session_fixture.h"
 #include "smoke_frame.h"
 #include "soft_smoke_renderer.h"
@@ -1070,18 +1071,18 @@ void NewView() {
 
 constexpr int kGridColumns = 5;
 constexpr int kGridRows = 4;
-constexpr int kGridSlices = 64;
-constexpr int kGridLayers = kGridSlices + 1; // The last one is the sky's.
-constexpr double kGridDepth = 4096;
+constexpr int kGridLayers = fog_test::Slices + 1; // The last one is the sky's.
+constexpr int kGridFogDensity = 800; // In millionths.
 
-// The fog of any place in the grid: light from 0 to 255 and the share of the light behind it.
+// The sum up to the end of a slice: light from 0 to 255 and the share that is taken. It differs from cell to cell. The
+// share of matched fog only follows the depth.
 std::array<float, 4> FogInGrid(int column, int row, int layer, bool isFree) {
-    const double place = std::min(layer, kGridSlices - 1) / double(kGridSlices - 1);
-    const double depth = kGridDepth * place * place;
-    const double share = std::exp(-depth / (600.0 + 150 * column));
-    const double light = (120.0 + 20 * row) * (isFree ? 1 - share : 1);
+    const double depth = fog_test::SliceDepth(std::min(layer, fog_test::Slices - 1));
+    const double taken = 1 - (isFree ? std::exp(-depth / (600.0 + 150 * column)) :
+        fog_test::FlatShare(kGridFogDensity / double(cse::fog::kDensityScale), depth));
+    const double light = (120.0 + 20 * row) * taken;
     return {{static_cast<float>(light), static_cast<float>(light * 0.9), static_cast<float>(light * 0.8),
-        static_cast<float>(share)}};
+        static_cast<float>(taken)}};
 }
 
 // For positive numbers that a half float can hold without a leading zero, and for 0.
@@ -1100,26 +1101,18 @@ double FromHalf(std::uint16_t half) {
     return half == 0 ? 0 : std::ldexp(1 + (half & 1023) / 1024.0, (half >> kFractionBits) - kBias);
 }
 
-// A grid with even fog, as VolumetricFogRenderer leaves one for a view.
+// A grid as VolumetricFogRenderer leaves one for a view, in a map with the same light everywhere.
 class TestGrid {
 public:
     TestGrid(GpuSession& session, bool isFree) : device_(session.EffectAccess().device), isFree_(isFree) {
-        SDL_GPUTextureCreateInfo info{};
-        info.type = SDL_GPU_TEXTURETYPE_3D;
-        info.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-        info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        info.width = kGridColumns;
-        info.height = kGridRows;
-        info.layer_count_or_depth = kGridLayers;
-        info.num_levels = 1;
-        texture_ = SDL_CreateGPUTexture(device_, &info);
-        SDL_GPUSamplerCreateInfo sampler{};
-        sampler.min_filter = SDL_GPU_FILTER_LINEAR;
-        sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
-        sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-        sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-        sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-        sampler_ = SDL_CreateGPUSampler(device_, &sampler);
+        constexpr std::uint8_t kSun = 51;
+        constexpr std::uint8_t kSky = 204;
+        fog_.kind = isFree ? cse::fog::Kind::Free : cse::fog::Kind::Matched;
+        fog_.density = kGridFogDensity;
+        map_.sun.usable = true;
+        map_.sun.direction[0] = 1.0f;
+        map_.sunGrid = EvenLight(kSun);
+        map_.skyGrid = EvenLight(kSky);
         for (int layer = 0; layer < kGridLayers; ++layer) {
             for (int row = 0; row < kGridRows; ++row) {
                 for (int column = 0; column < kGridColumns; ++column) {
@@ -1129,76 +1122,83 @@ public:
                 }
             }
         }
-        SDL_GPUTransferBufferCreateInfo transferInfo{};
-        transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-        transferInfo.size = static_cast<Uint32>(values_.size() * sizeof(std::uint16_t));
-        auto* transfer = SDL_CreateGPUTransferBuffer(device_, &transferInfo);
-        CHECK(texture_ && sampler_ && transfer);
-        void* mapped = SDL_MapGPUTransferBuffer(device_, transfer, false);
-        CHECK(mapped);
-        std::memcpy(mapped, values_.data(), transferInfo.size);
-        SDL_UnmapGPUTransferBuffer(device_, transfer);
-        auto* copy = SDL_BeginGPUCopyPass(session.Commands(error));
-        CHECK(copy);
-        SDL_GPUTextureTransferInfo source{};
-        source.transfer_buffer = transfer;
-        SDL_GPUTextureRegion target{};
-        target.texture = texture_;
-        target.w = kGridColumns;
-        target.h = kGridRows;
-        target.d = kGridLayers;
-        SDL_UploadToGPUTexture(copy, &source, &target, false);
-        SDL_EndGPUCopyPass(copy);
-        SDL_ReleaseGPUTransferBuffer(device_, transfer);
+        grid_ = MakeVolume(device_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, {kGridColumns, kGridRows, kGridLayers},
+            values_.data(), values_.size() * sizeof(values_[0]));
+        sun_ = MakeVolume(device_, map_.sunGrid);
+        sky_ = MakeVolume(device_, map_.skyGrid);
+        sampler_ = MakeLinearSampler(device_);
     }
     ~TestGrid() {
         SDL_ReleaseGPUSampler(device_, sampler_);
-        SDL_ReleaseGPUTexture(device_, texture_);
+        for (auto* texture : {grid_, sun_, sky_}) {
+            SDL_ReleaseGPUTexture(device_, texture);
+        }
     }
     TestGrid(const TestGrid&) = delete;
     TestGrid& operator=(const TestGrid&) = delete;
 
-    SceneFog ForView(const EffectViewport& viewport) const {
+    SceneFog ForView(const EffectView& view) const {
+        const EffectViewport& viewport = view.viewport;
         SceneFog fog;
-        fog.grid = texture_;
+        fog.grid = grid_;
+        fog.sunGrid = sun_;
+        fog.skyGrid = sky_;
         fog.sampler = sampler_;
         fog.constants.viewport = {{static_cast<float>(viewport.x), static_cast<float>(viewport.y),
             1.0f / static_cast<float>(viewport.width), 1.0f / static_cast<float>(viewport.height)}};
+        fog.fill = MakeFillConstants(fog_, map_, {ToVec(view.eye), ToVec(view.forward),
+            ToVec(view.right) * view.tanHalfWidth, ToVec(view.up) * view.tanHalfHeight, kGridColumns, kGridRows});
         return fog;
     }
 
+    // Between the middles of four cells at the last slice in front of the depth, and from there on along the ray.
     bloom_test::Haze Read(double x, double y, double depth, const EffectView& view) const {
-        constexpr double kSmallestHaze = 0.001;
-        const double places[] = {(x - view.viewport.x) / view.viewport.width * kGridColumns - 0.5,
-            (y - view.viewport.y) / view.viewport.height * kGridRows - 0.5,
-            std::sqrt(std::clamp(depth / kGridDepth, 0.0, 1.0)) * (kGridSlices - 1)};
-        const int sizes[] = {kGridColumns, kGridRows, kGridLayers};
+        const double across = (x - view.viewport.x) / view.viewport.width;
+        const double down = (y - view.viewport.y) / view.viewport.height;
+        const double places[] = {across * kGridColumns - 0.5, down * kGridRows - 0.5};
+        const int sizes[] = {kGridColumns, kGridRows};
+        const int slice = fog_test::SliceBefore(depth);
         std::array<double, 4> sum{};
-        for (int corner = 0; corner < 8; ++corner) {
+        for (int corner = 0; corner < 4; ++corner) {
             double weight = 1;
-            int texel[3];
-            for (int axis = 0; axis < 3; ++axis) {
+            int texel[2];
+            for (int axis = 0; axis < 2; ++axis) {
                 const double first = std::floor(places[axis]);
                 const int isSecond = corner >> axis & 1;
                 weight *= isSecond ? places[axis] - first : 1 - places[axis] + first;
                 texel[axis] = std::clamp(static_cast<int>(first) + isSecond, 0, sizes[axis] - 1);
             }
-            const std::size_t offset = static_cast<std::size_t>((texel[2] * kGridRows + texel[1]) * kGridColumns +
+            const std::size_t offset = static_cast<std::size_t>((slice * kGridRows + texel[1]) * kGridColumns +
                 texel[0]) * sum.size();
             for (std::size_t channel = 0; channel < sum.size(); ++channel) {
                 sum[channel] += weight * FromHalf(values_[offset + channel]);
             }
         }
+        const fog_test::Vec toward = ToVec(view.forward) +
+            ToVec(view.right) * ((across * 2 - 1) * view.tanHalfWidth) +
+            ToVec(view.up) * ((1 - down * 2) * view.tanHalfHeight);
+        const double length = smoke_test::Length(toward);
+        const fog_test::FogReference reference(fog_, map_);
+        const fog_test::Haze haze = reference.AddRest({{sum[0], sum[1], sum[2]}, 1 - sum[3]},
+            {ToVec(view.eye), toward * (1 / length), 1 / length}, depth);
         const double thickness = view.fog.density * depth;
-        const double share = isFree_ ? sum[3] : std::exp(-thickness * thickness);
-        const double scale = (1 - share) / 255 / (isFree_ ? std::max(1 - share, kSmallestHaze) : 1);
-        return {{{sum[0] * scale, sum[1] * scale, sum[2] * scale}}, share};
+        const double share = isFree_ ? haze.share : std::exp(-thickness * thickness);
+        const double scale = (isFree_ ? 1 : 1 - share) / 255;
+        return {{{haze.light.r * scale, haze.light.g * scale, haze.light.b * scale}}, share};
     }
 
 private:
+    static fog_test::Vec ToVec(const float (&values)[3]) {
+        return {values[0], values[1], values[2]};
+    }
+
     SDL_GPUDevice* device_;
     bool isFree_;
-    SDL_GPUTexture* texture_ = nullptr;
+    cse::fog::Fog fog_;
+    cse::volfog::FogMap map_;
+    SDL_GPUTexture* grid_ = nullptr;
+    SDL_GPUTexture* sun_ = nullptr;
+    SDL_GPUTexture* sky_ = nullptr;
     SDL_GPUSampler* sampler_ = nullptr;
     std::vector<std::uint16_t> values_;
 };
@@ -1261,9 +1261,9 @@ void Fog() {
             const TestGrid grid(session, kind == EffectFogKind::Free);
             for (const EffectViewport& viewport : {EffectViewport{0, 0, 960, 540}, EffectViewport{200, 90, 640, 400}}) {
                 Camera camera = LookAhead(kSize, viewport);
-                camera.view.fog = MakeFog(kind, 120, 0.0008f);
+                camera.view.fog = MakeFog(kind, 120, kGridFogDensity / static_cast<float>(cse::fog::kDensityScale));
                 const char* name = kind == EffectFogKind::Free ? "free fog" : "matched fog";
-                Compare(name + count, DrawView(session, renderer, room, camera, 1, grid.ForView(viewport)), room,
+                Compare(name + count, DrawView(session, renderer, room, camera, 1, grid.ForView(camera.view)), room,
                     camera, [&](double x, double y, double depth) { return grid.Read(x, y, depth, camera.view); });
                 // The flat fog that takes the place of a missing grid.
                 Compare(std::string(name) + " without a grid" + count, DrawView(session, renderer, room, camera), room,
