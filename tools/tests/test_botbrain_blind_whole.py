@@ -252,7 +252,9 @@ class WholeTests(unittest.TestCase):
         self.assertEqual(len(demos), len(set(demos)), 'each recording is opened once')
         self.assertNotEqual(demos, sorted(demos))
         failing, said = next(iter(film.to_film(folder, key))), []
-        with tempfile.TemporaryDirectory() as out, mock.patch.multiple(
+        # A stand-in, as Windows has no fcntl.
+        locks = mock.patch.dict(sys.modules, fcntl=mock.MagicMock())
+        with tempfile.TemporaryDirectory() as out, locks, mock.patch.multiple(
                 film, film_one=lambda client, name, clip, number: name != failing, say=said.append,
                 own_pid=lambda: None), mock.patch.multiple(
                 film.programs, program=str, CLIENT=Path(out), OUT=Path(out)), mock.patch.object(
