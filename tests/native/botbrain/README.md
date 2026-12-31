@@ -107,7 +107,7 @@ A gap that takes a run-up is crossed from anywhere near its takeoff, and not tri
 there is no room to run, unless a jump from a stand does it, as down from a sill.
 
 Ducked, a player hops off a high ledge and over the edge above a ladder instead of
-creeping.
+creeping, but creeps where the height of the hop would make the landing hurt.
 
 Learned ways are checked over a gap that lies in none of the generator's
 directions: without the way nothing leads over it, with it a simulated player

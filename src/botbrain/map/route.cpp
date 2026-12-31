@@ -73,7 +73,8 @@ constexpr float LandingHeight = 20.0f;
 constexpr float MoveSeconds = 2.5f;
 constexpr float LadderSeconds = 8.0f;
 // A drop the bot stays ducked in takes longer: near a ledge friction all but
-// stops a ducked player, until it hops off.
+// stops a ducked player, until it hops off or, where a hop would make the landing hurt,
+// has crept over the edge.
 // This long at the default speed, in proportion longer for slower players,
 // up to a bound.
 constexpr float DuckedDropSeconds = 7.0f;
@@ -2102,7 +2103,8 @@ void Route::Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map
         // The ground under the feet changes at the edge, while the body is
         // still where standing does not fit.
         output.duck = CrouchOnly(graph, m_points[m_next].key.area);
-        output.jump = HopsOffEdge(input, map);
+        output.jump = HopsOffEdge(input, map)
+            && takeoff.z - landing.z + input.movement.JumpHeight() <= input.movement.SafeFallHeight();
         if (input.onLadder && !input.onGround) {
             // Nobody falls past a ladder: down it instead.
             SlideDown(graph, input, landing, output);

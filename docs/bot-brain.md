@@ -189,7 +189,8 @@ jump height, as `World::BuildGraph` does for every world the server creates
 - **Paths.** `FindPath` is A* over areas by time. A drop off crouch-only
   ground more than 52 units high costs 0.6 s more than the way across and the
   fall: that is about how much longer the hop off the edge takes, so a ladder or a
-  detour that is quicker wins. A jump
+  detour that is quicker wins. Where the hop would make the landing hurt, from about 165 units
+  on, the player creeps over the edge instead, which costs 2 s, in proportion more for slower ones. A jump
   costs what the simulated player took. One soon after another costs the wait for
   legs that get the player up there again too (`NavGraph::RestSeconds`), besides the
   flight and the walk between the two: a crouch jump of 58 units needs over a second
@@ -236,7 +237,7 @@ de_dust2 tried the same jump for 8 s and more. A ladder may take 8 s and a
 ducked drop 7 s, longer for a player slower than 250 units a second and at
 most 12 s. Friction near a deep ledge takes more speed from a slow ducked player than
 its legs give it, so it would creep for two seconds and more; it hops off, also onto a
-ladder below. A ducked drop also fails as soon as the bot stands more than 20 units below its landing.
+ladder below, but not where only the hop would make the landing hurt. A ducked drop also fails as soon as the bot stands more than 20 units below its landing.
 
 A jump or crouch jump goes as a person does it. A bot that comes running at a low ledge
 jumps as it comes, and brakes in the air to come down on a narrow top. Any other lines

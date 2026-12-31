@@ -2027,6 +2027,50 @@ void TestDuckedDrop() {
     }
 }
 
+// A hop off a ledge adds to the fall: nobody takes one where the landing would hurt and a fall from
+// the edge does not. There a player creeps, and its ways count that.
+void TestDuckedDropUnhurt() {
+    // Falls hurt from 105 units on, and a hop goes up by 22.
+    constexpr float Gravity = 1600.0f;
+    constexpr float HopTunnel = 80.0f;
+    constexpr float CreepTunnel = 100.0f;
+    constexpr float LeastCreepSeconds = 1.0f;
+    constexpr int MostFrames = 2000;
+    const Vec3 goal(100.0f, -200.0f, 0.0f);
+    float counted[] = { 0.0f, 0.0f };
+    int index = 0;
+    for (const float bottom : { HopTunnel, CreepTunnel }) {
+        const Vec3 inside(TunnelWest - 1.0f, 0.0f, bottom);
+        Walker walker(TunnelMap(bottom), inside, true);
+        walker.params.gravity = Gravity;
+        std::vector<NavStep> path;
+        CHECK(walker.graph.FindPath(walker.Feet(), goal, NavAbility::From(walker.params), path));
+        for (const NavStep &step : path) {
+            if (step.move == NavMove::Drop) {
+                const NavNode &from = walker.graph.Areas()[static_cast<std::size_t>(step.key.area)];
+                counted[index] += NavGraph::LinkSecondsFrom(
+                    from, from.links[static_cast<std::size_t>(step.key.link)], NavAbility::From(walker.params));
+            }
+        }
+
+        index++;
+        walker.route.SetGoal(goal);
+        bool jumped = false;
+        float fastest = 0.0f;
+        for (int frame = 0; frame < MostFrames && !walker.At(goal); frame++) {
+            walker.Frame();
+            jumped = jumped || walker.output.jump;
+            fastest = std::max(fastest, -walker.state.velocity.z);
+        }
+
+        CHECK(walker.At(goal));
+        CHECK(jumped == (bottom == HopTunnel));
+        CHECK(fastest > 0.0f && fastest <= walker.params.maxSafeFallSpeed);
+    }
+
+    CHECK(counted[0] > 0.0f && counted[1] - counted[0] > LeastCreepSeconds);
+}
+
 // A drop that began ducked gets the time to get over the edge, also from where
 // a player stands up on its way there, and is over as soon as the player stands
 // below its landing.
@@ -9105,6 +9149,7 @@ int main() {
     TestGapRunUp();
     TestGapFromSill();
     TestDuckedDrop();
+    TestDuckedDropUnhurt();
     TestDuckedDropEnds();
     TestDuckedDropCost();
     TestAttemptClimbs();
