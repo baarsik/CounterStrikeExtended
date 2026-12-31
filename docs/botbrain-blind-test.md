@@ -115,8 +115,8 @@ weapon kick but not bots', and bots move on an even clock, which people on a net
 Only what spectators are sent changes. `record` compiles it for each source with `clang++` from
 Apple's command line tools. `--dry-run` lists the games and all that is missing for them.
 
-Each source plays from its own copy of the server folder. If a model, a setting or the server
-folder changes later, the copy is made anew, but games that were played before are not mixed
+Each source plays from its own copy of the server folder. If a model, a setting or a file of the
+server that bots go by (its modules, `botbrain/`, the map's files, `BotProfile.db`) changes later, the copy is made anew, but games that were played before are not mixed
 with new ones: `record` names them and stops. Move them away, or give the source another name.
 
 **pick** finds all moments that a clip can show: one player in one round, alive all the time. It

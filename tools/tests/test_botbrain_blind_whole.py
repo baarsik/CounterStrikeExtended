@@ -562,6 +562,54 @@ class RecorderTests(unittest.TestCase):
             (self.folder.games / f'{name}-0.json').write_text('{}')
         self.assertTrue(record.record(self.folder, settings.load(self.folder), 2, False))
 
+    def test_other_files_of_the_server_are_not_mixed(self):
+        """What bots go by beside the model, such as where they stop, how open a map is and its ways."""
+        game = self.folder.root.parent / 'server/cstrike'
+        for name in ('botbrain', 'maps'):
+            (game / name).mkdir()
+        files = [game / name for name in ('botbrain/stops.bbstops', 'maps/de_dust2.bbopen', 'maps/de_dust2.nav',
+                                          'BotProfile.db')]
+        for path in [*files, game / 'maps/de_train.nav']:
+            path.write_text('first')
+        self.assertTrue(record.record(self.folder, settings.load(self.folder), 2, False))
+        made = settings.load(self.folder)
+        for path in files:
+            name = f'cstrike/{path.relative_to(game).as_posix()}'
+            for change in (lambda: path.write_text('second'), path.unlink):
+                change()
+                with self.assertRaisesRegex(settings.SettingsError, f'old-0: played with other {name}\n'):
+                    record.record(self.folder, made, 2, True)
+            path.write_text('first')
+        # Another map's files do not matter, and a file that was not there before does.
+        (game / 'maps/de_train.nav').write_text('second')
+        self.assertTrue(record.record(self.folder, made, 2, True))
+        (game / 'maps/de_dust2.bbplaces').write_text('new')
+        with self.assertRaisesRegex(settings.SettingsError, 'with other cstrike/maps/de_dust2.bbplaces\n'):
+            record.record(self.folder, made, 2, True)
+        # A copy made before is not taken either.
+        for path in self.folder.games.glob('*-0.*'):
+            path.unlink()
+        self.assertTrue(record.record(self.folder, made, 2, False))
+        self.assertTrue((self.folder.servers / 'old/cstrike/maps/de_dust2.bbplaces').is_file())
+
+    def test_games_that_know_less_of_their_files_are_taken(self):
+        """Those of before all files were noted: only what they tell of is compared."""
+        made = settings.load(self.folder)
+        self.assertTrue(record.record(self.folder, made, 2, False))
+        for name in ('old', 'new'):
+            path = self.folder.games / f'{name}-0.json'
+            game = settings.read_json(path)
+            game['recipe'] = {'spectator_view': False, 'policy': game['recipe']['policy'],
+                              'hlds': game['recipe']['hlds'], 'cstrike/botbrain/coordinator.bbteam': None}
+            settings.write_json(path, game)
+        brain = self.folder.root.parent / 'server/cstrike/botbrain'
+        brain.mkdir()
+        (brain / 'stops.bbstops').write_text('new')
+        self.assertTrue(record.record(self.folder, made, 2, True))
+        (brain / 'coordinator.bbteam').write_text('new')
+        with self.assertRaisesRegex(settings.SettingsError, 'with other cstrike/botbrain/coordinator.bbteam\n'):
+            record.record(self.folder, made, 2, True)
+
     def test_all_that_is_missing_is_told_before_anything_plays(self):
         for name in ('old.bbmodel', 'new.bbmodel', 'world.bsp', 'server/hltv'):
             (self.folder.root.parent / name).unlink()

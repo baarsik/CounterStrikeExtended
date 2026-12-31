@@ -27,9 +27,10 @@ TRIES = 4
 # Freeze and round time are those of the measured games, and of many public servers.
 COMMON = {**measure.SETTINGS, 'bot_difficulty': '3', 'sv_maxupdaterate': '100', 'sv_maxrate': '0', 'sv_minrate': '0'}
 MODELS = {'policy': 'policy.bbmodel', 'looks': 'looks.bbintent'}
-# What says how a source played, beside its settings.
-PLAYED = ('hlds', 'hltv', 'cstrike/delta.lst', 'cstrike/dlls/mp.dylib', 'cstrike/dlls/real.dylib',
-          'cstrike/botbrain/policy.bbmodel', 'cstrike/botbrain/coordinator.bbteam', 'cstrike/botbrain/looks.bbintent')
+# What says how a source was recorded, beside the files that its bots go by.
+RECORDED_BY = ('hltv', 'cstrike/delta.lst')
+# In the recipes that name every file; those of before named a few, and None for one that was not there.
+EVERY_FILE = 'every_file'
 CHECKSUM_DIGITS = 12
 # Which of these files of the server folder a source replaces by its own.
 REPLACED = {'policy': ('cstrike/botbrain/policy.bbmodel',), 'looks': ('cstrike/botbrain/looks.bbintent',),
@@ -108,9 +109,11 @@ class Recorder:
         the settings name is gone, is left out."""
         made = {'spectator_view': self.settings.spectator_view}
         own = {name: getattr(source, name) for name in REPLACED}
-        replaced = {file for name, files in REPLACED.items() if own[name] is not None for file in files}
+        replaced = replaced_files(own)
         if source.server.is_dir():
-            made.update({name: checksum(source.server / name) for name in PLAYED if name not in replaced})
+            made[EVERY_FILE] = True
+            made.update({name: made_of for name, made_of in files_of(source.server, self.settings.map).items()
+                         if name not in replaced})
         for name, path in own.items():
             if path is None or path.is_file():
                 made[name] = checksum(path)
@@ -152,9 +155,7 @@ class Recorder:
                 now, then = self.console_settings(source, number), played.get('settings')
                 if then is not None:
                     other += [name for name in {**then, **now} if then.get(name) != now.get(name)]
-                # Only what is known of both.
-                then = played.get('recipe', {})
-                other += [name for name in recipe if name in then and then[name] != recipe[name]]
+                other += other_files(played.get('recipe', {}), recipe)
                 if other:
                     wrong.append(f'{source.name}-{number}: played with other {", ".join(other)}')
         return wrong
@@ -238,10 +239,9 @@ class Recorder:
         for made in part.glob('*.bbplay'):
             made.replace(games / f'{name}.bbplay')
         shutil.rmtree(part)
-        files = {path: made for path in PLAYED if (made := checksum(folder / path))}
         write_json(games / f'{name}.json', {'source': source.name, 'map': self.settings.map, 'minutes': minutes,
                                             'timescale': 1, 'max_players': MAX_PLAYERS, 'settings': settings,
-                                            'proxy': options, 'files': files,
+                                            'proxy': options, 'files': files_of(folder, self.settings.map),
                                             'recipe': read_json(folder.with_name(source.name + '.json'))})
 
     def wait_for_round(self, server, port):
@@ -320,6 +320,32 @@ class Recorder:
 
 def checksum(path):
     return measure.checksum_of(path)[:CHECKSUM_DIGITS] if path is not None and path.is_file() else None
+
+
+def files_of(server, map_name):
+    """{name in a server's folder: checksum} of what says how its bots play there and how they are recorded."""
+    made = {}
+    for name, whole in measure.played_files(server / 'cstrike', map_name).items():
+        of_game = name in measure.LATER_FILES or name.startswith(('dlls/', 'botbrain/', 'maps/'))
+        made[f'cstrike/{name}' if of_game else name] = whole[:CHECKSUM_DIGITS]
+    made.update({name: found for name in RECORDED_BY if (found := checksum(server / name))})
+    return made
+
+
+def replaced_files(recipe):
+    return {file for name, files in REPLACED.items() if recipe.get(name) is not None for file in files}
+
+
+def other_files(then, now):
+    """What differs between the recipe of a game and that of a game played now, by name. Only what is known of both: a
+    recipe with EVERY_FILE tells also which files were not there."""
+    replaced = replaced_files(then) | replaced_files(now)
+    known = [name for name in {**then, **now}
+             if name != EVERY_FILE and name not in replaced and (name in then or EVERY_FILE in then)
+             and (name in now or EVERY_FILE in now)]
+    # A model of the source's own that is gone is not known any more.
+    return [name for name in known if then.get(name) != now.get(name)
+            and (name in now or name not in ('spectator_view', *REPLACED))]
 
 
 def put(path, target, name):
