@@ -10,6 +10,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace cse {
@@ -17,7 +18,13 @@ namespace bloom {
 
 using Place = std::array<float, 3>; // In the world.
 
+// Of the polygon that a disc is drawn as.
+constexpr std::size_t kDiscCorners = 12;
+
 struct BloomLamp {
+    // No other lamp has it, and it stays the same from picture to picture. Its place in the list, unless the caller
+    // gives it another one because lamps before it can come and go.
+    std::uint64_t name = 0;
     std::size_t firstCorner = 0;
     std::size_t corners = 0;
     float radius = 0.0f;
@@ -51,7 +58,7 @@ struct BloomLamps {
 
 private:
     void Add(const Place* places, std::size_t count, float radius, bool isLate, const std::array<float, 3>& most) {
-        lamps.push_back({corners.size(), count, radius, isLate, most});
+        lamps.push_back({lamps.size(), corners.size(), count, radius, isLate, most});
         corners.insert(corners.end(), places, places + count);
     }
 };
@@ -82,16 +89,28 @@ struct LampTriangles {
     double top = 0.0;
     double right = 0.0;
     double bottom = 0.0;
-    // The work for what is drawn. Up to 1 every lamp has all of its light. If the view asks for more, the farthest
-    // lamps fade, and the load stays below 4 / 3 whatever the map holds.
-    double load = 0.0;
+    // The work for what is drawn, in small pictures whose texels all lie near the edge of a lamp. It stays below
+    // 10 / 3, whatever the map holds. Every lamp gets all of its light if they need no more than 0.7 together.
+    double work = 0.0;
     bool areAllLit = true;
 };
 
-// Lamps behind the eye, outside the view, seen from behind or with values that are not numbers leave nothing.
-LampTriangles MakeLampTriangles(const BloomLamps& lamps, const render::EffectView& view, const LampGrid& grid);
+// The light of each lamp in the last picture. Whoever draws a view again and again keeps it, so that a lamp that has to
+// fade does so over many pictures. A view that does not follow the last picture starts with an empty one.
+struct LampLights {
+    struct Lamp {
+        std::uint64_t name = 0;
+        double light = 0.0; // From 0 to 1, in steps that look equal.
+    };
+    std::vector<Lamp> lamps; // In the order of their names.
+};
 
-// Parts of the scene that lie in the view, do not overlap and hold every pixel that is read to draw these lamps.
+// Lamps behind the eye, outside the view, seen from behind or with values that are not numbers leave nothing.
+LampTriangles MakeLampTriangles(const BloomLamps& lamps, const render::EffectView& view, const LampGrid& grid,
+    LampLights& lights);
+
+// Parts of the scene that lie in the view, do not overlap and hold every pixel that is read to draw these lamps,
+// whatever light each of them has.
 std::vector<render::EffectViewport> PartsWithLamps(const BloomLamps& lamps, const render::EffectView& view,
     const LampGrid& grid);
 

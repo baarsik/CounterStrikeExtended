@@ -27,10 +27,17 @@ namespace bloom {
 namespace {
 
 using Color = std::array<float, 3>;
-using SurfaceRange = std::pair<const msurface_s* const*, const msurface_s* const*>;
+using LampRange = std::pair<const WorldLamp*, const WorldLamp*>;
 
 constexpr float kWhite = 255.0f;
 constexpr int kMostAmount = 255;
+
+// The same in every view for one of the lamps of an entity: the address of the entity and the number of the lamp. No
+// entity is so small that these overlap. Entities can share their number, and the world is none.
+std::uint64_t NameOf(const cl_entity_t* entity, std::size_t lamp) {
+    static_assert(sizeof(cl_entity_t) >= kMostSurfaceLamps, "a name for every lamp of an entity");
+    return reinterpret_cast<std::uintptr_t>(entity) + lamp;
+}
 
 // Where the view shows a model. The world never moves.
 class Placement {
@@ -67,41 +74,48 @@ public:
     }
 
     // Null as the most light: a lamp of the solid world.
-    void Add(const msurface_s& surface, const Placement& placement, const Color* most) {
-        const auto count = static_cast<std::size_t>((std::max)(surface.polys->numverts, 0));
+    void Add(const WorldLamp& lamp, std::uint64_t name, const Placement& placement, const Color* most) {
+        const std::size_t count = lamp.corners.size();
         std::array<Place, kMostLampCorners> corners;
-        if (count > corners.size() || !HasRoom(count)) {
+        if (count > corners.size() || !TakeRoom(count)) {
             return;
         }
         for (std::size_t corner = 0; corner < count; ++corner) {
-            corners[corner] = placement.Of(&surface.polys->verts[0][0] + corner * VERTEXSIZE);
+            corners[corner] = placement.Of(&lamp.surface->polys->verts[0][0] + lamp.corners[corner] * VERTEXSIZE);
         }
         if (most) {
             lamps.AddLatePolygon(corners.data(), count, *most);
         } else {
             lamps.AddPolygon(corners.data(), count);
         }
+        lamps.lamps.back().name = name;
     }
 
-    void AddSprite(const Place& place, const Color& most) {
-        if (HasRoom(1)) {
+    void AddSprite(const Place& place, std::uint64_t name, const Color& most) {
+        if (TakeRoom(kDiscCorners)) {
             lamps.AddDisc(place, kSpriteLampRadius, most);
+            lamps.lamps.back().name = name;
         }
     }
 
 private:
-    bool HasRoom(std::size_t corners) const {
-        return lamps.lamps.size() < kMostLampsInView && lamps.corners.size() + corners <= kMostCornersInView;
+    bool TakeRoom(std::size_t corners) {
+        const bool hasRoom = corners <= room;
+        room -= hasRoom ? corners : 0;
+        return hasRoom;
     }
 
     BloomLamps& lamps;
+    std::size_t room = kMostDrawnCorners;
 };
 
-SurfaceRange LampsOf(const model_t& model, const WorldLamps& world) {
+LampRange LampsOf(const model_t& model, const WorldLamps& world) {
     const msurface_s* const first = model.surfaces + model.firstmodelsurface;
-    const msurface_s* const* const begin = world.surfaces.data();
-    const msurface_s* const* const end = begin + world.surfaces.size();
-    const std::less<const msurface_s*> before;
+    const WorldLamp* const begin = world.surfaces.data();
+    const WorldLamp* const end = begin + world.surfaces.size();
+    const auto before = [](const WorldLamp& lamp, const msurface_s* surface) {
+        return std::less<const msurface_s*>()(lamp.surface, surface);
+    };
     return {std::lower_bound(begin, end, first, before),
         std::lower_bound(begin, end, first + model.nummodelsurfaces, before)};
 }
@@ -117,10 +131,10 @@ TextureLook LookNow(const msurface_s& surface, cl_entity_t& entity) {
 void AddWorldSurfaces(const WorldLamps& world, LampList& list) {
     // The world shows the first texture of a switch.
     static cl_entity_t worldEntity = {};
-    const SurfaceRange range = LampsOf(*cl.worldmodel, world);
-    for (auto lamp = range.first; lamp != range.second; ++lamp) {
-        if ((*lamp)->visframe == r_framecount && IsBright(LookNow(**lamp, worldEntity))) {
-            list.Add(**lamp, Placement(), nullptr);
+    const LampRange range = LampsOf(*cl.worldmodel, world);
+    for (const WorldLamp* lamp = range.first; lamp != range.second; ++lamp) {
+        if (lamp->surface->visframe == r_framecount && IsBright(LookNow(*lamp->surface, worldEntity))) {
+            list.Add(*lamp, NameOf(nullptr, static_cast<std::size_t>(lamp - range.first)), Placement(), nullptr);
         }
     }
 }
@@ -143,17 +157,18 @@ void AddBrushEntity(const WorldLamps& world, cl_entity_t& entity, LampList& list
     if (entity.model->surfaces != cl.worldmodel->surfaces || (!isSolid && !isSeeThrough && mode != kRenderTransAlpha)) {
         return;
     }
-    const SurfaceRange range = LampsOf(*entity.model, world);
+    const LampRange range = LampsOf(*entity.model, world);
     if (range.first == range.second) {
         return;
     }
     const Placement placement(entity);
     const float strength = isSeeThrough ? static_cast<float>(amount) / kMostAmount : 1.0f;
-    for (auto lamp = range.first; lamp != range.second; ++lamp) {
-        const TextureLook look = LookNow(**lamp, entity);
+    for (const WorldLamp* lamp = range.first; lamp != range.second; ++lamp) {
+        const TextureLook look = LookNow(*lamp->surface, entity);
         if (IsBright(look)) {
             const Color most = MostOf(look, strength);
-            list.Add(**lamp, placement, isSolid ? nullptr : &most);
+            list.Add(*lamp, NameOf(&entity, static_cast<std::size_t>(lamp - range.first)), placement,
+                isSolid ? nullptr : &most);
         }
     }
 }
@@ -184,7 +199,7 @@ void AddSprite(const WorldLamps& world, const cl_entity_t& entity, LampList& lis
     for (std::size_t channel = 0; channel < most.size(); ++channel) {
         most[channel] = (std::min)(own[channel] / kWhite * strength + sprite->behind, 1.0f);
     }
-    list.AddSprite(sprite->place, most);
+    list.AddSprite(sprite->place, NameOf(&entity, 0), most);
 }
 
 } // namespace

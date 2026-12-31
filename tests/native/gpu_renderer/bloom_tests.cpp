@@ -163,6 +163,8 @@ struct Camera {
     Size scene;
     // Flat fog that the scene itself is drawn in.
     bool isFogged = false;
+    // Whether lamps go on from their light in the last view.
+    bool isNextPicture = false;
 };
 
 Camera LookAhead(Size scene, EffectViewport viewport) {
@@ -324,6 +326,7 @@ void Save(const Picture& picture, const std::string& name) {
 BloomFrame MakeFrame(const Camera& camera, float strength = 1) {
     BloomFrame frame;
     frame.view = camera.view;
+    frame.isNextPicture = camera.isNextPicture;
     frame.strength = strength;
     return frame;
 }
@@ -928,6 +931,141 @@ void SmokeAlpha() {
     });
 }
 
+// Lamps that come into view ------------------------------------------------------------------------------------------
+
+constexpr Size kTurningSize{960, 540};
+
+// Lamps that nobody sees behind a wall.
+struct HiddenLamps {
+    const char* name;
+    std::size_t corners;
+    int there; // In the first view,
+    int entering; // and beside it.
+    float radius;
+    bool mustFade; // Whether they need so much that the lamp in sight cannot keep its light.
+};
+constexpr HiddenLamps kLargeHiddenLamps{"large lamps", 4, 0, 100, 150, true};
+
+Room RoomWithHidden(const HiddenLamps& hidden) {
+    constexpr float kWallEnd = -20;
+    constexpr float kHiddenAway = 400;
+    constexpr float kHiddenEnd = -558;
+    constexpr float kHiddenThere = -150;
+    Room room = EmptyRoom();
+    room.AddLamp(OnWall(kFar - kLampAway, 60, 0, 20, 60), kWarmLamp);
+    room.world.push_back({OnWall(200, kWallEnd, -500, kBottom, kTop), kWall});
+    for (int index = 0; index < hidden.there + hidden.entering; ++index) {
+        const float away = kHiddenAway + 0.1f * static_cast<float>(index);
+        const float middle = (index < hidden.there ? kHiddenThere : kHiddenEnd) - hidden.radius;
+        std::vector<Place> corners;
+        for (std::size_t corner = 0; corner < hidden.corners; ++corner) {
+            const double angle = 2 * 3.14159265358979323846 * (static_cast<double>(corner) + 0.5) /
+                static_cast<double>(hidden.corners);
+            corners.push_back({away, middle - hidden.radius * static_cast<float>(std::sin(angle)),
+                hidden.radius * static_cast<float>(std::cos(angle))});
+        }
+        room.lamps.AddPolygon(corners.data(), corners.size());
+    }
+    return room;
+}
+
+// A view that turns to the hidden lamps from picture to picture.
+Camera TurnedTo(int picture) {
+    constexpr double kTurn = 0.05; // Degrees
+    constexpr double kFirstYaw = -0.5;
+    Camera camera = LookAhead(kTurningSize);
+    const EffectViewport viewport = camera.view.viewport;
+    camera.view = bloom_test::LookFrom({{0, 0, 0}}, kFirstYaw - kTurn * picture, 0, kTurningSize.width,
+        kTurningSize.height);
+    camera.view.viewport = viewport;
+    camera.isNextPicture = picture > 0;
+    return camera;
+}
+
+// While the view turns, lamps that nobody sees come into it behind a wall. No pixel of a lamp in sight jumps, neither
+// if they need so little that it keeps its light nor if it has to fade.
+void Entering() {
+    constexpr int kPictures = 200;
+    // 2.5 for the change of the light, and as much for the glow that moves with the lamp while the view turns.
+    constexpr int kMostLevels = 5;
+    for (const HiddenLamps& test : {HiddenLamps{"small lamps", 4, 740, 100, 2, false},
+            HiddenLamps{"round lamps", 32, 11, 4, 2, false}, kLargeHiddenLamps}) {
+        GpuSession session;
+        CHECK(OpenSession(session, nullptr, error));
+        BloomRenderer renderer;
+        Resize(session, kTurningSize, kMultisample);
+        CHECK(Prepare(renderer, session));
+        const Room room = RoomWithHidden(test);
+        Drawn last;
+        double first = 0;
+        int most = 0;
+        for (int picture = 0; picture < kPictures; ++picture) {
+            Drawn now = DrawView(session, renderer, room, TurnedTo(picture));
+            if (picture == 0) {
+                first = MeanAdded(now);
+            }
+            for (std::size_t offset = 0; picture > 0 && offset < now.result.bytes.size(); ++offset) {
+                // Not where the edge of something moved over the pixel.
+                if (last.finished.picture.bytes[offset] == now.finished.picture.bytes[offset]) {
+                    most = std::max(most, std::abs(now.result.bytes[offset] - last.result.bytes[offset]));
+                }
+            }
+            last = std::move(now);
+        }
+        const double left = MeanAdded(last) / first;
+        std::printf("%s enter: at most %d levels from picture to picture, %.3f of the glow is left\n", test.name, most,
+            left);
+        Require(first > 0, std::string(test.name) + ": the lamp in sight has no glow");
+        Require(most <= kMostLevels, std::string(test.name) + ": the glow of the lamp in sight jumps");
+        Require(test.mustFade ? left < 0.1 : left > 0.9, std::string(test.name) + " leave another share of the glow");
+        renderer.Release();
+        session.Shutdown();
+    }
+}
+
+// A lamp that fades keeps nothing of its light when the view is a new one, or when a view without a glow came between.
+void NewView() {
+    constexpr int kPictures = 130; // Until the lamp in sight has lost a part of its light.
+    constexpr int kFewRows = BloomRenderer::kSmallestView - 1;
+    GpuSession session;
+    CHECK(OpenSession(session, nullptr, error));
+    BloomRenderer renderer;
+    Resize(session, kTurningSize, kMultisample);
+    const Room room = RoomWithHidden(kLargeHiddenLamps);
+    const Camera next = TurnedTo(kPictures);
+    CHECK(Prepare(renderer, session));
+    const Drawn anew = DrawView(session, renderer, room, next);
+
+    const auto fade = [&] {
+        renderer.Release();
+        CHECK(Prepare(renderer, session));
+        for (int picture = 0; picture < kPictures; ++picture) {
+            DrawView(session, renderer, room, TurnedTo(picture));
+        }
+    };
+    fade();
+    const Drawn faded = DrawView(session, renderer, room, next);
+    std::printf("the glow adds %.4f levels while it fades, %.4f in a new view\n", MeanAdded(faded), MeanAdded(anew));
+    Require(MeanAdded(faded) > MeanAdded(anew) + 0.01, "no lamp fades");
+
+    Camera cut = next;
+    cut.isNextPicture = false;
+    Require(DrawView(session, renderer, room, cut).result.bytes == anew.result.bytes,
+        "a new view remembers the light of the last one");
+    fade();
+    DrawView(session, renderer, room, next, 0);
+    Require(DrawView(session, renderer, room, next).result.bytes == anew.result.bytes,
+        "the light is remembered through a view without a glow");
+    fade();
+    Camera low = next;
+    low.view.viewport.height = kFewRows;
+    DrawView(session, renderer, room, low);
+    Require(DrawView(session, renderer, room, next).result.bytes == anew.result.bytes,
+        "the light is remembered through a view that is too small");
+    renderer.Release();
+    session.Shutdown();
+}
+
 // Fog -----------------------------------------------------------------------------------------------------------------
 
 constexpr int kGridColumns = 5;
@@ -1485,7 +1623,7 @@ struct Mode {
     void (*run)();
 };
 
-constexpr std::array<Mode, 17> kModes{{
+constexpr std::array<Mode, 19> kModes{{
     {"single", SinglePicture},
     {"multisample", MultisamplePicture},
     {"sample-counts", OtherSampleCounts},
@@ -1497,6 +1635,8 @@ constexpr std::array<Mode, 17> kModes{{
     {"thin-smoke", ThinSmoke},
     {"smoke-alpha", SmokeAlpha},
     {"large-lamps", LargeLamps},
+    {"entering", Entering},
+    {"new-view", NewView},
     {"fog", Fog},
     {"unchanged", Unchanged},
     {"scene-continues", SceneContinues},

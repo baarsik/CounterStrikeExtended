@@ -13,8 +13,10 @@
 #include "render/native/gpu_session.h"
 #include "render/native/render_thread.h"
 #include "render/native/volumetric_fog_renderer.h"
+#include "sys.h"
 #include "volumetric_fog.h"
 #include "world_effect.h"
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -41,6 +43,13 @@ EffectSupport support = EffectSupport::Undecided;
 // Whether the textures that are loaded now belong to the map.
 bool remembersTextures = false;
 
+// The last view whose lamps the renderer got.
+struct LastView {
+    bool exists = false;
+    int frame = 0; // Of the game.
+    render::EffectView view;
+};
+
 // Belongs to the game's thread.
 struct CurrentMap {
     // The rest of the map has no glow.
@@ -49,6 +58,7 @@ struct CurrentMap {
     // Found by the first view that needs them if the feature was not in use when the map started.
     bool hasLamps = false;
     WorldLamps lamps;
+    LastView last;
 };
 CurrentMap map;
 
@@ -113,6 +123,22 @@ const WorldLamps& LampsOfMap() {
         map.hasLamps = true;
     }
     return map.lamps;
+}
+
+// Whether the view shows the same as the last one with lamps, a picture later. It does not after a picture without a
+// glow, for whatever reason, nor when the eye jumps to another place or player. Other views of a frame do not count.
+bool FollowsLastView(const render::EffectView& now) {
+    // Units. With 32 pictures or more in a second, a fall at the usual limit of speed moves the eye less.
+    constexpr float kFarthestStep = 64.0f;
+    const render::EffectView& before = map.last.view;
+    // The game can draw a frame twice, before it waits.
+    if (!map.last.exists || host_framecount - map.last.frame > 1 || now.viewport.x != before.viewport.x ||
+        now.viewport.y != before.viewport.y || now.viewport.width != before.viewport.width ||
+        now.viewport.height != before.viewport.height) {
+        return false;
+    }
+    return std::hypot(now.eye[0] - before.eye[0], now.eye[1] - before.eye[1], now.eye[2] - before.eye[2]) <=
+        kFarthestStep;
 }
 
 // Runs a step on the render thread, in order with the scene. A failure leaves the scene as it is, so the game goes on.
@@ -206,6 +232,7 @@ void Bloom_AddTexture(const texture_s& texture, const std::uint8_t* texels, cons
 
 void Bloom_NewMap() {
     map.hasLamps = false;
+    map.last = {};
     if (Bloom_Allowed()) {
         LampsOfMap();
     }
@@ -245,6 +272,8 @@ void Bloom_FindLamps() {
         view.glows = false;
         return;
     }
+    view.frame.isNextPicture = FollowsLastView(view.frame.view);
+    map.last = {true, host_framecount, view.frame.view};
     const std::vector<cse::render::EffectViewport> parts =
         PartsWithLamps(lamps, view.frame.view, GridOf(view.frame.view.viewport));
     Post([frame = view.frame, lamps = std::move(lamps)](const Target& to, std::string& error) {

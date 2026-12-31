@@ -177,6 +177,8 @@ struct BloomRenderer::Resources {
     render::EffectViewport lampsOf;
     LampGrid grid;
     LampTriangles triangles;
+    // What they had in the last picture.
+    LampLights lights;
 
 private:
     struct Picture {
@@ -575,9 +577,13 @@ bool BloomRenderer::FindLamps(render::GpuSession& session, const render::GpuEffe
     }
     resources_->lampsOf = frame.view.viewport;
     resources_->triangles = {};
-    if (frame.strength > 0.0f && !IsTooSmall(frame.view.viewport)) {
+    const bool hasGlow = frame.strength > 0.0f && !IsTooSmall(frame.view.viewport);
+    if (!hasGlow || !frame.isNextPicture) {
+        resources_->lights = {};
+    }
+    if (hasGlow) {
         resources_->grid = GridOf(frame.view.viewport);
-        resources_->triangles = MakeLampTriangles(lamps, frame.view, resources_->grid);
+        resources_->triangles = MakeLampTriangles(lamps, frame.view, resources_->grid, resources_->lights);
     }
     // The scene may have another sample count since the last call.
     if (!resources_->triangles.vertices.empty() &&

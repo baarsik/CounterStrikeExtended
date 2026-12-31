@@ -144,9 +144,11 @@ The cases `bloom-views-*` do the same for bloom over a map with a lamp on a wall
 sprite: without the feature, without lamps, with night vision and with a renderer that cannot draw it, every graphics
 call is as before. They also check which lamps the renderer gets, with their places and colors, that a lamp that is
 broken, dark or faded is not among them, which draws count as smoke before a lamp, that one that moves is in its new
-place and one on a moving door where the engine draws the door, also while that starts from its place in the map, and
-that the glow comes after the weapon and before night vision and the colors that lie over the whole view, such as those
-of a flash bang.
+place and one on a moving door where the engine draws the door, also while that starts from its place in the map, that
+lamps go on from their light in the last picture only if the view shows the same as that, so not after a jump of the
+eye, night vision, a time without a glow or a new map, but also with other views in the same frame, and that the glow
+comes after the weapon and before night vision and the colors that lie over the whole view, such as those of a flash
+bang.
 
 `bloom` holds the formulas of bloom in double precision (`bloom_reference.*`) for the tests of the GPU. It gets the
 lamps as the renderer does. The cases `bloom-*` check that nothing but lamps glows, that a lamp behind a wall or a
@@ -178,11 +180,15 @@ if a wall that is known to look like a lamp becomes one, or if a lamp would shin
 as `smooth_light` does and is skipped without them.
 
 The cases `bloom-load-*` check the limit for what the lamps of a view cost, with the code of the renderer that cuts them
-into triangles: lamps behind each other and lamps with many corners stay within it, the nearest ones keep their light,
-those of a usual view keep all of it, and none fades faster than 5 percent in a small step while the eye or a lamp
-moves. `bloom-load-parts` checks the parts of the scene that are prepared for smoke. `bloom-views-stock-maps` prints a
-table with the most expensive of 1.4 million views of the installed stock maps, and fails if one of them costs so much
-that a lamp would lose light.
+into triangles. Lamps behind each other stay within it, the nearest ones keep their light, also among many at the same
+distance, and those of a usual view keep all of it. `bloom-load-entering` lets lamps come into a view all at once.
+`bloom-load-moving` turns, zooms and walks through 144 maps of 12 kinds that are made to do harm, at random with fixed
+seeds and with the limits that count when a map is loaded. From picture to picture, at a turn of 0.05 degrees and a walk
+of 2.5 units, no lamp in sight may change its glow by more than 2.5 levels. Maps with other seeds exist on which a lamp
+goes dark at once, because the limit of the work comes first: 8 of 15,000 ways. `bloom-load-parts` checks that the parts
+of the scene that are prepared for smoke hold every pixel that is read for a lamp, also for one that fades.
+`bloom-views-stock-maps` prints a table with the most expensive of 1.4 million views of the installed stock maps, and
+fails if one of them costs so much that a lamp would lose light.
 
 `bot_settings` checks which bot type, number and level the New Game dialog shows,
 what it saves and which settings Start sends, and in what order. `new_game` checks the

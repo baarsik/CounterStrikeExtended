@@ -24,9 +24,14 @@ void RememberTexture(const texture_s& texture, const std::uint8_t* texels, const
 // Dark for a texture that nobody has remembered.
 TextureLook LookOf(const texture_s& texture);
 
+struct WorldLamp {
+    const msurface_s* surface = nullptr;
+    std::vector<std::size_t> corners; // Those of its polygon to draw, at most kMostLampCorners.
+};
+
 struct WorldLamps {
     // Of the world and of the brush models inside the map, in the order of the map.
-    std::vector<const msurface_s*> surfaces;
+    std::vector<WorldLamp> surfaces;
     std::vector<SpriteLamp> sprites;
 
     bool Empty() const {

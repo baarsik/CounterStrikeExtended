@@ -32,6 +32,9 @@ namespace bloom {
 // The same for both steps of a view.
 struct BloomFrame {
     render::EffectView view;
+    // Whether this shows the same as the view of the last FindLamps, one picture later. Then a lamp that has to fade
+    // goes on from the light that it had there. Otherwise each lamp gets the light at once that the view has for it.
+    bool isNextPicture = false;
     // Only tests ask for another one. 0 changes nothing.
     float strength = 1.0f;
 };

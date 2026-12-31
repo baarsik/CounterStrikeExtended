@@ -70,6 +70,9 @@ int Report() {
             problems.push_back(std::string(stock.name) + " has another number of lamps");
         }
         for (const SurfaceLamp& lamp : lamps.surfaces) {
+            if (lamp.corners.size() != file.copy.surfaces[lamp.surface].corners) {
+                problems.push_back(std::string(stock.name) + " has a lamp that is not drawn with all of its corners");
+            }
             if (!IsClockwise(file.copy, file.copy.surfaces[lamp.surface])) {
                 problems.push_back(std::string(stock.name) + " has a lamp that shines away from its bright side");
             }

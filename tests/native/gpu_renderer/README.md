@@ -212,6 +212,8 @@ OpenGL is checked separately in the game.
 | `<driver>-bloom-thin-smoke` | Smoke that gets thicker in small steps takes the glow without a jump and never gives any back. Smoke that hides nothing leaves all of it |
 | `<driver>-bloom-smoke-alpha` | The alpha of the scene is the share of the light that soft smoke lets through, within 3 levels. After many weak sprites, whose colors the scene rounds one by one, it may be 10 levels higher or 20 lower |
 | `<driver>-bloom-large-lamps` | A lamp that fills most of the view, behind things of several sizes, and two such lamps behind each other, against the reference. A hundred behind each other give the picture of the nearest one, byte for byte |
+| `<driver>-bloom-entering` | While a view turns, small, round and large lamps behind a wall come into it. The glow of a lamp in sight changes by at most 5 levels from picture to picture. It stays, except beside the large ones, which need so much that it has to fade |
+| `<driver>-bloom-new-view` | A lamp that is fading looks in a new view, after a view of strength 0 and after one that is too small as in the first view of all, byte for byte |
 | `<driver>-bloom-fog` | Flat, matched and free fog against the reference, the last two with a grid and without. Fog takes its share of the glow, and thick bright fog leaves none |
 | `<driver>-bloom-unchanged` | Strength 0, a view without lamps, lamps that are out of sight, narrower than a pixel or no polygon, and lamps that are switched off leave every byte as it is. All but the last also draw, copy and create nothing |
 | `<driver>-bloom-scene-continues` | What is drawn after the glow covers it, and two views in one frame keep their own lamps |

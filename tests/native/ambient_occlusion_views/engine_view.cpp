@@ -115,6 +115,7 @@ int glheight;
 int glwidth;
 int glx;
 int gly;
+int host_framecount;
 int mirrortexturenum = -1;
 int r_framecount;
 int r_visframecount = 1;
@@ -1070,6 +1071,9 @@ void SetEye(const std::array<float, 3>& eye, const std::array<float, 3>& angles)
 }
 
 void DrawView(ViewKind kind) {
+    if (kind != ViewKind::Inset) {
+        ++host_framecount;
+    }
     envmap = kind == ViewKind::EnvironmentMap ? TRUE : FALSE;
     developerOverview = kind == ViewKind::DeveloperOverview;
     r_refdef.onlyClientDraws = kind == ViewKind::OnlyClientDraws ? TRUE : FALSE;

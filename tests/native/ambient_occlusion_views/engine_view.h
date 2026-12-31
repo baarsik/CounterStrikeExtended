@@ -80,6 +80,7 @@ enum class ViewKind {
     DeveloperOverview,
     OnlyClientDraws,  // The overview of the client library.
 };
+// Each view but an inset begins a new frame of the game.
 void DrawView(ViewKind kind = ViewKind::Main);
 
 // Chooses the picture of a sprite with this name for the triangles that follow, as the client library does.

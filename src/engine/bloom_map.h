@@ -79,6 +79,8 @@ enum class LampSign {
 struct SurfaceLamp {
     std::size_t surface = 0; // In MapCopy::surfaces.
     LampSign sign = LampSign::Marked;
+    // Which corners of the surface to draw, in their order: all, or those that keep the shape best.
+    std::vector<std::size_t> corners;
 };
 
 // A sprite of a glow without any surface that is a lamp.
@@ -92,13 +94,17 @@ struct MapLamps {
     std::vector<SpriteLamp> sprites;
 };
 
-// A map can be made to have more, but no stock map has a fifth of the lamps.
-constexpr std::size_t kMostSurfaceLamps = 2048;
-constexpr std::size_t kMostSpriteLamps = 256;
-// Of all surfaces that are lamps. Those of a stock map have less than a tenth of them.
-constexpr std::size_t kMostSurfaceLampCorners = 16384;
-// Every lamp is cut along its corners, so the work grows with their square.
-constexpr std::size_t kMostLampCorners = 64;
+// What the lamps of a map can cost is limited here, where nothing moves, so that a view needs no limit for their number
+// and corners. All limits leave the stock maps as they are.
+constexpr std::size_t kMostSurfaceLamps = 1024; // The stock maps have at most 350,
+constexpr std::size_t kMostSpriteLamps = 64;    // 29 of these
+constexpr std::size_t kMostDrawnCorners = 3072; // and 1691 corners. A sprite counts with those of its disc.
+// Every lamp is cut along its corners, so the work grows with their square. A rounder one is drawn with so many.
+constexpr std::size_t kMostLampCorners = 8;
+// The lamps that a player can come close to together. So many shine to the same side with their middles in a ball of
+// kLampNeighborhood units around one of them. The stock maps have at most 11.
+constexpr std::size_t kMostLampsNearby = 12;
+constexpr float kLampNeighborhood = 64.0f;
 
 MapLamps FindLamps(const MapCopy& map);
 

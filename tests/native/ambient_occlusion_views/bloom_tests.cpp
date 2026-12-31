@@ -330,6 +330,57 @@ void Views(Checks& checks) {
     Stop();
 }
 
+// Whether lamps go on from their light in the last picture.
+bool GoesOn() {
+    const std::vector<GlowWork> glows = GlowsOf();
+    if (glows.empty()) {
+        throw std::runtime_error("the view has a glow");
+    }
+    return glows[0].frame.isNextPicture;
+}
+
+// The light of the last picture counts only for a view that shows the same.
+void NextPictures(Checks& checks) {
+    constexpr Place kEye = {-190, -150, 110};
+    constexpr Place kAngles = {14, 32, 0};
+    StartGlow();
+    checks.True("the first view starts anew", !GoesOn());
+    checks.True("the next one goes on", GoesOn());
+    SetEye({-175, -140, 105}, {5, 50, 0});
+    checks.True("also while the eye moves and turns", GoesOn());
+    DrawView(ViewKind::Inset);
+    DrawView(ViewKind::Inset);
+    checks.True("and with other views in between", GoesOn());
+
+    SetEye({-100, 60, 110}, {14, 0, 0});
+    checks.True("the eyes of another player start anew", !GoesOn());
+    checks.True("and go on", GoesOn());
+    SetEye(kEye, kAngles);
+    checks.True("the way back starts anew", !GoesOn());
+
+    const auto interrupt = [&checks](const std::string& what, const auto& change, const auto& undo) {
+        checks.True("a view before " + what + " goes on", GoesOn());
+        change();
+        checks.True(what + " has no glow", !Glows());
+        undo();
+        checks.True("the view after " + what + " starts anew", !GoesOn());
+    };
+    interrupt("night vision", [] { settings.wantsNightVision = true; }, [] { settings.wantsNightVision = false; });
+    interrupt("a time without the feature", [] { settings.bloomAllowed = false; },
+        [] { settings.bloomAllowed = true; });
+    interrupt("water over the eyes", [] { SetWaterLevel(3); }, [] { SetWaterLevel(0); });
+    checks.True("a view before the overview goes on", GoesOn());
+    DrawView(ViewKind::OnlyClientDraws);
+    checks.True("the view after it starts anew", !GoesOn());
+
+    checks.True("the last view of a map goes on", GoesOn());
+    Bloom_ClearMap();
+    Bloom_NewMap();
+    checks.True("the first one of the next map starts anew", !GoesOn());
+    checks.True("and the second goes on", GoesOn());
+    Stop();
+}
+
 // Grenade smoke and rain in one view.
 void DrawSmokeAndRain() {
     ChooseSprite("sprites/gas_puff_01.spr");
@@ -504,6 +555,7 @@ int main(int argc, char** argv) {
         {"changing-lamps", ChangingLamps},
         {"moving-door", MovingDoor},
         {"views", Views},
+        {"next-pictures", NextPictures},
         {"smoke", Smoke},
         {"late-start", LateStart},
         {"failures", Failures},

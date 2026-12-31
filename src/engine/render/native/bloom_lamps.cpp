@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <numeric>
 
 namespace cse {
 namespace bloom {
@@ -20,7 +22,6 @@ constexpr double kNearlyStraight = 0.01;    // Pixels. A corner that leaves the 
 constexpr double kSmallestArea = 1.0e-4;    // Square pixels
 constexpr double kNarrowest = 0.9;          // Pixels of half the width of a lamp, which gives no light,
 constexpr double kNarrowRange = 0.5;        // and how much more gives all of it. The scene shows less as a flicker.
-constexpr std::size_t kDiscCorners = 12;
 constexpr double kNearestShareOfDisc = 0.5; // Of its distance: a disc comes no nearer to the eye by its radius.
 constexpr double kPi = 3.14159265358979323846;
 
@@ -28,14 +29,16 @@ constexpr int kPartColumns = 16; // The parts with lamps are put together from a
 constexpr int kPartRows = 9;
 constexpr double kReadBeyond = 2.0; // Pixels, because a read is moved to the middle of a pixel and mixes neighbors.
 
-// How much a view may cost with all the light of every lamp: a load of 1, which no view of a stock map reaches.
-constexpr double kFullPictures = 2.5; // Texels of all lamps, as a multiple of those of the small picture.
-constexpr double kFullCuts = 12288.0; // The sum of the squares of the corners of each lamp, for the processor.
-// With a larger load the farthest lamps fade, and those that are drawn have at most this one.
-constexpr double kMostLoad = 4.0 / 3.0;
-// A lamp that is farther away by this factor does not count for a nearer one. In between it counts for a part, so that
-// two lamps can change places without a jump.
-constexpr double kSameNearness = 1.1;
+// What a view costs the graphics card is counted in small pictures whose texels all lie near the edge of a lamp. Deep
+// inside a lamp a texel needs fewer depths and so less time.
+constexpr double kDeep = 4.0;     // Texels from the edge, as kBloomDeep in shaders/shared/bloom.h.
+constexpr double kDeepWork = 0.25;
+constexpr double kUsualWork = 0.7;       // For lamps with all of their light. No view of a stock map needs as much.
+constexpr double kMostWork = 10.0 / 3.0; // With those that fade.
+
+constexpr double kNotInLastPicture = -1.0;
+constexpr double kLightStep = 1.0 / 80.0; // From picture to picture. No pixel changes by more than 2.5 of 255 levels.
+constexpr double kGlowBend = 2.5;
 
 struct Point {
     double x = 0.0;
@@ -147,56 +150,89 @@ struct Outline {
     std::size_t points = 0;
     Even inverseDepth;
     double nearness = 0.0; // 1 / the depth of its nearest place in the view.
-    double load = 0.0;     // Of the view, where 1 is the most with all the light of every lamp.
+    double work = 0.0;
 };
 
-// The share of its light that each lamp keeps. Every lamp adds up the load of those that are as near as itself or
-// nearer, because near lamps hide those behind them. The shares change evenly with the view, so no lamp comes or goes at
-// once.
-std::vector<double> LightsOf(const std::vector<Outline>& outlines) {
-    struct Entry {
-        std::size_t outline = 0;
-        double nearness = 0.0; // Its logarithm.
-    };
-    std::vector<double> lights(outlines.size(), 1.0);
-    double load = 0.0;
-    std::vector<Entry> entries;
-    entries.reserve(outlines.size());
-    for (const Outline& outline : outlines) {
-        load += outline.load;
-        entries.push_back({entries.size(), std::log(outline.nearness)});
-    }
-    if (load <= 1.0) {
-        return lights;
-    }
-    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
-        return a.nearness > b.nearness;
+double LightInLastPicture(const LampLights& lights, std::uint64_t name) {
+    const auto place = std::lower_bound(lights.lamps.begin(), lights.lamps.end(), name,
+        [](const LampLights::Lamp& lamp, std::uint64_t other) {
+            return lamp.name < other;
+        });
+    const bool isThere = place != lights.lamps.end() && place->name == name;
+    return isThere ? place->light : kNotInLastPicture;
+}
+
+// The light of each lamp in this picture. The nearest lamps hide those behind them, so they get theirs first, until the
+// usual work is used up. The others go dark and come back in small steps, for which there is some more work. A lamp
+// that comes into the view has all of its light at once, or none if it is not among the first or no work is left.
+std::vector<double> LightsOf(const std::vector<Outline>& outlines, LampLights& last) {
+    std::vector<std::size_t> order(outlines.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    // Of lamps that are equally near always the same one comes first.
+    std::sort(order.begin(), order.end(), [&outlines](std::size_t a, std::size_t b) {
+        const Outline& first = outlines[a];
+        const Outline& second = outlines[b];
+        return first.nearness != second.nearness ? first.nearness > second.nearness :
+            first.lamp->name < second.lamp->name;
     });
 
-    const double range = std::log(kSameNearness);
-    // Of the entries before end, and of those between them and partlyEnd, which count for a part.
-    double nearLoad = 0.0;
-    double partLoad = 0.0;
-    double partMoment = 0.0; // Each load times its nearness.
-    std::size_t end = 0;
-    std::size_t partlyEnd = 0;
-    for (const Entry& entry : entries) {
-        const auto loadOf = [&](std::size_t index) {
-            return outlines[entries[index].outline].load;
-        };
-        for (; partlyEnd < entries.size() && entries[partlyEnd].nearness > entry.nearness - range; ++partlyEnd) {
-            partLoad += loadOf(partlyEnd);
-            partMoment += loadOf(partlyEnd) * entries[partlyEnd].nearness;
+    std::vector<double> lights(outlines.size(), 0.0);
+    std::vector<std::size_t> dark; // Lamps that shall get light.
+    std::vector<std::size_t> fading;
+    double wanted = 0.0;
+    double work = 0.0;
+    for (const std::size_t index : order) {
+        const Outline& outline = outlines[index];
+        wanted += outline.work;
+        const double before = LightInLastPicture(last, outline.lamp->name);
+        double& light = lights[index];
+        if (wanted > kUsualWork) {
+            light = std::max(before - kLightStep, 0.0);
+            if (light > 0.0) {
+                fading.push_back(index);
+            }
+        } else if (before > 0.0) {
+            light = std::min(before + kLightStep, 1.0);
+        } else {
+            light = before;
+            dark.push_back(index);
         }
-        for (; end < entries.size() && entries[end].nearness >= entry.nearness; ++end) {
-            nearLoad += loadOf(end);
-            partLoad -= loadOf(end);
-            partMoment -= loadOf(end) * entries[end].nearness;
-        }
-        const double counted = nearLoad + partLoad * (1.0 - entry.nearness / range) + partMoment / range;
-        lights[entry.outline] = std::clamp((kMostLoad - counted) / (kMostLoad - 1.0), 0.0, 1.0);
+        work += light > 0.0 ? outline.work : 0.0;
     }
+    for (const std::size_t index : dark) {
+        double& light = lights[index];
+        const bool isNew = light == kNotInLastPicture;
+        light = 0.0;
+        if (work + outlines[index].work <= kMostWork) {
+            work += outlines[index].work;
+            light = isNew ? 1.0 : kLightStep;
+        }
+    }
+    // Only many large lamps in one place that the eye comes close to can need so much before the others are dark. With
+    // the most expensive ones first, as few lamps as possible lose their light at once.
+    if (work > kMostWork) {
+        std::stable_sort(fading.begin(), fading.end(), [&outlines](std::size_t a, std::size_t b) {
+            return outlines[a].work > outlines[b].work;
+        });
+        for (auto lamp = fading.begin(); lamp != fading.end() && work > kMostWork; ++lamp) {
+            work -= outlines[*lamp].work;
+            lights[*lamp] = 0.0;
+        }
+    }
+
+    last.lamps.clear();
+    for (std::size_t index = 0; index < outlines.size(); ++index) {
+        last.lamps.push_back({outlines[index].lamp->name, lights[index]});
+    }
+    std::sort(last.lamps.begin(), last.lamps.end(), [](const LampLights::Lamp& a, const LampLights::Lamp& b) {
+        return a.name < b.name;
+    });
     return lights;
+}
+
+// The glow is not even in the light that feeds it: a little light already gives much of the glow.
+double ShareOf(double light) {
+    return light / (1.0 + kGlowBend * (1.0 - light));
 }
 
 class LampCutter {
@@ -246,24 +282,24 @@ public:
         }
     }
 
-    LampTriangles Cut() {
+    LampTriangles Cut(LampLights& last) {
         LampTriangles triangles;
         triangles.left = std::numeric_limits<double>::infinity();
         triangles.top = triangles.left;
         triangles.right = -triangles.left;
         triangles.bottom = -triangles.left;
-        const std::vector<double> lights = LightsOf(outlines_);
+        const std::vector<double> lights = LightsOf(outlines_, last);
         for (std::size_t index = 0; index < outlines_.size(); ++index) {
             const Outline& outline = outlines_[index];
             const double light = lights[index];
-            triangles.load += light > 0.0 ? outline.load : 0.0;
+            triangles.work += light > 0.0 ? outline.work : 0.0;
             triangles.areAllLit = triangles.areAllLit && light >= 1.0;
             if (light > 0.0) {
                 const auto first = outlinePoints_.begin() + static_cast<std::ptrdiff_t>(outline.firstPoint);
                 points_.assign(first, first + static_cast<std::ptrdiff_t>(outline.points));
                 inverseDepth_ = outline.inverseDepth;
                 FindEdges();
-                CutPieces(*outline.lamp, light, triangles);
+                CutPieces(*outline.lamp, ShareOf(light), triangles);
             }
             if (!outline.lamp->isLate) {
                 triangles.earlyVertices = triangles.vertices.size();
@@ -297,7 +333,8 @@ private:
             around += Length(piece_[index], piece_[(index + 1) % piece_.size()]);
             nearness = std::max(nearness, inverseDepth_.At(piece_[index]));
         }
-        double area = AreaOf(piece_) + around * beyond;
+        const double inside = AreaOf(piece_);
+        double area = inside + around * beyond;
         // A corner with a smaller angle belongs to a lamp that is too narrow to be drawn.
         const double sharpest = around / (2.0 * kNarrowest);
         for (std::size_t index = 0; index < piece_.size(); ++index) {
@@ -308,10 +345,12 @@ private:
         if (!(nearness > 0.0) || !std::isfinite(area)) {
             return;
         }
-        const double pictures = area / (grid_.columns * grid_.pixels * grid_.rows * grid_.pixels);
-        const double cuts = static_cast<double>(points_.size() * points_.size());
+        // Never more than what is deep inside, and the same without a jump for a lamp of any width.
+        const double notNearEdge = std::max(inside - around * kDeep * grid_.pixels, 0.0);
+        const double deep = notNearEdge > 0.0 ? notNearEdge * notNearEdge / inside : 0.0;
+        const double picture = grid_.columns * grid_.pixels * grid_.rows * grid_.pixels;
         outlines_.push_back({&lamp, outlinePoints_.size(), points_.size(), inverseDepth_, nearness,
-            std::max(pictures / kFullPictures, cuts / kFullCuts)});
+            (area - (1.0 - kDeepWork) * deep) / picture});
         outlinePoints_.insert(outlinePoints_.end(), points_.begin(), points_.end());
     }
 
@@ -489,7 +528,8 @@ LampGrid GridOf(const render::EffectViewport& viewport) {
     return grid;
 }
 
-LampTriangles MakeLampTriangles(const BloomLamps& lamps, const render::EffectView& view, const LampGrid& grid) {
+LampTriangles MakeLampTriangles(const BloomLamps& lamps, const render::EffectView& view, const LampGrid& grid,
+    LampLights& lights) {
     LampCutter cutter(view, grid);
     for (const bool isLate : {false, true}) {
         for (const BloomLamp& lamp : lamps.lamps) {
@@ -498,7 +538,7 @@ LampTriangles MakeLampTriangles(const BloomLamps& lamps, const render::EffectVie
             }
         }
     }
-    return cutter.Cut();
+    return cutter.Cut(lights);
 }
 
 std::vector<render::EffectViewport> PartsWithLamps(const BloomLamps& lamps, const render::EffectView& view,

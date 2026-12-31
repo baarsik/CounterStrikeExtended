@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <initializer_list>
+#include <limits>
 #include <numeric>
 #include <utility>
 
@@ -40,6 +42,10 @@ constexpr float kGlowReach = 16.0f;       // Units from the sprite of a glow to 
 constexpr float kLampReach = 48.0f;       // The same to the middle of a surface that is a lamp already.
 // Bloom takes light only from brighter places.
 constexpr float kLowestGlow = 0.55f;
+
+constexpr float kSameSide = 0.5f; // The least cosine between the directions of two lamps that shine to the same side.
+// A surface with more is no lamp. Finding the best corners takes time that grows with their square.
+constexpr std::size_t kMostSurfaceCorners = 64;
 
 // No stock map has more than 40 sprites of a glow. Each one is compared with every surface.
 constexpr std::size_t kMostSprites = 512;
@@ -205,6 +211,18 @@ float DistanceTo(const Box& box, const Place& place) {
     return std::sqrt(square);
 }
 
+float LengthOf(const Place& way) {
+    return std::hypot(way[0], way[1], way[2]);
+}
+
+// Twice the area of the triangle.
+float AreaBetween(const Place& a, const Place& b, const Place& c) {
+    const Place first{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    const Place second{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+    return LengthOf({first[1] * second[2] - first[2] * second[1], first[2] * second[0] - first[0] * second[2],
+        first[0] * second[1] - first[1] * second[0]});
+}
+
 class LampFinder {
 public:
     explicit LampFinder(const MapCopy& copy) : map(copy), entities(ReadEntities(copy.entities, CountModels(copy))) {
@@ -218,12 +236,15 @@ public:
         std::size_t corners = 0;
         for (std::size_t index = 0; index < map.surfaces.size(); ++index) {
             LampSign sign = LampSign::Marked;
-            const std::size_t more = map.surfaces[index].corners;
-            if (lamps.surfaces.size() < kMostSurfaceLamps && more <= kMostSurfaceLampCorners - corners &&
+            const std::size_t more = std::min(map.surfaces[index].corners, kMostLampCorners);
+            if (lamps.surfaces.size() < kMostSurfaceLamps && more <= kMostDrawnCorners - corners &&
                 IsLamp(index, sign)) {
-                corners += more;
-                lamps.surfaces.push_back({index, sign});
-                middles.push_back(MiddleOf(index));
+                const Place middle = MiddleOf(index);
+                if (HasRoom(map.surfaces[index].normal, middle, lamps.surfaces, middles)) {
+                    corners += more;
+                    lamps.surfaces.push_back({index, sign, CornersOf(index)});
+                    middles.push_back(middle);
+                }
             }
         }
         for (const GlowSprite& glow : entities.glows) {
@@ -231,7 +252,9 @@ public:
                 return DistanceTo({middle, middle}, glow.place) <= kLampReach;
             });
             const float behind = hasLamp ? 0.0f : BrightnessBehind(glow.place);
-            if (!hasLamp && glow.brightness + behind >= kLowestGlow && lamps.sprites.size() < kMostSpriteLamps) {
+            if (!hasLamp && glow.brightness + behind >= kLowestGlow && lamps.sprites.size() < kMostSpriteLamps &&
+                kDiscCorners <= kMostDrawnCorners - corners) {
+                corners += kDiscCorners;
                 lamps.sprites.push_back({glow.place, behind});
             }
         }
@@ -322,7 +345,7 @@ private:
     bool IsLamp(std::size_t index, LampSign& sign) const {
         const MapSurface& surface = map.surfaces[index];
         const Candidate& candidate = candidates[index];
-        if (!candidate.isDrawn || surface.corners > kMostLampCorners) {
+        if (!candidate.isDrawn || surface.corners > kMostSurfaceCorners) {
             return false;
         }
         const MapTexture& texture = map.textures[static_cast<std::size_t>(surface.texture)];
@@ -363,6 +386,45 @@ private:
         return std::any_of(entities.glows.begin(), entities.glows.end(), [&box](const GlowSprite& glow) {
             return DistanceTo(box, glow.place) <= kGlowReach;
         });
+    }
+
+    // middles are those of the lamps.
+    bool HasRoom(const Place& normal, const Place& middle, const std::vector<SurfaceLamp>& lamps,
+        const std::vector<Place>& middles) const {
+        std::size_t nearby = 0;
+        for (std::size_t lamp = 0; lamp < lamps.size() && nearby < kMostLampsNearby; ++lamp) {
+            const Place& other = map.surfaces[lamps[lamp].surface].normal;
+            const float cosine = std::inner_product(normal.begin(), normal.end(), other.begin(), 0.0f);
+            // Written so that a value that is not a number counts.
+            const bool isElsewhere = DistanceTo({middle, middle}, middles[lamp]) > kLampNeighborhood ||
+                cosine < kSameSide;
+            nearby += isElsewhere ? 0 : 1;
+        }
+        return nearby < kMostLampsNearby;
+    }
+
+    // Leaves out one corner after the other, each time the one whose loss takes the least from the area.
+    std::vector<std::size_t> CornersOf(std::size_t index) const {
+        const MapSurface& surface = map.surfaces[index];
+        std::vector<std::size_t> corners(surface.corners);
+        std::iota(corners.begin(), corners.end(), std::size_t{0});
+        const auto placeOf = [&](std::size_t number) {
+            return map.corners[surface.firstCorner + corners[number % corners.size()]];
+        };
+        while (corners.size() > kMostLampCorners) {
+            std::size_t least = 0;
+            float leastArea = std::numeric_limits<float>::infinity();
+            for (std::size_t number = 0; number < corners.size(); ++number) {
+                const float area = AreaBetween(placeOf(number + corners.size() - 1), placeOf(number),
+                    placeOf(number + 1));
+                if (area < leastArea) {
+                    leastArea = area;
+                    least = number;
+                }
+            }
+            corners.erase(corners.begin() + static_cast<std::ptrdiff_t>(least));
+        }
+        return corners;
     }
 
     Place MiddleOf(std::size_t index) const {

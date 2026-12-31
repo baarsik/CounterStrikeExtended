@@ -102,7 +102,7 @@ WorldLamps FindWorldLamps(const model_s& world) {
     WorldLamps lamps;
     lamps.sprites = found.sprites;
     for (const SurfaceLamp& lamp : found.surfaces) {
-        lamps.surfaces.push_back(&world.surfaces[lamp.surface]);
+        lamps.surfaces.push_back({&world.surfaces[lamp.surface], lamp.corners});
     }
     return lamps;
 }

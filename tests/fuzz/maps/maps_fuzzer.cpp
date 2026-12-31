@@ -578,16 +578,25 @@ void ReadBorders(const model_t& map) {
 void FindLamps(const model_t& map) {
     const cse::bloom::WorldLamps lamps = cse::bloom::FindWorldLamps(map);
     if (lamps.surfaces.size() > cse::bloom::kMostSurfaceLamps || lamps.sprites.size() > cse::bloom::kMostSpriteLamps ||
-        !std::is_sorted(lamps.surfaces.begin(), lamps.surfaces.end())) {
+        !std::is_sorted(lamps.surfaces.begin(), lamps.surfaces.end(),
+            [](const cse::bloom::WorldLamp& a, const cse::bloom::WorldLamp& b) {
+                return a.surface < b.surface;
+            })) {
         std::abort();
     }
-    for (const msurface_t* lamp : lamps.surfaces) {
+    std::size_t corners = lamps.sprites.size() * cse::bloom::kDiscCorners;
+    for (const auto& [lamp, drawn] : lamps.surfaces) {
+        corners += drawn.size();
         const bool isInMap = lamp >= map.surfaces && lamp < map.surfaces + map.numsurfaces;
-        if (!isInMap || !lamp->polys || lamp->polys->numverts <= 0 ||
-            lamp->polys->numverts > static_cast<int>(cse::bloom::kMostLampCorners) ||
+        if (!isInMap || !lamp->polys || drawn.empty() || drawn.size() > cse::bloom::kMostLampCorners ||
+            !std::is_sorted(drawn.begin(), drawn.end()) ||
+            drawn.back() >= static_cast<std::size_t>((std::max)(lamp->polys->numverts, 0)) ||
             !cse::bloom::IsBright(cse::bloom::LookOf(*lamp->texinfo->texture))) {
             std::abort();
         }
+    }
+    if (corners > cse::bloom::kMostDrawnCorners) {
+        std::abort();
     }
     for (const cse::bloom::SpriteLamp& sprite : lamps.sprites) {
         if (!std::isfinite(sprite.place[0] + sprite.place[1] + sprite.place[2]) || !std::isfinite(sprite.behind)) {

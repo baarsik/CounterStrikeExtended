@@ -44,7 +44,7 @@ struct Lamp {
 };
 
 struct Worst {
-    double load = 0.0;
+    double work = 0.0;
     std::size_t lamps = 0;
     std::size_t dimmedViews = 0;
     std::size_t views = 0;
@@ -83,11 +83,11 @@ std::vector<Lamp> LampsOf(const MapFile& map, const MapLamps& found) {
         lamp.surface = surfaceLamp.surface;
         lamp.isWorld = surface.model == 0;
         lamp.normal = surface.normal;
-        for (std::size_t corner = 0; corner < surface.corners; ++corner) {
+        for (const std::size_t corner : surfaceLamp.corners) {
             Place place = map.copy.corners[surface.firstCorner + corner];
             for (std::size_t axis = 0; axis < place.size(); ++axis) {
                 place[axis] += origin[axis];
-                lamp.middle[axis] += place[axis] / static_cast<float>(surface.corners);
+                lamp.middle[axis] += place[axis] / static_cast<float>(surfaceLamp.corners.size());
             }
             lamp.corners.push_back(place);
         }
@@ -134,7 +134,7 @@ public:
             const std::lock_guard<std::mutex> lock(guard);
             const std::size_t views = worst.views + here.views;
             const std::size_t dimmedViews = worst.dimmedViews + here.dimmedViews;
-            worst = here.load > worst.load ? here : worst;
+            worst = here.work > worst.work ? here : worst;
             worst.views = views;
             worst.dimmedViews = dimmedViews;
         });
@@ -173,12 +173,13 @@ private:
                 view.tanHalfHeight = static_cast<float>(tangent);
                 view.tanHalfWidth = view.tanHalfHeight * static_cast<float>(shape.width) /
                     static_cast<float>(shape.height);
+                cse::bloom::LampLights lights;
                 const cse::bloom::LampTriangles triangles = cse::bloom::MakeLampTriangles(list, view,
-                    cse::bloom::GridOf(view.viewport));
+                    cse::bloom::GridOf(view.viewport), lights);
                 ++worst.views;
                 worst.dimmedViews += triangles.areAllLit ? 0 : 1;
-                if (triangles.load > worst.load) {
-                    worst.load = triangles.load;
+                if (triangles.work > worst.work) {
+                    worst.work = triangles.work;
                     worst.lamps = list.lamps.size();
                     worst.eye = eye;
                     worst.yaw = yaw;
@@ -219,12 +220,12 @@ int Report() {
     smoke_test::Checks checks;
     std::vector<std::string> problems;
     std::size_t views = 0;
-    std::printf("%-12s %7s %6s %6s  %s\n", "map", "views", "lamps", "load", "where the load is the largest");
+    std::printf("%-12s %7s %6s %6s  %s\n", "map", "views", "lamps", "work", "where the work is the largest");
     const std::size_t maps = bloom_test::ForEachStockMap([&](const bloom_test::StockMap& stock, const MapFile& file) {
         const Worst worst = Walk(file).Look();
         views += worst.views;
         std::printf("%-12s %7zu %6zu %6.3f  %.0f %.0f %.0f, yaw %.0f, pitch %.0f\n", stock.name, worst.views,
-            worst.lamps, worst.load, worst.eye[0], worst.eye[1], worst.eye[2], worst.yaw, worst.pitch);
+            worst.lamps, worst.work, worst.eye[0], worst.eye[1], worst.eye[2], worst.yaw, worst.pitch);
         std::fflush(stdout);
         if (worst.dimmedViews > 0 || worst.views == 0) {
             problems.push_back(std::string(stock.name) + " has " + std::to_string(worst.dimmedViews) +

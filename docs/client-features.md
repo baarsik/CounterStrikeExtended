@@ -345,9 +345,11 @@ looks as before. The client finds lamps in all 25 stock maps, from 2 in de_survi
 A player, a wall, a door or your own weapon in front of a lamp takes its share of the glow away, so nobody can be seen
 through a wall by it. Fog weakens the glow. While you are blinded, the white covers the glow as everything else.
 
-**Smoke.** The first thin smoke already takes the glow away, long before it hides the lamp: smoke that covers a tenth
-of what is behind it leaves nothing of the glow. So bloom does not bring back a lamp that smoke hides, and does not
-show who walks in front of that lamp. This holds for soft smoke and for the usual smoke alike.
+**Smoke.** Smoke takes the glow away long before it hides the lamp: smoke that covers a tenth of what is behind it
+leaves nothing of the glow. So bloom does not bring back a lamp that smoke hides, and does not show who walks in front
+of that lamp. In smoke thinner than that the glow gets weaker little by little, the thicker the smoke, and never
+stronger. There a figure before a lamp can still stand out more than without bloom, by up to about 6 of the 255 steps of
+brightness in soft smoke and 15 in the usual smoke, but everything is easy to see through smoke that thin anyway.
 
 ### Why bloom is off by default
 
@@ -390,24 +392,31 @@ choose so in `cse_features.json`:
 - **Night vision.** While it is on, there is no bloom, whatever its style, also for a spectator who sees through the
   eyes of a player with night vision.
 - **HLTV and demos.** The viewer's own setting decides. HLTV viewers need a server that allows or requires bloom.
-- **Time.** On an Apple M5 Max with 4x antialiasing the glow takes 0.15 to 0.31 ms for a picture of 1920x1080 and 0.38
-  to 0.95 ms at 3840x2160, depending on how many lamps are in view. A lamp right before your eyes that fills the view
-  takes 0.4 and 1.3 ms. No map can ask for much more than 1.2 and 3.3 ms, because of the limit below. The processor
-  takes 0.2 ms for the 350 lamps of a stock map if all of them are in view, and less than 1 ms for any map. Slower
-  graphics cards and processors have not been measured.
+- **Time.** On an Apple M5 Max with 4x antialiasing the glow takes about 0.15 to 0.3 ms for a picture of 1920x1080 and
+  0.4 to 0.95 ms at 3840x2160, depending on how many lamps are in view. A lamp right before your eyes that fills the
+  view takes about 0.4 and 1.3 ms. No map can ask for much more than 1.3 and 3.5 ms, because of the limits below. These
+  numbers add up parts that were measured one by one; the whole has not been measured yet. The processor takes 0.2 ms
+  for the 350 lamps of a stock map if all of them are in view, and less than 1 ms for any map. Slower graphics cards
+  and processors have not been measured.
 - **Memory.** 9.3 MB of graphics memory for a view of 16:9, whatever its resolution. A wider one needs more: 12.5 MB for
   21:9, 18.6 MB for 32:9 and at most 32 MB. Maps where bloom is not in use need none.
 
 **Limits of the look**
 
-- Lamps that lie behind each other cost time even where nobody sees them. If those in view together cover more than
-  2.5 times the picture, or have very many corners, the farthest ones lose their glow, gradually and not at once. In 1.4
-  million calculated views of the 25 stock maps this never happened; the most was 2 times.
+- Lamps that lie behind each other cost time even where nobody sees them. The nearest ones get their glow first, as
+  long as all together take no more time than two and a half large lamps that fill the picture. The others lose theirs
+  over 80 pictures and get it back in the same way. When the picture jumps to another place, such as to another player
+  while you spectate, each lamp has the glow at once that it gets there. In 32 million calculated views of the 25 stock
+  maps no lamp lost any glow; the most was two such lamps. Only on a map that has many large lamps close together, a few
+  can still go dark at once when you walk right up to them.
+- The client uses at most 1024 bright surfaces, 64 sprites and 3072 corners of a map, and of lamps close together that
+  shine to the same side at most 12. It draws a round lamp with 8 corners. All stock maps stay below these limits.
 - A lamp narrower than about 2 pixels has no glow. The glow grows from there and is complete from 3 pixels on, so lamps
   far away and thin tubes lose theirs.
 - The glow fades while a lamp leaves the picture, and ends with it.
 - A lamp that is slowly covered loses the last part of its glow in one step.
-- A dim grey lamp behind smoke can keep a part of its glow.
+- The client knows the usual smoke by the pictures that the game draws it with. Smoke with other pictures, for example
+  that of a server plugin, can leave more of the glow.
 - A map can have a lamp that the client does not take for one, or a very bright surface that it does. No such surface
   is known in the stock maps.
 

@@ -4,11 +4,14 @@
 #include "bloom_map.h"
 #include "check.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -271,30 +274,135 @@ void TestSprites(Checks& checks) {
     checks.True("no other sprite", map.Find().sprites.size() == 2);
 }
 
+// Far enough apart that no lamp is near another.
+Place PlaceInGrid(std::size_t index) {
+    constexpr std::size_t kColumns = 40;
+    constexpr float kApart = 200.0f;
+    return {static_cast<float>(index % kColumns) * kApart, static_cast<float>(index / kColumns) * kApart, 0.0f};
+}
+
+// Gives the last surface of the map other corners, clockwise as those of all surfaces here.
+void SetCorners(TestMap& map, const std::vector<Place>& corners) {
+    MapSurface& surface = map.map.surfaces.back();
+    surface.firstCorner = map.map.corners.size();
+    surface.corners = corners.size();
+    map.map.corners.insert(map.map.corners.end(), corners.begin(), corners.end());
+}
+
+std::vector<Place> Round(const Place& middle, float radius, std::size_t count) {
+    std::vector<Place> corners;
+    for (std::size_t corner = 0; corner < count; ++corner) {
+        const double angle = 2.0 * 3.14159265358979323846 * static_cast<double>(corner) / static_cast<double>(count);
+        corners.push_back({middle[0] + radius * static_cast<float>(std::sin(angle)),
+            middle[1] + radius * static_cast<float>(std::cos(angle)), middle[2]});
+    }
+    return corners;
+}
+
+double AreaOf(const std::vector<Place>& corners) {
+    double sum = 0.0;
+    for (std::size_t corner = 0; corner < corners.size(); ++corner) {
+        const Place& a = corners[corner];
+        const Place& b = corners[(corner + 1) % corners.size()];
+        sum += static_cast<double>(a[1]) * b[0] - static_cast<double>(a[0]) * b[1];
+    }
+    return sum / 2.0;
+}
+
+std::vector<Place> DrawnCorners(const TestMap& map, const SurfaceLamp& lamp) {
+    std::vector<Place> corners;
+    for (const std::size_t corner : lamp.corners) {
+        corners.push_back(map.map.corners.at(map.map.surfaces[lamp.surface].firstCorner + corner));
+    }
+    return corners;
+}
+
+// A round lamp keeps its shape with fewer corners, and a square one its real corners.
+void TestCorners(Checks& checks) {
+    constexpr float kRadius = 16.0f;
+    WallSettings wall;
+    for (const std::size_t count : {3, 4, 8, 9, 12, 32, 64}) {
+        TestMap map;
+        map.Add(wall);
+        const std::vector<Place> corners = Round(wall.middle, kRadius, count);
+        SetCorners(map, corners);
+        const MapLamps lamps = map.Find();
+        const std::string name = "a lamp of " + std::to_string(count) + " corners";
+        checks.True(name + " is there", lamps.surfaces.size() == 1);
+        const std::vector<Place> drawn = DrawnCorners(map, lamps.surfaces.at(0));
+        checks.True(name + " is drawn with at most 8", drawn.size() == std::min(count, kMostLampCorners));
+        checks.InRange(name + ", share of its area", AreaOf(drawn) / AreaOf(corners), 0.88, 1.0001);
+    }
+    TestMap square;
+    square.Add(wall);
+    std::vector<Place> corners;
+    for (const auto& [from, way] : {std::pair<Place, Place>{{0, 0, 0}, {0, 1, 0}}, {{0, 10, 0}, {1, 0, 0}},
+            {{10, 10, 0}, {0, -1, 0}}, {{10, 0, 0}, {-1, 0, 0}}}) {
+        for (int step = 0; step < 10; ++step) {
+            corners.push_back({from[0] + way[0] * static_cast<float>(step), from[1] + way[1] * static_cast<float>(step),
+                0.0f});
+        }
+    }
+    SetCorners(square, corners);
+    checks.True("a square with corners along its edges keeps its area",
+        AreaOf(DrawnCorners(square, square.Find().surfaces.at(0))) == AreaOf(corners));
+}
+
+// Many lamps in one place: some of them stay, whatever is elsewhere or shines to the other side.
+void TestNearby(Checks& checks) {
+    const auto add = [](TestMap& map, float x, float direction, std::size_t count) {
+        WallSettings wall;
+        wall.normal = {0.0f, 0.0f, direction};
+        for (std::size_t index = 0; index < count; ++index) {
+            wall.middle = {x, 0.0f, static_cast<float>(index) * 0.1f};
+            map.Add(wall);
+        }
+    };
+    TestMap map;
+    add(map, 0.0f, 1.0f, 100);
+    checks.True("the most lamps in one place", map.Find().surfaces.size() == kMostLampsNearby);
+    add(map, 0.0f, -1.0f, 100);
+    checks.True("as many to the other side", map.Find().surfaces.size() == 2 * kMostLampsNearby);
+    add(map, 500.0f, 1.0f, 100);
+    const MapLamps lamps = map.Find();
+    checks.True("as many elsewhere", lamps.surfaces.size() == 3 * kMostLampsNearby);
+    checks.True("the first of each place", lamps.surfaces.at(0).surface == 0 &&
+        lamps.surfaces.at(kMostLampsNearby).surface == 100 && lamps.surfaces.at(2 * kMostLampsNearby).surface == 200);
+}
+
 void TestHostile(Checks& checks) {
     TestMap map;
     WallSettings wall;
     for (std::size_t index = 0; index < kMostSurfaceLamps + 100; ++index) {
+        wall.middle = PlaceInGrid(index);
         map.Add(wall);
     }
-    for (std::size_t index = 0; index < 2000; ++index) {
-        map.AddEntity("\"classname\" \"env_glow\" \"model\" \"glow\" \"rendermode\" \"3\" \"renderamt\" \"255\" "
-            "\"origin\" \"0 " + std::to_string(1000 + index) + " 0\"");
-    }
-    MapLamps lamps = map.Find();
-    checks.True("the most surfaces", lamps.surfaces.size() == kMostSurfaceLamps);
-    checks.True("the most sprites", lamps.sprites.size() == kMostSpriteLamps);
+    checks.True("the most corners of square lamps", map.Find().surfaces.size() == kMostDrawnCorners / 4);
 
     TestMap round;
     for (std::size_t index = 0; index < kMostSurfaceLamps; ++index) {
+        wall.middle = PlaceInGrid(index);
         round.Add(wall);
-        MapSurface& surface = round.map.surfaces.back();
-        // The first corner once more, as often as a lamp can have it.
-        const Place corner = round.map.corners[surface.firstCorner];
-        round.map.corners.insert(round.map.corners.end(), kMostLampCorners - surface.corners, corner);
-        surface.corners = kMostLampCorners;
+        SetCorners(round, Round(wall.middle, 16.0f, 64));
     }
-    checks.True("the most corners", round.Find().surfaces.size() == kMostSurfaceLampCorners / kMostLampCorners);
+    checks.True("the most corners of round lamps",
+        round.Find().surfaces.size() == kMostDrawnCorners / kMostLampCorners);
+
+    TestMap triangles;
+    for (std::size_t index = 0; index < kMostSurfaceLamps + 100; ++index) {
+        wall.middle = PlaceInGrid(index);
+        triangles.Add(wall);
+        SetCorners(triangles, Round(wall.middle, 16.0f, 3));
+    }
+    checks.True("the most surfaces", triangles.Find().surfaces.size() == kMostSurfaceLamps);
+
+    TestMap glows;
+    for (std::size_t index = 0; index < 2000; ++index) {
+        glows.AddEntity("\"classname\" \"env_glow\" \"model\" \"glow\" \"rendermode\" \"3\" \"renderamt\" \"255\" "
+            "\"origin\" \"0 " + std::to_string(1000 + index) + " 0\"");
+    }
+    MapLamps lamps = glows.Find();
+    checks.True("the most sprites", lamps.sprites.size() == kMostSpriteLamps);
 
     TestMap broken;
     for (const float value : {std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN(),
@@ -305,7 +413,7 @@ void TestHostile(Checks& checks) {
     broken.map.surfaces.push_back({});
     MapSurface many;
     many.texture = 0;
-    many.corners = kMostLampCorners + 1;
+    many.corners = 65;
     many.light = {true, kFull, kFull};
     broken.map.corners.resize(many.corners);
     broken.map.surfaces.push_back(many);
@@ -330,6 +438,8 @@ int main(int argumentCount, char** arguments) {
         {"sun", TestSun},
         {"entities", TestEntities},
         {"sprites", TestSprites},
+        {"corners", TestCorners},
+        {"nearby", TestNearby},
         {"hostile", TestHostile},
     });
 }
