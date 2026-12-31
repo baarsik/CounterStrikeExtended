@@ -229,7 +229,7 @@ water, which see the fog of the water instead.
 
 Fog that can be turned off also stops in waist-deep water, as in the game. Fog that cannot be turned off stays there.
 
-**Memory and loading.** On maps with fog the feature needs about 9 MB of graphics memory at High and 4 MB at Low. The
+**Memory and loading.** On maps with fog the feature needs about 24 MB of graphics memory at High and 9 MB at Low. The
 sun and sky of the map take up to 2 MB more, or up to 13 MB with free fog at High. Working them out takes up to 1.1
 seconds for matched and up to 5 seconds for free fog on one core of an Apple M5 Max. The game uses up to eight cores and
 needed at most 0.7 seconds there, so only free fog on a slow processor can take noticeably longer to load. Without fog
