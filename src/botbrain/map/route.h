@@ -264,6 +264,7 @@ private:
     // Whether a rested bot would cross the gap ahead, and this one only is not: then it rests first.
     bool RestsForGap(const RouteInput &input, const Bsp &map, const Vec3 &takeoff, const Vec3 &landing);
     void Rest(const RouteInput &input, RouteOutput &output) const;
+    void RestUnlessBusy(const RouteInput &input, RouteOutput &output) const;
     // Leads the bot over a gap, until it stands on the other side.
     void TakeGap(const NavGraph &graph, const RouteInput &input, const Bsp &map, NavLive *live, RouteOutput &output);
     // Has the bot do what a hop or a gap asks next, or ends that.

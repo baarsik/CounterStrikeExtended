@@ -1875,9 +1875,9 @@ void TestGapRunUp() {
     CHECK(!ChooseGap(narrow.map, narrow.state, narrow.params, takeoff, landing, plan, progress));
 }
 
-// Straight after a jump the legs do not carry a player over a gap that they cross with a little rest:
-// it rests at the takeoff and does not give the gap up.
-void TestGapRests() {
+// Straight after a jump, and from wherever it stands or comes, a player crosses a gap that it has room to
+// run up to.
+void TestGapFromJump() {
     constexpr float Top = 100.0f;
     constexpr float Edge = 240.0f;
     constexpr float South = 150.0f;
@@ -1890,13 +1890,65 @@ void TestGapRests() {
         BoxesMap({ { 60.0f, South, Edge, North, Top }, { Edge + Wide, South, 500.0f, North, Top } });
     const Vec3 goal(460.0f, Middle, Top);
     for (const float staminaMs : { 0.0f, JustJumped }) {
-        Walker walker(file, Vec3(Edge - 4.0f, Middle, Top));
-        walker.state.staminaMs = staminaMs;
+        for (const float back : { 4.0f, 10.0f, 20.0f, 40.0f }) {
+            for (const float speed : { 0.0f, 100.0f }) {
+                Walker walker(file, Vec3(Edge - back, Middle, Top));
+                walker.state.staminaMs = staminaMs;
+                walker.state.velocity.x = speed;
+                walker.route.SetGoal(goal);
+                const float end = walker.time + MostSeconds;
+                while (!walker.At(goal) && walker.time < end) {
+                    walker.Frame();
+                    CHECK(walker.output.hasPath);
+                }
+
+                CHECK(walker.At(goal));
+            }
+        }
+    }
+}
+
+// Where a wall leaves little room to run up, tired legs do not carry a player over a gap that rested ones
+// cross: it rests at the takeoff and does not give the gap up. One in a fight is not held still meanwhile.
+void TestGapRests() {
+    constexpr float Top = 150.0f;
+    constexpr float WallTop = 230.0f;
+    constexpr float East = 200.0f;
+    constexpr float HalfWidth = 16.0f;
+    constexpr float Deep = 40.0f;
+    constexpr float WallDeep = 20.0f;
+    constexpr float Wide = 84.0f;
+    constexpr float JustJumped = 1315.0f;
+    constexpr float RestSeconds = 1.3f;
+    constexpr float MostSeconds = 6.0f;
+    const std::string spawn = "{\n\"classname\" \"info_player_start\"\n\"origin\" \"200 0 187\"\n}\n";
+    const std::vector<TestBox> boxes = {
+        { East - Deep, -HalfWidth, East, HalfWidth, Top },
+        { East - Deep - WallDeep, -HalfWidth, East - Deep, HalfWidth, WallTop },
+        { East + Wide, -150.0f, 480.0f, 150.0f, Top },
+    };
+    const Vec3 goal(400.0f, 0.0f, Top);
+    for (const bool fights : { false, true }) {
+        Walker walker(BoxesMap(boxes, {}, spawn), Vec3(East, 0.0f, Top));
+        walker.state.staminaMs = JustJumped;
         walker.route.SetGoal(goal);
+        const float rested = walker.time + RestSeconds;
+        walker.flags = fights ? BB_MOVEMENT_BUSY : 0;
+        while (walker.time < rested) {
+            walker.Update();
+            CHECK(walker.output.hasPath && walker.output.steering != fights);
+            if (fights) {
+                // It stands and shoots.
+                walker.output = RouteOutput();
+            }
+
+            walker.Move();
+        }
+
+        walker.flags = 0;
         const float end = walker.time + MostSeconds;
         while (!walker.At(goal) && walker.time < end) {
             walker.Frame();
-            CHECK(walker.output.hasPath);
         }
 
         CHECK(walker.At(goal));
@@ -9175,6 +9227,7 @@ int main() {
     TestFollowsRunner();
     TestGapUp();
     TestGapRunUp();
+    TestGapFromJump();
     TestGapRests();
     TestGapFromSill();
     TestDuckedDrop();

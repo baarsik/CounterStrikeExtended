@@ -1971,7 +1971,7 @@ void Route::Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map
 
         if (move == NavMove::Gap && m_restsFor == m_points[m_next].key && input.time < m_restsUntil
             && input.staminaMs > 0.0f && input.onGround) {
-            Rest(input, output);
+            RestUnlessBusy(input, output);
             return;
         }
 
@@ -1979,7 +1979,7 @@ void Route::Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map
         if (move == NavMove::Gap && map != nullptr
             && !ChooseGap(*map, PlayerOf(input), input.movement, takeoff, landing, m_gap, m_gapProgress)) {
             if (RestsForGap(input, *map, takeoff, landing)) {
-                Rest(input, output);
+                RestUnlessBusy(input, output);
                 return;
             }
 
@@ -2264,6 +2264,13 @@ void Route::Rest(const RouteInput &input, RouteOutput &output) const {
     output.walks = false;
     output.moveYaw = std::atan2(-input.velocity.y, -input.velocity.x) * DegreesPerRadian;
     output.moveSpeed = speed > RestBrakeAbove ? std::min(RestBrakeSpeed, input.movement.maxSpeed) : 0.0f;
+}
+
+// One in a fight moves as it likes meanwhile, and the gap stays open to it.
+void Route::RestUnlessBusy(const RouteInput &input, RouteOutput &output) const {
+    if ((input.flags & BB_MOVEMENT_BUSY) == 0) {
+        Rest(input, output);
+    }
 }
 
 void Route::TakeGap(const NavGraph &graph, const RouteInput &input, const Bsp &map, NavLive *live,

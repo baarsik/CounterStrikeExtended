@@ -47,13 +47,13 @@ constexpr float LandingDistance = 48.0f;
 constexpr float LandingHeight = 20.0f;
 constexpr float LeaveSeconds = 0.06f;
 
-// The check: at the rate a server moves bots, about 30 times a second, and at one less.
+// The check of a graph's gap: at about 30 moves a second and at fewer, which is quick and strict.
 constexpr float TestFrameSeconds = 1.0f / 30.0f;
 constexpr float LongTestFrameSeconds = 0.04f;
 constexpr float TestSeconds = 4.0f;
 constexpr float TestAside = 24.0f;
-// More frames than a choice has.
-constexpr int ChooseFrames = 4000;
+// More frames than a choice has at the 10 ms of a bot's moves.
+constexpr int ChooseFrames = 13000;
 
 // A player as its gap sees it, along the line from the takeoff to the landing.
 struct GapView {
@@ -201,9 +201,8 @@ bool Choose(const Bsp &map, const PlayerMover &mover, const PlayerMoveState &pla
 
 bool ChooseGap(const Bsp &map, const PlayerMoveState &player, const MovementParams &params, const Vec3 &takeoff,
     const Vec3 &landing, GapPlan &plan, GapProgress &progress) {
-    MovementParams usual = params;
-    usual.frameSeconds = TestFrameSeconds;
-    const PlayerMover mover(map, usual, TraceMask::Navigation);
+    // In the steps the bot will move in: longer ones say yes to run-ups that end in the gap.
+    const PlayerMover mover(map, params, TraceMask::Navigation);
     float unused = 0.0f;
     int frameBudget = ChooseFrames;
     return Choose(map, mover, player, takeoff, landing, plan, progress, unused, frameBudget);
