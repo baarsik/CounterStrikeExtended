@@ -81,6 +81,7 @@ class Folder:
         self.pairs = self.root / 'pairs.json'
         self.clips = self.root / 'clips'
         self.answers = self.root / 'answers'
+        self.elsewhere = self.root / 'answers-elsewhere.json'
         self.sealed = self.root / 'sealed'
         self.key = self.sealed / 'key.json'
         self.measures = self.sealed / 'measures.json'
@@ -100,13 +101,23 @@ class Folder:
             raise SettingsError(f'{self.root}: no pairs yet; run "pick" first')
         return read_json(self.key)
 
-    def has_answers(self):
-        return any(path.stat().st_size for path in self.answers.glob('*.jsonl'))
+    def answer_folders(self):
+        """The usual one, and those that "serve --answers" was told."""
+        others = read_json(self.elsewhere) if self.elsewhere.exists() else []
+        return [self.answers, *map(Path, others)]
+
+    def note_answers(self, path):
+        """Remembers another folder where answers to this test go."""
+        path = Path(path).expanduser().resolve()
+        folders = self.answer_folders()
+        if path not in folders:
+            write_json(self.elsewhere, [str(one) for one in (*folders[1:], path)])
 
     def refuse_with_answers(self, what):
-        if self.has_answers():
-            raise SettingsError(f'{self.answers} holds answers: to {what} would change the test under them. '
-                                'Make a new test.')
+        for answers in self.answer_folders():
+            if any(path.stat().st_size for path in answers.glob('*.jsonl')):
+                raise SettingsError(f'{answers} holds answers: to {what} would change the test under them. '
+                                    'Make a new test.')
 
 
 class Settings:

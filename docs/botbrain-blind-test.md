@@ -140,7 +140,8 @@ after `replace`.
 **serve** shows the page on `127.0.0.1` alone, and only if all clips are there and of one make.
 `serve --trial` is for trying it: its answers go to `trial/` and never count. Another person
 gets a session of his own with `--session NAME`. After the first answer nothing changes the
-pairs any more: make a new test instead.
+pairs any more: make a new test instead. Folders named with `--answers` count too: `serve` notes
+them in `answers-elsewhere.json`.
 
 **analyze** reports on the answered pairs; `--pairs-until 18` on the first 18 that were shown.
 

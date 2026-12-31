@@ -68,6 +68,8 @@ def serve(folder, options):
         port += options.trial
     if options.trial:
         session, answers = server.TRIAL, folder.root / server.TRIAL
+    elif options.answers and not options.check and folder.pairs.exists():
+        folder.note_answers(options.answers)
     return server.serve(folder.root, port, session, answers, options.check, options.open, options.trial)
 
 

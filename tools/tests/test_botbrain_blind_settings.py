@@ -7,10 +7,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
-from botbrain_blind import cli, settings  # noqa: E402
+from botbrain_blind import cli, server, settings  # noqa: E402
 from botbrain_blind.names import MEASURES  # noqa: E402
 
 BOTS = {'name': 'old', 'kind': 'bot', 'server': 'server', 'settings': {'bot_type': 'bbot', 'bot_brain_looks': 2}}
@@ -144,6 +145,23 @@ class CommandTests(unittest.TestCase):
         code = ('import sys; sys.modules["fcntl"] = None; sys.path.insert(0, sys.argv[1]); '
                 'from botbrain_blind import check, film, pick, record')
         subprocess.run([sys.executable, '-B', '-c', code, str(TOOLS)], check=True, timeout=60)
+
+    def test_answers_in_another_folder_count_too(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, elsewhere = settings.Folder(Path(root) / 'test'), Path(root).resolve() / 'other'
+            settings.create(folder)
+            folder.pairs.write_text('[]')
+            for arguments in (('--check',), ('--trial',), ()):
+                with mock.patch.object(server, 'serve', return_value=True) as serve:
+                    self.assertEqual(self.run_step('serve', folder.root, '--port', 1, '--answers', elsewhere,
+                                                   *arguments)[0], 0)
+                    serve.assert_called_once()
+                self.assertEqual(folder.elsewhere.exists(), not arguments, arguments)
+            folder.refuse_with_answers('draw pairs')
+            elsewhere.mkdir()
+            (elsewhere / 'first.jsonl').write_text('{}\n')
+            with self.assertRaisesRegex(settings.SettingsError, 'other holds answers'):
+                folder.refuse_with_answers('draw pairs')
 
     def test_the_page_needs_no_numpy(self):
         code = ('import sys; sys.modules["numpy"] = None; sys.path.insert(0, sys.argv[1]); '
