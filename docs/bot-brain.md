@@ -1369,7 +1369,8 @@ The adapter keeps some of ZBot's judgement over the policy:
 - **Blocked bots.** A bot that presses movement keys yet stays below 20
   units/s for 0.3 s, mostly against a teammate, moves as ZBot moves it until it
   runs freely again, for at least half a second; it keeps looking where the
-  policy looks. Players in the demos are rarely blocked, so the policy never
+  policy looks. One that [a door carries to and fro](#blocked) moves along its route for
+  at least 1 s, which the log counts as `walk-on`. Players in the demos are rarely blocked, so the policy never
   learned to step aside. A bot moving toward a teammate within 80 units
   whose body overlaps its line of movement bends its movement away from
   them, the more the closer they are, at the same speed, as players step
@@ -4268,6 +4269,16 @@ or while the route steers a jump or a ladder.
 People do hold keys on one spot: for more than 1.5 s about 10 times an hour (professionals) and
 6 times (public servers), for more than 1 s about 20 times. A shorter limit would step in where
 people simply stand and press.
+
+A bot can also be carried to and fro. The swinging door of de_nuke at (306 -1310) stays open until it is
+touched and closes then. It takes a bot that leans on its end along, is stopped by it at the wall, swings
+open again and is touched again; one recorded bot was at it for 35 s. Such a bot moves, so it never held keys
+within 16 units for 1.5 s. One that has held keys within 45° of one direction for 2 s, went 100 units
+meanwhile and is still within 48 units of where that began is freed in the same way, along its route in any
+case, and counts as free 48 units away, because the door alone moves it up to 43. In 17 hours of
+recorded people this told of two moments.
+Bots whose model draws no turns, the shipped one among them, are told by the same test and then move along
+their route for at least 1 s.
 
 #### The file
 

@@ -193,11 +193,80 @@ void TestUntilFree() {
     CHECK(Same(turning.Follow(moment), 1, 0));
 }
 
+// Where a bot is that the swinging door of de_nuke carries to and fro: 40 units over the ground and back in .8 s.
+void Swing(Moment &moment) {
+    constexpr float Range = 40.0f;
+    constexpr float Period = 0.8f;
+    const float part = std::fmod(moment.time - Start, Period) / Period;
+    moment.origin.y = Range * (part < 0.5f ? 2.0f * part : 2.0f - 2.0f * part);
+}
+
+void TestCarried() {
+    // One that a door carries to and fro moves all the time and is freed all the same, along its way first,
+    // and what the door does to it meanwhile does not count as having come away.
+    constexpr float Long = 20.0f;
+    constexpr float Soon = 2.5f;
+    {
+        BlockTest test;
+        Moment moment = Pressing();
+        moment.hasWay = true;
+        moment.wayYaw = 30.0f;
+        const float seconds = SecondsUntilFreed(test, moment, Long, Swing);
+        CHECK(seconds >= 0.0f && seconds < Soon);
+        std::vector<MoveKeys> tries;
+        while (const std::optional<MoveKeys> keys = test.Follow(moment)) {
+            if (tries.empty() || !Same(keys, tries.back().forward, tries.back().side)) {
+                tries.push_back(*keys);
+            }
+
+            moment.time += Step;
+            Swing(moment);
+        }
+
+        CHECK(tries.size() == 4);
+        CHECK(tries.size() == 4 && Same(tries[0], 1, -1) && Same(tries[1], 0, -1) && Same(tries[2], 0, 1)
+            && Same(tries[3], -1, 0));
+    }
+
+    // Once it comes past where the door takes it, it has its own keys back.
+    {
+        BlockTest test;
+        Moment moment = Pressing();
+        CHECK(SecondsUntilFreed(test, moment, Long, Swing) >= 0.0f);
+        const float from = moment.origin.y;
+        moment.origin.y = from + 45.0f;
+        CHECK(test.Follow(moment).has_value());
+        moment.origin.y = from + 50.0f;
+        CHECK(!test.Follow(moment).has_value());
+    }
+
+    // Not one that goes to and fro by its own keys, nor one that runs on or round in a wider ring.
+    {
+        BlockTest test;
+        Moment moment = Pressing();
+        CHECK(SecondsUntilFreed(test, moment, Long, [](Moment &now) {
+            const float before = now.origin.y;
+            Swing(now);
+            now.keys = now.origin.y >= before ? Forward : MoveKeys { -1, 0 };
+        }) < 0.0f);
+    }
+    {
+        BlockTest test;
+        Moment moment = Pressing();
+        CHECK(SecondsUntilFreed(test, moment, Long, [](Moment &now) {
+            constexpr float Radius = 40.0f;
+            now.origin.x = Radius * std::cos(5.0f * now.time);
+            now.origin.y = Radius * std::sin(5.0f * now.time);
+        }) < 0.0f);
+    }
+}
+
 } // namespace
 
 int main() {
     TestWhen();
     TestHow();
     TestUntilFree();
+    TestCarried();
     return g_failures == 0 ? 0 : 1;
 }

@@ -282,6 +282,8 @@ struct BrainSlot {
     float blockedSince = 0.0f;
     // The same for a bot that plays as its network draws.
     cse::botbrain_blocked::BlockTest blockTest;
+    // Whether something carries another learned bot to and fro while it holds its keys.
+    cse::botbrain_blocked::CarryTest carryTest;
     // Keeps the bot's shots from teammates in its line of fire.
     MateGuard mateGuard;
     // ZBot moves the bot since zbotMovesSince, to free it, for at least
@@ -2384,11 +2386,28 @@ uint32_t WatchHostage(BrainSlot &slot, CCSBot *bot, float seconds, usercmd_t &cm
     return TurnToward(slot, bot, FaceOf(hostage), seconds, cmd);
 }
 
+// This command of a bot, for the tests of one that gets nowhere.
+cse::botbrain_blocked::Moment MomentOf(const BrainSlot &slot, CBot *bot, const usercmd_t &cmd) {
+    const auto sign = [](float move) {
+        return move > 0.0f ? 1 : (move < 0.0f ? -1 : 0);
+    };
+    cse::botbrain_blocked::Moment moment;
+    moment.time = gpGlobals->time;
+    moment.origin = ToVec3(bot->pev->origin);
+    moment.viewYaw = cmd.viewangles.y;
+    moment.hasWay = (slot.routeResult.flags & BB_ROUTE_PATH) != 0;
+    moment.wayYaw = slot.routeResult.path_yaw;
+    moment.climbs = bot->IsOnLadder() != FALSE;
+    moment.keys = { sign(cmd.forwardmove), sign(cmd.sidemove) };
+    return moment;
+}
+
 // A bot that presses movement keys and stands is blocked, mostly by a
 // teammate in its way: players in the demos rarely are, so the policy never
 // learned to step aside. Once blocked a moment, ZBot moves the bot, avoiding
-// friends and getting unstuck as it does, until it runs freely again. Sets mover,
-// for the log, when a rule moves the bot. Returns the parts of the command replaced.
+// friends and getting unstuck as it does, until it runs freely again. One that is
+// carried to and fro goes along its route meanwhile. Sets mover, for the log, when
+// a rule moves the bot. Returns the parts of the command replaced.
 uint32_t FreeBlockedBot(BrainSlot &slot, CBot *bot, const usercmd_t &zbot, usercmd_t &cmd, BotMover &mover) {
     // Slower than this, a bot pressing keys is not getting anywhere.
     constexpr float BlockedSpeed = 20.0f;
@@ -2458,6 +2477,15 @@ uint32_t FreeBlockedBot(BrainSlot &slot, CBot *bot, const usercmd_t &zbot, userc
         slot.stalledSince = now;
     }
 
+    // A door can carry a bot that leans on its end to and fro: it moves, so it is not blocked, and gets nowhere.
+    bool carried = false;
+    if (slot.zbotMoves || CSGameRules()->IsFreezePeriod() || RouteTakesMove(slot) || csBot->IsAttacking()
+        || BotBrainGrenades_Throwing(static_cast<CCSBot *>(bot))) {
+        slot.carryTest.Reset();
+    } else {
+        carried = slot.carryTest.Follow(MomentOf(slot, bot, cmd));
+    }
+
     if (CSGameRules()->IsFreezePeriod()) {
         slot.blocked = false;
         slot.zbotMoves = false;
@@ -2487,6 +2515,12 @@ uint32_t FreeBlockedBot(BrainSlot &slot, CBot *bot, const usercmd_t &zbot, userc
         slot.zbotMovesSince = now;
         const float moveOn = opening ? OpeningMoveSeconds : ZBotMoveSeconds;
         slot.zbotMoveSeconds = farFromGoal ? moveOn : ZBotWalkOnSeconds;
+    } else if (carried) {
+        // Pressed on as before, it would be carried on.
+        slot.zbotMoves = true;
+        slot.routeMoves = (slot.routeResult.flags & BB_ROUTE_PATH) != 0;
+        slot.zbotMovesSince = now;
+        slot.zbotMoveSeconds = ZBotMoveSeconds;
     } else if (moving || !pressing) {
         slot.blocked = false;
     } else if (!slot.blocked) {
@@ -2534,9 +2568,6 @@ uint32_t FreeBlockedBot(BrainSlot &slot, CBot *bot, const usercmd_t &zbot, userc
 // takes other keys for a moment, and its view stays its own. One in a fight, throwing or led by its
 // route is left alone. Sets mover, for the log, when it does. Returns the parts of the command replaced.
 uint32_t FreeStuckBot(BrainSlot &slot, CCSBot *bot, usercmd_t &cmd, BotMover &mover) {
-    const auto sign = [](float move) {
-        return move > 0.0f ? 1 : (move < 0.0f ? -1 : 0);
-    };
     slot.stall.rule = StallRule::None;
     const bool fights = (bb_bot_decision_basis(slot.brain) & BB_BASIS_ENEMY_IN_SIGHT) != 0;
     if (fights || CSGameRules()->IsFreezePeriod() || RouteTakesMove(slot) || BotBrainGrenades_Throwing(bot)) {
@@ -2544,14 +2575,7 @@ uint32_t FreeStuckBot(BrainSlot &slot, CCSBot *bot, usercmd_t &cmd, BotMover &mo
         return 0;
     }
 
-    cse::botbrain_blocked::Moment moment;
-    moment.time = gpGlobals->time;
-    moment.origin = ToVec3(bot->pev->origin);
-    moment.viewYaw = cmd.viewangles.y;
-    moment.hasWay = (slot.routeResult.flags & BB_ROUTE_PATH) != 0;
-    moment.wayYaw = slot.routeResult.path_yaw;
-    moment.climbs = bot->IsOnLadder() != FALSE;
-    moment.keys = { sign(cmd.forwardmove), sign(cmd.sidemove) };
+    const cse::botbrain_blocked::Moment moment = MomentOf(slot, bot, cmd);
     const std::optional<cse::botbrain_blocked::MoveKeys> keys = slot.blockTest.Follow(moment);
     if (!keys.has_value()) {
         if (slot.blockTest.Counts()) {
@@ -2582,6 +2606,7 @@ uint32_t FreeBot(BrainSlot &slot, CCSBot *bot, const usercmd_t &zbot, usercmd_t 
 // No stall rule has a say while something other than the policy has the bot.
 void HoldStallClock(BrainSlot &slot) {
     slot.blockTest.Reset();
+    slot.carryTest.Reset();
     slot.stall.rule = StallRule::None;
     slot.stall.reset = StallReset::Held;
     slot.stall.resetAt = gpGlobals->time;
@@ -2672,6 +2697,7 @@ void ForgetView(BrainSlot &slot) {
     slot.pending = 0;
     slot.turnLimit.Reset();
     slot.blockTest.Reset();
+    slot.carryTest.Reset();
     slot.mateGuard = MateGuard();
 }
 
