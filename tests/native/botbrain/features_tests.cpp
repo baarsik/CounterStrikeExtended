@@ -8562,7 +8562,7 @@ void TestPlanByPeople() {
     const std::vector<std::uint8_t> file = TeamModelFile();
 
     constexpr int BotEntity = 3;
-    constexpr int EnemyEntity = 6;
+    constexpr int FarEnemy = 6;
     constexpr float UpdateSeconds = 0.1f;
     constexpr int Seeds = 60;
     // From one end to the other, at 100 units a second. A destination lasts for 8 s and more.
@@ -8587,7 +8587,7 @@ void TestPlanByPeople() {
         CHECK(bb_coordinator_plan_by_course(teams[Ended], nullptr) == 0);
         std::array<bb_player_state, 2> players = {
             Player(BotEntity, BB_TEAM_CT, Start, 0.0f, BB_PLAYER_ALIVE | BB_PLAYER_BOT),
-            Player(EnemyEntity, BB_TEAM_TERRORIST, -Start, 0.0f, BB_PLAYER_ALIVE | BB_PLAYER_BOT) };
+            Player(FarEnemy, BB_TEAM_TERRORIST, -Start, 0.0f, BB_PLAYER_ALIVE | BB_PLAYER_BOT) };
         bb_player_state &player = players.front();
         // A clock that jumps up is that of a new round.
         bb_round_state round {};

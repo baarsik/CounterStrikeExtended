@@ -734,7 +734,7 @@ LookStep IntentModel::Advance(const Features &features, const LookDirection &vie
     // and do not know that a wall stands before these eyes. With this share bots that stand turn from a wall to a
     // free side .49 times a second, as people in recordings do (.48); without it .23 times, and half of the looks
     // that they leave a wall for go to a wall again.
-    constexpr float WallShare = 0.03f;
+    static constexpr float WallShare = 0.03f;
     const auto shareAt = [walls](const LookDirection &direction) {
         return walls != nullptr && SeesWall(*walls->map, walls->eye, direction) ? WallShare : 1.0f;
     };
