@@ -1867,12 +1867,51 @@ void TestGapRunUp() {
     const Vec3 stand(Edge - 4.0f, Middle, Top);
     GapPlan plan;
     GapProgress progress;
+    int frameBudget = GapUpdateFrames;
     Walker wide(file, stand);
-    CHECK(ChooseGap(wide.map, wide.state, wide.params, takeoff, landing, plan, progress));
+    CHECK(ChooseGap(wide.map, wide.state, wide.params, takeoff, landing, plan, progress, frameBudget));
     CHECK(progress.phase == GapPhase::LineUp && plan.start.x < Edge - 20.0f);
     Walker narrow(BoxesMap({ { Edge - 10.0f, South, Edge, North, Top }, { Edge + Wide, South, FarEast, North, Top } }),
         stand);
-    CHECK(!ChooseGap(narrow.map, narrow.state, narrow.params, takeoff, landing, plan, progress));
+    frameBudget = GapUpdateFrames;
+    CHECK(!ChooseGap(narrow.map, narrow.state, narrow.params, takeoff, landing, plan, progress, frameBudget));
+}
+
+// What it costs to find that there is no way over a gap: a player behind a wall never gets to a start, and
+// does not try each for long, nor again with a duck. No choice tries more frames than it may.
+void TestGapCost() {
+    constexpr float Top = 100.0f;
+    constexpr float Edge = 240.0f;
+    constexpr float South = 150.0f;
+    constexpr float North = 350.0f;
+    constexpr float Middle = (South + North) * 0.5f;
+    constexpr float Wide = 150.0f;
+    constexpr float WallWest = 100.0f;
+    constexpr float WallEast = 110.0f;
+    constexpr float WallTop = 200.0f;
+    // Five starts of 1.5 s each, in steps of 0.01 s, and the step that ends each.
+    constexpr int MostFrames = 5 * 152;
+    constexpr int Plenty = 100000;
+    constexpr int Few = 40;
+    Walker walker(BoxesMap({ { 0.0f, South, Edge, North, Top }, { WallWest, South, WallEast, North, WallTop },
+                      { Edge + Wide, South, 500.0f, North, Top } }),
+        Vec3(60.0f, Middle, Top));
+    const Vec3 takeoff(Edge + 8.0f, Middle, Top);
+    const Vec3 landing(Edge + Wide - 8.0f, Middle, Top);
+    GapPlan plan;
+    GapProgress progress;
+    int frameBudget = Plenty;
+    CHECK(!ChooseGap(walker.map, walker.state, walker.params, takeoff, landing, plan, progress, frameBudget));
+    CHECK(frameBudget < Plenty && Plenty - frameBudget <= MostFrames);
+
+    // From the other side of the wall it finds one, if it may try for long enough.
+    const PlayerMoveState near = PlayerMover(walker.map, walker.params).Stand(Vec3(Edge - 4.0f, Middle, Top));
+    frameBudget = GapUpdateFrames;
+    CHECK(ChooseGap(walker.map, near, walker.params, takeoff, landing, plan, progress, frameBudget));
+    CHECK(GapUpdateFrames - frameBudget > Few);
+    frameBudget = Few;
+    CHECK(!ChooseGap(walker.map, near, walker.params, takeoff, landing, plan, progress, frameBudget));
+    CHECK(frameBudget == 0);
 }
 
 // Straight after a jump, and from wherever it stands or comes, a player crosses a gap that it has room to
@@ -1909,7 +1948,8 @@ void TestGapFromJump() {
 }
 
 // Where a wall leaves little room to run up, tired legs do not carry a player over a gap that rested ones
-// cross: it rests at the takeoff and does not give the gap up. One in a fight is not held still meanwhile.
+// cross: it rests at the takeoff and does not give the gap up. One in a fight is not held still meanwhile,
+// and may jump whenever it likes: neither the end of the rest nor that of the fight in the air costs it the gap.
 void TestGapRests() {
     constexpr float Top = 150.0f;
     constexpr float WallTop = 230.0f;
@@ -1920,7 +1960,6 @@ void TestGapRests() {
     constexpr float Wide = 84.0f;
     constexpr float JustJumped = 1315.0f;
     constexpr float RestSeconds = 1.3f;
-    constexpr float JumpsAfter = 0.3f;
     constexpr float JumpHeld = 0.05f;
     constexpr float MostSeconds = 6.0f;
     const std::string spawn = "{\n\"classname\" \"info_player_start\"\n\"origin\" \"200 0 187\"\n}\n";
@@ -1930,14 +1969,22 @@ void TestGapRests() {
         { East + Wide, -150.0f, 480.0f, 150.0f, Top },
     };
     const Vec3 goal(400.0f, 0.0f, Top);
-    for (const bool fights : { false, true }) {
+    struct Fight {
+        bool fights;
+        float jumpsAfter;
+        float seconds;
+    };
+    for (const Fight &fight : { Fight { false, 0.0f, RestSeconds }, Fight { true, 0.3f, RestSeconds },
+             Fight { true, 1.2f, RestSeconds }, Fight { true, 1.28f, RestSeconds }, Fight { true, 0.3f, 0.4f },
+             Fight { true, 0.9f, 1.0f } }) {
+        const bool fights = fight.fights;
         Walker walker(BoxesMap(boxes, {}, spawn), Vec3(East, 0.0f, Top));
         walker.state.staminaMs = JustJumped;
         walker.route.SetGoal(goal);
-        const float rested = walker.time + RestSeconds;
-        const float jumps = walker.time + JumpsAfter;
+        const float over = walker.time + fight.seconds;
+        const float jumps = walker.time + fight.jumpsAfter;
         walker.flags = fights ? BB_MOVEMENT_BUSY : 0;
-        while (walker.time < rested) {
+        while (walker.time < over) {
             walker.Update();
             CHECK(walker.output.hasPath && walker.output.steering != fights);
             if (fights) {
@@ -1954,6 +2001,7 @@ void TestGapRests() {
         const float end = walker.time + MostSeconds;
         while (!walker.At(goal) && walker.time < end) {
             walker.Frame();
+            CHECK(walker.output.hasPath);
         }
 
         CHECK(walker.At(goal));
@@ -9232,6 +9280,7 @@ int main() {
     TestFollowsRunner();
     TestGapUp();
     TestGapRunUp();
+    TestGapCost();
     TestGapFromJump();
     TestGapRests();
     TestGapFromSill();

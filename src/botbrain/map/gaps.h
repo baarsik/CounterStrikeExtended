@@ -37,11 +37,16 @@ struct GapProgress {
 // A gap takes no longer than this, lining up included.
 constexpr float GapSeconds = 5.0f;
 
+// The frames that one update of a route may try, which bounds what it costs. On 25 maps 21 of
+// 36,000 updates at a gap would have found a way with more.
+constexpr int GapUpdateFrames = 2400;
+
 // Finds how a player crosses a gap from the way it stands or runs now: from right where it
 // is, or with the shortest run-up from which it lands. progress is where it begins. False
-// when it lands from none.
+// when it lands from none, or when frameBudget is used up first: every frame it tries is one
+// less of that.
 bool ChooseGap(const Bsp &map, const PlayerMoveState &player, const MovementParams &params, const Vec3 &takeoff,
-    const Vec3 &landing, GapPlan &plan, GapProgress &progress);
+    const Vec3 &landing, GapPlan &plan, GapProgress &progress, int &frameBudget);
 
 // Leads a player over a gap: to the start, along the line through takeoff and landing, and
 // across. seconds is the time since the last call.

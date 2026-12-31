@@ -54,8 +54,6 @@ constexpr float TestSeconds = 4.0f;
 constexpr float TestAside = 24.0f;
 // A bot has little time to choose: a way to a start that takes longer than this counts as none.
 constexpr float ChooseLineUpSeconds = 1.5f;
-// And no choice may take more frames, at the 10 ms of a bot's moves. On 25 maps that cost 1 of 280 ways over.
-constexpr int ChooseFrames = 1600;
 
 // A player as its gap sees it, along the line from the takeoff to the landing.
 struct GapView {
@@ -217,11 +215,10 @@ bool Choose(const Bsp &map, const PlayerMover &mover, const PlayerMoveState &pla
 } // namespace
 
 bool ChooseGap(const Bsp &map, const PlayerMoveState &player, const MovementParams &params, const Vec3 &takeoff,
-    const Vec3 &landing, GapPlan &plan, GapProgress &progress) {
+    const Vec3 &landing, GapPlan &plan, GapProgress &progress, int &frameBudget) {
     // In the steps the bot will move in: longer ones say yes to run-ups that end in the gap.
     const PlayerMover mover(map, params, TraceMask::Navigation);
     float unused = 0.0f;
-    int frameBudget = ChooseFrames;
     return Choose(map, mover, player, takeoff, landing, ChooseLineUpSeconds, plan, progress, unused, frameBudget);
 }
 

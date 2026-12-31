@@ -262,7 +262,8 @@ private:
     // or fails.
     void TakeHop(const NavGraph &graph, const RouteInput &input, const Bsp *map, NavLive *live, RouteOutput &output);
     // Whether a rested bot would cross the gap ahead, and this one only is not: then it rests first.
-    bool RestsForGap(const RouteInput &input, const Bsp &map, const Vec3 &takeoff, const Vec3 &landing);
+    bool RestsForGap(const RouteInput &input, const Bsp &map, const Vec3 &takeoff, const Vec3 &landing,
+        int &frameBudget);
     void Rest(const RouteInput &input, RouteOutput &output) const;
     void RestUnlessBusy(const RouteInput &input, RouteOutput &output) const;
     // Leads the bot over a gap, until it stands on the other side.
@@ -519,6 +520,8 @@ private:
     // The gap the bot rests before, and until when.
     NavKey m_restsFor;
     float m_restsUntil = 0.0f;
+    // It is in a jump that does not cross the gap ahead.
+    bool m_missesInAir = false;
     float m_hopSeenAt = 0.0f;
     // The run at the ledge the hop was last placed for, by number.
     int m_hopRun = NoHopRun;

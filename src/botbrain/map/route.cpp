@@ -1969,18 +1969,27 @@ void Route::Steer(const NavGraph &graph, const RouteInput &input, const Bsp *map
             return;
         }
 
-        // It rests, or jumps in a fight meanwhile.
-        const bool busy = (input.flags & BB_MOVEMENT_BUSY) != 0;
-        const bool stillRests = input.onGround ? input.staminaMs > 0.0f : busy;
-        if (move == NavMove::Gap && m_restsFor == m_points[m_next].key && input.time < m_restsUntil && stillRests) {
+        if (move == NavMove::Gap && m_restsFor == m_points[m_next].key && input.time < m_restsUntil
+            && input.staminaMs > 0.0f && input.onGround) {
             RestUnlessBusy(input, output);
             return;
         }
 
+        // A jump that did not cross says nothing of the gap from the ground: it waits until it stands again.
+        if (move == NavMove::Gap && m_missesInAir) {
+            return;
+        }
+
         // Nor over a gap that it would not cross from here, with any run-up there is room for.
+        int frameBudget = GapUpdateFrames;
         if (move == NavMove::Gap && map != nullptr
-            && !ChooseGap(*map, PlayerOf(input), input.movement, takeoff, landing, m_gap, m_gapProgress)) {
-            if (RestsForGap(input, *map, takeoff, landing)) {
+            && !ChooseGap(*map, PlayerOf(input), input.movement, takeoff, landing, m_gap, m_gapProgress, frameBudget)) {
+            if (!input.onGround) {
+                m_missesInAir = true;
+                return;
+            }
+
+            if (RestsForGap(input, *map, takeoff, landing, frameBudget)) {
                 RestUnlessBusy(input, output);
                 return;
             }
@@ -2242,7 +2251,8 @@ void Route::TakeHop(const NavGraph &graph, const RouteInput &input, const Bsp *m
 }
 
 // Whether only tired legs keep the bot from crossing the gap ahead: then it rests until they are not.
-bool Route::RestsForGap(const RouteInput &input, const Bsp &map, const Vec3 &takeoff, const Vec3 &landing) {
+bool Route::RestsForGap(const RouteInput &input, const Bsp &map, const Vec3 &takeoff, const Vec3 &landing,
+    int &frameBudget) {
     if (!input.movement.stamina || input.staminaMs <= 0.0f || !input.onGround) {
         return false;
     }
@@ -2250,7 +2260,7 @@ bool Route::RestsForGap(const RouteInput &input, const Bsp &map, const Vec3 &tak
     PlayerMoveState rested = PlayerOf(input);
     rested.staminaMs = 0.0f;
     rested.velocity = Vec3();
-    if (!ChooseGap(map, rested, input.movement, takeoff, landing, m_gap, m_gapProgress)) {
+    if (!ChooseGap(map, rested, input.movement, takeoff, landing, m_gap, m_gapProgress, frameBudget)) {
         return false;
     }
 
@@ -2283,9 +2293,10 @@ void Route::TakeGap(const NavGraph &graph, const RouteInput &input, const Bsp &m
     HopOutcome outcome = HopOutcome::Failed;
     // Something else moved the bot for a while: it crosses from where it is now, if it can.
     const bool known = elapsed >= 0.0f && elapsed <= HopGapSeconds;
+    int frameBudget = GapUpdateFrames;
     const bool places = known
         || ChooseGap(map, PlayerOf(input), input.movement, m_points[m_next - 1].point, m_points[m_next].point, m_gap,
-            m_gapProgress);
+            m_gapProgress, frameBudget);
     if (places && input.time - m_specialSince <= GapSeconds) {
         outcome = SteerGap(
             m_gap, PlayerOf(input), input.movement, known ? elapsed : 0.0f, m_gapProgress, steps);
@@ -3673,6 +3684,7 @@ bool Route::Push(const NavGraph &graph, const RouteInput &input, const RoutePush
 void Route::Update(const NavGraph &graph, const RouteInput &input, RouteOutput &output, const Bsp *map,
     NavLive *live) {
     m_asks = false;
+    m_missesInAir = m_missesInAir && !input.onGround;
     Lead(graph, input, output, map, live);
     m_askedJump = output.jump;
     LeaveLadder(graph, input, map, output);
