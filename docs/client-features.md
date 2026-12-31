@@ -360,8 +360,8 @@ next to it. That can change how easy this player is to see:
   see, and up to 11.3 of the 255 steps of brightness.
 - **Harder:** other figures beside a lamp stand out less, because the glow makes them and the wall behind them more
   alike.
-- In pictures of real games with bots, 7 of 291 figures became more than 1.10 times as easy to see, the most 1.51
-  times.
+- In pictures of real games with bots the change is small. In one check, 7 of 291 figures became more than 1.10 times
+  as easy to see, the most 1.51 times; in another one, with 171 figures in or beside a glow, none did.
 
 Bloom does not look where players are to prevent this. Whoever turns it on therefore sees a few places differently from
 the others. That is why neither the module nor the CounterStrikeExtended server nor a hosted game allows it unless you
@@ -392,12 +392,14 @@ choose so in `cse_features.json`:
 - **Night vision.** While it is on, there is no bloom, whatever its style, also for a spectator who sees through the
   eyes of a player with night vision.
 - **HLTV and demos.** The viewer's own setting decides. HLTV viewers need a server that allows or requires bloom.
-- **Time.** On an Apple M5 Max with 4x antialiasing the glow takes about 0.15 to 0.3 ms for a picture of 1920x1080 and
-  0.4 to 0.95 ms at 3840x2160, depending on how many lamps are in view. A lamp right before your eyes that fills the
-  view takes about 0.4 and 1.3 ms. No map can ask for much more than 1.3 and 3.5 ms, because of the limits below. These
-  numbers add up parts that were measured one by one; the whole has not been measured yet. The processor takes 0.2 ms
-  for the 350 lamps of a stock map if all of them are in view, and less than 1 ms for any map. Slower graphics cards
-  and processors have not been measured.
+- **Time.** On an Apple M5 Max with 4x antialiasing the glow takes about 0.17 to 0.24 ms for a picture of 1920x1080 and
+  0.7 to 0.95 ms at 3840x2160 in rooms with lamps of de_train, de_nuke and cs_office. A lamp right before your eyes that
+  fills the view takes about 0.4 and 1.55 ms. Because of the limits below, no map can ask for much more than about 1.3
+  and 4 ms; these two numbers are estimates from test scenes. The processor takes 0.2 ms for the 350 lamps of a stock
+  map if all of them are in view, and less than 1 ms for any map. Slower graphics cards and processors have not been
+  measured.
+- **With ambient occlusion.** Shade makes a recessed lamp a little darker, so its glow gets weaker too. Of 97 lamps in
+  six stock maps, 88 kept at least 80 % of their glow and the others 64 to 80 %.
 - **Memory.** 9.3 MB of graphics memory for a view of 16:9, whatever its resolution. A wider one needs more: 12.5 MB for
   21:9, 18.6 MB for 32:9 and at most 32 MB. Maps where bloom is not in use need none.
 

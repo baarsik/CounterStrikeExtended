@@ -36,6 +36,7 @@ constexpr double BrightnessTolerance = 1.0e-9;
 constexpr double WarmthPerColorShare = 2.0;
 // The sine of 180 degrees is not exactly 0.
 constexpr double HorizonTolerance = 1.0e-9;
+
 struct SunLight {
     double red;
     double green;
