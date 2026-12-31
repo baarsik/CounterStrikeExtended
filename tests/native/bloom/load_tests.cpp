@@ -185,7 +185,7 @@ void Entering(Checks& checks) {
         CheckChange(checks, name + ", walking", LargestChange(hall, 1200, [](int picture) {
             return LookAhead({kStep * static_cast<float>(picture), 0, 0});
         }));
-        CheckChange(checks, name + ", turning", LargestChange(hall, kPictures, [](int picture) {
+        CheckChange(checks, name + ", turning", LargestChange(hall, kPictures, [&](int picture) {
             return LookAhead({}, 0.2 * (picture - kPictures / 2));
         }));
     }
@@ -206,8 +206,6 @@ void Entering(Checks& checks) {
 void Moving(Checks& checks) {
     constexpr int kMaps = 12; // Of each kind.
     constexpr int kPictures = 300;
-    constexpr double kZoom = 0.36;
-    constexpr float kBackFrom = 200;
     struct Way {
         const char* name;
         std::function<EffectView(int, double, const Place&)> viewOf; // The yaw and the place are those of the map.
@@ -217,6 +215,7 @@ void Moving(Checks& checks) {
             return LookAhead(eye, yaw + kTurn * picture);
         }},
         {"turning with a zoom", [](int picture, double yaw, const Place& eye) {
+            constexpr double kZoom = 0.36;
             EffectView view = LookAhead(eye, yaw * kZoom - kTurn * picture);
             view.tanHalfWidth *= static_cast<float>(kZoom);
             view.tanHalfHeight *= static_cast<float>(kZoom);
@@ -229,6 +228,7 @@ void Moving(Checks& checks) {
             return LookAhead({kStep * static_cast<float>(picture), eye[1], eye[2]}, yaw - kTurn * picture, 3);
         }},
         {"walking back", [](int picture, double yaw, const Place& eye) {
+            constexpr float kBackFrom = 200;
             const float away = kBackFrom - kStep * static_cast<float>(picture);
             return LookAhead({away * static_cast<float>(std::cos(yaw * kDegree)),
                 eye[1] + away * static_cast<float>(std::sin(yaw * kDegree)), eye[2]}, yaw);

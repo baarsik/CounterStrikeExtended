@@ -642,7 +642,7 @@ void TestLargeLamps(Checks& checks) {
         double across; // Pixels from one dark line to the next.
         double down;
     };
-    const auto draw = [](int height, const Pattern& pattern, double offset, bool isCovered) {
+    const auto draw = [&](int height, const Pattern& pattern, double offset, bool isCovered) {
         constexpr double kLeft = 120.4;
         constexpr double kSize = 400;
         const double top = height / 2.0 - 150.3;

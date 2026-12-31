@@ -247,7 +247,8 @@ LampSet MakeHostileMap(HostileKind kind, unsigned seed) {
     add({900, 200, 50}, {-1, 0, 0}, 28, 28, 4);
 
     const auto count = static_cast<std::size_t>(random.Scale(10, 1000));
-    const std::size_t corners = kCorners[static_cast<std::size_t>(random.Between(0, kCorners.size()))];
+    const double choice = random.Between(0, static_cast<double>(kCorners.size()));
+    const std::size_t corners = kCorners[static_cast<std::size_t>(choice)];
     const double size = random.Scale(3, 420);
     const double start = random.Scale(60, 900);
     const double width = random.Scale(8, 200);

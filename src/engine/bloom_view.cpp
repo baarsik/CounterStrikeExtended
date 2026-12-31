@@ -174,13 +174,13 @@ void AddBrushEntity(const WorldLamps& world, cl_entity_t& entity, LampList& list
 }
 
 void AddSprite(const WorldLamps& world, const cl_entity_t& entity, LampList& list) {
-    // The map file and the messages of a server round places.
-    constexpr float kSamePlace = 1.0f;
     const int mode = entity.curstate.rendermode;
     if (mode != kRenderGlow && mode != kRenderTransAdd) {
         return;
     }
     const auto isHere = [&entity](const SpriteLamp& sprite) {
+        // The map file and the messages of a server round places.
+        constexpr float kSamePlace = 1.0f;
         return std::fabs(sprite.place[0] - entity.origin[0]) <= kSamePlace &&
             std::fabs(sprite.place[1] - entity.origin[1]) <= kSamePlace &&
             std::fabs(sprite.place[2] - entity.origin[2]) <= kSamePlace;

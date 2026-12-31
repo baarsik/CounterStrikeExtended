@@ -39,7 +39,7 @@ constexpr std::uint32_t kMultisample = 4;
 // Of the pixels that change, 99.9 percent may miss by the first number of levels and none by more than the second.
 constexpr double kUsualShare = 0.999;
 constexpr int kUsualLimit = 1;
-constexpr int kMostLevels = 2;
+constexpr int kMostLimit = 2;
 // The mean of all differences, with their signs, in levels. A glow that is a little too strong everywhere misses few
 // pixels by a whole level. Fewer pixels have no useful mean.
 constexpr double kMeanLimit = 0.05;
@@ -420,7 +420,7 @@ std::size_t Compare(const std::string& name, const Drawn& drawn, const Room& roo
     Require(darker == 0, name + ": " + std::to_string(darker) + " values got darker");
     Require(otherAlpha == 0, name + ": the alpha of the scene changed");
     Require(outside == 0, name + ": a pixel outside the view changed");
-    Require(usual <= kUsualLimit && most <= kMostLevels && (changed < kFewestForMean || std::fabs(mean) <= kMeanLimit),
+    Require(usual <= kUsualLimit && most <= kMostLimit && (changed < kFewestForMean || std::fabs(mean) <= kMeanLimit),
         name + ": the glow differs from the calculated one");
     return changed;
 }

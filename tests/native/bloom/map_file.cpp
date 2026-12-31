@@ -325,9 +325,11 @@ private:
 
     void ReadLight(const Face& face, const TextureUse& use, MapSurface& surface) const {
         constexpr std::int32_t kWithoutLightmap = 1;
-        constexpr std::uint8_t kNoStyle = 255;
         const auto styles = static_cast<std::size_t>(std::count_if(std::begin(face.styles), std::end(face.styles),
-            [](std::uint8_t style) { return style != kNoStyle; }));
+            [](std::uint8_t style) {
+                constexpr std::uint8_t kNoStyle = 255;
+                return style != kNoStyle;
+            }));
         if (face.light < 0 || styles == 0 || (use.flags & kWithoutLightmap) != 0) {
             return;
         }
