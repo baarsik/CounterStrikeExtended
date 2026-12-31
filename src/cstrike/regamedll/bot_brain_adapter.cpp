@@ -2387,9 +2387,6 @@ uint32_t WatchHostage(BrainSlot &slot, CCSBot *bot, float seconds, usercmd_t &cm
 
 // This command of a bot, for the tests of one that gets nowhere.
 cse::botbrain_blocked::Moment MomentOf(const BrainSlot &slot, CBot *bot, const usercmd_t &cmd) {
-    const auto sign = [](float move) {
-        return move > 0.0f ? 1 : (move < 0.0f ? -1 : 0);
-    };
     cse::botbrain_blocked::Moment moment;
     moment.time = gpGlobals->time;
     moment.origin = ToVec3(bot->pev->origin);
@@ -2397,7 +2394,8 @@ cse::botbrain_blocked::Moment MomentOf(const BrainSlot &slot, CBot *bot, const u
     moment.hasWay = (slot.routeResult.flags & BB_ROUTE_PATH) != 0;
     moment.wayYaw = slot.routeResult.path_yaw;
     moment.climbs = bot->IsOnLadder() != FALSE;
-    moment.keys = { sign(cmd.forwardmove), sign(cmd.sidemove) };
+    // A route moves its bot in any direction: a few degrees to either side of the view are not other keys.
+    moment.keys = cse::botbrain_blocked::NearestKeys(cmd.forwardmove, cmd.sidemove);
     return moment;
 }
 
@@ -2597,9 +2595,7 @@ uint32_t FreeCarriedBot(BrainSlot &slot, CCSBot *bot, usercmd_t &cmd, BotMover &
         return 0;
     }
 
-    // A route moves its bot in any direction: a few degrees to either side of the view are not other keys.
-    cse::botbrain_blocked::Moment moment = MomentOf(slot, bot, cmd);
-    moment.keys = cse::botbrain_blocked::NearestKeys(cmd.forwardmove, cmd.sidemove);
+    const cse::botbrain_blocked::Moment moment = MomentOf(slot, bot, cmd);
     const std::optional<cse::botbrain_blocked::MoveKeys> keys = slot.carryTest.Follow(moment);
     if (!keys.has_value()) {
         return 0;

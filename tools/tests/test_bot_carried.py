@@ -1,5 +1,5 @@
-"""Which learned bots the adapter frees from a door that carries them to and fro: compiles its pieces that do so with a
-small game around them."""
+"""Which learned bots the adapter frees from a door that carries them to and fro, those that play as their network
+draws too: compiles its pieces that do so with a small game around them."""
 from pathlib import Path
 import sys
 import unittest
@@ -14,6 +14,7 @@ LIBRARY = ROOT / 'src/botbrain/include'
 PIECES = (
     'cse::botbrain_blocked::Moment MomentOf(const BrainSlot &slot, CBot *bot, const usercmd_t &cmd) {',
     'void PressMoveKeys(CBot *bot, const cse::botbrain_blocked::MoveKeys &keys, usercmd_t &cmd) {',
+    'uint32_t FreeStuckBot(BrainSlot &slot, CCSBot *bot, usercmd_t &cmd, BotMover &mover) {',
     'uint32_t FreeCarriedBot(BrainSlot &slot, CCSBot *bot, usercmd_t &cmd, BotMover &mover) {',
     'uint32_t FreeBot(BrainSlot &slot, CCSBot *bot, const usercmd_t &zbot, usercmd_t &cmd, BotMover &mover) {')
 
@@ -47,7 +48,17 @@ Rules *CSGameRules() { return &g_rules; }
 struct Globals { float time = 100.0f; } g_globals;
 Globals *gpGlobals = &g_globals;
 enum class BotMover { Policy, WalkOn, Unstick };
+enum class StallRule { None, Blocked };
+enum class StallReset { None, TookOver };
+struct Stall {
+    StallRule rule = StallRule::None;
+    StallReset reset = StallReset::None;
+    float since = 0.0f, limit = 0.0f, resetAt = 0.0f;
+};
+uint32_t bb_bot_decision_basis(const bb_bot *) { return 0; }
 struct BrainSlot {
+    bb_bot *brain = nullptr;
+    Stall stall;
     cse::botbrain_blocked::BlockTest blockTest;
     cse::botbrain_blocked::BlockTest carryTest { cse::botbrain_blocked::Frees::Carried };
     bb_route_result routeResult {};
@@ -57,22 +68,25 @@ BrainSlot *g_slot = nullptr;
 bool RouteTakesMove(const BrainSlot &slot) { return slot.steers; }
 bool PlaysAsDrawn(const BrainSlot &slot) { return slot.drawn; }
 bool BotBrainGrenades_Throwing(CCSBot *) { return g_slot->throws; }
-uint32_t FreeStuckBot(BrainSlot &, CCSBot *, usercmd_t &, BotMover &) { return 0; }
 
 // The rule for blocked bots, which has its route move this one: along a way 8 degrees off its view.
 bool g_led = false;
 constexpr float WayYaw = 8.0f;
 float g_way = WayYaw;
+void MoveAlongWay(usercmd_t &cmd) {
+    constexpr float RadiansPerDegree = 0.0174532925f;
+    cmd.forwardmove = 221.0f * std::cos(g_way * RadiansPerDegree);
+    cmd.sidemove = -221.0f * std::sin(g_way * RadiansPerDegree);
+}
+
 uint32_t FreeBlockedBot(BrainSlot &slot, CBot *, const usercmd_t &, usercmd_t &cmd, BotMover &mover) {
     if (!g_led) {
         return 0;
     }
 
-    constexpr float RadiansPerDegree = 0.0174532925f;
     slot.zbotMoves = true;
     slot.routeMoves = true;
-    cmd.forwardmove = 221.0f * std::cos(g_way * RadiansPerDegree);
-    cmd.sidemove = -221.0f * std::sin(g_way * RadiansPerDegree);
+    MoveAlongWay(cmd);
     mover = BotMover::WalkOn;
     return BB_PART_MOVE;
 }
@@ -104,6 +118,11 @@ void Row(const char *name, Change change, bool carried = true) {
         g_way = WayYaw - 12.0f * bot.vars.origin.y / Range;
         usercmd_t cmd;
         cmd.forwardmove = 221.0f;
+        // One that plays as its network draws is led to a bomb or a hostage before the rule looks at it.
+        if (slot.drawn && g_led) {
+            MoveAlongWay(cmd);
+        }
+
         BotMover mover = BotMover::Policy;
         const uint32_t parts = FreeBot(slot, &bot, cmd, cmd, mover);
         if (mover == BotMover::Unstick) {
@@ -122,6 +141,7 @@ int main() {
     Row("led-by-its-route", [](BrainSlot &, CCSBot &) { g_led = true; });
     Row("wall", [](BrainSlot &, CCSBot &) {}, false);
     Row("drawn", [](BrainSlot &slot, CCSBot &) { slot.drawn = true; });
+    Row("drawn-led", [](BrainSlot &slot, CCSBot &) { slot.drawn = g_led = true; });
     Row("fights", [](BrainSlot &, CCSBot &bot) { bot.attacks = true; });
     Row("climbs", [](BrainSlot &, CCSBot &bot) { bot.ladder = 1; });
     Row("throws", [](BrainSlot &slot, CCSBot &) { slot.throws = true; });
@@ -141,7 +161,8 @@ class BotCarriedTests(unittest.TestCase):
         # Freed soon, also to a side, and nothing of the command is unlike what it should be.
         freed, left = ['1', '1', '0'], ['0', '0', '0']
         self.assertEqual(rows, {
-            'carried': freed, 'led-by-its-route': freed, 'wall': left, 'drawn': left, 'fights': left, 'climbs': left,
+            'carried': freed, 'led-by-its-route': freed, 'wall': left, 'drawn': freed, 'drawn-led': freed,
+            'fights': left, 'climbs': left,
             'throws': left, 'route-steers': left, 'freeze': left})
 
 
