@@ -20,7 +20,7 @@ FogSkyVarying FogSkyVertex(CSE_LOCATION(0) float3 position : TEXCOORD0) {
     const float depth = dot(place, view.forward.xyz);
     FogSkyVarying output;
     output.position = float4(dot(place, view.right.xyz) / dot(view.right.xyz, view.right.xyz),
-        dot(place, view.up.xyz) / dot(view.up.xyz, view.up.xyz), depth - kFogFirstDepth, depth);
+        dot(place, view.up.xyz) / dot(view.up.xyz, view.up.xyz), depth - kFogNearestSky, depth);
     output.depth = depth;
     return output;
 }
@@ -67,14 +67,13 @@ float4 FogLight(float4 position : SV_Position) : SV_Target0 {
         const float2 range = FogLayerRange(layer, SkyEnd(LightSkyDepth, cell));
         const float3 ray = FogRay(cell, fill);
         const float phase = FogPhase(ray, fill);
-        const float thickness = (range.y - range.x) / float(kFogStepsPerSlice);
-        [unroll] for (int index = 0; index < kFogStepsPerSlice; ++index) {
+        const int steps = int(fill.tiles.w);
+        const float thickness = (range.y - range.x) / float(steps);
+        [loop] for (int index = 0; index < steps; ++index) {
             const float from = range.x + thickness * float(index);
-            const float3 middle = fill.eye.xyz + ray * (from + 0.5f * thickness);
-            const float sun = SunGrid.SampleLevel(SunGridSampler, (middle - fill.sunOrigin.xyz) * fill.sunScale.xyz,
-                0.0f).r;
-            const float sky = SkyGrid.SampleLevel(SkyGridSampler, (middle - fill.skyOrigin.xyz) * fill.skyScale.xyz,
-                0.0f).r;
+            const float middle = from + 0.5f * thickness;
+            const float sun = SunGrid.SampleLevel(SunGridSampler, FogSunPlace(ray, middle, fill), 0.0f).r;
+            const float sky = SkyGrid.SampleLevel(SkyGridSampler, FogOpenSkyPlace(ray, middle, fill), 0.0f).r;
             const float3 light = FogLightAt(sun, sky, phase, fill);
             amount = FogBehind(amount, FogStep(ray, from, from + thickness, light, fill), fill);
         }
@@ -95,15 +94,16 @@ FogAmount LayerAmount(int2 cell, int layer) {
     return amount;
 }
 
+// Only the fog in front of the sky is finished here. Readers at a depth add a rest first.
 float4 FogSum(float4 position : SV_Position) : SV_Target0 {
     const uint2 texel = uint2(position.xy);
     const int layer = FogLayer(texel, fill);
+    const bool sky = layer == kFogSkyLayer;
     FogAmount amount = FogNone();
     [branch]
     if (layer <= kFogSkyLayer) {
         const int2 cell = FogCell(texel, fill);
         const float skyDepth = SkyEnd(SumSkyDepth, cell);
-        const bool sky = layer == kFogSkyLayer;
         const int slices = sky ? FogSlicesBefore(skyDepth) : layer + 1;
         [loop] for (int slice = 0; slice < slices; ++slice) {
             amount = FogBehind(amount, LayerAmount(cell, slice), fill);
@@ -116,5 +116,6 @@ float4 FogSum(float4 position : SV_Position) : SV_Target0 {
             }
         }
     }
-    return FogStored(amount, fill);
+    const float4 finished = FogStored(amount, fill);
+    return sky ? finished : float4(amount.light, amount.taken);
 }

@@ -4,17 +4,17 @@
 // Those ending in Smooth can add noise and read the light in unit 1 smoothly, and so can the ones ending in Fog.
 #include "legacy_types.hlsli"
 #include "legacy_border.hlsli"
+#include "fog_grid.hlsli"
 #include "../shared/compare.h"
 #include "../shared/legacy_shading.h"
 #include "../shared/smooth_light.h"
-#include "../shared/volumetric_fog.h"
 
 CSE_TEXTURE(Texture0, 0, space2);
 CSE_TEXTURE(Texture1, 1, space2);
 CSE_TEXTURE(Texture2, 2, space2);
 // Behind the textures of the surface, of which there are three or one.
-CSE_TEXTURE_TYPED(Texture3D<float4>, FogGrid, 3, space2);
-CSE_TEXTURE_TYPED(Texture3D<float4>, SingleTextureFogGrid, 1, space2);
+CSE_FOG_TEXTURES(FogGrid, 3, 4, 5);
+CSE_FOG_TEXTURES(SingleTextureFogGrid, 1, 2, 3);
 
 cbuffer FragmentConstants : register(b0, space3) {
     LegacyFragmentConstants constants;
@@ -22,6 +22,10 @@ cbuffer FragmentConstants : register(b0, space3) {
 
 cbuffer FogConstants : register(b1, space3) {
     FogSurfaceConstants fogSurface;
+};
+
+cbuffer FogRestConstants : register(b2, space3) {
+    FogFillConstants fogFill;
 };
 
 float4 SampleUnit(Texture2D<float4> image, SamplerState state, float4 coordinate, float4 dimensions, float4 sampling,
@@ -74,10 +78,10 @@ float4 AddNoise(float4 color, LegacyVarying input) {
     return float4(color.rgb + constants.Components[0].w * kColorNoise * ColorNoise(input.position.xy), color.a);
 }
 
-float4 ApplyFogGrid(float4 color, LegacyVarying input, Texture3D<float4> grid, SamplerState state) {
-    const float3 place = FogSurfacePlace(input.position.xy, input.eyeDepth, fogSurface);
-    return AddNoise(FogOverSurface(color, input.eyeDepth, grid.SampleLevel(state, place, 0.0f), constants.FogColor,
-        constants.Fog, constants.FogAlpha, fogSurface), input);
+// haze comes from ReadFog.
+float4 ApplyFogGrid(float4 color, LegacyVarying input, float4 haze) {
+    return AddNoise(FogOverSurface(color, input.eyeDepth, haze, constants.FogColor, constants.Fog, constants.FogAlpha,
+        fogSurface), input);
 }
 
 float4 ApplyTextures(LegacyVarying input, const bool softwareBorder, const bool smoothLight) {
@@ -99,11 +103,15 @@ float4 SingleTextureColor(LegacyVarying input) {
 }
 
 float4 LegacyColorFog(LegacyVarying input, const bool softwareBorder) {
-    return ApplyFogGrid(ApplyTextures(input, softwareBorder, !softwareBorder), input, FogGrid, FogGridSampler);
+    const float4 haze = ReadFog(FogViewPlace(input.position.xy, fogSurface.viewport), input.eyeDepth,
+        CSE_FOG_TEXTURE_ARGUMENTS(FogGrid), fogFill);
+    return ApplyFogGrid(ApplyTextures(input, softwareBorder, !softwareBorder), input, haze);
 }
 
 float4 SingleTextureColorFog(LegacyVarying input) {
-    return ApplyFogGrid(ApplySingleTexture(input), input, SingleTextureFogGrid, SingleTextureFogGridSampler);
+    const float4 haze = ReadFog(FogViewPlace(input.position.xy, fogSurface.viewport), input.eyeDepth,
+        CSE_FOG_TEXTURE_ARGUMENTS(SingleTextureFogGrid), fogFill);
+    return ApplyFogGrid(ApplySingleTexture(input), input, haze);
 }
 
 void DiscardFailedAlpha(float alpha) {

@@ -3,6 +3,7 @@
 // Where a view has fog, the entries that end in Fog take the place of the others. They cover the scene in the same way
 // and only calculate the light of the smoke differently.
 #include "bindings.hlsli"
+#include "fog_grid.hlsli"
 #include "../shared/soft_smoke.h"
 
 cbuffer SmokeFragmentConstants : register(b0, space3) {
@@ -11,6 +12,10 @@ cbuffer SmokeFragmentConstants : register(b0, space3) {
 
 cbuffer SmokeFogFragmentConstants : register(b1, space3) {
     SmokeFogConstants fog;
+};
+
+cbuffer SmokeFogRestConstants : register(b2, space3) {
+    FogFillConstants fogFill;
 };
 
 // One triangle that covers the target; the scissor selects the part.
@@ -209,7 +214,7 @@ CSE_TEXTURE_TYPED(Texture2D<float4>, Smoke, 5, space2);
 CSE_TEXTURE_TYPED(Texture2DMS<float>, PixelDepthSamples, 6, space2);
 CSE_TEXTURE_TYPED(Texture2D<float>, PixelDepth, 6, space2);
 CSE_TEXTURE_TYPED(Texture2D<float4>, Visible, 7, space2);
-CSE_TEXTURE_TYPED(Texture3D<float4>, FogGrid, 8, space2);
+CSE_FOG_TEXTURES(FogGrid, 8, 9, 10);
 
 // place is that of the pixel in the viewport.
 SmokeCorners ReadCorners(float2 place) {
@@ -241,10 +246,9 @@ float VisibleDepthBetween(float2 place, SmokeCorners corners, float4 shares, flo
 
 SmokeHaze HazeBefore(float visibleDepth, float2 place) {
     float4 grid = float4(0.0f, 0.0f, 0.0f, 1.0f);
-    if (fog.kind.x != kSmokeFlatFog) {
-        const float3 gridPlace = float3(FogViewPlace(place + u.viewport.xy, fog.viewport),
-            FogDepthCoordinate(visibleDepth));
-        grid = FogGrid.SampleLevel(FogGridSampler, gridPlace, 0.0f);
+    [branch] if (fog.kind.x != kSmokeFlatFog) {
+        grid = ReadFog(FogViewPlace(place + u.viewport.xy, fog.viewport), visibleDepth,
+            CSE_FOG_TEXTURE_ARGUMENTS(FogGrid), fogFill);
     }
     return SmokeHazeAt(visibleDepth, grid, fog);
 }

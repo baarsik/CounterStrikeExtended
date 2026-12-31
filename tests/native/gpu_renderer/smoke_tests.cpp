@@ -2015,8 +2015,10 @@ FogOfView MakeGridFog(const Fog& fog, const Camera& camera) {
     view.before = [fog, eye = camera.eye, reference = fog_test::FogReference(fog, *YardLight())](Vec ray,
         double depth) {
         const double length = Length(ray);
-        const auto column = reference.MakeColumn({eye, ray * (1.0 / length), 1.0 / length});
-        const fog_test::Haze haze = fog_test::FogReference::ReadColumn(column, depth);
+        const fog_test::Ray fogRay{eye, ray * (1.0 / length), 1.0 / length};
+        // Low adds up the light in fewer steps, which makes no difference worth another picture.
+        const auto column = reference.MakeColumn(fogRay, fog_test::HighSteps);
+        const fog_test::Haze haze = reference.ReadColumn(column, fogRay, depth);
         constexpr double kSmallest = 0.001;
         const bool isFree = fog.kind == Kind::Free;
         const double share = isFree ? haze.share :

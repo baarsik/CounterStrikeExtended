@@ -1,6 +1,7 @@
 // The passes of ambient occlusion in the order in which ambient_occlusion_renderer.cpp draws them.
 // shared/ambient_occlusion.h has the formulas, hlsl/ambient_occlusion.hlsl the same passes for the other backends.
 // Where a view has fog, the entries that end in Fog take the place of the others.
+#include "fog_grid.h"
 #include "../shared/ambient_occlusion.h"
 
 static_assert(sizeof(OcclusionConstants) == 96, "Occlusion uniform layout");
@@ -121,21 +122,16 @@ struct NoFog {
     }
 };
 
-struct FogSource {
-    texture3d<float> grid [[texture(4)]];
-    sampler gridSampler [[sampler(4)]];
-};
-
 struct ViewFog {
-    FogSource source;
+    FogTextures<4> textures;
     constant SmokeFogConstants& constants;
+    constant FogFillConstants& fill;
 
     // What the shade must not take from a pixel in front of this depth.
     float3 LightBefore(float shade, float depth, float2 position) const {
         float4 grid = float4(0.0f, 0.0f, 0.0f, 1.0f);
         if (constants.kind.x != kSmokeFlatFog) {
-            const float3 place = float3(FogViewPlace(position, constants.viewport), FogDepthCoordinate(depth));
-            grid = source.grid.sample(source.gridSampler, place, level(0.0f));
+            grid = ReadFog(FogViewPlace(position, constants.viewport), depth, textures, fill);
         }
         return OcclusionFogLight(shade, SmokeHazeAt(depth, grid, constants));
     }
@@ -234,18 +230,21 @@ fragment float4 OcclusionCompositeSingle(OcclusionVarying input [[stage_in]],
 
 fragment float4 OcclusionCompositeUsualSamplesFog(OcclusionVarying input [[stage_in]],
     constant OcclusionConstants& u [[buffer(0)]], constant SmokeFogConstants& fog [[buffer(1)]],
-    depth2d_ms<float> sceneDepth [[texture(0)]], OcclusionPictures pictures, FogSource fogSource) {
-    return CoverUsualSamples(input.position.xy, u, sceneDepth, pictures, ViewFog{fogSource, fog});
+    constant FogFillConstants& fill [[buffer(2)]], depth2d_ms<float> sceneDepth [[texture(0)]],
+    OcclusionPictures pictures, FogTextures<4> fogTextures) {
+    return CoverUsualSamples(input.position.xy, u, sceneDepth, pictures, ViewFog{fogTextures, fog, fill});
 }
 
 fragment float4 OcclusionCompositeFirstSampleFog(OcclusionVarying input [[stage_in]],
     constant OcclusionConstants& u [[buffer(0)]], constant SmokeFogConstants& fog [[buffer(1)]],
-    depth2d_ms<float> sceneDepth [[texture(0)]], OcclusionPictures pictures, FogSource fogSource) {
-    return CoverFirstSample(input.position.xy, u, sceneDepth, pictures, ViewFog{fogSource, fog});
+    constant FogFillConstants& fill [[buffer(2)]], depth2d_ms<float> sceneDepth [[texture(0)]],
+    OcclusionPictures pictures, FogTextures<4> fogTextures) {
+    return CoverFirstSample(input.position.xy, u, sceneDepth, pictures, ViewFog{fogTextures, fog, fill});
 }
 
 fragment float4 OcclusionCompositeSingleFog(OcclusionVarying input [[stage_in]],
     constant OcclusionConstants& u [[buffer(0)]], constant SmokeFogConstants& fog [[buffer(1)]],
-    depth2d<float> sceneDepth [[texture(0)]], OcclusionPictures pictures, FogSource fogSource) {
-    return CoverSingle(input.position.xy, u, sceneDepth, pictures, ViewFog{fogSource, fog});
+    constant FogFillConstants& fill [[buffer(2)]], depth2d<float> sceneDepth [[texture(0)]],
+    OcclusionPictures pictures, FogTextures<4> fogTextures) {
+    return CoverSingle(input.position.xy, u, sceneDepth, pictures, ViewFog{fogTextures, fog, fill});
 }

@@ -1014,8 +1014,8 @@ const std::vector<FogCase> kFogCases{{"flat", ServerFog(Kind::Matched, {{255, 17
     {"flat-dense", ServerFog(Kind::Matched, {{200, 190, 170}}, 10000), false},
     {"matched", ServerFog(Kind::Matched, {{120, 140, 200}}, 1500), true},
     {"matched-dense", ServerFog(Kind::Matched, {{120, 140, 200}}, 10000), true},
-    {"free", ServerFog(Kind::Free, {{150, 190, 140}}, 500), true},
-    {"free-dense", ServerFog(Kind::Free, {{90, 100, 140}}, 1000), true}};
+    {"free", ServerFog(Kind::Free, {{150, 190, 140}}, 700), true},
+    {"free-dense", ServerFog(Kind::Free, {{110, 125, 175}}, 1000), true}};
 
 // As the engine describes it. Without the grid it is the flat fog that takes its place.
 EffectFog DescribeFog(const FogCase& fogCase) {
@@ -1050,12 +1050,14 @@ FogOfView MakeFog(const FogCase& fogCase, const Camera& camera) {
         auto known = std::make_shared<std::optional<fog_test::FogReference::Column>>();
         return [=](double depth) {
             constexpr double kSmallestHaze = 0.001;
+            const Vec toward = camera.look.Direction(column + 0.5, row + 0.5);
+            const double length = Length(toward);
+            const fog_test::Ray ray{camera.look.eye, toward * (1 / length), 1 / length};
             if (!*known) {
-                const Vec ray = camera.look.Direction(column + 0.5, row + 0.5);
-                const double length = Length(ray);
-                *known = reference->MakeColumn({camera.look.eye, ray * (1 / length), 1 / length});
+                // Low adds up the light in fewer steps, which makes no difference worth another picture.
+                *known = reference->MakeColumn(ray, fog_test::HighSteps);
             }
-            const fog_test::Haze haze = fog_test::FogReference::ReadColumn(**known, depth);
+            const fog_test::Haze haze = reference->ReadColumn(**known, ray, depth);
             const bool isFree = fog.kind == Kind::Free;
             const double scale = isFree ? 1 / std::max(1 - haze.share, kSmallestHaze) : 1;
             return occlusion_test::Haze{{{haze.light.r * scale, haze.light.g * scale, haze.light.b * scale}},

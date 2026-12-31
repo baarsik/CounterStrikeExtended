@@ -1,5 +1,6 @@
 // The passes of bloom in the order in which bloom_renderer.cpp draws them. shared/bloom.h has the formulas,
 // hlsl/bloom.hlsl the same passes for the other backends.
+#include "fog_grid.h"
 #include "../shared/bloom.h"
 
 static_assert(sizeof(BloomConstants) == 96, "Bloom uniform layout");
@@ -102,13 +103,12 @@ fragment float4 BloomFindLampsSingle(BloomLampVarying input [[stage_in]], consta
 
 struct BloomBefore {
     texture2d<float> found [[texture(2)]];
-    texture3d<float> grid [[texture(3)]];
-    sampler gridSampler [[sampler(3)]];
+    FogTextures<3> fog;
 };
 
 template<typename Depth>
 static float4 LightOf(float2 position, BloomLamp lamp, constant BloomConstants& u, constant SmokeFogConstants& fog,
-    BloomScene scene, Depth sceneDepth, BloomBefore before) {
+    constant FogFillConstants& fill, BloomScene scene, Depth sceneDepth, BloomBefore before) {
     const float4 found = before.found.read(uint2(position));
     if (!BloomCanShow(lamp, found)) {
         return float4(0.0f);
@@ -128,8 +128,7 @@ static float4 LightOf(float2 position, BloomLamp lamp, constant BloomConstants& 
     float4 grid = float4(0.0f, 0.0f, 0.0f, 1.0f);
     if (fog.kind.x == kSmokeMatchedFog || fog.kind.x == kSmokeFreeFog) {
         const float2 place = u.scene.xy + position * u.lamps.x;
-        grid = before.grid.sample(before.gridSampler,
-            float3(FogViewPlace(place, fog.viewport), FogDepthCoordinate(depth)), level(0.0f));
+        grid = ReadFog(FogViewPlace(place, fog.viewport), depth, before.fog, fill);
     }
     const float share = clear * BloomThroughSmoke(finished.color.w) * finished.shown * BloomCoverage(lamp, u) *
         BloomInView(position, u) * lamp.plane.w;
@@ -138,15 +137,15 @@ static float4 LightOf(float2 position, BloomLamp lamp, constant BloomConstants& 
 
 // The light of the lamps that the finished view still shows.
 fragment float4 BloomShowLampsSamples(BloomLampVarying input [[stage_in]], constant BloomConstants& u [[buffer(0)]],
-    constant SmokeFogConstants& fog [[buffer(1)]], BloomScene scene, depth2d_ms<float> sceneDepth [[texture(1)]],
-    BloomBefore before) {
-    return LightOf(input.position.xy, LampOf(input), u, fog, scene, SampledDepth{sceneDepth}, before);
+    constant SmokeFogConstants& fog [[buffer(1)]], constant FogFillConstants& fill [[buffer(2)]], BloomScene scene,
+    depth2d_ms<float> sceneDepth [[texture(1)]], BloomBefore before) {
+    return LightOf(input.position.xy, LampOf(input), u, fog, fill, scene, SampledDepth{sceneDepth}, before);
 }
 
 fragment float4 BloomShowLampsSingle(BloomLampVarying input [[stage_in]], constant BloomConstants& u [[buffer(0)]],
-    constant SmokeFogConstants& fog [[buffer(1)]], BloomScene scene, depth2d<float> sceneDepth [[texture(1)]],
-    BloomBefore before) {
-    return LightOf(input.position.xy, LampOf(input), u, fog, scene, SingleDepth{sceneDepth}, before);
+    constant SmokeFogConstants& fog [[buffer(1)]], constant FogFillConstants& fill [[buffer(2)]], BloomScene scene,
+    depth2d<float> sceneDepth [[texture(1)]], BloomBefore before) {
+    return LightOf(input.position.xy, LampOf(input), u, fog, fill, scene, SingleDepth{sceneDepth}, before);
 }
 
 // Smaller and larger pictures -----------------------------------------------------------------------------------------

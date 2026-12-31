@@ -1,6 +1,7 @@
 // Draws that take their fog from the grid of volumetric fog, and the passes that fill such a grid, each on its own.
 // The grids of the first cases are made up, so a wrong texture, slot, layer or place shows at once.
 #include "fog_reference.h"
+#include "fog_volumes.h"
 #include "gpu_shader_catalog.h"
 #include "scene_surfaces.h"
 #include <algorithm>
@@ -59,18 +60,11 @@ double FromHalf(std::uint16_t bits) {
 
 // Textures ------------------------------------------------------------------------------------------------------------
 
-struct Size {
-    Uint32 width = 0;
-    Uint32 height = 0;
-    Uint32 layers = 1;
-};
-
-SDL_GPUTexture* MakeTexture(SDL_GPUDevice* device, SDL_GPUTextureFormat format, const Size& size, bool volume,
-    SDL_GPUTextureUsageFlags usage) {
+SDL_GPUTexture* MakeTarget(SDL_GPUDevice* device, SDL_GPUTextureFormat format, const VolumeSize& size) {
     SDL_GPUTextureCreateInfo info{};
-    info.type = volume ? SDL_GPU_TEXTURETYPE_3D : SDL_GPU_TEXTURETYPE_2D;
+    info.type = SDL_GPU_TEXTURETYPE_2D;
     info.format = format;
-    info.usage = usage;
+    info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     info.width = size.width;
     info.height = size.height;
     info.layer_count_or_depth = size.layers;
@@ -80,55 +74,13 @@ SDL_GPUTexture* MakeTexture(SDL_GPUDevice* device, SDL_GPUTextureFormat format, 
     return texture;
 }
 
-SDL_GPUTexture* MakeVolume(SDL_GPUDevice* device, SDL_GPUTextureFormat format, const Size& size,
-    const void* data, std::size_t bytes) {
-    auto* texture = MakeTexture(device, format, size, true, SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    SDL_GPUTransferBufferCreateInfo transferInfo{};
-    transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    transferInfo.size = static_cast<Uint32>(bytes);
-    auto* transfer = SDL_CreateGPUTransferBuffer(device, &transferInfo);
-    CHECK(transfer);
-    void* mapped = SDL_MapGPUTransferBuffer(device, transfer, false);
-    CHECK(mapped);
-    std::memcpy(mapped, data, bytes);
-    SDL_UnmapGPUTransferBuffer(device, transfer);
-    auto* command = SDL_AcquireGPUCommandBuffer(device);
-    CHECK(command);
-    auto* copy = SDL_BeginGPUCopyPass(command);
-    SDL_GPUTextureTransferInfo source{};
-    source.transfer_buffer = transfer;
-    source.pixels_per_row = size.width;
-    source.rows_per_layer = size.height;
-    SDL_GPUTextureRegion region{};
-    region.texture = texture;
-    region.w = size.width;
-    region.h = size.height;
-    region.d = size.layers;
-    SDL_UploadToGPUTexture(copy, &source, &region, false);
-    SDL_EndGPUCopyPass(copy);
-    CHECK(SDL_SubmitGPUCommandBuffer(command));
-    SDL_ReleaseGPUTransferBuffer(device, transfer);
-    return texture;
-}
-
-SDL_GPUSampler* MakeLinearSampler(SDL_GPUDevice* device) {
-    SDL_GPUSamplerCreateInfo info{};
-    info.min_filter = SDL_GPU_FILTER_LINEAR;
-    info.mag_filter = SDL_GPU_FILTER_LINEAR;
-    info.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    info.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    info.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    auto* sampler = SDL_CreateGPUSampler(device, &info);
-    CHECK(sampler);
-    return sampler;
-}
-
 // A view grid with any content. It has to go before its session.
 class Grid {
 public:
     using Content = std::function<Texel(int, int, int)>;
 
-    Grid(GpuSession& owner, int width, int height, const Content& content)
+    Grid(GpuSession& owner, int width, int height, const Content& content,
+        const cse::volfog::Grid& sunLight = EvenLight(0), const cse::volfog::Grid& skyLight = EvenLight(0))
         : session(owner), device(owner.EffectAccess().device) {
         std::vector<std::uint16_t> halves;
         for (int layer = 0; layer < kLayers; ++layer) {
@@ -140,39 +92,71 @@ public:
                 }
             }
         }
-        const Size size{static_cast<Uint32>(width), static_cast<Uint32>(height), kLayers};
+        const VolumeSize size{static_cast<Uint32>(width), static_cast<Uint32>(height), kLayers};
         texture = MakeVolume(device, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, size, halves.data(),
             halves.size() * sizeof(halves[0]));
+        sun = MakeVolume(device, sunLight);
+        sky = MakeVolume(device, skyLight);
         sampler = MakeLinearSampler(device);
     }
 
     ~Grid() {
         session.SetSceneFog({});
-        SDL_ReleaseGPUTexture(device, texture);
+        for (auto* volume : {texture, sun, sky}) {
+            SDL_ReleaseGPUTexture(device, volume);
+        }
         SDL_ReleaseGPUSampler(device, sampler);
     }
 
     Grid(const Grid&) = delete;
     Grid& operator=(const Grid&) = delete;
 
-    void Use(const FogSurfaceConstants& constants) {
+    void Use(const FogSurfaceConstants& constants, const FogFillConstants& fill) {
         SceneFog fog;
         fog.grid = texture;
+        fog.sunGrid = sun;
+        fog.skyGrid = sky;
         fog.sampler = sampler;
         fog.constants = constants;
+        fog.fill = fill;
         session.SetSceneFog(fog);
+    }
+
+    // With fog in the slices alone: a density of 0 adds nothing on the rest of the way to a surface. The soft limit of
+    // free fog lies so high that it changes nothing.
+    void Use(const FogSurfaceConstants& constants) {
+        constexpr float kNoLimit = 100000.0f;
+        FogFillConstants fill;
+        fill.eye[3] = constants.sky[0];
+        fill.forward[0] = 1.0f;
+        fill.up[3] = kNoLimit;
+        Use(constants, fill);
     }
 
 private:
     GpuSession& session;
     SDL_GPUDevice* device;
     SDL_GPUTexture* texture = nullptr;
+    SDL_GPUTexture* sun = nullptr;
+    SDL_GPUTexture* sky = nullptr;
     SDL_GPUSampler* sampler = nullptr;
 };
 
+// The slices hold the light of the fog so far and the share that it takes away.
+Texel SumTexel(const Haze& haze) {
+    return {{static_cast<float>(haze.light.r), static_cast<float>(haze.light.g), static_cast<float>(haze.light.b),
+        static_cast<float>(1.0 - haze.share)}};
+}
+
+// Matched fog that has one color everywhere.
+Texel ColorTexel(const Color& color) {
+    constexpr double kShare = 0.5;
+    return SumTexel({{color.r * kShare, color.g * kShare, color.b * kShare}, kShare});
+}
+
 Texel FogTexel() {
-    return {{static_cast<float>(kFogColor[0]), static_cast<float>(kFogColor[1]), static_cast<float>(kFogColor[2]),
-        1.0f}};
+    return ColorTexel({static_cast<double>(kFogColor[0]), static_cast<double>(kFogColor[1]),
+        static_cast<double>(kFogColor[2])});
 }
 
 FogSurfaceConstants WholeView(bool isFree = false) {
@@ -293,8 +277,7 @@ void Constant() {
             return FogTexel();
         });
         Grid strange(session, 3, 2, [&other](int, int, int) {
-            return Texel{{static_cast<float>(other.r), static_cast<float>(other.g), static_cast<float>(other.b),
-                1.0f}};
+            return ColorTexel(other);
         });
         for (const auto& variant : variants) {
             const auto name = variant.name + " at " + std::to_string(session.SampleCount()) + "x";
@@ -357,7 +340,7 @@ void Additive() {
     GpuSession session;
     Open(session);
     Grid grid(session, 2, 2, [](int, int, int) {
-        return Texel{{200.0f, 190.0f, 170.0f, static_cast<float>(kLeft)}};
+        return SumTexel({{200.0, 190.0, 170.0}, kLeft});
     });
     for (const auto& variant : Variants()) {
         auto draw = variant.draw;
@@ -391,8 +374,7 @@ void Free() {
     const auto reference = Reference(ServerFog(cse::fog::Kind::Free));
     const Haze haze{{90.0, 140.0, 40.0}, 0.625};
     Grid grid(session, 2, 2, [&haze](int, int, int) {
-        return Texel{{static_cast<float>(haze.light.r), static_cast<float>(haze.light.g),
-            static_cast<float>(haze.light.b), static_cast<float>(haze.share)}};
+        return SumTexel(haze);
     });
     for (const auto& variant : Variants()) {
         session.SetSceneFog({});
@@ -420,7 +402,7 @@ void Places() {
             return Texel{{0.0f, 255.0f, 255.0f, 0.0f}};
         }
         return Texel{{static_cast<float>(layer * kLayerStep), static_cast<float>(x * kColumnStep),
-            static_cast<float>(y * kRowStep), 0.0f}};
+            static_cast<float>(y * kRowStep), 1.0f}};
     });
     struct View {
         std::array<int, 4> viewport; // As OpenGL has it: from the lower left corner.
@@ -452,7 +434,8 @@ void Places() {
                 return Color{};
             }
             const double depth = view.nearest + (view.farthest - view.nearest) * acrossPixels / width;
-            const double layer = std::sqrt(std::clamp(depth / fog_test::GridDepth, 0.0, 1.0)) * (fog_test::Slices - 1);
+            // The last slice in front of the surface alone, never mixed with the one behind it.
+            const int layer = fog_test::SliceBefore(depth);
             const double column = std::clamp(acrossPixels / width * kColumns - 0.5, 0.0, kColumns - 1.0);
             const double row = std::clamp(downPixels / height * kRows - 0.5, 0.0, kRows - 1.0);
             return Color{layer * kLayerStep, column * kColumnStep, row * kRowStep};
@@ -584,8 +567,8 @@ void Mixed() {
         }
         sceneBindings = {};
         CheckSame("Round " + std::to_string(round), Render(session, draws), expected);
-        // Only one push for the fog of a pass; every other one belongs to a draw.
-        CHECK(sceneBindings.fragmentUniforms <= draws.size() + 1);
+        // Both blocks of the fog are pushed once in a pass; every other push belongs to a draw.
+        CHECK(sceneBindings.fragmentUniforms <= draws.size() + 2);
     }
 }
 
@@ -596,21 +579,6 @@ constexpr int kFillRows = 8;
 constexpr int kTilesAcross = 8;
 constexpr int kTilesDown = 9;
 constexpr float kNoSky = 65504.0f;
-
-// FogFillConstants of shared/volumetric_fog.h.
-struct FillConstants {
-    std::array<std::array<float, 4>, 14> rows{};
-};
-static_assert(sizeof(FillConstants) == 224, "Fill uniform layout");
-
-std::array<float, 4> Row(Vec value, double last) {
-    return {{static_cast<float>(value.x), static_cast<float>(value.y), static_cast<float>(value.z),
-        static_cast<float>(last)}};
-}
-
-std::array<float, 4> Row(Color value, double last) {
-    return Row(Vec{value.r, value.g, value.b}, last);
-}
 
 // Slanted stripes of full light and full shade. The far slices are thicker than a stripe, so the light has to be read
 // at the middle of each step and nowhere else.
@@ -635,30 +603,50 @@ cse::volfog::Grid MapGrid(int shift) {
     return grid;
 }
 
-FillConstants MakeFillConstants(const cse::fog::Fog& fog, const cse::volfog::FogMap& map, const Camera& camera,
-    Vec eye) {
-    const bool isFree = fog.kind == cse::fog::Kind::Free;
-    const Color base{static_cast<double>(fog.color[0]), static_cast<double>(fog.color[1]),
-        static_cast<double>(fog.color[2])};
-    const auto colors = fog_test::ColorsOf(base, map.sun.warmth);
-    const auto place = [](const cse::volfog::Grid& grid) {
-        return Vec{grid.origin[0], grid.origin[1], grid.origin[2]};
-    };
-    const auto scale = [](const cse::volfog::Grid& grid) {
-        return Vec{1.0 / (grid.cell * grid.size[0]), 1.0 / (grid.cell * grid.size[1]),
-            1.0 / (grid.cell * grid.size[2])};
-    };
-    FillConstants constants;
-    constants.rows = {{Row(eye, isFree ? 1.0 : 0.0), Row(camera.forward, fog_test::LightRange(fog)),
-        Row(camera.right * camera.tanHalfWidth, fog.tint * kPercent),
-        Row(camera.up * camera.tanHalfHeight, fog_test::SoftLimit(fog)),
-        Row(Vec{map.sun.direction[0], map.sun.direction[1], map.sun.direction[2]}, fog.sun * kPercent),
-        Row(base, static_cast<double>(fog.density) / cse::fog::kDensityScale), Row(colors.warm, 0.0),
-        Row(colors.cool, 0.0), Row(Vec{static_cast<double>(fog.base), static_cast<double>(fog.falloff),
-            fog.falloff > 0 ? 1.0 / fog.falloff : 0.0}, 0.0), Row(place(map.sunGrid), 0.0),
-        Row(scale(map.sunGrid), 0.0), Row(place(map.skyGrid), 0.0), Row(scale(map.skyGrid), 0.0),
-        Row(Vec{kFillColumns, kFillRows, kTilesAcross}, 0.0)}};
-    return constants;
+FogFillConstants MakeFillConstants(const cse::fog::Fog& fog, const cse::volfog::FogMap& map, const Camera& camera,
+    Vec eye, int steps) {
+    const FillView view{eye, camera.forward, camera.right * camera.tanHalfWidth, camera.up * camera.tanHalfHeight,
+        kFillColumns, kFillRows, kTilesAcross, steps};
+    return fixture::MakeFillConstants(fog, map, view);
+}
+
+// The rest of the way behind the last whole slice: every variant finds the light of the map in its slots and the
+// uniform block of the fill.
+void Rest() {
+    const Haze front{{20.0, 30.0, 40.0}, 0.75};
+    auto fog = ServerFog(cse::fog::Kind::Free);
+    fog.density = cse::fog::kFreeDensityRange.highest;
+    fog.falloff = 0;
+    cse::volfog::FogMap map;
+    map.sun.usable = true;
+    map.sun.direction[0] = 1.0f;
+    map.sun.warmth = 0.6f;
+    map.sunGrid = EvenLight(51);
+    map.skyGrid = EvenLight(204);
+    const Camera camera(30.0, 10.0);
+    const Vec eye{120.0, -340.0, 64.0};
+    const FogReference reference(fog, map);
+    const auto fill = MakeFillConstants(fog, map, camera, eye, fog_test::HighSteps);
+    GpuSession session;
+    Open(session);
+    Grid grid(session, 2, 2, [&front](int, int, int) {
+        return SumTexel(front);
+    }, map.sunGrid, map.skyGrid);
+    for (const auto& variant : Variants()) {
+        session.SetSceneFog({});
+        const auto clear = Render(session, {Unfogged(variant.draw)});
+        grid.Use(WholeView(true), fill);
+        CheckPicture("Rest of the way, " + variant.name, Render(session, {variant.draw}), 1.0, [&](int x, int y) {
+            const Color surface = At(clear, x, y);
+            if (surface.r + surface.g + surface.b == 0.0) {
+                return surface;
+            }
+            const Vec toward = camera.Toward((x + 0.5) / kSide * 2.0 - 1.0, (y + 0.5) / kSide * 2.0 - 1.0);
+            const Ray ray{eye, smoke_test::Normalized(toward), 1.0 / smoke_test::Length(toward)};
+            const double depth = DepthAt(x, 100.0, 5000.0);
+            return reference.OverSurface(surface, reference.AddRest({front.light, front.share}, ray, depth), depth);
+        });
+    }
 }
 
 SDL_GPUGraphicsPipeline* MakePipeline(SDL_GPUDevice* device, GpuShaderId vertexId, GpuShaderId fragmentId,
@@ -708,7 +696,8 @@ struct Filled {
 // Reads a texture of half floats back.
 class Download {
 public:
-    Download(SDL_GPUDevice* owner, SDL_GPUCopyPass* copy, SDL_GPUTexture* texture, const Size& size, Uint32 channels)
+    Download(SDL_GPUDevice* owner, SDL_GPUCopyPass* copy, SDL_GPUTexture* texture, const VolumeSize& size,
+        Uint32 channels)
         : device(owner), values(static_cast<std::size_t>(size.width) * size.height * channels) {
         SDL_GPUTransferBufferCreateInfo info{};
         info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
@@ -753,24 +742,18 @@ private:
 };
 
 // Fills one atlas with the passes in their order and reads it back.
-Filled Fill(GpuSession& session, const FillConstants& constants, const cse::volfog::FogMap& map) {
+Filled Fill(GpuSession& session, const FogFillConstants& constants, const cse::volfog::FogMap& map) {
     constexpr auto kLight = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
     constexpr auto kDepth = SDL_GPU_TEXTUREFORMAT_R16_FLOAT;
-    constexpr auto kTarget = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    const Size cells{kFillColumns, kFillRows};
-    const Size atlas{kFillColumns * kTilesAcross, kFillRows * kTilesDown};
+    const VolumeSize cells{kFillColumns, kFillRows};
+    const VolumeSize atlas{kFillColumns * kTilesAcross, kFillRows * kTilesDown};
     auto* device = session.EffectAccess().device;
     auto* sampler = MakeLinearSampler(device);
-    const auto upload = [device](const cse::volfog::Grid& grid) {
-        const Size size{static_cast<Uint32>(grid.size[0]), static_cast<Uint32>(grid.size[1]),
-            static_cast<Uint32>(grid.size[2])};
-        return MakeVolume(device, SDL_GPU_TEXTUREFORMAT_R8_UNORM, size, grid.values.data(), grid.values.size());
-    };
-    auto* sun = upload(map.sunGrid);
-    auto* sky = upload(map.skyGrid);
-    auto* depth = MakeTexture(device, kDepth, cells, false, kTarget);
-    auto* light = MakeTexture(device, kLight, atlas, false, kTarget);
-    auto* sum = MakeTexture(device, kLight, atlas, false, kTarget);
+    auto* sun = MakeVolume(device, map.sunGrid);
+    auto* sky = MakeVolume(device, map.skyGrid);
+    auto* depth = MakeTarget(device, kDepth, cells);
+    auto* light = MakeTarget(device, kLight, atlas);
+    auto* sum = MakeTarget(device, kLight, atlas);
     const std::array<SDL_GPUGraphicsPipeline*, 3> pipelines{{
         MakePipeline(device, GpuShaderId::FogSkyVertex, GpuShaderId::FogSkyDepth, kDepth, true),
         MakePipeline(device, GpuShaderId::FogVertex, GpuShaderId::FogLight, kLight, false),
@@ -912,7 +895,7 @@ void CheckSkyDepth(const Camera& camera, Vec eye, int column, int row, double dr
     }
 }
 
-void CheckFill(GpuSession& session, const cse::fog::Fog& fog, double yaw, double pitch) {
+void CheckFill(GpuSession& session, const cse::fog::Fog& fog, int steps, double yaw, double pitch) {
     // Of the light in the grid and of its share. Filtering has at least 8 bits for the place between two cubes.
     constexpr double kLightTolerance = 1.0;
     constexpr double kShareTolerance = 0.002;
@@ -929,7 +912,7 @@ void CheckFill(GpuSession& session, const cse::fog::Fog& fog, double yaw, double
     map.skyTriangles = SkyTriangles();
     const Camera camera(yaw, pitch);
     const Vec eye{120.0, -340.0, 64.0};
-    const auto filled = Fill(session, MakeFillConstants(fog, map, camera, eye), map);
+    const auto filled = Fill(session, MakeFillConstants(fog, map, camera, eye, steps), map);
     const auto& atlas = filled.atlas;
     const auto& depths = filled.skyDepths;
     const FogReference reference(fog, map);
@@ -951,18 +934,32 @@ void CheckFill(GpuSession& session, const cse::fog::Fog& fog, double yaw, double
             ray.eye = eye;
             ray.direction = smoke_test::Normalized(direction);
             ray.depthPerUnit = 1.0 / smoke_test::Length(direction);
-            const auto slices = reference.MakeColumn(ray);
+            const auto slices = reference.MakeColumn(ray, steps);
             for (int layer = 0; layer < kLayers; ++layer) {
                 const bool sky = layer == kSkyLayer;
-                const Haze expected = sky ? reference.MakeSkySlice(ray, SkyEnd(depths, column, row)) :
-                    slices[static_cast<std::size_t>(layer)];
                 const int x = layer % kTilesAcross * kFillColumns + column;
                 const int y = layer / kTilesAcross * kFillRows + row;
-                const Haze& actual = atlas[static_cast<std::size_t>(y * kFillColumns * kTilesAcross + x)];
-                // The color of matched fog only counts as far as there is fog in front of the surface.
-                const double weight = isFree ? 1.0 : 1.0 - expected.share;
+                Haze actual = atlas[static_cast<std::size_t>(y * kFillColumns * kTilesAcross + x)];
+                // The slices hold sums, which count the share that is taken. In front of the sky the fog is finished:
+                // that of free fog has the share that is left, that of matched fog always 1. The color of matched fog
+                // only counts as far as there is fog in front of the sky.
+                Haze expected;
+                double weight = 1.0;
+                if (sky) {
+                    expected = reference.MakeSkySlice(ray, SkyEnd(depths, column, row), steps);
+                    weight = isFree ? 1.0 : 1.0 - expected.share;
+                    expected.share = isFree ? expected.share : 1.0;
+                } else {
+                    const auto& sum = slices[static_cast<std::size_t>(layer)];
+                    expected = {sum.light, 1.0 - sum.share};
+                    if (isFree) {
+                        // Light that a picture cannot show is stored in coarse steps, which the soft limit evens out.
+                        expected.light = fog_test::LimitLight(fog, expected.light);
+                        actual.light = fog_test::LimitLight(fog, actual.light);
+                    }
+                }
                 const double light = Difference(actual.light, expected.light) * weight;
-                const double share = std::fabs(actual.share - (isFree ? expected.share : 1.0));
+                const double share = std::fabs(actual.share - expected.share);
                 worstLight = std::max(worstLight, light);
                 worstShare = std::max(worstShare, share);
                 if (light > kLightTolerance || share > kShareTolerance) {
@@ -994,16 +991,17 @@ void FillPasses() {
     Open(session);
     for (const double pitch : {-35.0, 0.0, 30.0}) {
         for (const double yaw : {40.0, 200.0}) {
+            const int steps = yaw < 180.0 ? fog_test::HighSteps : fog_test::LowSteps;
             for (const int density : {0, 100, 500, 1000}) {
                 auto fog = ServerFog(cse::fog::Kind::Matched);
                 fog.density = density;
-                CheckFill(session, fog, yaw, pitch);
+                CheckFill(session, fog, steps, yaw, pitch);
                 for (const auto& height : kHeights) {
                     fog = ServerFog(cse::fog::Kind::Free);
                     fog.density = density;
                     fog.falloff = height.falloff;
                     fog.base = height.base;
-                    CheckFill(session, fog, yaw, pitch);
+                    CheckFill(session, fog, steps, yaw, pitch);
                 }
             }
         }
@@ -1070,11 +1068,16 @@ void Lifetime() {
         CHECK(session.PrepareSceneFog(error));
         const auto draw = Variants().front().draw;
         const auto today = Render(session, {draw});
-        // Without a sampler there is no grid either.
-        SceneFog incomplete;
-        incomplete.grid = session.EffectAccess().color;
-        session.SetSceneFog(incomplete);
-        CheckSame("A grid without a sampler", Render(session, {draw}), today);
+        // Without its sampler or one of the grids of the map there is no grid either.
+        auto* texture = session.EffectAccess().color;
+        auto* sampler = MakeLinearSampler(session.EffectAccess().device);
+        const std::array<SceneFog, 3> incomplete{{{texture, texture, texture, nullptr, {}, {}},
+            {texture, nullptr, texture, sampler, {}, {}}, {texture, texture, nullptr, sampler, {}, {}}}};
+        for (std::size_t index = 0; index < incomplete.size(); ++index) {
+            session.SetSceneFog(incomplete[index]);
+            CheckSame("Incomplete grid " + std::to_string(index), Render(session, {draw}), today);
+        }
+        SDL_ReleaseGPUSampler(session.EffectAccess().device, sampler);
         session.Shutdown();
     }
 }
@@ -1083,9 +1086,9 @@ struct Case {
     const char* name;
     void (*run)();
 };
-constexpr std::array<Case, 11> kCases{{{"untouched", Untouched}, {"constant", Constant}, {"other-fog", OtherFog},
-    {"additive", Additive}, {"free", Free}, {"places", Places}, {"sky", Sky}, {"mixed", Mixed},
-    {"noise", Noise}, {"fill", FillPasses}, {"lifetime", Lifetime}}};
+constexpr std::array<Case, 12> kCases{{{"untouched", Untouched}, {"constant", Constant}, {"other-fog", OtherFog},
+    {"additive", Additive}, {"free", Free}, {"rest", Rest}, {"places", Places}, {"sky", Sky},
+    {"mixed", Mixed}, {"noise", Noise}, {"fill", FillPasses}, {"lifetime", Lifetime}}};
 
 }
 

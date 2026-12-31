@@ -17,29 +17,11 @@ namespace cse {
 namespace volfog {
 namespace {
 
+using render::FogFillConstants;
 using render::GpuEffectPass;
 using render::GpuShaderId;
 
 constexpr std::size_t kAxes = 3;
-
-// The uniform block of shared/volumetric_fog.h, which explains the members.
-struct FogFillConstants {
-    float eye[4];
-    float forward[4];
-    float right[4];
-    float up[4];
-    float toSun[4];
-    float color[4];
-    float warm[4];
-    float cool[4];
-    float height[4];
-    float sunOrigin[4];
-    float sunScale[4];
-    float skyOrigin[4];
-    float skyScale[4];
-    float tiles[4];
-};
-static_assert(sizeof(FogFillConstants) == 224, "Fog uniform layout");
 
 // Textures ------------------------------------------------------------------------------------------------------------
 
@@ -71,10 +53,12 @@ constexpr int kMostCubesPerEdge = 2048;
 struct ViewSize {
     Uint32 columns;
     Uint32 rows;
+    // In which the light of each layer is added up.
+    int steps;
 };
 constexpr std::size_t kQualities = 2;
 // By FogQuality.
-constexpr std::array<ViewSize, kQualities> kViewSizes{{{64, 36}, {96, 54}}};
+constexpr std::array<ViewSize, kQualities> kViewSizes{{{96, 54, 2}, {160, 90, 4}}};
 static_assert(FogQualityLow == 0 && FogQualityHigh == 1, "The sizes follow the qualities");
 
 // Colors --------------------------------------------------------------------------------------------------------------
@@ -136,14 +120,14 @@ float SoftLimit(float density) {
 
 // Constants -----------------------------------------------------------------------------------------------------------
 
-void Set(float (&row)[4], const float* values, float scale, float last) {
+void Set(std::array<float, 4>& row, const float* values, float scale, float last) {
     for (std::size_t axis = 0; axis < kAxes; ++axis) {
         row[axis] = values[axis] * scale;
     }
     row[kAxes] = last;
 }
 
-void SetGrid(const Grid& grid, float (&origin)[4], float (&scale)[4]) {
+void SetGrid(const Grid& grid, std::array<float, 4>& origin, std::array<float, 4>& scale) {
     Set(origin, grid.origin, 1.0f, 0.0f);
     for (std::size_t axis = 0; axis < kAxes; ++axis) {
         scale[axis] = 1.0f / (grid.cell * static_cast<float>(grid.size[axis]));
@@ -183,6 +167,7 @@ FogFillConstants MakeFillConstants(const FogViewFrame& frame, const FogMap& map,
     constants.tiles[0] = static_cast<float>(size.columns);
     constants.tiles[1] = static_cast<float>(size.rows);
     constants.tiles[2] = static_cast<float>(kTilesPerRow);
+    constants.tiles[3] = static_cast<float>(size.steps);
     return constants;
 }
 
@@ -669,8 +654,11 @@ bool VolumetricFogRenderer::Resources::FillView(render::GpuSession& session, con
     // The scene itself has not changed.
     session.CountEffectDraw(start, false);
     current.grid = view.grid;
+    current.sunGrid = sunGrid;
+    current.skyGrid = skyGrid;
     current.sampler = linear;
     current.constants = MakeSurfaceConstants(frame, session.Extent());
+    current.fill = constants;
     return true;
 }
 

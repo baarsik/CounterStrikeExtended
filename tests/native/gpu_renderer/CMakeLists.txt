@@ -313,8 +313,9 @@ add_library(bloom STATIC "${native}/bloom_lamps.cpp" "${native}/bloom_renderer.c
 target_link_libraries(bloom PUBLIC gpu_session)
 cse_fixture_policy(bloom)
 cse_add_fixture(gpu_bloom_tests SOURCES bloom_tests.cpp sdl_probe.cpp "${bloom_reference}/bloom_reference.cpp"
-  "${smoke_reference}/sprite.cpp" LIBRARIES bloom soft_smoke)
-target_include_directories(gpu_bloom_tests PRIVATE "${bloom_reference}" "${smoke_reference}")
+  "${smoke_reference}/sprite.cpp" "${fog_reference}/fog_reference.cpp" LIBRARIES bloom soft_smoke)
+target_include_directories(gpu_bloom_tests PRIVATE "${bloom_reference}" "${smoke_reference}" "${fog_reference}"
+  "${CSE_ROOT}/src/engine" "${CSE_ROOT}/src/public")
 if(APPLE)
   cse_add_fixture_metal(gpu_bloom_tests "${CMAKE_CURRENT_SOURCE_DIR}/shaders/metal/depth_read.metal" kMetalDepthRead)
 endif()
@@ -346,7 +347,7 @@ target_include_directories(gpu_fog_shader_tests PRIVATE "${fog_reference}" "${sm
   "${CSE_ROOT}/src/engine" "${CSE_ROOT}/src/public")
 # Metal shaders are not optimized in this configuration, see WithoutSeam.
 target_compile_definitions(gpu_fog_shader_tests PRIVATE $<$<CONFIG:Debug>:CSE_DEBUG_SHADERS=1>)
-foreach(case untouched constant other-fog additive free places sky mixed noise fill lifetime)
+foreach(case untouched constant other-fog additive free rest places sky mixed noise fill lifetime)
   cse_add_driver_test(fog-shader-${case} COMMAND gpu_fog_shader_tests ${case})
 endforeach()
 

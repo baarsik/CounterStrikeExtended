@@ -195,7 +195,7 @@ private:
     }
 
     SDL_GPUSampler* nearest = nullptr;
-    // Takes the place of the grid in flat fog, whose shader has a slot for it and does not read it.
+    // Takes the place of the three grids in flat fog, whose shader does not read its slots for them.
     SDL_GPUTexture* noGrid = nullptr;
 
     Extent scene;
@@ -474,19 +474,17 @@ bool AmbientOcclusionRenderer::Resources::DrawPasses(render::GpuSession& session
     SDL_BindGPUGraphicsPipeline(pass.Handle(), inFog ? pipelines.inFog : pipelines.plain);
     // Read now, because the grid changes with the quality of the fog.
     const render::SceneFog& sceneFog = session.CurrentSceneFog();
-    const SDL_GPUTextureSamplerBinding grid = sceneFog.grid ?
-        SDL_GPUTextureSamplerBinding{sceneFog.grid, sceneFog.sampler} : SDL_GPUTextureSamplerBinding{noGrid, nearest};
-    // Only the fog variants have a slot for the last one.
-    const std::array<SDL_GPUTextureSamplerBinding, 5> textures{{sceneDepth, {filtered, nearest}, {depths, nearest},
-        {sceneColor, nearest}, grid}};
-    if (!pass.BindFragmentTextures(0, textures.data(), static_cast<Uint32>(textures.size()) - (inFog ? 0 : 1),
-        error)) {
+    const auto fogTextures = render::EffectFogTextures(sceneFog, {noGrid, nearest});
+    // Only the fog variants have slots for the last three.
+    const std::array<SDL_GPUTextureSamplerBinding, 7> textures{{sceneDepth, {filtered, nearest}, {depths, nearest},
+        {sceneColor, nearest}, fogTextures[0], fogTextures[1], fogTextures[2]}};
+    const std::size_t unused = inFog ? 0 : fogTextures.size();
+    if (!pass.BindFragmentTextures(0, textures.data(), static_cast<Uint32>(textures.size() - unused), error)) {
         return false;
     }
     SDL_PushGPUFragmentUniformData(command, 0, &constants, sizeof(constants));
     if (inFog) {
-        const render::EffectFogConstants fogConstants = render::MakeEffectFogConstants(frame.fog, sceneFog);
-        SDL_PushGPUFragmentUniformData(command, 1, &fogConstants, sizeof(fogConstants));
+        render::PushEffectFog(command, frame.fog, sceneFog);
     }
     SDL_DrawGPUPrimitives(pass.Handle(), kTriangleVertices, 1, 0, 0);
     session.CountEffectDraw(start);

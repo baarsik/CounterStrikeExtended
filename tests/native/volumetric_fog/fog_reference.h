@@ -63,7 +63,12 @@ struct Haze {
 
 constexpr int Slices = 64;
 constexpr double GridDepth = 4096.0;
+// Steps in each slice of a grid of High and of Low.
+constexpr int HighSteps = 4;
+constexpr int LowSteps = 2;
 double SliceDepth(int slice);
+// The last slice that ends in front of a depth, or at it.
+int SliceBefore(double depth);
 
 // The fog of one map, seen along single rays.
 class FogReference {
@@ -79,27 +84,30 @@ public:
     // Up to the sky surface. With the closed end for free fog.
     Haze MarchToSky(const Ray& ray, double surfaceDepth, int steps) const;
 
-    // One column of the view grid: two steps for each slice.
-    using Column = std::array<Haze, Slices>;
-    Column MakeColumn(const Ray& ray) const;
-    // The slice of the sky: the whole slices in front of the surface, then two steps up to it.
-    Haze MakeSkySlice(const Ray& ray, double surfaceDepth) const;
-    // Linear between two slices.
-    static Haze ReadColumn(const Column& column, double depth);
+    // What a ray has collected on its way, before it is finished: the light that reaches the eye, and T.
+    struct Sum {
+        Color light;
+        double share = 1.0;
+    };
+
+    // One column of the view grid: the sum at the end of each slice.
+    using Column = std::array<Sum, Slices>;
+    Column MakeColumn(const Ray& ray, int stepsPerSlice) const;
+    // The slice of the sky: the whole slices in front of the surface, then as many steps up to it.
+    Haze MakeSkySlice(const Ray& ray, double surfaceDepth, int stepsPerSlice) const;
+    // The fog in front of a depth: the sum at the slice before it and one step for the rest of the way.
+    Haze ReadColumn(const Column& column, const Ray& ray, double depth) const;
+    Haze AddRest(Sum sum, const Ray& ray, double depth) const;
 
     // A surface or the sky behind the fog. T of matched fog comes from the depth.
     Color OverSurface(Color surface, const Haze& haze, double depth) const;
     Color OverSky(Color sky, const Haze& haze, double directionZ) const;
 
 private:
-    struct Sum {
-        double thickness = 0.0; // -ln(T).
-        double share = 1.0;
-        Color light;
-    };
-
+    // One step with the light of its middle, and one with any light.
     void Step(const Ray& ray, double from, double to, Sum& sum) const;
-    void Slice(const Ray& ray, int slice, double end, Sum& sum) const;
+    void Step(const Ray& ray, double from, double to, double sunShare, double skyShare, Sum& sum) const;
+    void Slice(const Ray& ray, int slice, double end, int steps, Sum& sum) const;
     void AddClosedEnd(const Ray& ray, double surfaceDepth, Sum& sum) const;
     Haze Finish(const Sum& sum) const;
     Color LightOf(const Ray& ray, double sunShare, double skyShare) const;

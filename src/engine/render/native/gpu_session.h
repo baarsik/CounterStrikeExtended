@@ -131,12 +131,36 @@ struct FogSurfaceConstants {
 };
 static_assert(sizeof(FogSurfaceConstants) == 64, "GPU fog uniform layout");
 
-// The fog of a view. The grid is a 3D texture whose last layer holds the fog in front of the sky; the sampler filters
-// linearly and clamps to the edge. Without a grid marked draws look like unmarked ones.
+// From what a grid is filled. Whoever reads it at a depth needs the same for the way behind its last whole slice.
+// shared/volumetric_fog.h has the same layout and explains the members.
+struct FogFillConstants {
+    std::array<float, 4> eye{};
+    std::array<float, 4> forward{};
+    std::array<float, 4> right{};
+    std::array<float, 4> up{};
+    std::array<float, 4> toSun{};
+    std::array<float, 4> color{};
+    std::array<float, 4> warm{};
+    std::array<float, 4> cool{};
+    std::array<float, 4> height{};
+    std::array<float, 4> sunOrigin{};
+    std::array<float, 4> sunScale{};
+    std::array<float, 4> skyOrigin{};
+    std::array<float, 4> skyScale{};
+    std::array<float, 4> tiles{};
+};
+static_assert(sizeof(FogFillConstants) == 224, "GPU fog fill uniform layout");
+
+// The fog of a view. The grid is a 3D texture with the sums of whole slices along the view, and in its last layer the
+// fog in front of the sky. The light of the map lies in two more 3D textures. The sampler of all three filters linearly
+// and clamps to the edge. Without a grid marked draws look like unmarked ones.
 struct SceneFog {
     SDL_GPUTexture* grid = nullptr;
+    SDL_GPUTexture* sunGrid = nullptr;
+    SDL_GPUTexture* skyGrid = nullptr;
     SDL_GPUSampler* sampler = nullptr;
     FogSurfaceConstants constants;
+    FogFillConstants fill;
 };
 
 constexpr int kBaselineSystemRamMiB = 8 * 1024;
@@ -202,8 +226,8 @@ public:
     bool ResolveScene(std::string& error);
     // Creates the shaders of draws in volumetric fog. A session without such fog never needs them.
     bool PrepareSceneFog(std::string& error);
-    // Applies to the marked draws of every following Render until the next call. The caller owns texture and sampler
-    // and keeps them until then. If the shaders cannot be created, marked draws look like unmarked ones.
+    // Applies to the marked draws of every following Render until the next call. The caller owns the textures and
+    // the sampler and keeps them until then. If the shaders cannot be created, marked draws look like unmarked ones.
     void SetSceneFog(const SceneFog& fog);
     // What the last SetSceneFog left, without a grid if marked draws look like unmarked ones.
     const SceneFog& CurrentSceneFog() const;

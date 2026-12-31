@@ -447,11 +447,15 @@ void TestAgainstToday(Checks& checks) {
                 const std::array<Rgb, 2> surfaces{hit.hit ? SurfaceColor(hit.end, hit.normal) : SkyColor,
                     Rgb{figure, figure, figure}};
                 for (std::size_t color = 0; color < Colors.size(); ++color) {
-                    const auto haze = fogs[color].MakeColumn({Eye, direction, 1.0 / rayLength});
+                    const fog_test::Ray fogRay{Eye, direction, 1.0 / rayLength};
+                    const auto column = fogs[color].MakeColumn(fogRay, fog_test::HighSteps);
+                    const auto hazeAt = [&](double depth) {
+                        return fogs[color].ReadColumn(column, fogRay, depth);
+                    };
                     const fog_test::Color plain{static_cast<double>(Colors[color][0]),
                         static_cast<double>(Colors[color][1]), static_cast<double>(Colors[color][2])};
                     const fog_test::Haze plainHaze{plain, 1.0};
-                    const fog_test::Haze farthest = fog_test::FogReference::ReadColumn(haze, FarthestDepth);
+                    const fog_test::Haze farthest = hazeAt(FarthestDepth);
                     // The change that the figure makes to a pixel, with today's or with soft smoke.
                     std::array<double, 2> old{};
                     std::array<std::array<double, 2>, 2> inMatched{};
@@ -459,7 +463,7 @@ void TestAgainstToday(Checks& checks) {
                     for (std::size_t index = 0; index < depths.size(); ++index) {
                         FrontFog front;
                         front.share = fog_test::FlatShare(Density, frontDepths[index]);
-                        front.color = ToRgb(fog_test::FogReference::ReadColumn(haze, frontDepths[index]).light);
+                        front.color = ToRgb(hazeAt(frontDepths[index]).light);
                         FrontFog flatFront = front;
                         flatFront.color = ToRgb(plain);
                         const bool sky = index == 0 && !hit.hit;
@@ -467,8 +471,7 @@ void TestAgainstToday(Checks& checks) {
                         const Rgb flatWorld = sky ? surfaces[index] :
                             ToRgb(fogs[color].OverSurface(surface, plainHaze, depths[index]));
                         const Rgb matchedWorld = ToRgb(sky ? fogs[color].OverSky(surface, farthest, direction.z) :
-                            fogs[color].OverSurface(surface,
-                                fog_test::FogReference::ReadColumn(haze, depths[index]), depths[index]));
+                            fogs[color].OverSurface(surface, hazeAt(depths[index]), depths[index]));
                         const auto over = [&](const Rgb& behind, double share, const Rgb& smokeLight) {
                             Rgb pixel{};
                             for (std::size_t channel = 0; channel < pixel.size(); ++channel) {

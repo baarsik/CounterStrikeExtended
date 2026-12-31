@@ -726,17 +726,15 @@ bool SoftSmokeRenderer::Resources::DrawPasses(render::GpuSession& session, const
     }
 
     SDL_GPUTexture* depths = low ? quarterDepthRange : halfDepthRange;
-    // Read now, because the grid changes with the quality of the fog. Flat fog leaves its slot unread, but there has to
-    // be a volume in it.
+    // Read now, because the grid changes with the quality of the fog.
     const render::SceneFog& sceneFog = session.CurrentSceneFog();
-    const SDL_GPUTextureSamplerBinding grid = sceneFog.grid ?
-        SDL_GPUTextureSamplerBinding{sceneFog.grid, sceneFog.sampler} : SDL_GPUTextureSamplerBinding{noise, repeating};
-    // The smoke pass reads the first five, and the composite the last two only in fog.
-    const std::array<SDL_GPUTextureSamplerBinding, 9> textures{{{puffs.texture, nearest}, {words.texture, nearest},
+    const auto fogTextures = render::EffectFogTextures(sceneFog, {noise, repeating});
+    // The smoke pass reads the first five, and the composite the last four only in fog.
+    const std::array<SDL_GPUTextureSamplerBinding, 11> textures{{{puffs.texture, nearest}, {words.texture, nearest},
         {sprite, linear}, {noise, repeating}, {depths, nearest}, {smoke, nearest}, sceneDepth,
-        {visible, nearest}, grid}};
+        {visible, nearest}, fogTextures[0], fogTextures[1], fogTextures[2]}};
     constexpr Uint32 kVolumeTextures = 5;
-    constexpr Uint32 kFogTextures = 2;
+    constexpr Uint32 kFogTextures = 4;
     const Uint32 compositeTextures = static_cast<Uint32>(textures.size()) - (inFog ? 0 : kFogTextures);
     SetSource(constants, texels);
     // Without fog there is no second target.
@@ -762,8 +760,7 @@ bool SoftSmokeRenderer::Resources::DrawPasses(render::GpuSession& session, const
         return false;
     }
     if (inFog) {
-        const render::EffectFogConstants fogConstants = render::MakeEffectFogConstants(frame.fog, sceneFog);
-        SDL_PushGPUFragmentUniformData(command, 1, &fogConstants, sizeof(fogConstants));
+        render::PushEffectFog(command, frame.fog, sceneFog);
     }
     // Each draw covers one sample of a pixel; the first covers pixels on a single surface as a whole.
     const int draws = 1 << static_cast<int>(access.samples);

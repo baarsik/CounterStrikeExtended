@@ -596,37 +596,62 @@ struct CalculatedGrid {
     // where the view grazes a surface.
     std::vector<double> skyRounding;
 
-    const Haze& At(int column, int row, int layer) const {
-        const auto cell = static_cast<std::size_t>(row * columns + column);
-        return layer == kSkyLayer ? sky[cell] : slices[cell][static_cast<std::size_t>(layer)];
+    // Linear between the middles of the cells, for a place from 0 to 1: the finished fog in front of the sky.
+    Haze ReadSky(double across, double down) const {
+        Haze haze{{}, 0.0};
+        Mix(across, down, [&](std::size_t cell, double weight) {
+            Add(sky[cell].light, weight, haze.light);
+            haze.share += sky[cell].share * weight;
+        });
+        return haze;
     }
 
-    // Linear between the middles of the cells, for a place from 0 to 1.
-    Haze Read(double across, double down, bool isSky, double depth) const {
+    // The same for the sum of the whole slices in front of a depth. The rest of the way is that of the ray itself.
+    Haze Read(const FogReference& reference, const Ray& ray, double across, double down, double depth) const {
+        const auto slice = static_cast<std::size_t>(fog_test::SliceBefore(depth));
+        FogReference::Sum sum{{}, 0.0};
+        Mix(across, down, [&](std::size_t cell, double weight) {
+            Add(slices[cell][slice].light, weight, sum.light);
+            sum.share += slices[cell][slice].share * weight;
+        });
+        return reference.AddRest(sum, ray, depth);
+    }
+
+private:
+    static void Add(const Color& light, double weight, Color& sum) {
+        sum.r += light.r * weight;
+        sum.g += light.g * weight;
+        sum.b += light.b * weight;
+    }
+
+    template<typename AddCell>
+    void Mix(double across, double down, const AddCell& addCell) const {
         const double x = std::clamp(across * columns - 0.5, 0.0, columns - 1.0);
         const double y = std::clamp(down * rows - 0.5, 0.0, rows - 1.0);
         const int left = std::min(static_cast<int>(x), columns - 2);
         const int top = std::min(static_cast<int>(y), rows - 2);
-        Haze sum{{}, 0.0};
         for (int corner = 0; corner < 4; ++corner) {
             const int right = corner % 2;
             const int below = corner / 2;
             const double weight = (right ? x - left : 1.0 - (x - left)) * (below ? y - top : 1.0 - (y - top));
-            const auto cell = static_cast<std::size_t>((top + below) * columns + left + right);
-            const Haze haze = isSky ? sky[cell] : FogReference::ReadColumn(slices[cell], depth);
-            sum.light.r += haze.light.r * weight;
-            sum.light.g += haze.light.g * weight;
-            sum.light.b += haze.light.b * weight;
-            sum.share += haze.share * weight;
+            addCell(static_cast<std::size_t>((top + below) * columns + left + right), weight);
         }
-        return sum;
     }
 };
 
+struct GridSize {
+    int columns;
+    int rows;
+    int steps; // In each slice.
+};
+constexpr GridSize kLowSize{96, 54, fog_test::LowSteps};
+constexpr GridSize kHighSize{160, 90, fog_test::HighSteps};
+
 CalculatedGrid Calculate(const FogReference& reference, const FogMap& map, const Camera& camera, int quality) {
+    const GridSize& size = quality == FogQualityLow ? kLowSize : kHighSize;
     CalculatedGrid grid;
-    grid.columns = quality == FogQualityLow ? 64 : 96;
-    grid.rows = quality == FogQualityLow ? 36 : 54;
+    grid.columns = size.columns;
+    grid.rows = size.rows;
     const auto toward = [&](double column, double row) {
         return camera.Toward((column + 0.5) / grid.columns, (row + 0.5) / grid.rows);
     };
@@ -680,11 +705,11 @@ CalculatedGrid Calculate(const FogReference& reference, const FogMap& map, const
                 grid.atOutline[cell] = 1;
             }
             const Ray ray = MakeRay(camera, toward(column, row));
-            grid.slices[cell] = reference.MakeColumn(ray);
+            grid.slices[cell] = reference.MakeColumn(ray, size.steps);
             const auto shareAt = [&](double depth) {
-                return reference.MakeSkySlice(ray, std::min(depth, fog_test::GridDepth)).share;
+                return reference.MakeSkySlice(ray, std::min(depth, fog_test::GridDepth), size.steps).share;
             };
-            grid.sky[cell] = reference.MakeSkySlice(ray, std::min(end, fog_test::GridDepth));
+            grid.sky[cell] = reference.MakeSkySlice(ray, std::min(end, fog_test::GridDepth), size.steps);
             grid.skyRounding[cell] = std::max(std::fabs(shareAt(nearestEnd) - grid.sky[cell].share),
                 std::fabs(shareAt(farthestEnd) - grid.sky[cell].share));
         }
@@ -753,11 +778,11 @@ std::vector<Expected> Calculate(const Camera& camera, const Picture& plain, cons
     return result;
 }
 
-PixelColor ThroughGrid(const FogReference& reference, const CalculatedGrid& grid) {
+PixelColor ThroughGrid(const FogReference& reference, const Camera& camera, const CalculatedGrid& grid) {
     return [&](const Sight& sight, double across, double down, Vec toward) {
-        const Haze haze = grid.Read(across, down, sight.sky, sight.depth);
-        return sight.sky ? reference.OverSky(sight.color, haze, toward.z / smoke_test::Length(toward)) :
-            reference.OverSurface(sight.color, haze, sight.depth);
+        const Ray ray = MakeRay(camera, toward);
+        return sight.sky ? reference.OverSky(sight.color, grid.ReadSky(across, down), ray.direction.z) :
+            reference.OverSurface(sight.color, grid.Read(reference, ray, across, down, sight.depth), sight.depth);
     };
 }
 
@@ -841,7 +866,7 @@ Picture CheckAgainstGrid(GpuSession& session, VolumetricFogRenderer& renderer, c
     const CalculatedGrid grid = Calculate(reference, map, camera, quality);
     const std::string title = Describe(fog, quality, name);
     Save(picture, camera, title);
-    CheckPicture(title, picture, Calculate(camera, plain, ThroughGrid(reference, grid), RoundsCorners(session)),
+    CheckPicture(title, picture, Calculate(camera, plain, ThroughGrid(reference, camera, grid), RoundsCorners(session)),
         Part::All, kLimit);
     return picture;
 }
@@ -925,13 +950,29 @@ CalculatedGrid CheckGrid(GpuSession& session, VolumetricFogRenderer& renderer, c
                 if (layer == kSkyLayer && expected.atOutline[cell] != 0) {
                     continue;
                 }
-                const Haze& actual = cells[cell];
-                const Haze& wanted = expected.At(column, row, layer);
-                // The color of matched fog only counts as far as there is fog in front of the surface.
-                const double weight = isFree ? 1.0 : 1.0 - wanted.share;
+                Haze actual = cells[cell];
+                // The slices hold sums, which count the share that is taken. In front of the sky the fog is finished:
+                // that of free fog has the share that is left. The color of matched fog only counts as far as there
+                // is fog in front of the sky.
+                Haze wanted;
+                double weight = 1.0;
+                if (layer == kSkyLayer) {
+                    wanted = expected.sky[cell];
+                    weight = isFree ? 1.0 : 1.0 - wanted.share;
+                    wanted.share = isFree ? wanted.share : 1.0;
+                } else {
+                    const auto& sum = expected.slices[cell][static_cast<std::size_t>(layer)];
+                    wanted = {sum.light, 1.0 - sum.share};
+                    if (isFree) {
+                        // The sun can add up to more light than a picture has. The soft limit then evens out how
+                        // coarse the numbers in the texture become.
+                        wanted.light = fog_test::LimitLight(fog, wanted.light);
+                        actual.light = fog_test::LimitLight(fog, actual.light);
+                    }
+                }
                 const double light = weight * std::max({std::fabs(actual.light.r - wanted.light.r),
                     std::fabs(actual.light.g - wanted.light.g), std::fabs(actual.light.b - wanted.light.b)});
-                const double share = std::fabs(actual.share - (isFree ? wanted.share : 1.0));
+                const double share = std::fabs(actual.share - wanted.share);
                 worstLight = std::max(worstLight, light);
                 worstShare = std::max(worstShare, share);
                 const double rounding = layer == kSkyLayer ? expected.skyRounding[cell] : 0.0;
@@ -1052,9 +1093,9 @@ struct MarchLimits {
 
 void March() {
     const std::vector<MarchLimits> limits{
-        {ServerFog(cse::fog::Kind::Matched, kMatchedDensity), 2.5, 0.0, 0.0},
-        {ServerFog(cse::fog::Kind::Free, kThinDensity), 5.5, 9.0, 2.0},
-        {ServerFog(cse::fog::Kind::Free, kThickDensity), 9.0, 15.0, 7.5}};
+        {ServerFog(cse::fog::Kind::Matched, kMatchedDensity), 0.9, 0.0, 0.0},
+        {ServerFog(cse::fog::Kind::Free, kThinDensity), 1.6, 2.3, 1.5},
+        {ServerFog(cse::fog::Kind::Free, kThickDensity), 2.0, 2.9, 1.0}};
     GpuSession session;
     VolumetricFogRenderer renderer;
     Open(session, renderer, SunnyMap());
@@ -1112,8 +1153,9 @@ void LastSlice() {
                     for (int x = 0; x < kSmallWidth; ++x) {
                         const double across = (x + 0.5) / kSmallWidth;
                         const double down = (y + 0.5) / kSmallHeight;
-                        const Haze haze = grid.Read(across, down, false, depth);
-                        const Haze sky = grid.Read(across, down, true, depth);
+                        const Ray ray = MakeRay(camera, camera.Toward(across, down));
+                        const Haze haze = grid.Read(reference, ray, across, down, depth);
+                        const Haze sky = grid.ReadSky(across, down);
                         const Color color = reference.OverSurface(kSurface, haze, depth);
                         const Color mixed = reference.OverSurface(kSurface, sky, depth);
                         largestMix = std::max(largestMix, std::fabs(color.g - mixed.g));
@@ -1800,14 +1842,14 @@ std::size_t TrackedBytes() {
     return bytes;
 }
 
-// The textures of a view take 8.7 MB at High and 3.9 MB at Low, and only while a map with fog is on.
+// The textures of a view take 24.1 MB at High and 8.7 MB at Low, and only while a map with fog is on.
 void Memory() {
     struct Need {
         int quality;
         std::size_t bytes;
     };
-    constexpr std::array<Need, 4> kNeeds{{{FogQualityHigh, 8678016}, {FogQualityLow, 3856896},
-        {FogQualityHigh, 8678016}, {FogQualityLow, 3856896}}};
+    constexpr std::array<Need, 4> kNeeds{{{FogQualityHigh, 24105600}, {FogQualityLow, 8678016},
+        {FogQualityHigh, 24105600}, {FogQualityLow, 8678016}}};
     const auto fog = ServerFog(cse::fog::Kind::Free, kThinDensity);
     const Camera camera = MakeCamera(kViews[0]);
     const auto other = std::make_shared<FogMap>(*SunnyMap());

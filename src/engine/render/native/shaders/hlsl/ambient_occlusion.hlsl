@@ -2,6 +2,7 @@
 // shared/ambient_occlusion.h has the formulas. Where a view has fog, the entries that end in Fog take the place of the
 // others.
 #include "bindings.hlsli"
+#include "fog_grid.hlsli"
 #include "../shared/ambient_occlusion.h"
 
 cbuffer OcclusionFragmentConstants : register(b0, space3) {
@@ -10,6 +11,10 @@ cbuffer OcclusionFragmentConstants : register(b0, space3) {
 
 cbuffer OcclusionFogFragmentConstants : register(b1, space3) {
     SmokeFogConstants fog;
+};
+
+cbuffer OcclusionFogRestConstants : register(b2, space3) {
+    FogFillConstants fogFill;
 };
 
 // One triangle that covers the target; the scissor selects the part.
@@ -116,7 +121,7 @@ float4 OcclusionFilter(float4 position : SV_Position) : SV_Target0 {
 CSE_TEXTURE_TYPED(Texture2D<float>, Filtered, 1, space2);
 CSE_TEXTURE_TYPED(Texture2D<float>, TexelDepths, 2, space2);
 CSE_TEXTURE_TYPED(Texture2D<float4>, SceneColor, 3, space2);
-CSE_TEXTURE_TYPED(Texture3D<float4>, FogGrid, 4, space2);
+CSE_FOG_TEXTURES(FogGrid, 4, 5, 6);
 
 float ShadeAt(float2 position, float depth) {
     const int2 last = int2(u.view.zw) - 1;
@@ -137,9 +142,8 @@ float ShadeAt(float2 position, float depth) {
 // What the shade must not take from a pixel in front of this depth.
 float3 FogLightBefore(float shade, float depth, float2 position) {
     float4 grid = float4(0.0f, 0.0f, 0.0f, 1.0f);
-    if (fog.kind.x != kSmokeFlatFog) {
-        const float3 place = float3(FogViewPlace(position, fog.viewport), FogDepthCoordinate(depth));
-        grid = FogGrid.SampleLevel(FogGridSampler, place, 0.0f);
+    [branch] if (fog.kind.x != kSmokeFlatFog) {
+        grid = ReadFog(FogViewPlace(position, fog.viewport), depth, CSE_FOG_TEXTURE_ARGUMENTS(FogGrid), fogFill);
     }
     return OcclusionFogLight(shade, SmokeHazeAt(depth, grid, fog));
 }
