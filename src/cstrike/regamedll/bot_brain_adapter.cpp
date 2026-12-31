@@ -4376,6 +4376,8 @@ void BotBrain_ServerDeactivate() {
 // due every DecisionSeconds, came every 40 ms rather than every 31.25.
 bool BotBrain_SetsCommandRate(CBot *bot) {
     if (BrainMode() != BotBrainLearned || g_world == nullptr) {
+        // A throw left over from learned play would keep ZBot from its grenades for good.
+        BotBrainGrenades_Drop(static_cast<CCSBot *>(bot));
         return false;
     }
 

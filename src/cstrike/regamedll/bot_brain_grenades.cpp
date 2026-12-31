@@ -1522,6 +1522,17 @@ void BotBrainGrenades_Frame() {
     }
 }
 
+void BotBrainGrenades_Drop(CCSBot *bot) {
+    const int index = bot->entindex();
+    if (index <= 0 || index >= static_cast<int>(g_grenadeSlots.size())) {
+        return;
+    }
+
+    GrenadeSlot &slot = g_grenadeSlots[index];
+    slot.search = PeopleSearch();
+    GiveUp(bot, slot, GrenadeReason::Blocked);
+}
+
 int BotBrainGrenades_TakeThrows() {
     const int throws = g_throws;
     g_throws = 0;

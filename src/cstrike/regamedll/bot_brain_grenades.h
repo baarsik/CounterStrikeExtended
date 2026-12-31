@@ -46,6 +46,10 @@ void BotBrainGrenades_Reset();
 void BotBrainGrenades_Update(CCSBot *bot, const bb_world *world, const bb_coordinator *shared, bool climbs,
     const BotBrainGrenadeFacts &facts = {});
 
+// Gives up what is planned for a bot that no learned policy moves any more, as after a change of
+// bot_brain: from now on the grenade in its hand is ZBot's.
+void BotBrainGrenades_Drop(CCSBot *bot);
+
 // For the log of bot_brain_grenade_log: the game's events, as ZBot's manager gets
 // them, and each server frame.
 void BotBrainGrenades_OnEvent(int event, CBaseEntity *entity, CBaseEntity *other);

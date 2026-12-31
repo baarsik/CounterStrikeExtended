@@ -1325,7 +1325,7 @@ The adapter keeps some of ZBot's judgement over the policy:
     it sees an enemy.
   - *ZBot's throws.* ZBot lined up a throw of its own, and moved the bot, with a grenade that was out
     for a planned one, when it recognized an enemy or its safe time ended. Now it leaves that one alone
-    (`cse.patch`).
+    (`cse.patch`), until `bot_brain` changes and the bot is ZBot's again.
 
   Four games of 20 minutes with it and four without, on de_dust2 (twice), de_inferno and de_nuke, ± two
   standard errors over games. They are few: only the first row differs by more than that. They were played

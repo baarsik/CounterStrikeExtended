@@ -1051,6 +1051,10 @@ void TestRunMindsEnemies() {
         CHECK(BotBrainGrenades_KeepsFromZBot(&match.Bot()) == on);
         float yaw = 0.0f;
         CHECK((BotBrainGrenades_Feet(&match.Bot(), yaw) != BotBrainGrenadeFeet::Own) == on);
+        // Once its policy no longer moves the bot, the grenade is ZBot's.
+        BotBrainGrenades_Drop(&match.Bot());
+        CHECK(!BotBrainGrenades_Throwing(&match.Bot()));
+        CHECK(!BotBrainGrenades_KeepsFromZBot(&match.Bot()));
         // Nor is one planned with an enemy in sight.
         Match seeing;
         FakeSetCVar(RunSetting, on ? 1.0f : 0.0f);
