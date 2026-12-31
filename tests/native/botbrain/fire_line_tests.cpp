@@ -232,8 +232,8 @@ Body Enemy(float x, float y) {
     return body;
 }
 
-bool Blocks(std::initializer_list<Body> bodies, float pitch = 0.0f, float yaw = 0.0f) {
-    return MateBlocks(Gun, Direction(pitch, yaw), bodies.begin(), bodies.size());
+bool Blocks(std::initializer_list<Body> bodies, float pitch = 0.0f, float yaw = 0.0f, Attack attack = Attack::Shot) {
+    return MateBlocks(attack, Gun, Direction(pitch, yaw), bodies.begin(), bodies.size());
 }
 
 // A teammate in the line keeps a gun silent, near and as far as people mind one.
@@ -272,10 +272,10 @@ void TestMateOnHead() {
     above.high.z += DuckedTop;
     constexpr float Turn = 10.0f;
     for (float yaw = 0.0f; yaw < 360.0f; yaw += Turn) {
-        CHECK(!MateBlocks(DuckedGun, Direction(0.0f, yaw), &above, 1));
+        CHECK(!MateBlocks(Attack::Shot, DuckedGun, Direction(0.0f, yaw), &above, 1));
     }
 
-    CHECK(MateBlocks(DuckedGun, Direction(-60.0f, 0.0f), &above, 1));
+    CHECK(MateBlocks(Attack::Shot, DuckedGun, Direction(-60.0f, 0.0f), &above, 1));
 }
 
 // Whoever the line meets first counts.
@@ -288,6 +288,25 @@ void TestEnemyBeforeMate() {
     CHECK(Blocks({ Enemy(150.0f, 0.0f), Mate(300.0f, 0.0f), Mate(100.0f, 0.0f) }));
 }
 
+// A slash is kept from a teammate it would reach, and from no other.
+void TestMateBeforeKnife() {
+    const auto slashes = [](std::initializer_list<Body> bodies) {
+        return !Blocks(bodies, 0.0f, 0.0f, Attack::Knife);
+    };
+    CHECK(slashes({}));
+    CHECK(!slashes({ Mate(33.0f, 0.0f) }));
+    CHECK(!slashes({ Mate(90.0f, 0.0f) }));
+    CHECK(slashes({ Mate(110.0f, 0.0f) }));
+    CHECK(slashes({ Mate(-33.0f, 0.0f) }));
+    CHECK(slashes({ Enemy(45.0f, 0.0f), Mate(80.0f, 0.0f) }));
+
+    // It hits at once, so none goes on as he comes.
+    MateGuard guard;
+    CHECK(guard.Lets(Attack::Knife, true, false, 50.0f));
+    CHECK(!guard.Lets(Attack::Knife, true, true, 50.01f));
+    CHECK(guard.Lets(Attack::Knife, true, false, 50.02f));
+}
+
 // The time of a command of a bot that sends one every hundredth of a second.
 float CommandTime(int command) {
     constexpr float FirstTime = 50.0f;
@@ -298,37 +317,39 @@ float CommandTime(int command) {
 void TestGuard() {
     // Nobody in the way: the key does what the bot wants.
     MateGuard free;
-    CHECK(free.Lets(true, false, CommandTime(0)) && !free.Lets(false, false, CommandTime(1)));
+    CHECK(free.Lets(Attack::Shot, true, false, CommandTime(0)));
+    CHECK(!free.Lets(Attack::Shot, false, false, CommandTime(1)));
 
     // No press begins with a teammate in the line, however long he stands there, but as soon as he is gone.
     MateGuard waits;
     for (int command = 0; command < 100; command++) {
-        CHECK(!waits.Lets(true, true, CommandTime(command)));
+        CHECK(!waits.Lets(Attack::Shot, true, true, CommandTime(command)));
     }
 
-    CHECK(waits.Lets(true, false, CommandTime(100)));
+    CHECK(waits.Lets(Attack::Shot, true, false, CommandTime(100)));
 
     // A burst goes on as one runs through it.
     MateGuard burst;
     for (int command = 0; command < 100; command++) {
-        CHECK(burst.Lets(true, command >= 20 && command < 35, CommandTime(command)));
+        CHECK(burst.Lets(Attack::Shot, true, command >= 20 && command < 35, CommandTime(command)));
     }
 
     // It stops when he stays, and does not begin anew before he has gone.
     MateGuard stays;
     int fired = 0;
     for (int command = 0; command < 100; command++) {
-        fired += stays.Lets(true, command >= 20, CommandTime(command)) ? 1 : 0;
+        fired += stays.Lets(Attack::Shot, true, command >= 20, CommandTime(command)) ? 1 : 0;
     }
 
     CHECK(fired >= 38 && fired <= 42);
-    CHECK(stays.Lets(true, false, CommandTime(100)));
+    CHECK(stays.Lets(Attack::Shot, true, false, CommandTime(100)));
 
     // Let go and pressed again behind him is a new press.
     MateGuard again;
-    CHECK(again.Lets(true, false, CommandTime(0)) && again.Lets(true, true, CommandTime(1)));
-    CHECK(!again.Lets(false, true, CommandTime(2)));
-    CHECK(!again.Lets(true, true, CommandTime(3)));
+    CHECK(again.Lets(Attack::Shot, true, false, CommandTime(0)));
+    CHECK(again.Lets(Attack::Shot, true, true, CommandTime(1)));
+    CHECK(!again.Lets(Attack::Shot, false, true, CommandTime(2)));
+    CHECK(!again.Lets(Attack::Shot, true, true, CommandTime(3)));
 }
 
 } // namespace
@@ -344,6 +365,7 @@ int main() {
     TestMateInLine();
     TestMateOnHead();
     TestEnemyBeforeMate();
+    TestMateBeforeKnife();
     TestGuard();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d line of fire check(s) failed\n", g_failures);

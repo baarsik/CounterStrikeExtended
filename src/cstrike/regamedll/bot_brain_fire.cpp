@@ -119,7 +119,7 @@ bool MayHit(Attack attack, const bb_vec3 &gun, const bb_vec3 &direction, const R
         && Narrow(gun.z, direction.z, low.z - above, high.z + above, enters, leaves);
 }
 
-bool MateBlocks(const bb_vec3 &gun, const bb_vec3 &direction, const Body *bodies, std::size_t count) {
+bool MateBlocks(Attack attack, const bb_vec3 &gun, const bb_vec3 &direction, const Body *bodies, std::size_t count) {
     // People with an enemy in view press a third as often with a teammate in the line up to here. Farther away
     // too few did either to tell.
     constexpr float MateRange = 800.0f;
@@ -130,10 +130,11 @@ bool MateBlocks(const bb_vec3 &gun, const bb_vec3 &direction, const Body *bodies
         nearest = std::min(nearest, MetAt(gun, direction, bodies[index]));
     }
 
-    return mate < MateRange && mate <= enemy;
+    const float range = attack == Attack::Knife ? SlashRange : MateRange;
+    return mate < range && mate <= enemy;
 }
 
-bool MateGuard::Lets(bool presses, bool mateInLine, float time) {
+bool MateGuard::Lets(Attack attack, bool presses, bool mateInLine, float time) {
     // Half of the people who held the key as a teammate came into their line, nearer than 200 units, had let go
     // .19 s later, and half of those teammates were out of it again. Without one 70 % still held it then.
     constexpr float HoldOnSeconds = 0.2f;
@@ -148,7 +149,7 @@ bool MateGuard::Lets(bool presses, bool mateInLine, float time) {
         m_inLineSince = time;
     }
 
-    m_fires = m_fires && time - m_inLineSince < HoldOnSeconds;
+    m_fires = m_fires && attack == Attack::Shot && time - m_inLineSince < HoldOnSeconds;
     return m_fires;
 }
 

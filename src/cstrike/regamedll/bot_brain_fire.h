@@ -13,6 +13,10 @@ namespace cse::botbrain_fire {
 // player meets.
 enum class Attack { Shot, Knife };
 
+// A slash goes 48 units and hits with a hull that is up to 29 from its middle to a corner; and somebody about to
+// step into it.
+constexpr float SlashRange = 80.0f;
+
 // How far an attack goes, and where it goes through a player on its way; end when it
 // goes through none.
 struct Reach {
@@ -38,17 +42,18 @@ struct Body {
     bool mate;
 };
 
-// Whether a shot from a gun along direction, of length 1, meets a teammate's body or passes close by it, and no
+// Whether an attack from a gun along direction, of length 1, meets a teammate's body or passes close by it, and no
 // enemy's before that. Walls are not looked at: with one before him there is nobody to aim at either.
-bool MateBlocks(const bb_vec3 &gun, const bb_vec3 &direction, const Body *bodies, std::size_t count);
+bool MateBlocks(Attack attack, const bb_vec3 &gun, const bb_vec3 &direction, const Body *bodies, std::size_t count);
 
 // Watches one bot's trigger. No press begins with a teammate in the line of fire. A burst that runs as one comes
-// into it goes on for a moment, as people's do, and by then he is mostly through.
+// into it goes on for a moment, as people's do, and by then he is mostly through. A slash hits at once, so
+// none does.
 class MateGuard {
 public:
-    // Takes whether the bot's next command would fire and whether a teammate is in its line, and returns whether
-    // it may.
-    bool Lets(bool presses, bool mateInLine, float time);
+    // Takes what the bot attacks with, whether its next command would and whether a teammate is in its line, and
+    // returns whether it may.
+    bool Lets(Attack attack, bool presses, bool mateInLine, float time);
 
 private:
     bool m_fires = false;

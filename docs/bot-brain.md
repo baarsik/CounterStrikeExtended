@@ -4157,8 +4157,9 @@ trigger of a sniper rifle, pressed the key. The adapter looks along the shot, by
 the kick of the gun, for the boxes of the living players, 8 units wider on each side. With a teammate's up to
 800 units ahead and no enemy's before it the key stays up, while the bot turns and walks on. A burst that
 already runs goes on for 0.2 s. The network is told that the key did not go down
-(see [What really happened](#what-really-happened)). Knives and grenades are not concerned, nor is
-a game where everybody is an enemy.
+(see [What really happened](#what-really-happened)). A slash with the knife is kept from a teammate
+within its reach of 80 units in the same way, but never goes on; the second button of a knife and grenades
+are not concerned, nor is a game where everybody is an enemy.
 [`bot_brain_fire.cpp`](../src/cstrike/regamedll/bot_brain_fire.cpp) holds the test.
 
 The numbers are from 824 recordings of professionals. With an enemy in the picture they begin to

@@ -284,7 +284,7 @@ struct BrainSlot {
     cse::botbrain_blocked::BlockTest blockTest;
     // Frees another learned bot that something carries to and fro, whoever moves it.
     cse::botbrain_blocked::BlockTest carryTest { cse::botbrain_blocked::Frees::Carried };
-    // Keeps the bot's shots from teammates in its line of fire.
+    // Keeps the bot's shots and slashes from teammates in their line.
     MateGuard mateGuard;
     // ZBot moves the bot since zbotMovesSince, to free it, for at least
     // zbotMoveSeconds of moving.
@@ -1533,10 +1533,7 @@ void ChooseWeapon(CCSBot *bot, const BrainSlot &slot) {
 // How far an attack goes that may hit somebody by mistake.
 float AttackRange(CCSBot *bot) {
     constexpr float ShotRange = 8192.0f;
-    // A slash goes 48 units and hits with a hull that is up to 29 from its middle to a
-    // corner; and somebody about to step into it.
-    constexpr float SlashRange = 80.0f;
-    return bot->IsUsingKnife() ? SlashRange : ShotRange;
+    return bot->IsUsingKnife() ? cse::botbrain_fire::SlashRange : ShotRange;
 }
 
 // Whether nothing but people and glass is between a gun and somebody's middle or head.
@@ -1592,8 +1589,8 @@ bool HostageInLineOfFire(CCSBot *bot, const Vector &view) {
     return false;
 }
 
-// Whether a teammate is in the line of a shot with this view, before any enemy.
-bool MateInLineOfFire(CCSBot *bot, const Vector &view) {
+// Whether a teammate is in the line of an attack with this view, before any enemy.
+bool MateInLineOfFire(CCSBot *bot, Attack attack, const Vector &view) {
     if (CSGameRules()->IsFreeForAll()) {
         return false;
     }
@@ -1615,7 +1612,7 @@ bool MateInLineOfFire(CCSBot *bot, const Vector &view) {
 
     Vector forward;
     UTIL_MakeVectorsPrivate(view + bot->pev->punchangle, forward, nullptr, nullptr);
-    return MateBlocks(ToVec3(bot->GetGunPosition()), ToVec3(forward), bodies.data(), count);
+    return MateBlocks(attack, ToVec3(bot->GetGunPosition()), ToVec3(forward), bodies.data(), count);
 }
 
 // Whether the bot has a gun in its hand: no knife, grenade or bomb.
@@ -1624,14 +1621,16 @@ bool HoldsGun(CCSBot *bot) {
     return weapon != nullptr && weapon->m_iId != WEAPON_C4 && !bot->IsUsingKnife() && !bot->IsUsingGrenade();
 }
 
-// The buttons of a learned bot without a shot at a teammate, whoever pressed the key: its policy, its network
-// or ZBot, which has a sniper rifle's trigger and looks for teammates only where friendly fire is on. The bot goes
-// on turning and walking. view is where the command looks.
+// The buttons of a learned bot without a shot or a slash at a teammate, whoever pressed the key: its policy, its
+// network or ZBot, which has a sniper rifle's trigger and looks for teammates only where friendly fire is on. The
+// bot goes on turning and walking. view is where the command looks. The second button of a knife stays ZBot's or
+// the network's.
 int WithoutShotsAtMates(BrainSlot &slot, CCSBot *bot, const Vector &view, int buttons) {
-    const bool shoots = (buttons & IN_ATTACK) != 0 && HoldsGun(bot);
-    const bool mateInLine = shoots && MateInLineOfFire(bot, view);
-    const bool fires = slot.mateGuard.Lets(shoots, mateInLine, gpGlobals->time);
-    return shoots && !fires ? buttons & ~IN_ATTACK : buttons;
+    const Attack attack = bot->IsUsingKnife() ? Attack::Knife : Attack::Shot;
+    const bool attacks = (buttons & IN_ATTACK) != 0 && (attack == Attack::Knife || HoldsGun(bot));
+    const bool mateInLine = attacks && MateInLineOfFire(bot, attack, view);
+    const bool lets = slot.mateGuard.Lets(attack, attacks, mateInLine, gpGlobals->time);
+    return attacks && !lets ? buttons & ~IN_ATTACK : buttons;
 }
 
 // The policy fires at enemies it sees itself (the bot brain library holds

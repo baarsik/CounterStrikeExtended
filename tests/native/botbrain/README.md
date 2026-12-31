@@ -331,7 +331,8 @@ an attack may hit a hostage. It checks shots at one, past one on each side, near
 over one's head and with the back to one, one that stands before or behind the player hit
 first, and that it holds back whatever a slash with a knife would hit. For every weapon
 it checks a hostage right behind that player: in danger from the rounds that go through
-the player, up to the distance at which they no longer do, unless they hit a shield.
+the player, up to the distance at which they no longer do, unless they hit a shield. It also
+checks when a teammate in the way holds back a shot or a slash.
 
 `bot_type_tests` compiles `src/cstrike/regamedll/bbot_type.cpp`, which tells which bot plays
 and whether one may join, without GameDLL code. It checks how the setting is read, that a
