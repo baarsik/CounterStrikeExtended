@@ -385,14 +385,19 @@ All client cvars below are archived to `config.cfg`. Cvars marked
 | `bot_brain_lookout` | `0` | Have bots that have seen no enemy and look at a wall turn to likely threat positions; the turns make their view twitch. |
 | `bot_brain_any_weapon` | `0` | Learned bots buy only the weapons the policy learned to fight with: AK-47, M4A1, AWP, Galil, FAMAS and the Desert Eagle. `1` lets them buy whatever ZBot does. See [Weapons](docs/bot-brain.md#weapons). |
 | `bot_brain_senses` | `1` | Smoke and flashes hide enemies from learned bots, as from people and ZBot. With `0` they see through both. See [What a bot sees](docs/bot-brain.md#what-a-bot-sees). |
+| `bot_brain_seed` | `0` | Bots whose model file is of version 2 draw a person's habits for each life. `0` mixes a number from the clock into their seeds at each server start; with a number from 1 to 16777216 the same bots have the same habits at each start, but only in their first life, and only if the model file has a table of habits. |
 | `bot_brain_temperature` | `1` | Sampling temperature for view and movement decisions. |
 | `bot_brain_onset` | `1` | Scales how often a still bot starts to turn or move when no enemy is visible. Policies from before the shipped one need `0.6`. |
 | `bot_brain_odds_off` | `15` | Rules on learned bots' odds to leave out, as a sum. Policies from before the shipped one need `0`. See [what bbot is made of](docs/bot-brain.md#what-bbot-is-made-of). |
 | `bot_brain_looks` | `2` | Held looks: with `2` a direction that a bot keeps for a while turns its view when no enemy is about, with `1` it only makes turns away from it rarer, with `0` the policy turns the view. See [Looks](docs/bot-brain.md#looks). |
 | `bot_brain_looks_model` | `botbrain/looks.bbintent` | File of held looks, relative to the game directory. Without it bots play as with `bot_brain_looks 0`. |
 | `bot_brain_looks_rein` | `0.3` | With `bot_brain_looks 1`, the factor on the odds of turns that leave the look. |
+| `bot_brain_wall_looks` | `1` | Learned bots that stand with no enemy about look past the walls next to them, as people do. With `0` their held looks go to a wall within 150 units about as often as anywhere. See [Walls next to a bot](docs/bot-brain.md#walls-next-to-a-bot). |
+| `bot_brain_stops` | `1` | Learned bots with no enemy about stop where people stop: more often and for longer where few enemies would see them, less in the open (`maps/<map>.bbopen`, shipped for de_dust2, de_inferno, de_nuke and de_train, and `botbrain/stops.bbstops`). `0` turns this off. See [Stops](docs/bot-brain.md#stops). |
+| `bot_brain_way` | `0` | Learned bots keep to their way and walk to and fro less: with `1` their team weighs where to send a bot by where it went in the last 2 s, with `2` the bot also presses the keys that lead along its way more often while it runs and no enemy is about. See [Keeping to the way](docs/bot-brain.md#keeping-to-the-way). |
 | `bot_brain_grenade_presence` | `1` | Learned bots throw ahead and smoke only where an enemy is likely at that time of the round (`maps/<map>.bbpresence`, shipped for de_dust2, de_inferno, de_nuke and de_train). `0` turns this off. |
 | `bot_brain_grenade_lead` | `1` | Learned bots plan a throw from where they will be when they let go. `0` plans it from where they stand. |
+| `bot_brain_grenade_run` | `0` | `1` lets a learned bot that is on its way run on while it throws a grenade, and put one away whose pin is still in as soon as it sees an enemy; bots then throw a little less often. With `0` the policy moves it, which often stops. |
 | `bot_brain_grenade_places` | `0` | With `1` learned bots first try throws that people made from where they are (`maps/<map>.bbnadeplaces`, not shipped). |
 | `bot_brain_grenade_log` | `0` | Print what learned bots plan, throw and give up. See [Grenade log](docs/bot-brain.md#grenade-log). |
 | `bot_brain_hurry` | `0` | Run learned bots along their route in quiet parts of the map when their own keys do not. The rule takes and returns their keys so often that they seem to change their minds. |
@@ -528,6 +533,7 @@ messages.
 | Raised engine limits and compatibility | [docs/engine-limits.md](docs/engine-limits.md) |
 | DNS SRV records and favorites by name | [docs/server-addresses.md](docs/server-addresses.md) |
 | Learned bot brain and server integration | [docs/bot-brain.md](docs/bot-brain.md) |
+| Blind test of which play somebody likes more | [docs/botbrain-blind-test.md](docs/botbrain-blind-test.md) |
 | Extended health and armor | [docs/extended-stats.md](docs/extended-stats.md) |
 | Server-provided VGUI2 forms | [docs/server-forms.md](docs/server-forms.md) |
 | Match bar and server HUD elements | [docs/server-hud.md](docs/server-hud.md) |

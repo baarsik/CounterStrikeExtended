@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -12,7 +13,8 @@ namespace cse::botbrain {
 
 // A learned policy: a multilayer perceptron from standardized features to the
 // logits of every action part. Model files ("BBMODEL", version 1) come from
-// tools/botbrain_train.py; docs/bot-brain.md describes the layout.
+// tools/botbrain_train.py; docs/bot-brain.md describes the layout. Those of version 2
+// hold a TurnNetwork (turn_network.h).
 constexpr std::uint32_t ModelFileVersion = 1;
 constexpr std::size_t ModelHeaderBytes = 128;
 // Limits that keep a malformed file from asking for unbounded work; the width
@@ -57,21 +59,33 @@ struct DenseLayer {
     void AddInputs(std::uint32_t first, std::uint32_t count, const float *values, float *sums) const;
 };
 
+class TurnNetwork;
+
 class Model {
 public:
-    // Reads a model file from memory; on failure the model stays empty.
+    // Reads a model file from memory, of version 1 or 2; on failure the model stays empty.
     bool Load(const std::uint8_t *data, std::size_t size, std::string &error);
 
+    // The same for whoever calls Evaluate: refuses one of version 2, whose network goes by past turns too.
+    bool LoadForEvaluate(const std::uint8_t *data, std::size_t size, std::string &error);
+
     bool Loaded() const {
-        return !m_layers.empty();
+        return !m_layers.empty() || m_turnNetwork != nullptr;
     }
 
+    // The network of a version 2 file, which plays by itself; null for version 1.
+    const TurnNetwork *GetTurnNetwork() const {
+        return m_turnNetwork.get();
+    }
+
+    // Of a model of version 1.
     void Evaluate(const Features &features, Outputs &outputs) const;
 
 private:
     std::vector<float> m_mean;
     std::vector<float> m_scale;
     std::vector<DenseLayer> m_layers;
+    std::shared_ptr<const TurnNetwork> m_turnNetwork;
 };
 
 // A small deterministic generator, so a seeded bot repeats its choices.
@@ -92,6 +106,14 @@ private:
 constexpr float ModelTemperature = 1.0f;
 // The onset at which a bot starts to act as often as the model learned.
 constexpr float ModelOnset = 1.0f;
+
+// Draws an index from logits[0..count) by softmax.
+int SampleSoftmax(const float *logits, int count, float temperature, Random &random);
+// Draws a coin that comes up as often as the logistic function of logit.
+bool SampleLogistic(float logit, float temperature, Random &random);
+// Draws a rate bin, then a rate inside it. previous is the rate the last
+// decision drew, 0 for none.
+float SampleRate(const float *logits, float temperature, Random &random, float previous, int &bin);
 
 // The shortest time over which a look bias turns the view to its point,
 // unless the bias says otherwise.
@@ -115,6 +137,17 @@ struct Bias {
     float attackOnset = ModelOnset;
     // After a previous action that held forward: letting go of it (above 0).
     float forwardRelease = ModelOnset;
+    // After a previous action that held a movement key: letting go of the
+    // last one, to stand (above 0). After one that held none: pressing one
+    // again (above 0).
+    float stopBegin = ModelOnset;
+    float stopLeave = ModelOnset;
+    // The degrees of yaw from the view to where the bot's way leads, and the
+    // factor on the odds of the pairs of movement keys that run along it,
+    // within 45 degrees; those that run more than 90 degrees off it are
+    // divided by it (above 0). Pressing none, and running across, keep theirs.
+    float wayYaw = 0.0f;
+    float way = ModelOnset;
     // Turning toward a point this many degrees of yaw and pitch from the
     // crosshair, at a rate that would not pass it within lookSeconds; 0
     // leaves an axis as learned.
@@ -171,7 +204,7 @@ struct Draw {
 // ways to start as they were, bias.attackOnset those of starting to fire
 // where it did not fire, and bias.forwardRelease those of letting go of
 // forward where it held forward; bias.forward, bias.look, bias.lookPassing,
-// bias.lookPitchHold, bias.spin and bias.rein apply with or without one.
+// bias.lookPitchHold, bias.spin, bias.rein and bias.way apply with or without one.
 // draw, when given, receives what the draw chose from.
 Action SampleAction(const Outputs &outputs, Random &random, float temperature = ModelTemperature,
     const Action *previous = nullptr, const Bias &bias = Bias(), Draw *draw = nullptr);

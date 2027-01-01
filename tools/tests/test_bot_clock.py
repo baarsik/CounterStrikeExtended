@@ -13,7 +13,7 @@ from test_zbot_build import function  # noqa: E402
 
 GAME_SIDE = ROOT / 'src/cstrike/regamedll'
 # What only reads a command's msec.
-READS = ('static_cast<float>(msec)', 'ToBrainCommand(cmd, msec)', 'RecordPlay(snapshot, cmd, msec)')
+READS = ('static_cast<float>(msec)', 'ToBrainCommand(cmd, msec)', 'CommandRuns(brain, snapshot, cmd, msec)')
 EXECUTE = 'void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {'
 
 PROBE = r'''
@@ -63,7 +63,7 @@ struct BrainSlot {
     bool blocked = false, stalled = false, zbotMoves = false, hasGoal = false, waitsForTeam = false;
     bool led = false, leadMissed = false, ledInVain = false, routeMoves = false;
     float pathEndDistance = 0.0f, plantTime = 0.0f;
-    int ledRegion = 0;
+    int ledRegion = 0, helps = 0;
     int *route = nullptr;
     bb_route_result routeResult;
     BotBrainNavCommand lastCommand;

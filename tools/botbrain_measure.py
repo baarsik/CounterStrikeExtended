@@ -106,8 +106,10 @@ CHECKSUM_DIGITS = 12
 # Before what is said of a game's rows "watched by".
 AS_SEEN = 'as a spectator sees it: '
 
-# A bot decides 32 times a second; bots of a slower server react late. As navtool summary has it.
-LEAST_DECISION_RATE = 30.0
+# A bot decides 32 times a second, or as often as the log says of its side's model; bots of a slower server react
+# late. As navtool summary has it.
+DECISION_RATE = 32.0
+LEAST_DECISION_SHARE = 30.0 / DECISION_RATE
 # A record must begin and end so near a game's beginning and end, and hold this
 # much of the time that the log says its bots lived; whole ones hold 0.96 to
 # 0.99. It has no rows while everybody is dead or in the freeze period.
@@ -223,9 +225,11 @@ PLAYER_EVENT = re.compile(TIME + PLAYER + r' triggered "(\w+)"')
 ROUND_WON = re.compile(TIME + r'Team "(CT|TERRORIST)" triggered "(\w+)" \(CT "\d+"\) \(T "\d+"\)')
 ROUND_START = re.compile(TIME + 'World triggered "Round_Start"')
 NAV_LINE = f'(?:{TIME})?bot_brain: '
-NAV_ROUND = re.compile(NAV_LINE + r'round \S+ \d+ bots (\d+) lived ([\d.]+) s .*?\bdecisions (\d+)\b')
+NAV_ROUND = re.compile(NAV_LINE + r'round \S+ \d+ bots (\d+) lived ([\d.]+) s .*?\bdecisions (\d+)\b'
+                       r'(?: lived-t ([\d.]+) s decisions-t (\d+)\b)?')
 NAV_STUCK = re.compile(NAV_LINE + r'stuck \S+ \([^)]*\) (?:standing|pushing) ([\d.]+) s .*?\bstay (\d+)\b')
 NAV_UNSTUCK = re.compile(NAV_LINE + r'unstuck \S+ \([^)]*\) stay (\d+) after ([\d.]+) s\b')
+NAV_RATE = re.compile(NAV_LINE + r'settings .*\bdecision-rate ([\d.]+)(?: decision-rate-t ([\d.]+))?(?: |$)')
 NAV_FULL = re.compile(NAV_LINE + 'log full$')
 # The number of a bbot, its side and its skill, told when it joins and when it spawns with another, and a skill line
 # that the game did not take.
@@ -252,6 +256,10 @@ def read_log(text):
     counts = dict.fromkeys(['rounds', 'planted', 'defused', 'touched', 'rescued', 'out_of_time', 'kills_ct', 'kills_t',
                             'won_ct', 'won_t', 'lived', 'decisions', 'stuck'], 0)
     counts['full'] = False
+    # How often the counter-terrorists' model decides, and the terrorists'. Older logs tell only the slower one's, and
+    # not which bots lived and decided: there it holds for all.
+    counts['decision_rate'] = counts['decision_rate_t'] = DECISION_RATE
+    counts['lived_t'], counts['decisions_t'], counts['by_side'] = 0, 0, False
     # How many bots played in each round that a line tells of.
     counts['bots'] = []
     # What bbots of each side played with: what they had at the lines that tell of rounds. As it joins, a bbot shows
@@ -273,12 +281,19 @@ def read_log(text):
             counts['bots'].append(int(match[1]))
             counts['lived'] += float(match[2])
             counts['decisions'] += int(match[3])
+            if match[4]:
+                counts['by_side'] = True
+                counts['lived_t'] += float(match[4])
+                counts['decisions_t'] += int(match[5])
         elif match := NAV_STUCK.match(line):
             stays[match[2]] = float(match[1])
             counts['stuck'] += float(match[1])
         elif match := NAV_UNSTUCK.match(line):
             if match[1] in stays:
                 counts['stuck'] += max(float(match[2]) - stays.pop(match[1]), 0.0)
+        elif match := NAV_RATE.match(line):
+            counts['decision_rate'] = float(match[1])
+            counts['decision_rate_t'] = float(match[2] or match[1])
         elif NAV_FULL.match(line):
             counts['full'] = True
         elif match := NAV_SKILL.match(line):
@@ -541,6 +556,19 @@ def read_game_file(folder, name):
         raise ValueError(f'{name}.json is damaged: {error}') from error
 
 
+def check_speed(counts):
+    """ValueError when the bots of a side decided too seldom for their model."""
+    lived, decisions = counts['lived'], counts['decisions']
+    sides = [('', lived, decisions, counts['decision_rate'])]
+    if counts['by_side']:
+        lived_t, decisions_t = counts['lived_t'], counts['decisions_t']
+        sides = [(' by the CTs', lived - lived_t, decisions - decisions_t, counts['decision_rate']),
+                 (' by the terrorists', lived_t, decisions_t, counts['decision_rate_t'])]
+    for side, seconds, made, rate in sides:
+        if seconds > 0 and made / seconds < LEAST_DECISION_SHARE * rate:
+            raise ValueError(f'the server was too slow, {made / seconds:.1f} decisions a second{side}')
+
+
 def read_game(folder, name, zbot):
     """One game: its name, map, setup and values by row. ValueError if it does not count."""
     game = read_game_file(folder, name)
@@ -557,9 +585,7 @@ def read_game(folder, name, zbot):
     if not zbot:
         if not counts['lived']:
             raise ValueError('no learned bots in its log')
-        rate = counts['decisions'] / counts['lived']
-        if rate < LEAST_DECISION_RATE:
-            raise ValueError(f'the server was too slow, {rate:.1f} decisions a second')
+        check_speed(counts)
         if counts['full']:
             raise ValueError('its log of navigation was full before the end')
         # Bots still join in the first round.

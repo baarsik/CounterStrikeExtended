@@ -662,7 +662,7 @@ std::vector<std::uint8_t> ReadFile(const std::string &path) {
 
 // The layout as written down, not as the library's constants have it.
 constexpr std::size_t HeaderBytes = 128;
-constexpr std::size_t Columns = 27;
+constexpr std::size_t Columns = 28;
 constexpr std::size_t RowBytes = Columns * 4;
 
 float Column(const std::vector<std::uint8_t> &file, std::size_t row, std::size_t column) {
@@ -761,6 +761,33 @@ void TestUnseen(const std::string &directory) {
     }
 }
 
+// A row names the weapon in hand as it began: one drawn within it is the next row's.
+void TestWeapon(const World &world) {
+    constexpr int StepsEach = 100;
+    constexpr int Knife = 29;
+    constexpr int Flash = 25;
+    constexpr int None = 0;
+    Play play(world);
+    std::vector<float> drawnAt;
+    const int first = play.players[0].weapon_id;
+    for (const int weapon : { first, Knife, Flash, None }) {
+        play.players[0].weapon_id = weapon;
+        drawnAt.push_back(TimeOf(play.index));
+        play.Steps(StepsEach);
+    }
+
+    const int weapons[] = { first, Knife, Flash, None };
+    CHECK(play.rows.size() > 60);
+    for (const PlayRow &row : play.rows) {
+        std::size_t held = 0;
+        while (held + 1 < drawnAt.size() && row.time >= drawnAt[held + 1]) {
+            held++;
+        }
+
+        CHECK(row.weapon == static_cast<float>(weapons[held]));
+    }
+}
+
 void TestFile(const std::string &directory) {
     const std::string path = directory + "/play_record_tests.bbplay";
     bb_world *world = CreateRoom();
@@ -819,7 +846,7 @@ void TestFile(const std::string &directory) {
     }
 
     CHECK(std::memcmp(file.data(), "BBPLAY\0\0", 8) == 0);
-    CHECK(ReadU32(file.data() + 8) == 1);
+    CHECK(ReadU32(file.data() + 8) == 2);
     CHECK(ReadU32(file.data() + 12) == HeaderBytes);
     CHECK(ReadU32(file.data() + 16) == Columns);
     CHECK(ReadF32(file.data() + 20) == 0.043f);
@@ -833,7 +860,8 @@ void TestFile(const std::string &directory) {
     const float x = -400.0f + 12.0f * 2.0f;
     const float expected[Columns] = { TimeOf(11), 1.0f, 0.0f, x, 0.0f, PlayerZ, 200.0f, 0.0f, 0.0f, 200.0f, 1.0f, 0.0f,
         12.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, AttackBit, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-        (x + RoomHalfWidth) / 1024.0f };
+        (x + RoomHalfWidth) / 1024.0f,
+        28.0f };
     for (std::size_t column = 0; column < Columns; column++) {
         CHECK(Near(Column(file, 0, column), expected[column], 0.001f));
     }
@@ -1087,6 +1115,7 @@ int main(int argc, char **argv) {
     World world("room");
     CHECK(LoadRoom(world));
     TestSpacing(world);
+    TestWeapon(world);
     TestRates(world);
     TestStance(world);
     TestKeys(world);

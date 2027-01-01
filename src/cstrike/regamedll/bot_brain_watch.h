@@ -41,9 +41,10 @@ enum class BotMover : std::uint8_t {
     Talk,        // to a hostage
     Task,        // ZBot, to finish what it is about
     ZBot,        // ZBot runs the bot outright
+    Throw,       // the rules for throws, while it throws a grenade
 };
 
-constexpr std::size_t BotMoverCount = 12;
+constexpr std::size_t BotMoverCount = 13;
 
 // The rule that moves on a bot that stands, whose clock runs.
 enum class StallRule : std::uint8_t { None = 0, Blocked, Opening, Hurry, Far, Bomb, WalkOn };
@@ -173,7 +174,7 @@ class RoundTally {
 public:
     // Once each server frame, before its commands.
     void Frame(float time);
-    void Command(int bot, float time, BotMover mover, bool decided, bool noWay);
+    void Command(int bot, bool terrorist, float time, BotMover mover, bool decided, bool noWay);
     void Blinded(int count);
     void Throws(int count);
     void Stay();
@@ -199,11 +200,14 @@ private:
     bool m_hasFrame = false;
     float m_frameTime = 0.0f;
     double m_lived = 0.0;
+    // Of them, the terrorists': each side may play a model with a pace of its own.
+    double m_livedT = 0.0;
     double m_game = 0.0;
     double m_noWay = 0.0;
     float m_longest = 0.0f;
     int m_frames = 0;
     int m_decisions = 0;
+    int m_decisionsT = 0;
     int m_throws = 0;
     int m_blinded = 0;
     int m_stays = 0;
@@ -241,6 +245,8 @@ std::uint32_t Checksum(const std::uint8_t *data, std::size_t size);
 // The lines, without the "bot_brain: " before them. map is a LogWord.
 std::string MapLine(const std::string &map, std::uint32_t crc, int ways, std::uint32_t graph);
 std::string SettingsLine(const std::string &map, const LogPairs &settings);
+// The number that the server took from the clock for the seeds of its bots.
+std::string StartLine(const std::string &map, std::uint32_t start);
 std::string StuckLine(const std::string &map, const BotStay &stay, const StayFacts &facts);
 std::string UnstuckLine(const std::string &map, const StayNews &news);
 std::string MoveLine(const std::string &map, const bb_route_event &event, bool enemy);

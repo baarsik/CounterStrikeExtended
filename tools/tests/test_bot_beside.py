@@ -13,6 +13,8 @@ GAME_SIDE = ROOT / 'src/cstrike/regamedll'
 LIBRARY = ROOT / 'src/botbrain/include'
 EXECUTE = 'void BotBrain_ExecuteCommand(CBot *bot, usercmd_t &cmd, byte &msec) {'
 CHARGE = 'void ChargeForBeside(CCSBot *bot, BotMover mover, bool policyLeads, float seconds) {'
+FREE = ('uint32_t FreeBot(BrainSlot &slot, CCSBot *bot, const usercmd_t &zbot, usercmd_t &cmd, '
+        'BotMover &mover) {')
 
 PROBE = r'''
 #include <algorithm>
@@ -190,8 +192,12 @@ class BotBesideTests(unittest.TestCase):
         self.assertIn('ChargeForBeside(csBot, mover, policyLeads,', self.execute)
         self.assertIn('policyLeads, static_cast<float>(msec) / MillisecondsPerSecond);', self.execute)
         self.assertIn('if (cv_bot_brain_sidestep.value != 0.0f) {', self.execute)
+        # Which rule frees a bot goes with its model.
+        self.assertNotIn('FreeBlockedBot(', self.execute)
+        self.assertNotIn('FreeStuckBot(', self.execute)
+        self.assertIn('PlaysAsDrawn(slot) ? FreeStuckBot(', words(without_comments(function(self.adapter, FREE))))
         # Bots are freed when blocked in three branches; two of them run to the bomb and on an errand.
-        branches = self.execute.split('FreeBlockedBot(')
+        branches = self.execute.split('FreeBot(')
         self.assertEqual(len(branches), 4)
         for mover, before in zip(('mover = BotMover::Fetch;', 'mover = BotMover::Errand;'), branches):
             self.assertIn(mover, before)

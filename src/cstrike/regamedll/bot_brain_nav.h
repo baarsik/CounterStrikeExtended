@@ -24,8 +24,9 @@ void BotBrainNav_Print(const char *line);
 // Begins a map with world, which may be null, once its entities have spawned:
 // finds those of the world's brushes. The counts and the log start again. settings
 // gives the settings a game's log names, asked for as the log begins and at each
-// new round.
-void BotBrainNav_Start(bb_world *world, cse::botbrain_watch::LogPairs (*settings)());
+// new round. start gives, at the same times, the number that the server took from the
+// clock for the seeds of its bots, or 0 while they use none; the log names it once a map.
+void BotBrainNav_Start(bb_world *world, cse::botbrain_watch::LogPairs (*settings)(), uint32_t (*start)());
 // Ends the map, whose world must still be there: logs what the last round came to, also
 // what bots saw in it.
 void BotBrainNav_Stop();
@@ -70,8 +71,9 @@ uint32_t BotBrainNav_MovementFlags(CCSBot *bot, const BotBrainNavCommand &last);
 
 // Logs what a bot does about the hostages: fetch, rescue or none as its role
 // changes, talk and gives-up-talking beside one, waits and walks-on as it waits for
-// those that follow it.
-void BotBrainNav_Errand(CCSBot *bot, const char *what);
+// those that follow it. Also helps as it sets out to back up a teammate, whose entity
+// index is mate, and stops-helping.
+void BotBrainNav_Errand(CCSBot *bot, const char *what, int mate = 0);
 
 // Counts and logs how a move of the bot's route ended; ignores no event.
 void BotBrainNav_Event(CCSBot *bot, const bb_route_event &event);

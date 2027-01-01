@@ -11,6 +11,8 @@
 #include <tuple>
 #include <utility>
 
+#include "map/gaps.h"
+
 namespace cse::botbrain {
 
 namespace {
@@ -76,6 +78,8 @@ constexpr float LadderBelow = 24.0f;
 // ladder when a line to its middle ends this near it.
 constexpr float LadderFloorGap = 36.0f;
 constexpr float LadderSightSlack = 4.0f;
+// Where a route leads one that gets onto a ladder: this far before its box.
+constexpr float LadderMountInset = 12.0f;
 // Players climb ladders at most this fast (MAX_CLIMB_SPEED).
 constexpr float LadderSpeed = 200.0f;
 // Getting onto and off a ladder, and gathering for a jump, take a moment.
@@ -84,14 +88,21 @@ constexpr float JumpPrepareSeconds = 0.1f;
 constexpr float CrouchJumpExtraSeconds = 0.05f;
 constexpr float TeleportSeconds = 0.1f;
 // Friction doubles where the ground ahead lies deeper than this below a
-// ducked player's feet, and all but stops it: at the default speed it creeps
-// over such a ledge for about this long, slower players for longer.
+// ducked player's feet, and all but stops it: it hops off such a ledge, which
+// takes it this much longer than to walk and fall (0.58 s over 178 such drops
+// of 25 maps, by the simulated player). Where the height of the hop would make the
+// landing hurt it creeps over the edge, for about this long at the default speed and
+// slower players for longer.
 constexpr float LedgeDepth = 34.0f + DuckingHalfHeight;
+constexpr float LedgeHopSeconds = 0.6f;
 constexpr float LedgeCreepSeconds = 2.0f;
 // Of the places to hop from one area to another so many are tried, those with a
 // rise in steps of this from the least first.
 constexpr std::size_t HopCandidates = 3;
 constexpr float HopRiseStep = 4.0f;
+// The same for gaps and what they span. Trying those takes more frames.
+constexpr float GapSpanStep = 8.0f;
+constexpr int GapFrameShare = 4;
 // Whoever hops this near the line of a learned way gets in the way of one that comes
 // running up to that: more than two bodies side by side are wide.
 constexpr float HopWayDistance = 48.0f;
@@ -280,9 +291,15 @@ bool IsJump(NavMove move) {
     return IsHop(move) || move == NavMove::Gap;
 }
 
-// Whether a link is a hop that no simulated player landed.
+// Whether feet are behind a ladder, on the side it is not climbed on.
+bool IsBehind(const LadderShape &ladder, const Vec3 &feet) {
+    const Vec3 away = feet - (ladder.mins + ladder.maxs) * 0.5f;
+    return ladder.front != 0 && (ladder.FacesX() ? away.x : away.y) * static_cast<float>(ladder.front) <= 0.0f;
+}
+
+// Whether a link is a jump that no simulated player landed.
 bool IsUnfit(const NavLink &link) {
-    return IsHop(link.move) && link.seconds >= HopUnfitSeconds;
+    return IsJump(link.move) && link.seconds >= HopUnfitSeconds;
 }
 
 bool Standable(const Cell &cell) {
@@ -349,7 +366,10 @@ private:
     using NearBreakable = std::pair<int, int>;
 
     void FindHurts();
-    int LadderFront(const LadderShape &ladder) const;
+    int LadderRoom(const LadderShape &ladder, bool alongX, int side, float distance) const;
+    void FaceLadder(LadderShape &ladder) const;
+    float LadderLean(const LadderShape &ladder, int model) const;
+    bool GetsOn(const LadderShape &ladder, const Vec3 &feet) const;
     void FindFloors(int column, TraceMask mask, std::vector<Candidate> &floors) const;
     bool AddSample(int column, const Candidate &floor, TraceMask mask, const NavModels &needs = {});
     void FindMoves(int index, int direction, TraceMask mask, std::vector<Move> &moves) const;
@@ -1040,30 +1060,110 @@ void Generator::LinkGaps() {
     }
 }
 
-// The side of a ladder with room for a climber, who hangs beside its box; what
-// carries the ladder is on the other side.
-int Generator::LadderFront(const LadderShape &ladder) const {
-    // Between the climber's body and the box.
-    constexpr float Clearance = 1.0f;
-    const bool facesX = ladder.FacesX();
+// At how many heights a climber has room with its middle this far from a ladder's box, on a
+// side of it along an axis.
+int Generator::LadderRoom(const LadderShape &ladder, bool alongX, int side, float distance) const {
     const float low = ladder.mins.z + StandingHalfHeight;
     const float boxHeight = std::max(ladder.maxs.z - low, 0.0f);
     const int probes = LadderShape::Probes(boxHeight);
     const float spacing = std::max(LadderProbeSpacing, boxHeight / static_cast<float>(MaxLadderProbes - 1));
-    const float half = (facesX ? ladder.maxs.x - ladder.mins.x : ladder.maxs.y - ladder.mins.y) * 0.5f;
-    const float out = half + HullHalfWidth + Clearance;
-    int roomier = 0;
+    const float half = (alongX ? ladder.maxs.x - ladder.mins.x : ladder.maxs.y - ladder.mins.y) * 0.5f;
+    const float offset = static_cast<float>(side) * (half + distance);
+    int free = 0;
     for (int probe = 0; probe < probes; probe++) {
         const Vec3 place((ladder.mins.x + ladder.maxs.x) * 0.5f, (ladder.mins.y + ladder.maxs.y) * 0.5f,
             low + static_cast<float>(probe) * spacing);
-        for (const int side : { -1, 1 }) {
-            const float offset = static_cast<float>(side) * out;
-            const Vec3 beside = place + (facesX ? Vec3(offset, 0.0f, 0.0f) : Vec3(0.0f, offset, 0.0f));
-            roomier += m_map.Trace(beside, beside, Hull::Standing, TraceMask::Navigation).startSolid ? 0 : side;
+        const Vec3 beside = place + (alongX ? Vec3(offset, 0.0f, 0.0f) : Vec3(0.0f, offset, 0.0f));
+        free += m_map.Trace(beside, beside, Hull::Standing, TraceMask::Navigation).startSolid ? 0 : 1;
+    }
+
+    return free;
+}
+
+// Finds the side of a ladder with room for a climber, who hangs beside its box; what
+// carries the ladder is on the other side. The size of a square box does not tell its face:
+// that is where a climber has room to touch it, as walls may hide its other sides.
+void Generator::FaceLadder(LadderShape &ladder) const {
+    // Between the climber's body and the box.
+    constexpr float Clearance = 1.0f;
+    float distance = HullHalfWidth + Clearance;
+    if (ladder.IsSquare()) {
+        const auto most = [this, &ladder](bool alongX) {
+            return std::max(LadderRoom(ladder, alongX, -1, LadderMountInset),
+                LadderRoom(ladder, alongX, 1, LadderMountInset));
+        };
+        const int alongX = most(true);
+        const int alongY = most(false);
+        ladder.roomierX = alongX > alongY;
+        distance = std::max(alongX, alongY) > 0 ? LadderMountInset : distance;
+    }
+
+    const bool facesX = ladder.FacesX();
+    const int roomier = LadderRoom(ladder, facesX, 1, distance) - LadderRoom(ladder, facesX, -1, distance);
+    ladder.front = roomier > 0 ? 1 : (roomier < 0 ? -1 : 0);
+}
+
+// How much farther inside its box the front of a ladder is at the top than at the bottom: 0
+// for one without a front, and where something else is before it.
+float Generator::LadderLean(const LadderShape &ladder, int model) const {
+    // This far from the ends of the box, and before it.
+    static constexpr float Margin = 1.0f;
+    // Less comes from the rounding of upright ladders.
+    constexpr float LeastLean = 1.0f;
+    static constexpr float Unknown = -Margin;
+    const float boxHeight = ladder.maxs.z - ladder.mins.z - 2.0f * Margin;
+    if (ladder.front == 0 || boxHeight <= 0.0f) {
+        return 0.0f;
+    }
+
+    const bool facesX = ladder.FacesX();
+    const Vec3 middle = (ladder.mins + ladder.maxs) * 0.5f;
+    const Vec3 out = (facesX ? Vec3(1.0f, 0.0f, 0.0f) : Vec3(0.0f, 1.0f, 0.0f)) * static_cast<float>(ladder.front);
+    const float half = (facesX ? ladder.maxs.x - ladder.mins.x : ladder.maxs.y - ladder.mins.y) * 0.5f;
+    const ExtraBrush brush { model, Vec3() };
+    // How far inside the box the face is at a height, or Unknown.
+    const auto depthAt = [&](float z) {
+        const Vec3 start = Vec3(middle.x, middle.y, z) + out * (half + Margin);
+        const Vec3 end = start - out * (2.0f * (half + Margin));
+        const TraceResult face = m_map.Trace(start, end, Hull::Point, TraceMask::Navigation, &brush);
+        const TraceResult other = m_map.Trace(start, end, Hull::Point, TraceMask::Navigation);
+        const bool found = !face.startSolid && face.fraction < other.fraction;
+        return found ? face.fraction * 2.0f * (half + Margin) - Margin : Unknown;
+    };
+    const float low = depthAt(ladder.mins.z + Margin);
+    const float high = depthAt(ladder.maxs.z - Margin);
+    const float lean = high - low;
+    return low <= Unknown || high <= Unknown || lean < LeastLean ? 0.0f : lean;
+}
+
+// Whether a player at feet, not behind a ladder, gets to touch it.
+bool Generator::GetsOn(const LadderShape &ladder, const Vec3 &feet) const {
+    // A body has to overlap the box; one that only leans against what is before it does not.
+    constexpr float Overlap = 0.5f;
+    constexpr float LadderStep = 18.0f;
+    const Vec3 middle = (ladder.mins + ladder.maxs) * 0.5f;
+    const Vec3 half = (ladder.maxs - ladder.mins) * 0.5f;
+    const bool facesX = ladder.FacesX();
+    const float outward = facesX ? feet.x - middle.x : feet.y - middle.y;
+    const float side = outward < 0.0f ? -1.0f : 1.0f;
+    const Vec3 nearest(std::clamp(feet.x, ladder.mins.x, ladder.maxs.x),
+        std::clamp(feet.y, ladder.mins.y, ladder.maxs.y), feet.z);
+    const Vec3 before = facesX ? Vec3(middle.x + side * (half.x + LadderMountInset), middle.y, feet.z)
+                               : Vec3(middle.x, middle.y + side * (half.y + LadderMountInset), feet.z);
+    for (const Vec3 &place : { nearest, before }) {
+        for (const float up : { DuckingHalfHeight, DuckingHalfHeight + LadderStep }) {
+            const Vec3 lift(0.0f, 0.0f, up);
+            const TraceResult move = m_map.Trace(feet + lift, place + lift, Hull::Ducking, TraceMask::Navigation);
+            const Vec3 away = move.end - middle;
+            if (!move.startSolid && std::fabs(away.x) <= half.x + HullHalfWidth - Overlap
+                && std::fabs(away.y) <= half.y + HullHalfWidth - Overlap
+                && std::fabs(away.z) <= half.z + DuckingHalfHeight - Overlap) {
+                return true;
+            }
         }
     }
 
-    return roomier > 0 ? 1 : (roomier < 0 ? -1 : 0);
+    return false;
 }
 
 void Generator::FindLadders() {
@@ -1086,7 +1186,8 @@ void Generator::FindLadders() {
             continue;
         }
 
-        ladder.front = LadderFront(ladder);
+        FaceLadder(ladder);
+        ladder.lean = LadderLean(ladder, entity.BrushModel());
         ladders.push_back(ladder);
     }
 }
@@ -1098,7 +1199,7 @@ void Generator::LinkLadders() {
         const Vec3 middle((mins.x + maxs.x) * 0.5f, (mins.y + maxs.y) * 0.5f, 0.0f);
 
         // Samples by the ladder, from below its bottom to above its top, that
-        // see it.
+        // see it or get onto it; below its top not those behind it.
         std::vector<int> nearby;
         // Kept within the grid and one cell around it; no sample is outside.
         const auto cellAt = [this](float position, float start, int count) {
@@ -1122,13 +1223,19 @@ void Generator::LinkLadders() {
                         continue;
                     }
 
+                    const bool below = cell.feet.z < maxs.z - LadderFloorGap;
+                    if (below && IsBehind(ladders[record], cell.feet)) {
+                        continue;
+                    }
+
                     const Vec3 eye = cell.feet + Vec3(0.0f, 0.0f, StandingHalfHeight);
                     // A climber's origin rises above the ladder's top by
                     // half a player before stepping off.
                     const float rungZ = std::clamp(eye.z, mins.z, maxs.z + StandingHalfHeight);
                     const Vec3 rung(middle.x, middle.y, rungZ);
                     const TraceResult sight = m_map.Trace(eye, rung, Hull::Point, TraceMask::Navigation);
-                    if (!sight.startSolid && Length(sight.end - rung) <= LadderSightSlack) {
+                    if ((!sight.startSolid && Length(sight.end - rung) <= LadderSightSlack)
+                        || (below && GetsOn(ladders[record], cell.feet))) {
                         nearby.push_back(index);
                     }
                 }
@@ -1499,11 +1606,62 @@ struct Portal {
     Vec3 right;
 };
 
+float HalfHeight(Hull body) {
+    return body == Hull::Ducking ? DuckingHalfHeight : StandingHalfHeight;
+}
+
+// Whether a body on its way from start to end comes near a breakable.
+bool ComesNear(const Vec3 &start, const Vec3 &end, Hull body, const Breakable &breakable) {
+    // More than a trace asks for, so that this leaves out nothing which one would meet.
+    constexpr float Slack = 1.0f;
+    const Vec3 reach(HullHalfWidth + Slack, HullHalfWidth + Slack, HalfHeight(body) + Slack);
+    for (int axis = 0; axis < 3; axis++) {
+        if (std::max(start[axis], end[axis]) + reach[axis] < breakable.mins[axis]
+            || std::min(start[axis], end[axis]) - reach[axis] > breakable.maxs[axis]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// Moves a body through a map in which some of what players can break may be gone.
+TraceResult TraceBody(const Bsp &map, const Vec3 &start, const Vec3 &end, Hull body, const NavBrushes *brushes) {
+    const TraceResult whole = map.Trace(start, end, body, TraceMask::Navigation);
+    if (brushes == nullptr || !brushes->AnyGone() || (!whole.startSolid && whole.fraction >= 1.0f)) {
+        return whole;
+    }
+
+    // Every trace goes through the whole map, which may have a hundred breakables: only those
+    // by the way are tried.
+    TraceResult nearest = map.Trace(start, end, body, TraceMask::Broken);
+    for (const Breakable &breakable : map.Breakables()) {
+        if (!ComesNear(start, end, body, breakable) || brushes->Gone(breakable.model)) {
+            continue;
+        }
+
+        const ExtraBrush still { breakable.model, Vec3() };
+        const TraceResult trace = map.Trace(start, end, body, TraceMask::Broken, &still);
+        if (trace.startSolid || trace.fraction < nearest.fraction) {
+            nearest = trace;
+        }
+    }
+
+    return nearest;
+}
+
+// A point of a tight walk, and the portal it lies on.
+struct Corner {
+    Vec3 point;
+    std::size_t portal = 0;
+};
+
 // Pulls a walk from one point to another through portals tight (the simple
-// stupid funnel algorithm), adding the corners and the end to points.
-void Funnel(const Vec3 &from, const Vec3 &to, std::vector<Portal> &portals, std::vector<NavWaypoint> &points) {
+// stupid funnel algorithm). Returns its corners, with both ends.
+std::vector<Corner> Funnel(const Vec3 &from, const Vec3 &to, std::vector<Portal> portals) {
     portals.insert(portals.begin(), Portal { from, from });
     portals.push_back(Portal { to, to });
+    std::vector<Corner> corners = { { from, 0 } };
     Vec3 apex = from;
     Vec3 left = from;
     Vec3 right = from;
@@ -1521,7 +1679,7 @@ void Funnel(const Vec3 &from, const Vec3 &to, std::vector<Portal> &portals, std:
             } else {
                 apex = left;
                 apexIndex = leftIndex;
-                points.push_back({ apex, NavMove::Walk, NavKey(), {} });
+                corners.push_back({ apex, apexIndex });
                 left = apex;
                 right = apex;
                 leftIndex = apexIndex;
@@ -1538,7 +1696,7 @@ void Funnel(const Vec3 &from, const Vec3 &to, std::vector<Portal> &portals, std:
             } else {
                 apex = right;
                 apexIndex = rightIndex;
-                points.push_back({ apex, NavMove::Walk, NavKey(), {} });
+                corners.push_back({ apex, apexIndex });
                 left = apex;
                 right = apex;
                 leftIndex = apexIndex;
@@ -1549,11 +1707,129 @@ void Funnel(const Vec3 &from, const Vec3 &to, std::vector<Portal> &portals, std:
         }
     }
 
-    if (points.empty() || !SamePlace(points.back().point, to) || points.back().point.z != to.z) {
-        points.push_back({ to, NavMove::Walk, NavKey(), {} });
+    if (corners.size() == 1 || !SamePlace(corners.back().point, to) || corners.back().point.z != to.z) {
+        corners.push_back({ to, portals.size() - 1 });
     }
 
-    portals.clear();
+    return corners;
+}
+
+// Finds the least step aside that takes a straight walk past what it runs into: a place from
+// which it goes on for a while, or to its end. For the edge of a wall that the walk grazes.
+bool Dodge(const Bsp &map, const NavBrushes *brushes, const Vec3 &from, const Vec3 &to, Vec3 &place) {
+    constexpr float LeastAside = 8.0f;
+    constexpr float MostAside = 40.0f;
+    constexpr float GoesOn = 64.0f;
+    const Vec3 way(to.x - from.x, to.y - from.y, 0.0f);
+    const float length = Length2D(way);
+    Vec3 stop;
+    if (!(length > 0.0f) || WalksStraight(map, from, to, length, stop, brushes)) {
+        return false;
+    }
+
+    const Vec3 ahead = way * (1.0f / length);
+    const Vec3 aside(-ahead.y, ahead.x, 0.0f);
+    for (float off = LeastAside; off <= MostAside; off += LeastAside) {
+        for (const float on : { HullHalfWidth, 2.0f * HullHalfWidth, 0.0f }) {
+            for (const float side : { off, -off }) {
+                const Vec3 aim = stop + ahead * on + aside * side;
+                Vec3 end;
+                if (Dot(aim - from, ahead) < length && WalksStraight(map, from, aim, length, place, brushes)
+                    && WalksStraight(map, place, to, GoesOn, end, brushes)) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    return false;
+}
+
+// Goes round what a straight walk between two corners runs into: by the ends of the links
+// between them, which players walked when the graph was made, leaving out those it can.
+void Detour(const Bsp &map, const NavBrushes *brushes, const Corner &from, const Corner &to,
+    const std::vector<const NavStep *> &walks, std::vector<Corner> &corners) {
+    constexpr int MostDodges = 4;
+    std::vector<Corner> dodges;
+    Vec3 last = from.point;
+    for (int count = 0; count < MostDodges; count++) {
+        Vec3 place;
+        if (!Dodge(map, brushes, last, to.point, place)) {
+            break;
+        }
+
+        dodges.push_back({ place, to.portal });
+        last = place;
+        if (IsWalkClear(map, last, to.point, brushes)) {
+            corners.insert(corners.end(), dodges.begin(), dodges.end());
+            corners.push_back(to);
+            return;
+        }
+    }
+
+    // The portal of a walk is one on from its place among them.
+    std::vector<Corner> places;
+    for (std::size_t portal = std::max<std::size_t>(from.portal, 1); portal <= std::min(to.portal, walks.size());
+         portal++) {
+        const NavStep &walk = *walks[portal - 1];
+        if (portal != from.portal) {
+            places.push_back({ walk.from, portal });
+        }
+
+        if (portal != to.portal) {
+            places.push_back({ walk.to, portal });
+        }
+    }
+
+    places.push_back(to);
+    Vec3 at = from.point;
+    for (std::size_t next = 0; next < places.size();) {
+        std::size_t farthest = next;
+        while (farthest + 1 < places.size() && IsWalkClear(map, at, places[farthest + 1].point, brushes)) {
+            farthest++;
+        }
+
+        corners.push_back(places[farthest]);
+        at = places[farthest].point;
+        next = farthest + 1;
+    }
+}
+
+// Adds the corners and the end of a tight walk from one point to another to points.
+void AddWalk(const Vec3 &from, const Vec3 &to, std::vector<const NavStep *> &walks, const Bsp *map,
+    const NavBrushes *brushes, std::vector<NavWaypoint> &points) {
+    std::vector<Portal> portals;
+    for (const NavStep *walk : walks) {
+        // Sides as seen crossing from the link's start to its end.
+        const Vec3 across = walk->to - walk->from;
+        const Vec3 middle = (walk->edgeA + walk->edgeB) * 0.5f;
+        const bool aLeft = Turn(Vec3(), across, walk->edgeA - middle) > 0.0f;
+        portals.push_back(aLeft ? Portal { walk->edgeA, walk->edgeB } : Portal { walk->edgeB, walk->edgeA });
+    }
+
+    std::vector<Corner> corners = Funnel(from, to, std::move(portals));
+    if (map != nullptr && !walks.empty()) {
+        std::vector<Corner> clear = { corners.front() };
+        for (std::size_t index = 1; index < corners.size(); index++) {
+            if (IsWalkClear(*map, corners[index - 1].point, corners[index].point, brushes)) {
+                clear.push_back(corners[index]);
+            } else {
+                Detour(*map, brushes, corners[index - 1], corners[index], walks, clear);
+            }
+        }
+
+        corners = std::move(clear);
+    }
+
+    const bool isThere = corners.size() == 2 && SamePlace(points.back().point, to)
+        && points.back().point.z == to.z;
+    if (!isThere) {
+        for (std::size_t index = 1; index < corners.size(); index++) {
+            points.push_back({ corners[index].point, NavMove::Walk, NavKey(), {} });
+        }
+    }
+
+    walks.clear();
 }
 
 // Which of the sample links between two areas a hop takes, and what became of the
@@ -1570,7 +1846,8 @@ class HopTester {
 public:
     HopTester(const Bsp &map, const NavBuildParams &params)
         : m_map(map), m_ways(params.ways), m_params(params.movement),
-          m_framesLeft(std::max(params.hopFrameBudget, 0)), m_ability(NavAbility::From(MovementParams())),
+          m_framesLeft(std::max(params.hopFrameBudget, 0)), m_gapFramesLeft(m_framesLeft * GapFrameShare),
+          m_ability(NavAbility::From(MovementParams())),
           m_usual(IsUsual(m_params.gravity, MovementParams().gravity)
               && IsUsual(m_params.jumpSpeed, MovementParams().jumpSpeed)) {
     }
@@ -1619,6 +1896,47 @@ public:
         return m_framesLeft > 0;
     }
 
+    // The same for gaps, of which candidates that land from every start are not known
+    // before: those that ask for the shortest leaps first, then those by the middle.
+    bool ChooseGap(const CellLink *first, const CellLink *last, const CellLink &usual, HopChoice &choice) {
+        if (!m_usual || NamesAny(usual.breaks) || !IsGapInReach(usual)) {
+            return false;
+        }
+
+        Vec3 middle;
+        for (const CellLink *link = first; link != last; link++) {
+            middle = middle + link->toFeet * (1.0f / static_cast<float>(last - first));
+        }
+
+        m_candidates.clear();
+        for (const CellLink *link = first; link != last; link++) {
+            if (IsGapInReach(*link)) {
+                m_candidates.push_back({ std::floor((link->span - usual.span) / GapSpanStep), IsInAnyWay(*link), false,
+                    Length2D(link->toFeet - middle), link });
+            }
+        }
+
+        std::stable_sort(m_candidates.begin(), m_candidates.end(), [](const Candidate &left, const Candidate &right) {
+            return std::tie(left.riseStep, left.inWay, left.away)
+                < std::tie(right.riseStep, right.inWay, right.away);
+        });
+        choice = HopChoice();
+        choice.link = usual;
+        const std::size_t count = std::min(m_candidates.size(), HopCandidates);
+        for (std::size_t index = 0; index < count && choice.share < 1.0f; index++) {
+            const CellLink &link = *m_candidates[index].link;
+            float seconds = 0.0f;
+            const float share = TestGap(m_map, link.fromFeet, link.toFeet, m_params, seconds, m_gapFramesLeft);
+            if (share > choice.share) {
+                choice.link = link;
+                choice.seconds = seconds;
+                choice.share = share;
+            }
+        }
+
+        return m_gapFramesLeft > 0;
+    }
+
     int FramesLeft() const {
         return m_framesLeft;
     }
@@ -1643,6 +1961,12 @@ private:
         return link.rise <= m_ability.JumpRise() + duck;
     }
 
+    bool IsGapInReach(const CellLink &link) const {
+        const float air = ArcSeconds(m_ability, link.fall - link.rise);
+        return air > 0.0f && link.fall <= m_ability.maxFall && link.span <= m_ability.runSpeed * air
+            && link.rise <= m_ability.JumpRise() + DuckLift;
+    }
+
     // Keeps the start of a sample link that more players land from than choice.
     void Try(const CellLink &link, HopChoice &choice) {
         for (const HopStart start : { HopStart::RunUp, HopStart::AtWall, HopStart::ShortRunUp }) {
@@ -1664,6 +1988,7 @@ private:
     const std::vector<NavWay> &m_ways;
     MovementParams m_params;
     int m_framesLeft = 0;
+    int m_gapFramesLeft = 0;
     NavAbility m_ability;
     bool m_usual = false;
     std::vector<Candidate> m_candidates;
@@ -1692,6 +2017,107 @@ void Reach(const std::vector<int> &areas, std::vector<std::uint8_t> &reached, co
 }
 
 } // namespace
+
+WalkStop WalkStraight(const Bsp &map, const Vec3 &feet, const Vec3 &place, float most, Hull body, Vec3 &end,
+    const NavBrushes *brushes) {
+    // As far apart as the samples of the ground, so that a step is no higher than one there.
+    constexpr float Piece = 16.0f;
+    // On steep stairs two steps may be nearer to each other.
+    constexpr int PieceParts = 4;
+    // One that jumps or falls comes down first.
+    constexpr float LandingReach = 72.0f;
+    // Ways run along walls where a body just fits, and bodies touch those. Static, or MSVC wants it captured below.
+    static constexpr float Graze = 1.0f;
+    // Farther apart than two places of a map, whose bounds are 16-bit numbers.
+    constexpr float LongestWalk = 65536.0f;
+    const float step = MovementParams().stepSize;
+    const Vec3 half(0.0f, 0.0f, HalfHeight(body));
+    const Vec3 lift(0.0f, 0.0f, step);
+    end = feet;
+    // The middle between two steps is a little inside the higher one.
+    Vec3 at = feet + half + Vec3(0.0f, 0.0f, RestHeight);
+    const Vec3 bottom = at - Vec3(0.0f, 0.0f, LandingReach);
+    TraceResult ground = TraceBody(map, at + lift, bottom, body, brushes);
+    if (ground.startSolid) {
+        ground = TraceBody(map, at, bottom, body, brushes);
+    }
+
+    if (ground.startSolid || ground.fraction >= 1.0f) {
+        return ground.startSolid ? WalkStop::Wall : WalkStop::Ledge;
+    }
+
+    at = ground.end;
+    const Vec3 way(place.x - feet.x, place.y - feet.y, 0.0f);
+    const float length = Length2D(way);
+    if (!std::isfinite(length)) {
+        return WalkStop::Ledge;
+    }
+
+    const float wanted = std::min(length, most);
+    const float reach = std::min(wanted, LongestWalk);
+    // Moves it on to a place this far along its way, if nothing is in the way there.
+    const auto move = [&](float gone) {
+        const Vec3 next = feet + way * (gone / length);
+        // One that stands against a wall slides along it.
+        const auto crosses = [&map, &next, body, brushes](const Vec3 &from, Vec3 &across) {
+            across = Vec3(next.x, next.y, from.z);
+            const TraceResult straight = TraceBody(map, from, across, body, brushes);
+            if (!straight.startSolid && straight.fraction >= 1.0f) {
+                return true;
+            }
+
+            const Vec3 off = Vec3(straight.normal.x, straight.normal.y, 0.0f) * Graze;
+            across = across + off;
+            const TraceResult slide = TraceBody(map, straight.end + off, across, body, brushes);
+            return !straight.startSolid && !slide.startSolid && slide.fraction >= 1.0f;
+        };
+        Vec3 across;
+        if (!crosses(at, across)) {
+            const TraceResult raised = TraceBody(map, at, at + lift, body, brushes);
+            if (raised.startSolid || !crosses(raised.end, across)) {
+                return WalkStop::Wall;
+            }
+        }
+
+        const Vec3 below(across.x, across.y, at.z - step - LandTolerance);
+        const TraceResult settle = TraceBody(map, across, below, body, brushes);
+        if (settle.startSolid || settle.fraction >= 1.0f || settle.normal.z < MinGroundNormal) {
+            return settle.startSolid ? WalkStop::Wall : WalkStop::Ledge;
+        }
+
+        at = settle.end;
+        end = at - half;
+        return WalkStop::Nothing;
+    };
+    for (float gone = 0.0f; gone < reach;) {
+        const float from = gone;
+        gone = std::min(gone + Piece, reach);
+        if (move(gone) == WalkStop::Nothing) {
+            continue;
+        }
+
+        for (int part = 1; part <= PieceParts; part++) {
+            const float share = static_cast<float>(part) / static_cast<float>(PieceParts);
+            const WalkStop stop = move(from + (gone - from) * share);
+            if (stop != WalkStop::Nothing) {
+                return stop;
+            }
+        }
+    }
+
+    return reach >= wanted ? WalkStop::Nothing : WalkStop::Ledge;
+}
+
+bool WalksStraight(const Bsp &map, const Vec3 &feet, const Vec3 &place, float most, Vec3 &end,
+    const NavBrushes *brushes) {
+    return WalkStraight(map, feet, place, most, Hull::Ducking, end, brushes) == WalkStop::Nothing;
+}
+
+bool IsWalkClear(const Bsp &map, const Vec3 &feet, const Vec3 &place, const NavBrushes *brushes) {
+    Vec3 end;
+    return WalksStraight(map, feet, place, std::numeric_limits<float>::infinity(), end, brushes)
+        && std::fabs(end.z - place.z) <= MovementParams().stepSize;
+}
 
 const char *MoveName(NavMove move) {
     static constexpr const char *Names[] = { "walk", "crouch", "drop", "jump", "crouchjump", "gap", "ladder", "way",
@@ -1819,11 +2245,18 @@ float NavGraph::LinkSeconds(const NavLink &link, const NavAbility &ability) {
 }
 
 float NavGraph::LinkSecondsFrom(const NavNode &node, const NavLink &link, const NavAbility &ability) {
-    // A drop off crouch-only ground begins with a creep over the ledge.
-    const bool creeps = link.move == NavMove::Drop && (node.flags & NavCrouchOnly) != 0 && link.fall > LedgeDepth;
-    const float creep =
-        creeps ? LedgeCreepSeconds * MovementParams().maxSpeed / std::max(ability.walkSpeed, 1.0f) : 0.0f;
-    return LinkSeconds(link, ability) + creep;
+    // A drop off crouch-only ground begins with a hop off the ledge, or a creep over it.
+    const float seconds = LinkSeconds(link, ability);
+    if (link.move != NavMove::Drop || (node.flags & NavCrouchOnly) == 0 || !(link.fall > LedgeDepth)) {
+        return seconds;
+    }
+
+    MovementParams params;
+    params.gravity = ability.gravity;
+    params.jumpSpeed = ability.jumpSpeed;
+    const bool hops = link.fall + params.JumpHeight() <= ability.maxFall;
+    const float creep = LedgeCreepSeconds * params.maxSpeed / std::max(ability.walkSpeed, 1.0f);
+    return seconds + (hops ? LedgeHopSeconds : creep);
 }
 
 float NavGraph::RestSeconds(const NavLink &link, const NavAbility &ability) {
@@ -2137,7 +2570,9 @@ void NavGraph::Build(const Bsp &map, const NavBuildParams &params) {
             hop.link.move = move;
             hop.seconds += CrouchJumpExtraSeconds;
             tried = true;
-        } else if (hops.Choose(crossing.data() + begin, crossing.data() + end, crossing[chosen], diagonal, hop)) {
+        } else if (move == NavMove::Gap
+                ? hops.ChooseGap(crossing.data() + begin, crossing.data() + end, crossing[chosen], hop)
+                : hops.Choose(crossing.data() + begin, crossing.data() + end, crossing[chosen], diagonal, hop)) {
             tried = true;
             int &count = hop.share >= 1.0f ? m_hopCounts.always
                                            : (hop.share > 0.0f ? m_hopCounts.sometimes : m_hopCounts.never);
@@ -2886,10 +3321,10 @@ bool NavGraph::FindPath(const Vec3 &start, const Vec3 &goal, const NavAbility &a
 }
 
 void NavGraph::Smooth(const Vec3 &start, const Vec3 &goal, const std::vector<NavStep> &path,
-    std::vector<NavWaypoint> &points) {
+    std::vector<NavWaypoint> &points, const Bsp *map, const NavBrushes *brushes) {
     points.clear();
     points.push_back({ start, NavMove::Walk, NavKey(), {} });
-    std::vector<Portal> portals;
+    std::vector<const NavStep *> walks;
     Vec3 from = start;
     // What earlier steps broke; the way through a thick brush is several
     // steps long.
@@ -2904,20 +3339,16 @@ void NavGraph::Smooth(const Vec3 &start, const Vec3 &goal, const std::vector<Nav
         }
 
         if (breaks || (step.move != NavMove::Walk && step.move != NavMove::Crouch)) {
-            Funnel(from, step.from, portals, points);
+            AddWalk(from, step.from, walks, map, brushes, points);
             points.push_back({ step.to, step.move, step.key, step.breaks });
             from = step.to;
             continue;
         }
 
-        // Sides as seen crossing from the link's start to its end.
-        const Vec3 across = step.to - step.from;
-        const Vec3 middle = (step.edgeA + step.edgeB) * 0.5f;
-        const bool aLeft = Turn(Vec3(), across, step.edgeA - middle) > 0.0f;
-        portals.push_back(aLeft ? Portal { step.edgeA, step.edgeB } : Portal { step.edgeB, step.edgeA });
+        walks.push_back(&step);
     }
 
-    Funnel(from, goal, portals, points);
+    AddWalk(from, goal, walks, map, brushes, points);
 }
 
 void NavGraph::TimesTo(int goalArea, const NavAbility &ability, std::vector<float> &seconds) const {

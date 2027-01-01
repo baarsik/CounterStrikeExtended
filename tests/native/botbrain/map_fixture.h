@@ -267,7 +267,7 @@ inline std::vector<std::uint8_t> RoomMap(NodeLinks links = NodeLinks::Tree, cons
 
 // A box standing on the floor, east of the pillar, turned about its middle by
 // some radians. Its top may rise by so much a unit along the axes; top is its
-// height in the middle.
+// height in the middle. With a cut nothing of it is higher than that.
 struct TestBox {
     float x0;
     float y0;
@@ -277,6 +277,7 @@ struct TestBox {
     float turn = 0.0f;
     float slopeX = 0.0f;
     float slopeY = 0.0f;
+    float cut = 0.0f;
 };
 
 // Appends a box grown to the sides and up by a hull: `inside` within it and
@@ -311,6 +312,10 @@ inline int AddBox(MapBuilder &builder, std::vector<TestNode> &nodes, const TestB
         return first;
     }
 
+    if (box.cut != 0.0f) {
+        nodes.push_back({ builder.Plane(2, box.cut + lift), outside, static_cast<int>(nodes.size()) + 1 });
+    }
+
     // The hull touches a slope with a corner of its bottom.
     const float middleX = (box.x0 + box.x1) * 0.5f;
     const float middleY = (box.y0 + box.y1) * 0.5f;
@@ -326,7 +331,8 @@ inline int AddBox(MapBuilder &builder, std::vector<TestNode> &nodes, const TestB
 // A brush entity: a box from lo to hi. keys are further lines of the entity,
 // each as "\"health\" \"20\"\n". With a gap the box is open in the middle, that
 // wide along the y axis, and its bounds stay those of the whole. With parts it is
-// solid only in those boxes, as a cage is.
+// solid only in those boxes, as a cage is. With a lean its east side is that much farther
+// west at the top than at the bottom, as that of a ladder can be.
 struct TestPart {
     float lo[3];
     float hi[3];
@@ -339,6 +345,7 @@ struct TestBrush {
     std::string keys;
     float gap = 0.0f;
     std::vector<TestPart> parts = {};
+    float lean = 0.0f;
 };
 
 // Appends a brush model's box, grown to the sides and up and down by a hull:
@@ -349,7 +356,20 @@ inline int AddWholeBrush(MapBuilder &builder, std::vector<TestNode> &nodes, cons
     for (int axis = 0; axis < 3; axis++) {
         const float margin = axis == 2 ? lift : grow;
         const int node = static_cast<int>(nodes.size());
-        nodes.push_back({ builder.Plane(axis, brush.hi[axis] + margin), outside, node + 1 });
+        int high = 0;
+        if (axis == 0 && brush.lean > 0.0f) {
+            // Grown to the side only, as in the maps: a standing hull at the foot of the
+            // ladder on de_inferno touches it 4.5 units later than its box.
+            const float height = brush.hi[2] - brush.lo[2];
+            const float length = std::sqrt(height * height + brush.lean * brush.lean);
+            const float x = height / length;
+            const float z = brush.lean / length;
+            high = builder.SlopedPlane(x, 0.0f, z, brush.hi[0] * x + brush.lo[2] * z + grow * x);
+        } else {
+            high = builder.Plane(axis, brush.hi[axis] + margin);
+        }
+
+        nodes.push_back({ high, outside, node + 1 });
         nodes.push_back({ builder.Plane(axis, brush.lo[axis] - margin), axis == 2 ? inside : node + 2, outside });
     }
 
@@ -402,10 +422,11 @@ inline std::vector<std::uint8_t> BoxesMap(const std::vector<TestBox> &boxes, con
     constexpr int RoomNodes = 10;
     constexpr int BoxNodes = 5;
     // A room's boxes follow its ten nodes, each box's outside leading to the
-    // next box.
+    // next box. A cut takes one node more.
     const auto addBoxes = [&](std::vector<TestNode> &tree, float grow, float lift, int solid, int empty) {
         for (std::size_t index = 0; index < boxes.size(); index++) {
-            const int next = index + 1 < boxes.size() ? static_cast<int>(tree.size()) + BoxNodes : empty;
+            const int size = BoxNodes + (boxes[index].cut != 0.0f ? 1 : 0);
+            const int next = index + 1 < boxes.size() ? static_cast<int>(tree.size()) + size : empty;
             AddBox(builder, tree, boxes[index], grow, lift, solid, next);
         }
     };

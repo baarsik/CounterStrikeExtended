@@ -30,7 +30,10 @@ the server does when the first update gives no way, and is slow for no more than
 moment where it has to turn round. From places around the takeoff, standing and running, nothing throws it up or lets it
 fall on the way down, a corner does not hold it and a narrow ledge does, and of two
 places as near to a ladder every platform takes the same; it fails at
-once where it is cut off from the ladder, and leaves the exit with a level view. They
+once where it is cut off from the ladder, and leaves the exit with a level view. A ladder that leans away from
+its climbers, as on de_inferno, is touched only inside its box, by the game's rule
+and by `ladder_climber.h`: a bot that looks elsewhere gets onto it and up it. A free-standing upright ladder is
+climbed from behind too. They
 also cover which ladders the graph lists and on which side each is climbed. Further
 checks cover paths with delayed links, how a route reports moves that landed or
 failed and what it then avoids, that it starts afresh in a new round or when its
@@ -88,6 +91,24 @@ way back take.
 A player whom hostages follow goes up steps rather than by a crouch jump or a ladder,
 takes those where there is no other way, still jumps onto a low box, and its route plans
 anew when hostages begin or cease to follow.
+
+Between turned walls no way cuts a corner, and a player that is led along it is on
+time.
+
+Players that see where their way leads up to 0.12 s late run along a wall to a doorway in it and
+get through. One that stands before a step with a face a little off upright, which holds it there, runs up
+for it, and one that comes running is led straight on. One that is put back down each time it gets up a ledge takes the stairs then,
+but where the ledge is the only way it keeps that. One that runs behind another as fast as
+itself is still led round corners.
+Straight walks end for places far off and for ones that are no numbers, and one in a map of many
+breakables, of which one is gone, costs no more than a few traces.
+
+A gap that takes a run-up is crossed from anywhere near its takeoff, and not tried where
+there is no room to run, unless a jump from a stand does it, as down from a sill. Legs
+that are tired from a jump rest before one that needs them.
+
+Ducked, a player hops off a high ledge and over the edge above a ladder instead of
+creeping, but creeps where the height of the hop would make the landing hurt.
 
 Learned ways are checked over a gap that lies in none of the generator's
 directions: without the way nothing leads over it, with it a simulated player
@@ -223,7 +244,8 @@ rules had to go by, and checks that the coordinator is heard though the recordin
 an enemy out, and that recording the rollout changes nothing. The synthetic map and navigation
 builders live in `map_fixture.h`.
 
-`features_tests` also asks for replays whose output or rollout is each file the replay
+`features_tests` also has a coordinator go by where its bots went: it sends a bot on the way it runs, lets
+one that stood stay, and leaves people and a coordinator without the numbers as they were. It asks for replays whose output or rollout is each file the replay
 reads, spelled otherwise and over links, or the other output: all are refused with every
 file left as it was. `output_check_tests` checks the comparison of paths behind that, for
 files that are there and that are not.
@@ -280,6 +302,24 @@ two from both sides, from when in a round on, that nobody pays with an enemy in 
 part of the adapter that can move a bot whether it pays, and what counts as an opening, turned
 16 ways.
 
+`blocked_tests` compiles `src/cstrike/regamedll/bot_brain_blocked.cpp`, which tells when a bot that
+plays a version 2 model holds movement keys and gets nowhere, and which keys free it. It checks how long
+that takes for each set of keys, that a bot which gets on, stands without keys or climbs is left
+alone, that a short release does not start the count again and a long one does, the order of the
+directions tried with and without a way, and that its own keys count again once it is free.
+
+`turn_network_tests` checks version 2 models: logits against `turn_table.h`, which
+`make_turn_table.py` writes with the arithmetic of `tools/botbrain_turns.py`, to 4 decimals, with and
+without speeds and sums of past turns, and with places told by a table and by their shape; files cut
+short or with any wrong size, number or trailing bytes, which are refused; decisions at 60, 100, 500 and
+1000 frames a second; and that a bot holds the turn and keys drawn, with its past turns forgotten
+after a gap or a death but not when a server is late; and that a bot is told the turn that was
+really made and the keys that were really held where the game ran another command than its own, but not
+of a view that the game set. It checks what a table of places says around the crosshair, standing and running, which
+such files are refused, that only a world with one for its own map goes by it, and that a bot
+keeps one row of habits for a life and draws another for the next. Its argument is a folder for the files it writes. Run `make_turn_table.py` again when the
+network's inputs change.
+
 `command_clock_tests` compiles `src/cstrike/regamedll/bot_brain_clock.cpp`, which makes up for
 the part of a millisecond that the game drops from each command of a learned bot. It checks
 that 10,000 commands 5 to 30 ms apart, on maps that run for up to 60 hours, last as long as the
@@ -291,7 +331,8 @@ an attack may hit a hostage. It checks shots at one, past one on each side, near
 over one's head and with the back to one, one that stands before or behind the player hit
 first, and that it holds back whatever a slash with a knife would hit. For every weapon
 it checks a hostage right behind that player: in danger from the rounds that go through
-the player, up to the distance at which they no longer do, unless they hit a shield.
+the player, up to the distance at which they no longer do, unless they hit a shield. It also
+checks when a teammate in the way holds back a shot or a slash.
 
 `bot_type_tests` compiles `src/cstrike/regamedll/bbot_type.cpp`, which tells which bot plays
 and whether one may join, without GameDLL code. It checks how the setting is read, that a
@@ -303,6 +344,23 @@ that. Every refusal that lasts must have a reason that names what is missing and
 chat line, and nothing else may have one. For a `.nav` that does not fit the map the reason
 says to delete it.
 
+`stops_tests` checks where learned bots stop: how open each place of a small grid is, the factors for each age
+of the round, that broken files and those of another map are refused, how much more or less often keys drawn from
+even odds end in a stand or end one, and bots that play in the room. With factors of 1, with the setting off, with
+one of the two files, in a round of unknown age and on a map loaded anew they send the same commands as without
+any of it, to the bit. The rule stays out of the first 10 s, and off ladders, grenades, moves of the host's,
+places nobody was at and enemies the bot knows of. It comes back after a move of the host's, once an enemy is dead
+and 5 s after the bot lost sight of one.
+
+`keeps_way_tests` checks bots that keep to their way: that of keys drawn many times each pair has the odds it had
+times its factor, for ways ahead, behind and to the side, at another temperature and together with the stops' factors;
+that the view and the buttons are drawn as before; and that a learner is told what the keys were drawn from. Bots that
+play in the room send the same commands as without it, to the bit, with the setting off, where the host tells of
+no way, when slow, on a ladder, with a grenade, behind a teammate and while they know of an enemy, and leave it for 3 s
+after something held them up, but not in a new life. `features_tests` checks that a coordinator that plans by people's
+numbers sends a bot on the run back less often, and goes by its model alone while the team hears an enemy fire, and
+that a team knows of an enemy for 5 s after one was seen or heard, but not once it is dead or the round is over.
+
 `skill_tests` compiles `src/cstrike/regamedll/bbot_skill.cpp`, which reads the lines that say
 how good learned bots are at each difficulty, without GameDLL code. It checks the four
 built-in lines, that the settings' default texts say the same to the last bit, words in any
@@ -313,6 +371,10 @@ every platform. Expert must give a reaction of 0, a settle time of 0.1 s and no 
 the last bit for every bot, and the library must take the skill of every bot under every
 valid line. It also checks which level a team plays at and that a line is told of once until it
 changes.
+
+`bot_seed_tests` compiles `src/cstrike/regamedll/bbot_seed.cpp`, which makes the seeds of bots whose
+model draws whole turns, without GameDLL code. The seeds must be the same on every platform, those of the
+bots of many starts of a server must all differ, and so must the numbers that two starts take from the clock.
 
 `sight_tests` compiles `src/cstrike/regamedll/bbot_sight.cpp`, which tells which enemies ZBot
 must overlook under a bot with a reaction, without GameDLL code. Only one the library lists as

@@ -8,9 +8,11 @@
 #include "botbrain/botbrain.h"
 #include "features.h"
 #include "hand.h"
+#include "held_keys.h"
 #include "intent.h"
 #include "model.h"
 #include "rollout.h"
+#include "turn_network.h"
 
 namespace cse::botbrain {
 
@@ -99,6 +101,21 @@ public:
         m_observer.SetReaction(skill.reaction);
     }
 
+    // Whether the bot stops where people stop, as the world's files say (World::StopsAt).
+    void SetStops(bool stops) {
+        m_stops = stops;
+    }
+
+    // Whether the bot, while it stands, looks past the walls next to it (WallsAround).
+    void SetWallLooks(bool wallLooks) {
+        m_wallLooks = wallLooks;
+    }
+
+    // Whether the bot's keys keep to the way its host tells it of (BB_INTENT_WAY).
+    void SetKeepsWay(bool keepsWay) {
+        m_keepsWay = keepsWay;
+    }
+
     // How many decisions the learned policy has made.
     std::uint32_t Decisions() const {
         return m_decisions;
@@ -107,6 +124,15 @@ public:
     // What the rules had to go by in the latest of them: bb_decision_basis bits.
     std::uint32_t DecisionBasis() const {
         return m_basis;
+    }
+
+    // What the network of a version 2 model was told at the latest of them: the features, and the turns before.
+    const Features &ToldFeatures() const {
+        return m_features;
+    }
+
+    const PastTurns &ToldTurns() const {
+        return m_pastTurns;
     }
 
     // As Observer::KnownEnemies, at the latest decision.
@@ -134,6 +160,8 @@ public:
     // Notes bb_part bits of the decision the bot holds that the host
     // replaced, for its recorder and for how its view turns on.
     void Overrule(std::uint32_t parts);
+    // As bb_bot_ran.
+    void Ran(const bb_command &command);
     // Drops what the bot saw and decided, as after a death; a recorded
     // episode ends with the decision the bot holds.
     void Forget();
@@ -142,23 +170,51 @@ private:
     // The learned policy's command: a new decision every DecisionSeconds,
     // held in between.
     bb_command ThinkLearned(const bb_snapshot &snapshot, const std::vector<Callout> *callouts, float roundStart);
+    // The same for a model of version 2, whose network's draws are the bot's action as they
+    // stand: no odds are shifted, no key is held back and no look turns the view. Nor does it
+    // hear callouts, of which its network knows nothing.
+    bb_command ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snapshot);
+    // What the bot did in the window of the decision it holds, by the commands the game ran, as a
+    // recording of it would tell: the turn between the decision's own command and the last one, and the
+    // keys as HeldKeys tells them. What the game ran as drawn stays as drawn, but for a pitch at the
+    // steepest there is. seconds is how long the window was. False when recordings would tell the next
+    // decision nothing of it.
+    bool DoneSince(Action &done, TurnBins &turn, float &seconds);
+    // The bot has no command for this snapshot, so the game runs the host's own.
+    void RunFallback(const bb_snapshot &snapshot);
+    // The game may have set the view since the last command, as when it puts a player elsewhere. That is
+    // no turn of the bot's, and the window goes on as if the view had been there all along.
+    void FollowView(const bb_vec3 &view);
+    // Begins that window with the decision just drawn.
+    void OpenWindow(const bb_snapshot &snapshot);
+    // What the decision the bot holds makes of the time since its last command.
+    bb_command CommandNow(const bb_snapshot &snapshot);
     // Where the known enemy standing at enemyFeet would come into sight,
     // kept for a moment while neither moves much.
     bool EnemyCorner(const bb_player_state &self, const Vec3 &enemyFeet, float time, Vec3 &point);
     // Goes on with the bot's look, or begins one, and returns whether it has
     // one; lookRates then turn the view as the look wants. onClock says whether
     // this decision follows the last one by a DecisionSeconds step.
-    bool HoldLook(const bb_player_state &self, float time, bool onClock, TurnRates &lookRates);
+    bool HoldLook(const bb_player_state &self, float time, float roundStart, bool onClock, TurnRates &lookRates);
+    // Whether the bot looks past walls now: it stands in quiet, so long after the round began.
+    bool LooksPastWalls(const bb_player_state &self, float roundSeconds) const;
     // Goes on with m_look for the seconds until the next decision as the looks' hand does, and
     // returns the rates that turn the view meanwhile. The hand is a decision ahead, so that the
     // view's speed can go evenly from one to the next.
-    TurnRates TurnByHand(const HandModel &hand, const LookDirection &view, float seconds);
+    TurnRates TurnByHand(const HandModel &hand, const LookDirection &view, float seconds, const WallsAround *walls);
     // Finds where enemies come into sight from where the bot is, for m_sights; null on a map
     // that the looks do not know.
     const Sights *FindSights(const bb_player_state &self);
     // Writes the decision the recorder has yet to receive; with end, as the
     // last of its episode.
     void FinishRecord(bool end);
+    // Shifts the odds of standing by how open the place is, with no enemy about. ownMoves
+    // says whether the bot moved by its own keys since the last decision.
+    void BiasStops(const bb_player_state &self, float time, float roundStart, bool ownMoves, Bias &bias);
+    // Shifts the odds of the movement keys toward the bot's way, with no enemy about and nothing in it.
+    void BiasWay(const bb_snapshot &snapshot, bool ownMoves, Bias &bias);
+    // Notes when something last held the bot up: it pressed movement keys and hardly moved.
+    void WatchHeldUp(float time, bool ownMoves);
 
     const World &m_world;
     bb_policy m_policy;
@@ -167,11 +223,38 @@ private:
     float m_temperature;
     float m_onset;
     bb_skill m_skill {};
+    bool m_stops = false;
+    bool m_wallLooks = false;
+    bool m_keepsWay = false;
+    // Since when the bot has pressed movement keys and hardly moved, and when it last had for a while.
+    bool m_pushes = false;
+    float m_pushesSince = 0.0f;
+    bool m_wasHeldUp = false;
+    float m_heldUpTime = 0.0f;
+    // Whether the host moved the bot since the last decision, as a route or a bomb does.
+    bool m_moveOverruled = false;
     Observer m_observer;
     Features m_features {};
     Outputs m_outputs {};
     Action m_action;
     TurnGlide m_glide;
+    // A version 2 model's clock, and the turns its network is told of.
+    DecisionClock m_clock;
+    PastTurns m_pastTurns;
+    TurnBins m_drawnTurn;
+    // Whose habits the bot has in this life, a row of its model's, once it has drawn them.
+    static constexpr int NoHabits = -1;
+    int m_habits = NoHabits;
+    // The last command the game ran for it, and whether another than the bot's own turned its view since
+    // the last decision.
+    bool m_hasRun = false;
+    bb_command m_run {};
+    float m_runTime = 0.0f;
+    bool m_viewOverruled = false;
+    // The command before the last decision, whose window it opens, and the keys since.
+    bb_command m_windowStart {};
+    float m_windowTime = 0.0f;
+    HeldKeys m_keys;
     bool m_hasDecision = false;
     float m_decisionTime = 0.0f;
     std::uint32_t m_decisions = 0;

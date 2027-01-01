@@ -14,11 +14,12 @@ namespace cse::botbrain {
 
 // Play records: what players did, as a spectator would see it, to tell bots
 // from people. Bots and people go through the same code, so that nothing but
-// how they play sets their rows apart. A play file ("BBPLAY", version 1),
+// how they play sets their rows apart. A play file ("BBPLAY", version 2),
 // little-endian, holds a header (magic, version, header bytes, columns, all
 // but the magic 32 bits wide, PlaySpacing, the map's name in
 // PlayMapNameBytes, zeros), then PlayRows. The last row may be cut off.
-constexpr std::uint32_t PlayFileVersion = 1;
+// Version 1 is the same without the last column, weapon.
+constexpr std::uint32_t PlayFileVersion = 2;
 constexpr std::size_t PlayHeaderBytes = 128;
 constexpr std::size_t PlayMapNameBytes = 64;
 // Seconds from one row to the next.
@@ -70,11 +71,14 @@ struct PlayRow {
     float enemyFinePitch = 0.0f;
     float enemyDistance = 0.0f;
     float wallNearest = 0.0f;
+    // The WEAPON_* number of what the player held as the row began, so that a press can be told for a shot, a
+    // stab or a throw; 0 for nothing, or where a recording does not tell.
+    float weapon = 0.0f;
 };
 
 constexpr std::size_t PlayColumns = sizeof(PlayRow) / sizeof(float);
 constexpr std::size_t PlayRowBytes = PlayColumns * sizeof(float);
-static_assert(PlayColumns == 27, "readers know the columns of version 1");
+static_assert(PlayColumns == 28, "readers know the columns of version 2");
 
 // Turns the commands of one player into rows. A row begins at the first
 // command of each PlaySpacing of the player's command clock and ends at the

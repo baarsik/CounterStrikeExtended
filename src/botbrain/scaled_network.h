@@ -24,6 +24,11 @@ public:
         return !m_short && m_position == m_size;
     }
 
+    // What is still to be read.
+    const std::uint8_t *Next() const {
+        return m_data + m_position;
+    }
+
     // Whether more was read than there is.
     bool Short() const {
         return m_short;
@@ -37,6 +42,11 @@ private:
     std::size_t m_position = 0;
     bool m_short = false;
 };
+
+// Reads a layer of so many inputs and, if outputs is not 0, of so many outputs. Returns null, or what
+// is wrong.
+const char *ReadLayer(ValueReader &reader, std::uint32_t inputs, std::uint32_t outputs, std::uint32_t mostOutputs,
+    DenseLayer &layer);
 
 // A multilayer perceptron with what its inputs are standardized by, as in a file of looks (.bbintent).
 class ScaledNetwork {

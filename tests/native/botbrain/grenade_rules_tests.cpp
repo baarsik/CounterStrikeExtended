@@ -51,6 +51,7 @@ constexpr int EnemyIndex = 3;
 constexpr const char *PresenceSetting = "bot_brain_grenade_presence";
 constexpr const char *PlacesSetting = "bot_brain_grenade_places";
 constexpr const char *LeadSetting = "bot_brain_grenade_lead";
+constexpr const char *RunSetting = "bot_brain_grenade_run";
 constexpr const char *LogSetting = "bot_brain_grenade_log";
 
 // Where enemies show up from everywhere, and where people throw, both in an open
@@ -108,7 +109,7 @@ public:
         game.manager = CCSBotManager();
         game.rules.m_fRoundStartTime = RoundStart;
         game.globals.time = RoundStart + 20.0f;
-        for (const char *setting : { PresenceSetting, PlacesSetting, LeadSetting, LogSetting }) {
+        for (const char *setting : { PresenceSetting, PlacesSetting, LeadSetting, RunSetting, LogSetting }) {
             FakeSetCVar(setting, 0.0f);
         }
 
@@ -136,6 +137,11 @@ public:
 
     CBasePlayer &Enemy() {
         return m_enemy;
+    }
+
+    // What the bot's brain and route tell the rules at each command.
+    BotBrainGrenadeFacts &Facts() {
+        return m_facts;
     }
 
     // Enemies are near everywhere in share of the games, from fromSeconds of the
@@ -228,7 +234,7 @@ public:
             BotBrainGrenades_Frame();
             if (m_bot.IsAlive()) {
                 const long traces = TheGame().traces;
-                BotBrainGrenades_Update(&m_bot, m_world, m_team, false);
+                BotBrainGrenades_Update(&m_bot, m_world, m_team, false, m_facts);
                 usercmd_t cmd;
                 cmd.viewangles = m_bot.pev->v_angle;
                 BotBrainGrenades_Command(&m_bot, m_bot.pev->v_angle, CommandSeconds, false, cmd);
@@ -261,6 +267,7 @@ private:
     CCSBot m_bot;
     CBasePlayer m_mate;
     CBasePlayer m_enemy;
+    BotBrainGrenadeFacts m_facts;
     std::vector<Landing> m_landings;
     long m_mostTraces = 0;
 };
@@ -555,8 +562,12 @@ struct RunOptions {
     bool ducks = false;
     // Where people's throws went, if there are any.
     const Vector *peoplesBurst = nullptr;
+    // With bot_brain_grenade_run, and turned the way of the bot's route.
+    bool runs = false;
 };
 
+// A route that does not end soon.
+constexpr float FarAway = 2000.0f;
 constexpr float DuckingOrigin = 18.0f;
 constexpr float DuckingEyeHeight = 12.0f;
 
@@ -581,6 +592,11 @@ RunsTold TellRuns(int weaponId, const std::vector<TestBox> &boxes, const Vector 
         FakeSetCVar(LogSetting, 1.0f);
         FakeSetCVar(PresenceSetting, 1.0f);
         FakeSetCVar(LeadSetting, lead ? 1.0f : 0.0f);
+        FakeSetCVar(RunSetting, options.runs ? 1.0f : 0.0f);
+        if (options.turned != nullptr) {
+            match.Facts() = { false, false, true, UTIL_VecToYaw(*options.turned), FarAway };
+        }
+
         match.LoadPresence(1.0f);
         if (options.peoplesBurst != nullptr) {
             FakeSetCVar(PlacesSetting, 1.0f);
@@ -878,6 +894,177 @@ void TestLeadDropsPlansNotBegun() {
     }
 }
 
+// How a bot that begins a throw in an open room moves, when it runs at velocity and its route
+// leads wayYaw for wayLeft more, and the way it goes.
+BotBrainGrenadeFeet FeetOf(
+    const Vector &velocity, float wayYaw, float wayLeft, float &yaw, bool wantsToMove = false) {
+    Match match;
+    FakeSetCVar(RunSetting, 1.0f);
+    match.Bot().Give(WEAPON_HEGRENADE, 1);
+    match.Bot().pev->velocity = velocity;
+    match.Facts() = { false, wantsToMove, true, wayYaw, wayLeft };
+    match.Run(CommandSeconds * 3.0f);
+    CHECK(BotBrainGrenades_Throwing(&match.Bot()));
+    return BotBrainGrenades_Feet(&match.Bot(), yaw);
+}
+
+bool IsYaw(float yaw, float wanted) {
+    constexpr float Slack = 0.5f;
+    return std::fabs(NormalizeAngle(yaw - wanted)) < Slack;
+}
+
+// A bot on its way runs on: along its route, or as it ran where that ends or leads back, if
+// there is room. One that stands stays.
+void TestRunChoosesTheWay() {
+    constexpr float ShortWay = 200.0f;
+    constexpr float Aside = 40.0f;
+    constexpr float Back = 170.0f;
+    const Vector east(RunSpeed, 0.0f, 0.0f);
+    float yaw = 0.0f;
+    CHECK(FeetOf(east, Aside, FarAway, yaw) == BotBrainGrenadeFeet::Run && IsYaw(yaw, Aside));
+    CHECK(FeetOf(east, Back, FarAway, yaw) == BotBrainGrenadeFeet::Run && IsYaw(yaw, 0.0f));
+    CHECK(FeetOf(east, Aside, ShortWay, yaw) == BotBrainGrenadeFeet::Run && IsYaw(yaw, 0.0f));
+    CHECK(FeetOf(Vector(), Aside, FarAway, yaw) == BotBrainGrenadeFeet::Stand);
+    // Setting out, whichever way it drifts.
+    const Vector drift(-RunSpeed / 10.0f, 0.0f, 0.0f);
+    CHECK(FeetOf(drift, Aside, FarAway, yaw, true) == BotBrainGrenadeFeet::Run && IsYaw(yaw, Aside));
+    CHECK(FeetOf(drift, Aside, ShortWay, yaw, true) == BotBrainGrenadeFeet::Own);
+
+    // The room ends just before it.
+    constexpr float SettingOut = 60.0f;
+    const Vector west(-SettingOut, 0.0f, 0.0f);
+    constexpr float Inward = 10.0f;
+    CHECK(FeetOf(west, Inward, FarAway, yaw) == BotBrainGrenadeFeet::Run && IsYaw(yaw, Inward));
+    CHECK(FeetOf(west, Inward, ShortWay, yaw) == BotBrainGrenadeFeet::Own);
+}
+
+// It turns with its route, goes on where that ends, and stops being led once it gets nowhere.
+void TestRunFollowsTheRoute() {
+    constexpr float Turned = 60.0f;
+    constexpr float AlmostThere = 50.0f;
+    constexpr float NearlyStuck = 0.25f;
+    Match match;
+    FakeSetCVar(RunSetting, 1.0f);
+    match.Bot().Give(WEAPON_HEGRENADE, 1);
+    match.Bot().pev->velocity = Vector(RunSpeed, 0.0f, 0.0f);
+    match.Facts() = { false, false, true, 0.0f, FarAway };
+    match.Run(0.1f);
+    match.Facts().wayYaw = Turned;
+    match.Run(0.1f);
+    float yaw = 0.0f;
+    CHECK(BotBrainGrenades_Feet(&match.Bot(), yaw) == BotBrainGrenadeFeet::Run && IsYaw(yaw, Turned));
+    match.Facts().wayLeft = AlmostThere;
+    match.Run(0.1f);
+    match.Facts() = { false, false, true, 0.0f, FarAway };
+    match.Run(0.1f);
+    CHECK(BotBrainGrenades_Feet(&match.Bot(), yaw) == BotBrainGrenadeFeet::Run && IsYaw(yaw, Turned));
+    match.Bot().pev->velocity = Vector();
+    match.Run(NearlyStuck);
+    CHECK(BotBrainGrenades_Feet(&match.Bot(), yaw) == BotBrainGrenadeFeet::Run);
+    match.Run(0.1f);
+    CHECK(BotBrainGrenades_Feet(&match.Bot(), yaw) == BotBrainGrenadeFeet::Own);
+    match.Run(3.0f);
+    CHECK(match.Thrown().size() == 1);
+}
+
+// One told to stand sets out as soon as its policy does, along its route or, without one, by the
+// policy's own keys, and is not told to stand again when the policy lets go.
+void TestRunSetsOutMeanwhile() {
+    constexpr float Aside = 40.0f;
+    constexpr float ShortWay = 200.0f;
+    for (const float wayLeft : { FarAway, ShortWay }) {
+        Match match;
+        FakeSetCVar(RunSetting, 1.0f);
+        match.Bot().Give(WEAPON_HEGRENADE, 1);
+        match.Facts() = { false, false, true, Aside, wayLeft };
+        match.Run(0.5f);
+        float yaw = 0.0f;
+        CHECK(BotBrainGrenades_Feet(&match.Bot(), yaw) == BotBrainGrenadeFeet::Stand);
+        match.Facts().wantsToMove = true;
+        match.Run(CommandSeconds);
+        const BotBrainGrenadeFeet feet = wayLeft == FarAway ? BotBrainGrenadeFeet::Run : BotBrainGrenadeFeet::Own;
+        CHECK(BotBrainGrenades_Feet(&match.Bot(), yaw) == feet);
+        CHECK(feet == BotBrainGrenadeFeet::Own || IsYaw(yaw, Aside));
+        match.Facts().wantsToMove = false;
+        match.Run(0.1f);
+        CHECK(BotBrainGrenades_Feet(&match.Bot(), yaw) == feet);
+        match.Run(3.0f);
+        CHECK(match.Thrown().size() == 1);
+    }
+}
+
+// One that ran its own way takes the route once a wall ends that.
+void TestRunTurnsAtAWall() {
+    constexpr float Back = 170.0f;
+    constexpr float BeforeTheWall = 40.0f;
+    Match match;
+    FakeSetCVar(RunSetting, 1.0f);
+    match.Bot().Give(WEAPON_HEGRENADE, 1);
+    match.Bot().pev->velocity = Vector(RunSpeed, 0.0f, 0.0f);
+    match.Facts() = { false, false, true, Back, FarAway };
+    match.Run(0.1f);
+    float yaw = 0.0f;
+    CHECK(BotBrainGrenades_Feet(&match.Bot(), yaw) == BotBrainGrenadeFeet::Run && IsYaw(yaw, 0.0f));
+    match.Bot().pev->origin.x = RoomHalfWidth - BeforeTheWall;
+    match.Run(0.1f);
+    CHECK(BotBrainGrenades_Feet(&match.Bot(), yaw) == BotBrainGrenadeFeet::Run && IsYaw(yaw, Back));
+}
+
+// Planned from where its route takes it, a throw is made that a bot which only turned off its
+// way would give up.
+void TestRunPlansAlongTheRoute() {
+    const Vector from(-250.0f, 200.0f, 36.0f);
+    const Vector northEast(RunSlant, RunSlant, 0.0f);
+    const Vector north(0.0f, RunSpeed, 0.0f);
+    RunOptions options;
+    options.turned = &north;
+    const RunsTold today = TellRuns(WEAPON_FLASHBANG, LongBox, from, northEast, true, options);
+    options.runs = true;
+    const RunsTold led = TellRuns(WEAPON_FLASHBANG, LongBox, from, northEast, true, options);
+    CHECK(led.thrown >= today.thrown);
+    CHECK(led.givenUpPinIn + led.givenUpPinOut <= today.givenUpPinIn + today.givenUpPinOut);
+    CHECK(led.ownSights == 0);
+}
+
+// With the pin in, a grenade goes away once the bot's brain sees an enemy, whom ZBot takes
+// none of while it holds one; with the pin out it is thrown. Meanwhile it is not ZBot's.
+void TestRunMindsEnemies() {
+    constexpr float Drawing = 0.4f;
+    constexpr float PinOut = 0.95f;
+    for (const bool on : { false, true }) {
+        for (const float seenAt : { Drawing, PinOut }) {
+            Match match;
+            FakeSetCVar(LogSetting, 1.0f);
+            FakeSetCVar(RunSetting, on ? 1.0f : 0.0f);
+            match.Bot().Give(WEAPON_HEGRENADE, 1);
+            match.Run(2.5f, [&match, seenAt](float time) { match.Facts().seesEnemy = time >= seenAt; });
+            const bool putAway = on && seenAt == Drawing;
+            CHECK(match.Thrown().size() == (putAway ? 0u : 1u));
+            CHECK(Logged("pin 0 reason enemy") == putAway);
+        }
+
+        Match match;
+        FakeSetCVar(RunSetting, on ? 1.0f : 0.0f);
+        match.Bot().Give(WEAPON_HEGRENADE, 1);
+        CHECK(!BotBrainGrenades_KeepsFromZBot(&match.Bot()));
+        match.Run(Drawing);
+        CHECK(BotBrainGrenades_KeepsFromZBot(&match.Bot()) == on);
+        float yaw = 0.0f;
+        CHECK((BotBrainGrenades_Feet(&match.Bot(), yaw) != BotBrainGrenadeFeet::Own) == on);
+        // Once its policy no longer moves the bot, the grenade is ZBot's.
+        BotBrainGrenades_Drop(&match.Bot());
+        CHECK(!BotBrainGrenades_Throwing(&match.Bot()));
+        CHECK(!BotBrainGrenades_KeepsFromZBot(&match.Bot()));
+        // Nor is one planned with an enemy in sight.
+        Match seeing;
+        FakeSetCVar(RunSetting, on ? 1.0f : 0.0f);
+        seeing.Bot().Give(WEAPON_HEGRENADE, 1);
+        seeing.Facts().seesEnemy = true;
+        seeing.Run(Drawing);
+        CHECK(BotBrainGrenades_Throwing(&seeing.Bot()) != on);
+    }
+}
+
 void TestLog() {
     Match match;
     FakeSetCVar(LogSetting, 1.0f);
@@ -914,6 +1101,8 @@ void TestLog() {
     match.Enemy().pev->origin = Vector(350.0f, 450.0f, 5.0f);
     match.Run(3.1f);
     CHECK(Logged("bot_brain: grenade burst room entry explosive T at 2"));
+    CHECK(Logged("bot_brain: grenade landed room entry explosive T at 2"));
+    CHECK(Logged(" speed 0 off-plan "));
     CHECK(Logged("from -450 200 36 to 350 150 5 enemy 609 least 300 later 300 mates 0 self 0\n"));
 
     match.Bot().m_alive = false;
@@ -1022,6 +1211,12 @@ int main() {
     TestLeadTriesTheTarget();
     TestLeadForgetsNarrowThrows();
     TestLeadDropsPlansNotBegun();
+    TestRunChoosesTheWay();
+    TestRunFollowsTheRoute();
+    TestRunSetsOutMeanwhile();
+    TestRunTurnsAtAWall();
+    TestRunPlansAlongTheRoute();
+    TestRunMindsEnemies();
     TestLog();
     TestLogOfMoney();
     TestLogOfFlash();

@@ -403,15 +403,15 @@ void TestRound() {
 
         // Two seconds of each three it hurries, from the start.
         const BotMover mover = std::fmod(seconds, 3.0f) < 2.0f ? BotMover::Hurry : BotMover::Policy;
-        tally.Command(Bot, Start + seconds, mover, frame % 3 == 0, seconds < 1.0f);
+        tally.Command(Bot, true, Start + seconds, mover, frame % 3 == 0, seconds < 1.0f);
     }
 
     // One that dies and is back later; the time between counts only half a second.
-    tally.Command(OtherBot, Start + 1.0f, BotMover::Route, true, false);
-    tally.Command(OtherBot, Start + 1.2f, BotMover::Route, true, false);
-    tally.Command(OtherBot, Start + 3.2f, BotMover::Route, true, false);
-    tally.Command(0, Start, BotMover::Route, true, true);
-    tally.Command(MaxPlayers + 1, Start, BotMover::Route, true, true);
+    tally.Command(OtherBot, false, Start + 1.0f, BotMover::Route, true, false);
+    tally.Command(OtherBot, false, Start + 1.2f, BotMover::Route, true, false);
+    tally.Command(OtherBot, false, Start + 3.2f, BotMover::Route, true, false);
+    tally.Command(0, true, Start, BotMover::Route, true, true);
+    tally.Command(MaxPlayers + 1, true, Start, BotMover::Route, true, true);
     tally.Frame(Start + 10.25f);
     tally.Throws(4);
     tally.Blinded(2);
@@ -419,8 +419,8 @@ void TestRound() {
     tally.Stay();
     const std::string line = tally.Line("de_test", 7);
     CHECK(line
-        == "round de_test 7 bots 2 lived 10.7 s game 10.2 s frames 1001 longest 0.250 s decisions 337 throws 4 "
-           "blinded 3 noway 1.0 s stays 1 movers policy 3.0 s 3, hurry 7.0 s 4, route 0.7 s 1");
+        == "round de_test 7 bots 2 lived 10.7 s game 10.2 s frames 1001 longest 0.250 s decisions 337 lived-t "
+           "10.0 s decisions-t 334 throws 4 blinded 3 noway 1.0 s stays 1 movers policy 3.0 s 3, hurry 7.0 s 4, route 0.7 s 1");
 
     bool read = false;
     const navtool::NavGame game = ReadLines("de_test", { line, line }, read);
@@ -431,6 +431,7 @@ void TestRound() {
     }
 
     CHECK(std::fabs(moved - game.lived) < 0.3 && std::fabs(game.lived - 21.4) < 0.01);
+    CHECK(game.bySide && std::fabs(game.livedT - 20.0) < 0.01 && game.decisionsT == 668.0);
     CHECK(game.decisions == 674.0 && game.frames == 2002.0 && game.throws == 8 && game.blinded == 6);
     CHECK(std::fabs(game.noWay - 2.0) < 0.01 && game.movers.count("other") == 0);
 
@@ -438,10 +439,10 @@ void TestRound() {
     CHECK(tally.Line("de_test", 8).empty());
 
     // While the log is off nobody counts: that is no frame, and no time of the game.
-    tally.Command(Bot, Start, BotMover::Policy, true, false);
+    tally.Command(Bot, true, Start, BotMover::Policy, true, false);
     tally.Frame(Start);
     tally.Frame(Start + 0.2f);
-    tally.Command(Bot, Start + 0.2f, BotMover::Policy, true, false);
+    tally.Command(Bot, true, Start + 0.2f, BotMover::Policy, true, false);
     tally.Frame(Start + 30.0f);
     tally.Frame(Start + 30.1f);
     CHECK(tally.Line("de_test", 9).find(" game 0.3 s frames 2 longest 0.200 s ") != std::string::npos);
@@ -596,9 +597,12 @@ void TestMoveLines() {
     const LogPairs settings = { { "log", "2" }, { "model", "1a2b3c4d" }, { "temperature", "0.85" } };
     const std::string set = SettingsLine("de_dust2", settings);
     CHECK(set == "settings de_dust2 log 2 model 1a2b3c4d temperature 0.85");
+    constexpr std::uint32_t LargestStart = 16777216;
+    const std::string start = StartLine("de_dust2", LargestStart);
+    CHECK(start == "start de_dust2 seed 16777216");
     bool read = false;
     const navtool::NavGame game =
-        ReadLines("de_dust2", { set, inAir, low, fellShort, landed, waited, noWay }, read);
+        ReadLines("de_dust2", { set, start, inAir, low, fellShort, landed, waited, noWay }, read);
     CHECK(game.stats.malformed == 0 && game.settings == settings && !game.settingsChanged && game.landings);
     const auto moves = game.moves.find(move);
     CHECK(moves != game.moves.end());

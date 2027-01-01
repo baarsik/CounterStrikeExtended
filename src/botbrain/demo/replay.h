@@ -8,26 +8,30 @@
 namespace cse::botbrain::demo {
 
 // What servers give their learned bots, the defaults of bot_brain_temperature,
-// bot_brain_onset, bot_brain_odds_off and bot_brain_looks
-// (src/cstrike/regamedll/bot_brain_adapter.cpp). Keep them alike.
+// bot_brain_onset, bot_brain_odds_off, bot_brain_looks, bot_brain_stops and
+// bot_brain_wall_looks (src/cstrike/regamedll/bot_brain_adapter.cpp). Keep them alike.
 constexpr float ServerTemperature = 1.0f;
 constexpr float ServerOnset = 1.0f;
 constexpr std::uint32_t ServerOddsOff =
     BB_ODDS_WALL | BB_ODDS_LOOSE_FIRE | BB_ODDS_TRAVEL | BB_ODDS_QUIET_PITCH;
 constexpr bb_looks_mode ServerLooks = BB_LOOKS_STEER;
+constexpr std::uint32_t ServerStops = 1;
+constexpr std::uint32_t ServerWallLooks = 1;
 
 struct ReplayInput {
     // A policy; the coordinator model "coordinator.bbteam" and the held looks
-    // "looks.bbintent" beside it are used when they are there, as servers use them.
+    // "looks.bbintent" beside it are used when they are there, as servers use them, and so is
+    // "stops.bbstops", which tells where bots stop.
     std::string modelPath;
     std::string snapshotPath;
-    // Holds <map>.bsp, <map>.nav and optionally <map>.bbthreat.
+    // Holds <map>.bsp, <map>.nav and optionally <map>.bbthreat, <map>.bbopen (how open its places are) and
+    // <map>.bbplaces, the table of places, which is read only for a model that is told of them.
     std::string mapsDirectory;
     // The bot's; the coordinators keep their own.
     std::uint32_t seed = 1;
     // Where to write a rollout file (rollout.h), or empty for none. It holds what
     // the bot saw at each decision and how its rules shifted the odds, which
-    // shows a change also where the same action was drawn.
+    // shows a change also where the same action was drawn. A model of version 2 is refused with it.
     std::string rolloutPath;
 };
 
@@ -37,6 +41,9 @@ struct ReplayStats {
     bool hasThreats = false;
     bool hasCoordinatorModel = false;
     bool hasLooks = false;
+    // Whether the policy is told of places, and whether by the map's table rather than by the shape of each.
+    bool knowsPlaces = false;
+    bool hasPlaces = false;
     std::uint64_t frames = 0;
     std::uint64_t decisions = 0;
     // Decisions for which the bot had a threat place to watch, saw an enemy,
@@ -54,6 +61,8 @@ struct ReplayStats {
     // to a bomb site the enemy hit.
     std::uint64_t supports = 0;
     std::uint64_t rotations = 0;
+    // Decisions where the bot stopped more or less often than it learned, for how open the place is.
+    std::uint64_t stops = 0;
 };
 
 // Puts a learned bot in the recorder's place in every frame of a recording,

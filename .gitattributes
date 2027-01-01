@@ -5,6 +5,8 @@ src/external/mpg123/** -text
 src/engine/render/native/shaders/generated/** text eol=lf linguist-generated
 # Unified diffs prefix context lines with a space, including empty and tab-indented lines.
 src/cstrike/regamedll/*.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
+# These patches hold lines of sources with CRLF, so their bytes stay as they are.
+tools/botbrain_blind/*/*.patch -text whitespace=-blank-at-eol,-space-before-tab,cr-at-eol
 # Imported translation text retains upstream spacing; maintained files are UTF-8/LF.
 src/deploy/localization/** text eol=lf whitespace=-blank-at-eol,-blank-at-eof
 # Unchanged copies of Inno Setup's translations.
@@ -27,7 +29,9 @@ tests/fuzz/*/inputs/* binary
 # Bot brain models, coordinators, looks and what bots know of maps are binary data.
 src/deploy/zbot/cstrike/botbrain/*.bbintent binary
 src/deploy/zbot/cstrike/botbrain/*.bbmodel binary
+src/deploy/zbot/cstrike/botbrain/*.bbstops binary
 src/deploy/zbot/cstrike/botbrain/*.bbteam binary
+src/deploy/zbot/cstrike/maps/*.bbopen binary
 src/deploy/zbot/cstrike/maps/*.bbpresence binary
 src/deploy/zbot/cstrike/maps/*.bbthreat binary
 src/deploy/zbot/cstrike/maps/*.bbways binary

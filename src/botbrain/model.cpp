@@ -6,6 +6,8 @@
 #include <cstring>
 #include <utility>
 
+#include "turn_network.h"
+
 namespace cse::botbrain {
 
 namespace {
@@ -80,62 +82,6 @@ private:
     std::size_t m_position = 0;
 };
 
-// Samples an index from logits[0..count) by softmax.
-int SampleSoftmax(const float *logits, int count, float temperature, Random &random) {
-    const float largest = *std::max_element(logits, logits + count);
-    float total = 0.0f;
-    for (int index = 0; index < count; index++) {
-        total += std::exp((logits[index] - largest) / temperature);
-    }
-
-    // Rounding can leave a little of the total unspent: the draw then falls
-    // to the last likely index, never to an unlikely one at the end.
-    float remaining = random.Uniform() * total;
-    int likely = 0;
-    for (int index = 0; index < count; index++) {
-        const float weight = std::exp((logits[index] - largest) / temperature);
-        remaining -= weight;
-        if (remaining < 0.0f) {
-            return index;
-        }
-
-        if (weight > 0.0f) {
-            likely = index;
-        }
-    }
-
-    return likely;
-}
-
-bool SampleLogistic(float logit, float temperature, Random &random) {
-    return random.Uniform() < 1.0f / (1.0f + std::exp(-logit / temperature));
-}
-
-// previous is the rate the last decision drew, 0 for none.
-float SampleRate(const float *logits, float temperature, Random &random, float previous, int &bin) {
-    // Players' turning speeds rise and fall smoothly through a turn. Drawn
-    // anywhere in its bin, a bot's speed went up, down and up again from one
-    // decision to the next a third more than players' did. A rate drawn in
-    // the bin of the last one stays this near it; one in another bin is
-    // drawn anywhere in it, as pulling it toward the last rate too slowed the
-    // bot's turns onto what it looked for.
-    constexpr float RateCarry = 0.7f;
-    bin = SampleSoftmax(logits, RateBinCount, temperature, random);
-    if (bin == RateZeroBin) {
-        return 0.0f;
-    }
-
-    float low = 0.0f;
-    float high = 0.0f;
-    RateBinRange(bin, low, high);
-    const float drawn = low + (high - low) * random.Uniform();
-    if (previous < low || previous >= high) {
-        return drawn;
-    }
-
-    return previous * RateCarry + drawn * (1.0f - RateCarry);
-}
-
 // Adds four inputs' weights times their values to every output's sum, in the
 // order of the inputs. Values and not references, so that a compiler can tell
 // that writing the sums does not change them.
@@ -201,6 +147,7 @@ bool Model::Load(const std::uint8_t *data, std::size_t size, std::string &error)
     m_mean.clear();
     m_scale.clear();
     m_layers.clear();
+    m_turnNetwork.reset();
     if (data == nullptr || size < ModelHeaderBytes || std::memcmp(data, ModelMagic, sizeof(ModelMagic)) != 0) {
         error = "not a bot brain model file";
         return false;
@@ -208,7 +155,18 @@ bool Model::Load(const std::uint8_t *data, std::size_t size, std::string &error)
 
     Cursor cursor(data, size);
     cursor.Seek(VersionOffset);
-    if (cursor.U32() != ModelFileVersion) {
+    const std::uint32_t version = cursor.U32();
+    if (version == TurnModelFileVersion) {
+        const auto network = std::make_shared<TurnNetwork>();
+        if (!network->Load(data, size, error)) {
+            return false;
+        }
+
+        m_turnNetwork = network;
+        return true;
+    }
+
+    if (version != ModelFileVersion) {
         error = "unsupported model file version";
         return false;
     }
@@ -308,7 +266,22 @@ bool Model::Load(const std::uint8_t *data, std::size_t size, std::string &error)
     return true;
 }
 
+bool Model::LoadForEvaluate(const std::uint8_t *data, std::size_t size, std::string &error) {
+    if (!Load(data, size, error)) {
+        return false;
+    }
+
+    if (m_turnNetwork != nullptr) {
+        m_turnNetwork.reset();
+        error = "a model of version 2 cannot be evaluated on single decisions";
+        return false;
+    }
+
+    return true;
+}
+
 void Model::Evaluate(const Features &features, Outputs &outputs) const {
+    assert(m_turnNetwork == nullptr);
     outputs.fill(0.0f);
     if (m_layers.empty()) {
         return;
@@ -357,6 +330,80 @@ float Random::Uniform() {
     return static_cast<float>(Next() >> (64 - MantissaBits)) * Scale;
 }
 
+int SampleSoftmax(const float *logits, int count, float temperature, Random &random) {
+    const float largest = *std::max_element(logits, logits + count);
+    float total = 0.0f;
+    for (int index = 0; index < count; index++) {
+        total += std::exp((logits[index] - largest) / temperature);
+    }
+
+    // Rounding can leave a little of the total unspent: the draw then falls
+    // to the last likely index, never to an unlikely one at the end.
+    float remaining = random.Uniform() * total;
+    int likely = 0;
+    for (int index = 0; index < count; index++) {
+        const float weight = std::exp((logits[index] - largest) / temperature);
+        remaining -= weight;
+        if (remaining < 0.0f) {
+            return index;
+        }
+
+        if (weight > 0.0f) {
+            likely = index;
+        }
+    }
+
+    return likely;
+}
+
+bool SampleLogistic(float logit, float temperature, Random &random) {
+    return random.Uniform() < 1.0f / (1.0f + std::exp(-logit / temperature));
+}
+
+float SampleRate(const float *logits, float temperature, Random &random, float previous, int &bin) {
+    // Players' turning speeds rise and fall smoothly through a turn. Drawn
+    // anywhere in its bin, a bot's speed went up, down and up again from one
+    // decision to the next a third more than players' did. A rate drawn in
+    // the bin of the last one stays this near it; one in another bin is
+    // drawn anywhere in it, as pulling it toward the last rate too slowed the
+    // bot's turns onto what it looked for.
+    constexpr float RateCarry = 0.7f;
+    bin = SampleSoftmax(logits, RateBinCount, temperature, random);
+    if (bin == RateZeroBin) {
+        return 0.0f;
+    }
+
+    float low = 0.0f;
+    float high = 0.0f;
+    RateBinRange(bin, low, high);
+    const float drawn = low + (high - low) * random.Uniform();
+    if (previous < low || previous >= high) {
+        return drawn;
+    }
+
+    return previous * RateCarry + drawn * (1.0f - RateCarry);
+}
+
+// What a bot's way makes of the odds of a pair of movement keys, by classes.
+static float WayFactor(int forward, int side, const Bias &bias) {
+    // Where each pair takes a player, in degrees to the left of its view: back, none and forward, each with left,
+    // none and right.
+    constexpr float KeyYaws[MoveClassCount][MoveClassCount] = {
+        { 135.0f, 180.0f, -135.0f },
+        { 90.0f, 0.0f, -90.0f },
+        { 45.0f, 0.0f, -45.0f },
+    };
+    constexpr float FullCircle = 360.0f;
+    constexpr float AlongDegrees = 45.0f;
+    constexpr float BackDegrees = 90.0f;
+    if (forward == MoveNone && side == MoveNone) {
+        return ModelOnset;
+    }
+
+    const float off = std::fabs(std::remainder(KeyYaws[forward][side] - bias.wayYaw, FullCircle));
+    return off <= AlongDegrees ? bias.way : off > BackDegrees ? ModelOnset / bias.way : ModelOnset;
+}
+
 Action SampleAction(const Outputs &outputs, Random &random, float temperature, const Action *previous,
     const Bias &bias, Draw *draw) {
     assert(temperature > 0.0f);
@@ -365,6 +412,8 @@ Action SampleAction(const Outputs &outputs, Random &random, float temperature, c
     assert(bias.yawOnset > 0.0f && bias.forward > 0.0f && bias.attackOnset > 0.0f && bias.forwardRelease > 0.0f
         && bias.look > 0.0f && bias.lookSeconds > 0.0f && bias.lookPitchHold > 0.0f && bias.spin > 0.0f
         && bias.pitchMove > 0.0f && bias.fastPitch > 0.0f);
+    assert(bias.stopBegin > 0.0f && bias.stopLeave > 0.0f);
+    assert(bias.way > 0.0f);
     assert(bias.lookPassing > 0.0f && bias.lookPassing <= ModelOnset);
     assert(bias.rein > 0.0f && bias.rein <= ModelOnset);
     Outputs logits = outputs;
@@ -405,6 +454,12 @@ Action SampleAction(const Outputs &outputs, Random &random, float temperature, c
 
         if (previous->side == MoveNone) {
             scaleStarts(OutputSide, MoveClassCount, MoveNone, bias.onset);
+            if (previous->forward == MoveNone) {
+                scaleStarts(OutputForward, MoveClassCount, MoveNone, bias.stopLeave);
+                scaleStarts(OutputSide, MoveClassCount, MoveNone, bias.stopLeave);
+            } else if (bias.stopBegin != ModelOnset) {
+                scale(OutputForward + MoveNone, bias.stopBegin);
+            }
         }
     }
 
@@ -530,7 +585,42 @@ Action SampleAction(const Outputs &outputs, Random &random, float temperature, c
     const float previousPitch = previous != nullptr ? previous->pitchRate : 0.0f;
     action.yawRate = SampleRate(logits.data() + OutputYaw, temperature, random, previousYaw, yawBin);
     action.pitchRate = SampleRate(logits.data() + OutputPitch, temperature, random, previousPitch, pitchBin);
+    // The side key is the last one held once the draw holds neither forward nor back.
+    const bool lastSide = previous != nullptr && previous->side != MoveNone && bias.stopBegin != ModelOnset;
+    if (bias.way != ModelOnset) {
+        // The way weighs the two movement keys together. The key ahead is drawn by what its pairs weigh, and the
+        // side key by its own pair with it, so both are drawn as ever and a learner is told the odds of each.
+        for (int forward = 0; forward < MoveClassCount; forward++) {
+            Outputs sides = logits;
+            if (lastSide && forward == MoveNone) {
+                sides[static_cast<std::size_t>(OutputSide + MoveNone)] += std::log(bias.stopBegin) * temperature;
+            }
+
+            const float *side = sides.data() + OutputSide;
+            const float top = *std::max_element(side, side + MoveClassCount);
+            float all = 0.0f;
+            float weighed = 0.0f;
+            for (int index = 0; index < MoveClassCount; index++) {
+                const float share = std::exp((side[index] - top) / temperature);
+                all += share;
+                weighed += share * WayFactor(forward, index, bias);
+            }
+
+            scale(OutputForward + forward, weighed / all);
+        }
+    }
+
     action.forward = SampleSoftmax(logits.data() + OutputForward, MoveClassCount, temperature, random);
+    if (lastSide && action.forward == MoveNone) {
+        scale(OutputSide + MoveNone, bias.stopBegin);
+    }
+
+    if (bias.way != ModelOnset) {
+        for (int index = 0; index < MoveClassCount; index++) {
+            scale(OutputSide + index, WayFactor(action.forward, index, bias));
+        }
+    }
+
     action.side = SampleSoftmax(logits.data() + OutputSide, MoveClassCount, temperature, random);
     action.walk = SampleLogistic(outputs[OutputWalk], temperature, random);
     const bool firing = previous == nullptr || (previous->buttons & (1u << ActionAttack)) != 0;

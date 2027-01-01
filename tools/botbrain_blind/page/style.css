@@ -1,0 +1,163 @@
+:root {
+    color-scheme: light dark;
+    --back: #f6f6f4;
+    --panel: #ffffff;
+    --text: #1d1f21;
+    --quiet: #5c6166;
+    --line: #cfd2d4;
+    --strong: #1d1f21;
+    --on-strong: #ffffff;
+    --focus: #1a62c9;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --back: #17191b;
+        --panel: #212427;
+        --text: #e8e9ea;
+        --quiet: #a3a9ae;
+        --line: #43484d;
+        --strong: #e8e9ea;
+        --on-strong: #17191b;
+        --focus: #7fb0ff;
+    }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+    margin: 0;
+    background: var(--back);
+    color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, sans-serif;
+}
+h1, h2, h3, p, figure { margin: 0; }
+h1:focus { outline: none; }
+.text { max-width: 38rem; margin: 0 auto; padding: 12vh 1.5rem 3rem; font-size: 17px; }
+.text h1 { font-size: 1.7rem; margin-bottom: 1.2rem; }
+.text p { margin-bottom: 1rem; }
+.quiet { color: var(--quiet); font-weight: normal; font-size: 0.9em; }
+
+button {
+    font: inherit;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 0.4rem 0.7rem;
+    cursor: pointer;
+}
+button:hover:enabled { border-color: var(--quiet); }
+button:disabled { opacity: 0.5; cursor: default; }
+button[aria-pressed="true"], button.primary:enabled, button.current {
+    background: var(--strong);
+    color: var(--on-strong);
+    border-color: var(--strong);
+}
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+kbd {
+    font: 0.78em ui-monospace, Menlo, monospace;
+    border: 1px solid currentColor;
+    border-radius: 3px;
+    padding: 0 0.3em;
+    margin-left: 0.2em;
+    opacity: 0.7;
+}
+
+#pair { max-width: 1900px; margin: 0 auto; padding: 0.7rem 1.2rem 2rem; }
+header { display: flex; align-items: center; gap: 1rem; min-height: 1.8rem; margin-bottom: 0.5rem; }
+header h1 { font-size: 1rem; white-space: nowrap; }
+#bar { flex: 0 1 16rem; height: 4px; background: var(--line); border-radius: 2px; }
+#bar-done { height: 100%; width: 0; background: var(--quiet); border-radius: 2px; }
+#status { color: var(--quiet); font-size: 0.9rem; }
+#status.warn { color: var(--text); font-weight: 600; }
+
+#clips { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.clip { min-width: 0; }
+figcaption { display: flex; align-items: baseline; gap: 0.6rem; margin-bottom: 0.2rem; }
+.name { font-size: 1.25rem; font-weight: 700; }
+.time { color: var(--quiet); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.screen { position: relative; aspect-ratio: 16 / 9; background: #000; cursor: pointer; outline: 2px solid transparent; }
+.clip.active .screen { outline-color: var(--quiet); }
+.screen video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+.screen p { position: absolute; inset: 0; display: grid; place-content: center; color: #ddd; }
+.scrub { position: relative; padding-top: 6px; }
+.scrub input { display: block; width: 100%; margin: 0; accent-color: var(--quiet); }
+.ticks { position: absolute; left: 8px; right: 8px; top: 0; height: 6px; }
+.ticks i { position: absolute; width: 3px; height: 6px; margin-left: -1px; background: var(--text); }
+
+#transport { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.4rem; margin-top: 0.6rem; }
+#notice { min-height: 3.2rem; padding: 0.4rem 0; display: grid; align-items: center; justify-content: center; }
+#ask { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0.4rem; }
+#toast { text-align: center; color: var(--quiet); font-size: 0.9rem; }
+#toast:empty { display: none; }
+
+#question { text-align: center; }
+#question h2 { font-size: 1.25rem; margin-bottom: 0.5rem; }
+#answers { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; }
+#answers button { padding: 0.6rem 1rem; min-width: 9.5rem; }
+#lock {
+    min-height: 1.5rem;
+    margin-top: 0.3rem;
+    color: var(--quiet);
+    font-size: 0.9rem;
+    font-variant-numeric: tabular-nums;
+}
+#steps { display: flex; justify-content: center; gap: 0.5rem; margin-top: 0.2rem; }
+
+#details {
+    display: grid;
+    grid-template-columns: auto minmax(0, 26rem);
+    justify-content: center;
+    gap: 1rem 3rem;
+    margin-top: 1.2rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--line);
+}
+caption, h3, label { font-size: 1rem; font-weight: 600; text-align: left; }
+table { border-collapse: collapse; }
+caption { margin-bottom: 0.3rem; }
+th { font-weight: normal; text-align: left; padding: 0.15rem 1rem 0.15rem 0; }
+thead th { color: var(--quiet); font-size: 0.9rem; }
+td { padding: 0.15rem 1rem 0.15rem 0; white-space: nowrap; }
+td button { padding: 0.15rem 0.6rem; font-size: 0.9rem; }
+label { display: block; margin-top: 0.8rem; }
+textarea {
+    width: 100%;
+    font: inherit;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 0.4rem 0.6rem;
+    resize: vertical;
+}
+ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem; }
+li { display: inline-flex; }
+li button { padding: 0.1rem 0.5rem; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+li button:first-child { border-radius: 6px 0 0 6px; }
+li button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
+
+/* Large: the clips take the whole window; one of them, or both side by side while they play together. */
+body.is-large { overflow: hidden; }
+.is-large #stage {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    background: var(--back);
+    padding: 0.3rem 0.6rem;
+}
+.is-large #clips { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+.is-large .clip { display: flex; flex-direction: column; min-height: 0; }
+.is-large .screen { flex: 1; min-height: 0; aspect-ratio: auto; }
+.is-large.one #clips { grid-template-columns: 1fr; }
+.is-large.one .clip:not(.active) { display: none; }
+
+@media (max-width: 899px) {
+    body:not(.is-large) #clips { grid-template-columns: minmax(0, 1fr); }
+    #details { grid-template-columns: minmax(0, 1fr); }
+    #answers button { min-width: 0; }
+}
+@media (max-width: 899px) {
+    body:not(.is-large) .screen { max-height: 30vh; margin: 0 auto; }
+}

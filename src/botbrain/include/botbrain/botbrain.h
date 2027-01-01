@@ -114,12 +114,16 @@ typedef enum bb_intent_flags {
     // and chooses its own line, spot and view there; a goal in the bot's own
     // region holds it there.
     BB_INTENT_GOAL = 1u << 0,
+    // way_yaw tells where the way to where the bot is sent goes on from where it is now. The
+    // policy is not told; bots with bb_bot_desc::keeps_way keep to it.
+    BB_INTENT_WAY = 1u << 1,
 } bb_intent_flags;
 
 // What the bot means to do, which a learned policy turns into human input.
 typedef struct bb_intent {
     uint32_t flags;     // bb_intent_flags
     bb_vec3 goal;       // a feet position: hull bottom, not origin; with BB_INTENT_GOAL
+    float way_yaw;      // degrees, as bb_route_result::path_yaw; with BB_INTENT_WAY
 } bb_intent;
 
 typedef struct bb_snapshot {
@@ -227,6 +231,20 @@ typedef struct bb_bot_desc {
     // look, up to 1; 0 (the zero-initialized default) means 0.3. Negative and
     // non-finite values and those above 1 are refused.
     float looks_rein;
+    // BB_POLICY_LEARNED with a model of version 1 only: with 1, and no enemy about, the bot
+    // stops more often under cover and less in the open, and goes on sooner there, as
+    // the world's files say (bb_world_load_open_places and bb_world_load_stops; nothing
+    // without both). 0 stops as the model learned; other values are refused.
+    uint32_t stops;
+    // With looks only: with 1 a bot that stands with no enemy about looks past the
+    // walls next to it, as people do: a side where something solid is within 150 units before its
+    // eyes hardly counts as one where an enemy may come into sight. 0 looks as the looks learned;
+    // other values are refused.
+    uint32_t wall_looks;
+    // BB_POLICY_LEARNED with a model of version 1 only: with 1, a bot that runs with no enemy about
+    // presses the movement keys that lead along its way (BB_INTENT_WAY) more often, and those that lead
+    // back less often. 0 draws them as the model learned; other values are refused.
+    uint32_t keeps_way;
 } bb_bot_desc;
 
 // Parts of a bot's command a host can replace with its own.
@@ -364,10 +382,42 @@ typedef struct bb_nade_place {
 int bb_world_nade_places(const bb_world *world, int team, bb_vec3 origin, float round_seconds, int planted,
     bb_nade_place *out_places, int capacity);
 
+// Gives the world where people look and where enemies come into sight there (a .bbplaces
+// file built for the same map), for models that know places; as bb_world_load_presence.
+// Without it such models go by the shape of a place.
+bb_result bb_world_load_places(bb_world *world, const uint8_t *data, uint32_t size);
+// Whether the world was given that.
+int bb_world_has_places(const bb_world *world);
+
+// Gives the world how open each place is to where enemies usually are (a .bbopen file
+// built for the same map), and what bots with bb_bot_desc::stops make of it (a .bbstops
+// file, for every map); as bb_world_load_presence, but that the second needs no map data.
+bb_result bb_world_load_open_places(bb_world *world, const uint8_t *data, uint32_t size);
+bb_result bb_world_load_stops(bb_world *world, const uint8_t *data, uint32_t size);
+// Whether the world was given both.
+int bb_world_has_stops(const bb_world *world);
+
 // Models are learned policies, independent of maps. Destroy every bot that
 // uses a model before the model.
 bb_result bb_model_create(const uint8_t *data, uint32_t size, bb_model **out_model);
 void bb_model_destroy(bb_model *model);
+// The version of the model's file, 1 or 2; 0 for a null model. A model of version 2
+// plays as it was drawn: its bots decide at the model's own pace and turn evenly from one
+// decision to the next, and of bb_bot_desc only the seed and the skill's reaction
+// apply to them. A recorder gets nothing from them: a rollout has no room for what
+// they go by. Such a file can hold three parts more, each on its own:
+// - networks that tell the shape of places, with which its bots are told of places
+//   (bb_model_knows_places) by the world's table (bb_world_load_places) or, without one,
+//   by that shape;
+// - people's habits, of which a bot draws one person's for each life, by its seed;
+// - the numbers of a coordinator that goes by its bots' ways, which only
+//   bb_coordinator_plan_by_course reads.
+uint32_t bb_model_version(const bb_model *model);
+// The seconds from one decision of the model's bots to the next; 0 for a null model.
+float bb_model_decision_seconds(const bb_model *model);
+// Whether the model is told of the places its bots are at; 0 for a null model. For any other
+// model a table of places is of no use.
+int bb_model_knows_places(const bb_model *model);
 
 // Reads a file of held looks (.bbintent, tools/botbrain_intent.py), which fits
 // every map. Destroy every bot that uses it first. It remembers what can be seen
@@ -416,6 +466,11 @@ void bb_bot_reward_view(bb_bot *bot, float reward);
 // decision it holds. Its recorder learns nothing about those parts from it, and
 // after BB_PART_VIEW the bot's next turn does not go on from its own last speed.
 void bb_bot_overrule(bb_bot *bot, uint32_t parts);
+// Tells a bot what the game ran in place of the last command it gave, whoever made it. A bot whose
+// model draws whole turns is shown its past, and that is the turn really made and the keys really held,
+// as in the recordings it learned from. Not told, it takes its own command to have run, and the
+// fallback of the snapshot where bb_bot_think failed. Changes nothing for bots of version 1.
+void bb_bot_ran(bb_bot *bot, const bb_command *command);
 
 // How many decisions the bot's learned policy has made since the bot was created: a
 // command between two of them carries the last one out. 0 for a null bot.
@@ -428,6 +483,8 @@ typedef enum bb_decision_basis {
     BB_BASIS_ENEMY_LOST = 1u << 2,        // an enemy it just lost sight of, and where it should be now
     BB_BASIS_ENEMY_KNOWN = 1u << 3,       // an enemy out of sight, and where it would come into it
     BB_BASIS_LOOK = 1u << 4,              // a held look (bb_bot_desc::looks)
+    BB_BASIS_STOPS = 1u << 5,             // with no enemy about, a place people stop at more or less (stops)
+    BB_BASIS_WAY = 1u << 6,               // on the run with no enemy about, where its way leads (keeps_way)
 } bb_decision_basis;
 
 // The bb_decision_basis bits of the bot's latest decision, to tell what a replay
@@ -492,6 +549,15 @@ bb_result bb_play_record_add(bb_play_record *record, const bb_snapshot *snapshot
 bb_result bb_coordinator_create(bb_world *world, const uint8_t *model_data, uint32_t model_size, int team,
     uint64_t seed, bb_coordinator **out_coordinator);
 void bb_coordinator_destroy(bb_coordinator *coordinator);
+// From now on the coordinator goes by its bots' own ways too, if the model holds the numbers
+// for that: for each bot it weighs every region by how much of the bot's last 2 s of way led
+// there. They are copied. Returns whether it does; with another model, or null, it goes by its
+// own file alone again, as at first. Leaves alone what it tells of people.
+int bb_coordinator_plan_by_course(bb_coordinator *coordinator, const bb_model *model);
+// The same by numbers that were learned from people, for a model that holds none, and only
+// while the team knows of no enemy: none was seen or heard in the last 5 s. A later
+// bb_coordinator_plan_by_course ends it. Ignored for a null coordinator.
+void bb_coordinator_plan_by_people(bb_coordinator *coordinator);
 // Tells the coordinator where every player is, at the server time in
 // seconds; call it often (ten times a second) and in time order.
 void bb_coordinator_update(bb_coordinator *coordinator, const bb_player_state *players, uint32_t player_count,
@@ -514,8 +580,12 @@ int bb_coordinator_destination(const bb_coordinator *coordinator, int entity_ind
 // Where the bot with entity_index should go to back up a teammate in a fight
 // or trade one who fell in the last few seconds, as a feet position in
 // out_feet: the two nearest bots within 1200 units of each are sent, each to
-// the nearest it is wanted at, and not while it fights itself. Returns 0,
-// leaving out_feet alone, when it is not needed. Works without a model.
+// the nearest it is wanted at, and not while it is in a fight itself or was within
+// the last second. One that is sent stays with that teammate until 3 s after his
+// last shot or his death. A player, bot or person, is in a fight when it fires
+// (BB_PLAYER_FIRING) and itself saw an enemy within the last second; a shot at
+// nothing calls nobody and holds nobody back. Returns that teammate's entity index,
+// or 0, leaving out_feet alone, when it is not needed. Works without a model.
 int bb_coordinator_support(const bb_coordinator *coordinator, int entity_index, bb_vec3 *out_feet);
 typedef enum bb_bomb_role {
     BB_BOMB_ROLE_NONE = 0,
@@ -752,7 +822,8 @@ typedef struct bb_route_result {
     float move_speed;
     // Degrees toward the next point of the way, to walk the way where the
     // player does not walk it itself; with BB_ROUTE_PATH. Where that is a lift
-    // and the player is BB_MOVEMENT_BUSY: toward the place to wait for it.
+    // and the player is BB_MOVEMENT_BUSY: toward the place to wait for it. Where that is
+    // a gap that the player does not cross yet: toward the takeoff.
     float path_yaw;
     // BB_BUTTON_JUMP, BB_BUTTON_DUCK and, with BB_ROUTE_BREAK,
     // BB_BUTTON_ATTACK to hold. With BB_ROUTE_RIDE BB_BUTTON_USE, for the one

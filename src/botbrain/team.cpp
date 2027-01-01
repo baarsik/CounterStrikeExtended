@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <tuple>
 #include <utility>
 
 #include "features.h"
@@ -109,6 +110,25 @@ float WalkDistance(const World &world, const PathField &paths, const Vec3 &feet,
     return std::isfinite(walk) ? std::max(walk, straight) : straight;
 }
 
+// The walk from feet in area to a region, to a step of a few units: from feet to the next area on the way and on
+// from there. The walk from the area's middle would stay the same while a bot crosses it.
+float WalkTo(const World &world, const Region &region, int area, const Vec3 &feet) {
+    const float walk = area >= 0 && !region.paths.Empty() ? region.paths.Distance(area) : PathField::Unreachable;
+    if (walk == PathField::Unreachable) {
+        return walk;
+    }
+
+    const int next = region.paths.NextArea(world.Navigation(), area);
+    if (next < 0) {
+        return std::min(walk, Length(region.point - feet));
+    }
+
+    const NavArea &entered = world.Navigation().Areas()[static_cast<std::size_t>(next)];
+    const float x = std::clamp(feet.x, entered.lo.x, entered.hi.x);
+    const float y = std::clamp(feet.y, entered.lo.y, entered.hi.y);
+    return region.paths.Distance(next) + std::hypot(feet.x - x, feet.y - y);
+}
+
 Vec3 ViewForward(const bb_player_state &player) {
     const float pitch = player.view_angles.x * DegreesToRadians;
     const float yaw = player.view_angles.y * DegreesToRadians;
@@ -209,6 +229,7 @@ void TeamMemory::Reset() {
     m_plantTime = 0.0f;
     m_enemies.fill(Sighting());
     m_heard.fill(Sighting());
+    m_sawEnemyAt.fill(NeverSaw);
     m_alive.fill(false);
     m_lastFeet.fill(Vec3());
     m_deaths.clear();
@@ -240,6 +261,7 @@ void TeamMemory::StartRound(float time) {
     m_plantTime = 0.0f;
     m_enemies.fill(Sighting());
     m_heard.fill(Sighting());
+    m_sawEnemyAt.fill(NeverSaw);
     m_deaths.clear();
 }
 
@@ -324,20 +346,36 @@ void TeamMemory::Update(const World &world, const bb_player_state *players, std:
 
     m_planted = planted;
 
-    // Enemies any player of the team sees now.
+    // Enemies any player of the team sees now, and who of the team sees one.
     for (std::uint32_t target = 0; target < count; target++) {
         const bb_player_state &enemy = players[target];
         if (!Alive(enemy) || enemy.team == m_team || !ValidEntity(enemy.entity_index)) {
             continue;
         }
 
+        bool seen = false;
         for (std::uint32_t index = 0; index < count; index++) {
             const bb_player_state &spotter = players[index];
-            if (Alive(spotter) && spotter.team == m_team && HasNoticed(spotter.entity_index, enemy.entity_index)
-                && Spots(world, spotter, enemy)) {
-                m_enemies[static_cast<std::size_t>(enemy.entity_index)] = { true, FeetPosition(enemy), time };
-                break;
+            if (!Alive(spotter) || spotter.team != m_team || !HasNoticed(spotter.entity_index, enemy.entity_index)) {
+                continue;
             }
+
+            // Sight lines cost time: none is drawn that tells nothing new.
+            float *sawAt = ValidEntity(spotter.entity_index)
+                ? &m_sawEnemyAt[static_cast<std::size_t>(spotter.entity_index)] : nullptr;
+            const bool known = seen && (sawAt == nullptr || *sawAt == time);
+            if (known || !Spots(world, spotter, enemy)) {
+                continue;
+            }
+
+            seen = true;
+            if (sawAt != nullptr) {
+                *sawAt = time;
+            }
+        }
+
+        if (seen) {
+            m_enemies[static_cast<std::size_t>(enemy.entity_index)] = { true, FeetPosition(enemy), time };
         }
     }
 
@@ -400,6 +438,19 @@ bool TeamMemory::SawEnemyNear(const Vec3 &point, float reach, float seconds, flo
     return std::any_of(m_enemies.begin(), m_enemies.end(), [&](const Sighting &seen) {
         return seen.known && time - seen.time <= seconds && Length(seen.position - point) <= reach;
     });
+}
+
+bool TeamMemory::KnowsEnemy(float seconds, float time) const {
+    const auto recent = [&](const Sighting &sighting) {
+        return sighting.known && time - sighting.time <= seconds;
+    };
+    return m_live
+        && (std::any_of(m_enemies.begin(), m_enemies.end(), recent)
+            || std::any_of(m_heard.begin(), m_heard.end(), recent));
+}
+
+bool TeamMemory::SawEnemy(int spotter, float seconds, float time) const {
+    return m_live && ValidEntity(spotter) && time - m_sawEnemyAt[static_cast<std::size_t>(spotter)] <= seconds;
 }
 
 void TeamMemory::Describe(const World &world, const bb_player_state *players, std::uint32_t count, std::uint32_t self,
@@ -718,14 +769,92 @@ void Coordinator::Reset() {
     m_bombLoose = false;
     m_bombSeen = false;
     m_hasStart = false;
-    m_trouble.clear();
     m_wasAlive.fill(false);
-    m_supporting.fill(false);
+    ForgetCalls();
     m_executeSite = -1;
     m_executing = false;
     m_hostages.clear();
     m_rescuePoints.clear();
     ClearErrands();
+    for (std::vector<CoursePoint> &course : m_courses) {
+        course.clear();
+    }
+}
+
+void Coordinator::ForgetCalls() {
+    m_trouble.clear();
+    m_helps.fill(0);
+    m_foughtAt.fill(-std::numeric_limits<float>::infinity());
+}
+
+std::vector<Coordinator::Trouble>::const_iterator Coordinator::FindCall(int entity) const {
+    return std::find_if(m_trouble.begin(), m_trouble.end(),
+        [entity](const Trouble &trouble) { return trouble.entity == entity; });
+}
+
+void Coordinator::PlanByCourse(const CoursePlan *plan, bool quietOnly) {
+    m_plansByCourse = plan != nullptr;
+    m_courseQuietOnly = quietOnly;
+    m_coursePlan = plan != nullptr ? *plan : CoursePlan {};
+    for (std::vector<CoursePoint> &course : m_courses) {
+        course.clear();
+    }
+}
+
+void Coordinator::FollowCourse(int entity, const Vec3 &feet, float time) {
+    // Between two updates further apart, in time or space, the bot died or was put elsewhere.
+    constexpr float MaxGapSeconds = 1.0f;
+    constexpr float MaxStep = 200.0f;
+    std::vector<CoursePoint> &course = m_courses[static_cast<std::size_t>(entity)];
+    const bool follows = !course.empty() && time >= course.back().time && time - course.back().time <= MaxGapSeconds
+        && Length(feet - course.back().feet) <= MaxStep;
+    if (!follows || !m_memory.RoundLive()) {
+        course.clear();
+    }
+
+    course.push_back({ time, feet });
+    const auto kept = std::find_if(course.begin() + 1, course.end(), [time](const CoursePoint &point) {
+        return time - point.time < CourseSeconds;
+    });
+    course.erase(course.begin(), kept - 1);
+}
+
+void Coordinator::WeighByCourse(const World &world, int entity, const Vec3 &feet, std::vector<float> &logits) const {
+    constexpr std::size_t ModelWeight = 0;
+    constexpr std::size_t Stood = 1;
+    constexpr std::size_t Here = 2;
+    constexpr std::size_t StoodHere = 3;
+    constexpr std::size_t FirstPart = 4;
+    // One that came no farther than this stood.
+    constexpr float LeastWay = 60.0f;
+    const std::vector<CoursePoint> &course = m_courses[static_cast<std::size_t>(entity)];
+    const Vec3 before = course.empty() ? feet : course.front().feet;
+    const float went = Length(feet - before);
+    const bool stood = went < LeastWay;
+    const int here = world.RegionFor(feet);
+    const int area = world.AreaFor(feet);
+    const int areaBefore = world.AreaFor(before);
+    for (std::size_t region = 0; region < logits.size(); region++) {
+        std::size_t number = Stood;
+        if (static_cast<int>(region) == here) {
+            number = stood ? StoodHere : Here;
+        } else if (!stood) {
+            const Region &there = world.RegionAt(static_cast<int>(region));
+            const float from = WalkTo(world, there, areaBefore, before);
+            const float to = WalkTo(world, there, area, feet);
+            // As good as no way where there is no course.
+            std::size_t part = CourseParts / 2;
+            if (from != PathField::Unreachable && to != PathField::Unreachable) {
+                const float share = std::clamp((from - to) / went, -1.0f, 1.0f);
+                part = std::min(static_cast<std::size_t>((share + 1.0f) / 2.0f * static_cast<float>(CourseParts)),
+                    CourseParts - 1);
+            }
+
+            number = FirstPart + part;
+        }
+
+        logits[region] = m_coursePlan[ModelWeight] * logits[region] + m_coursePlan[number];
+    }
 }
 
 void Coordinator::Update(const World &world, const TeamModel &model, const bb_player_state *players,
@@ -736,6 +865,9 @@ void Coordinator::Update(const World &world, const TeamModel &model, const bb_pl
         const bb_player_state &player = players[index];
         if (Alive(player) && player.team == m_memory.Team() && ValidEntity(player.entity_index)) {
             m_teamFeet.push_back({ player.entity_index, FeetPosition(player) });
+            if (m_plansByCourse && IsBot(player)) {
+                FollowCourse(player.entity_index, FeetPosition(player), time);
+            }
         }
     }
 
@@ -744,8 +876,7 @@ void Coordinator::Update(const World &world, const TeamModel &model, const bb_pl
         m_destinations.fill(-1);
         m_commitments.fill(Commitment());
         m_hasStart = false;
-        m_trouble.clear();
-        m_supporting.fill(false);
+        ForgetCalls();
         m_executeSite = -1;
         m_executing = false;
         m_rotateSite = -1;
@@ -763,18 +894,20 @@ void Coordinator::Update(const World &world, const TeamModel &model, const bb_pl
         return;
     }
 
+    // Without a freeze period one live round follows the other.
+    if (!m_hasStart || m_memory.RoundStart() != m_startRound) {
+        m_hasStart = true;
+        m_startRound = m_memory.RoundStart();
+        m_startRegions.fill(-1);
+        ForgetCalls();
+    }
+
     AssignHostageRoles(world, players, count, round, time);
     UpdateHostageWaits(players, count, time);
     AssignSupport(players, count, time);
     PlanExecute(world, players, count, round);
     PlanRotation(world, players, count, round, time);
     AssignBombRoles(world, players, count, round);
-
-    if (!m_hasStart || m_memory.RoundStart() != m_startRound) {
-        m_hasStart = true;
-        m_startRound = m_memory.RoundStart();
-        m_startRegions.fill(-1);
-    }
 
     for (std::uint32_t index = 0; index < count; index++) {
         const bb_player_state &player = players[index];
@@ -832,6 +965,10 @@ void Coordinator::Update(const World &world, const TeamModel &model, const bb_pl
     std::vector<float> global(TeamGlobalFeatures);
     std::vector<float> regionFeatures(static_cast<std::size_t>(regions) * TeamRegionFeatures);
     std::vector<float> logits(static_cast<std::size_t>(regions));
+    // As long as a bot itself remembers an enemy.
+    constexpr float EnemySeconds = 5.0f;
+    const bool weighsCourse =
+        m_plansByCourse && !(m_courseQuietOnly && m_memory.KnowsEnemy(EnemySeconds, time));
     for (const std::uint32_t index : order) {
         const std::size_t slot = static_cast<std::size_t>(players[index].entity_index);
         if (OnErrand(players[index].entity_index)) {
@@ -843,6 +980,10 @@ void Coordinator::Update(const World &world, const TeamModel &model, const bb_pl
 
         m_memory.Describe(world, players, count, index, assigned.data(), time, global.data(), regionFeatures.data());
         model.Evaluate(global.data(), regionFeatures.data(), regions, logits.data());
+        if (weighsCourse && IsBot(players[index])) {
+            WeighByCourse(world, players[index].entity_index, FeetPosition(players[index]), logits);
+        }
+
         const float largest = *std::max_element(logits.begin(), logits.end());
         float total = 0.0f;
         for (float &logit : logits) {
@@ -921,13 +1062,27 @@ void Coordinator::Update(const World &world, const TeamModel &model, const bb_pl
 }
 
 void Coordinator::AssignSupport(const bb_player_state *players, std::uint32_t count, float time) {
-    // A fight or a teammate's death draws help this long after it.
-    constexpr float TroubleSeconds = 4.0f;
+    // A fight or a teammate's death draws help this long after it; then he is safe, or nobody is left to trade. It
+    // was 4 s while helpers kept being swapped. Now that they stay, 3 s send bots for about as much of their life.
+    constexpr float TroubleSeconds = 3.0f;
+    // A shot is a fight only of one who saw an enemy this lately, both of the one who calls and of one who might
+    // come: long enough for an enemy just killed or gone behind a corner. Bots that also fire at nothing were sent
+    // to a teammate for 23 to 26 % of their life with every shot a fight, and are for 10 to 11 % so; bots that
+    // hardly do for 11.9 % and 11.5 %. Rebuilt from the records of 48 games, not measured: docs/bot-brain.md.
+    constexpr float FightSightSeconds = 1.0f;
+    // This long after its last shot in a fight a bot is still in that: its goal must not change between two
+    // bursts.
+    constexpr float OwnFightSeconds = 1.0f;
     // Bots this far from it come, the nearest few; nearer, they are there.
     constexpr float SupportRange = 1200.0f;
     constexpr float SupportHeight = 250.0f;
     constexpr float ThereDistance = 200.0f;
     constexpr int HelpersPerTrouble = 2;
+
+    const auto fights = [&](const bb_player_state &player) {
+        return Alive(player) && (player.flags & BB_PLAYER_FIRING) != 0
+            && m_memory.SawEnemy(player.entity_index, FightSightSeconds, time);
+    };
 
     // Fights and deaths of the team, one per player, the latest.
     const auto note = [&](int entity, const Vec3 &feet) {
@@ -949,7 +1104,8 @@ void Coordinator::AssignSupport(const bb_player_state *players, std::uint32_t co
 
         bool &wasAlive = m_wasAlive[static_cast<std::size_t>(player.entity_index)];
         const bool alive = Alive(player);
-        if (alive && (player.flags & BB_PLAYER_FIRING) != 0) {
+        if (fights(player)) {
+            m_foughtAt[static_cast<std::size_t>(player.entity_index)] = time;
             note(player.entity_index, FeetPosition(player));
         } else if (wasAlive && !alive) {
             note(player.entity_index, FeetPosition(player));
@@ -962,38 +1118,58 @@ void Coordinator::AssignSupport(const bb_player_state *players, std::uint32_t co
                         [&](const Trouble &trouble) { return time - trouble.time > TroubleSeconds; }),
         m_trouble.end());
 
-    // The nearest bots that are not in a fight of their own answer each,
-    // each bot the nearest trouble it is wanted at.
-    m_supporting.fill(false);
-    std::array<float, TeamEntityCount> distances {};
-    for (const Trouble &trouble : m_trouble) {
-        std::vector<std::pair<float, int>> helpers;
-        for (std::uint32_t index = 0; index < count; index++) {
-            const bb_player_state &player = players[index];
-            if (player.team != m_memory.Team() || !Alive(player) || (player.flags & BB_PLAYER_BOT) == 0
-                || (player.flags & BB_PLAYER_FIRING) != 0 || player.entity_index == trouble.entity
-                || !ValidEntity(player.entity_index) || OnErrand(player.entity_index)) {
-                continue;
-            }
-
-            const Vec3 feet = FeetPosition(player);
-            const float distance = Length2D(feet - trouble.feet);
-            if (distance > ThereDistance && distance < SupportRange
-                && std::fabs(feet.z - trouble.feet.z) < SupportHeight) {
-                helpers.push_back({ distance, player.entity_index });
-            }
+    // The bots that may help.
+    std::array<bool, TeamEntityCount> free {};
+    std::array<Vec3, TeamEntityCount> feet {};
+    for (std::uint32_t index = 0; index < count; index++) {
+        const bb_player_state &player = players[index];
+        if (player.team != m_memory.Team() || !Alive(player) || !IsBot(player) || !ValidEntity(player.entity_index)
+            || OnErrand(player.entity_index)) {
+            continue;
         }
 
-        std::sort(helpers.begin(), helpers.end());
-        const std::size_t taken = std::min(helpers.size(), static_cast<std::size_t>(HelpersPerTrouble));
-        for (std::size_t index = 0; index < taken; index++) {
-            const auto [distance, entity] = helpers[index];
-            const std::size_t slot = static_cast<std::size_t>(entity);
-            if (!m_supporting[slot] || distance < distances[slot]) {
-                m_supporting[slot] = true;
-                m_supportFeet[slot] = trouble.feet;
-                distances[slot] = distance;
+        const std::size_t slot = static_cast<std::size_t>(player.entity_index);
+        free[slot] = time - m_foughtAt[slot] > OwnFightSeconds;
+        feet[slot] = FeetPosition(player);
+    }
+
+    // One that is sent stays with its teammate until his call is over, however near another one calls.
+    std::array<int, TeamEntityCount> helpers {};
+    for (std::size_t slot = 0; slot < m_helps.size(); slot++) {
+        if (m_helps[slot] != 0 && (!free[slot] || FindCall(m_helps[slot]) == m_trouble.end())) {
+            m_helps[slot] = 0;
+        }
+
+        helpers[static_cast<std::size_t>(m_helps[slot])]++;
+    }
+
+    // The nearest of the others answer each call, each bot the nearest one it is wanted at.
+    struct Offer {
+        float distance;
+        int helper;
+        int caller;
+    };
+    std::vector<Offer> offers;
+    for (const Trouble &trouble : m_trouble) {
+        for (std::size_t slot = 0; slot < m_helps.size(); slot++) {
+            const int helper = static_cast<int>(slot);
+            const float distance = Length2D(feet[slot] - trouble.feet);
+            if (free[slot] && m_helps[slot] == 0 && helper != trouble.entity && distance > ThereDistance
+                && distance < SupportRange && std::fabs(feet[slot].z - trouble.feet.z) < SupportHeight) {
+                offers.push_back({ distance, helper, trouble.entity });
             }
+        }
+    }
+
+    std::sort(offers.begin(), offers.end(), [](const Offer &left, const Offer &right) {
+        return std::tie(left.distance, left.helper, left.caller) < std::tie(right.distance, right.helper, right.caller);
+    });
+    for (const Offer &offer : offers) {
+        int &helped = m_helps[static_cast<std::size_t>(offer.helper)];
+        int &sent = helpers[static_cast<std::size_t>(offer.caller)];
+        if (helped == 0 && sent < HelpersPerTrouble) {
+            helped = offer.caller;
+            sent++;
         }
     }
 }
@@ -1566,13 +1742,15 @@ bool Coordinator::Execute(Vec3 &feet) const {
     return true;
 }
 
-bool Coordinator::Support(int entity, Vec3 &feet) const {
-    if (!ValidEntity(entity) || !m_supporting[static_cast<std::size_t>(entity)]) {
-        return false;
+int Coordinator::Support(int entity, Vec3 &feet) const {
+    const int caller = ValidEntity(entity) ? m_helps[static_cast<std::size_t>(entity)] : 0;
+    const auto call = FindCall(caller);
+    if (call == m_trouble.end()) {
+        return 0;
     }
 
-    feet = m_supportFeet[static_cast<std::size_t>(entity)];
-    return true;
+    feet = call->feet;
+    return caller;
 }
 
 int Coordinator::Destination(int entity) const {

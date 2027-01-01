@@ -155,6 +155,18 @@ struct SightUse {
 };
 constexpr int SightUseCount = 6;
 
+// Within this many units of the eyes a wall is what someone faces, not what they look past.
+constexpr float WallUnits = 150.0f;
+
+// Whether something of the map that hides what is behind it is within WallUnits of an eye in this direction.
+bool SeesWall(const Bsp &map, const Vec3 &eye, const LookDirection &direction);
+
+// The walls around a bot that looks past them.
+struct WallsAround {
+    const Bsp *map = nullptr;
+    Vec3 eye;
+};
+
 struct LookStep {
     // Where the view should be at the next decision, without a hand.
     LookDirection view;
@@ -193,9 +205,11 @@ public:
     // taken from, and a turn begins at rest, where the view would come to rest;
     // for a view that stops at once both are the same. sights, of a SightsOf this
     // model, are where enemies come into sight from where the bot is; without them
-    // looks go by the network that knows no map. The model must be loaded.
+    // looks go by the network that knows no map. With walls, directions with one before the eye
+    // hardly count as places where an enemy may come into sight. The model must be loaded.
     LookStep Advance(const Features &features, const LookDirection &view, const LookDirection &rest, float seconds,
-        const LookSettings &settings, Random &random, LookState &state, const Sights *sights = nullptr) const;
+        const LookSettings &settings, Random &random, LookState &state, const Sights *sights = nullptr,
+        const WallsAround *walls = nullptr) const;
 
 private:
     // Reads what files have from FirstSightFileVersion on, if only that they know no map; null or what is wrong.

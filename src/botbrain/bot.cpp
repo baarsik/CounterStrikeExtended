@@ -35,6 +35,12 @@ void SettleWithin(Bias &bias, float seconds, float settle) {
     bias.lookPassing = share * share;
 }
 
+constexpr float MillisecondsPerSecond = 1000.0f;
+// Commands further apart than this do not follow each other.
+constexpr float MaxCommandSeconds = 0.1f;
+// No view goes further up or down.
+constexpr float SteepestPitch = 89.0f;
+
 // A rate as the policy could have drawn it: none below the slowest bin that turns.
 float DrawableRate(float rate) {
     return std::fabs(rate) < RateBinEdges[0] ? 0.0f : std::clamp(rate, -MaxRate, MaxRate);
@@ -44,6 +50,31 @@ float DrawableRate(float rate) {
 float YawBetween(float from, float to) {
     constexpr float FullCircle = 360.0f;
     return std::remainder(to - from, FullCircle);
+}
+
+// Whether a living teammate stands close by where a player's way leads.
+bool TeammateAhead(const bb_snapshot &snapshot, float wayYaw) {
+    // Most teammates whom bots ran up to and pushed at in simulated games stood nearer than this 2 s before.
+    constexpr float Near = 200.0f;
+    constexpr float AheadDegrees = 60.0f;
+    // One a player's height above or below stands elsewhere.
+    constexpr float SameFloor = 72.0f;
+    constexpr float RadiansToDegrees = 180.0f / 3.14159265f;
+    const bb_player_state &self = snapshot.players[snapshot.self];
+    for (std::uint32_t index = 0; index < snapshot.player_count; index++) {
+        const bb_player_state &player = snapshot.players[index];
+        if (index == snapshot.self || player.team != self.team || (player.flags & BB_PLAYER_ALIVE) == 0) {
+            continue;
+        }
+
+        const Vec3 to = ToVec3(player.origin) - ToVec3(self.origin);
+        if (Length2D(to) < Near && std::fabs(to.z) < SameFloor
+            && std::fabs(YawBetween(wayYaw, std::atan2(to.y, to.x) * RadiansToDegrees)) < AheadDegrees) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace
@@ -77,6 +108,10 @@ bool IsValidSnapshot(const bb_snapshot &snapshot) {
         return false;
     }
 
+    if ((snapshot.intent.flags & BB_INTENT_WAY) != 0 && !std::isfinite(snapshot.intent.way_yaw)) {
+        return false;
+    }
+
     // Positions index the map's grids; a non-finite one must not reach them.
     for (std::uint32_t index = 0; index < snapshot.player_count; index++) {
         const bb_player_state &player = snapshot.players[index];
@@ -97,6 +132,7 @@ bool IsValidCommand(const bb_command &command) {
 bb_result Bot::Think(const bb_snapshot &snapshot, bb_command &command, const std::vector<Callout> *callouts,
     float roundStart) {
     if (!IsValidSnapshot(snapshot)) {
+        RunFallback(snapshot);
         return BB_INVALID_ARGUMENT;
     }
 
@@ -106,6 +142,7 @@ bb_result Bot::Think(const bb_snapshot &snapshot, bb_command &command, const std
     // The host keeps its own command whenever the result is unusable, so a
     // policy can never send non-finite input into player movement.
     if (!IsValidCommand(next)) {
+        RunFallback(snapshot);
         return BB_INVALID_ARGUMENT;
     }
 
@@ -197,11 +234,56 @@ void Bot::Overrule(std::uint32_t parts) {
         m_record.overruled = static_cast<std::uint8_t>(m_record.overruled | parts);
     }
 
+    m_moveOverruled = m_moveOverruled || (parts & BB_PART_MOVE) != 0;
     if ((parts & BB_PART_VIEW) != 0) {
         m_glide.Reset();
         // Turned back to it afterwards, the bot would seem not to know where to look.
         m_hasLook = false;
     }
+}
+
+void Bot::Ran(const bb_command &command) {
+    if (!m_hasRun || !IsValidCommand(command)) {
+        return;
+    }
+
+    m_viewOverruled = m_viewOverruled || command.view_angles.x != m_run.view_angles.x
+        || command.view_angles.y != m_run.view_angles.y;
+    m_run = command;
+}
+
+void Bot::RunFallback(const bb_snapshot &snapshot) {
+    if (!m_hasRun) {
+        return;
+    }
+
+    // Without its time, or a view, nothing can be said of the decision it falls in.
+    if (!std::isfinite(snapshot.time) || snapshot.time < m_runTime || !IsValidCommand(snapshot.fallback)) {
+        m_hasRun = false;
+        m_hasDecision = false;
+        return;
+    }
+
+    if (snapshot.time > m_runTime) {
+        m_keys.Add(m_run, m_runTime);
+    }
+
+    // The snapshot may be of no use for what it says of others.
+    if (snapshot.players != nullptr && snapshot.self < snapshot.player_count
+        && IsFinite(snapshot.players[snapshot.self].view_angles)) {
+        FollowView(snapshot.players[snapshot.self].view_angles);
+    }
+
+    m_run = snapshot.fallback;
+    m_runTime = snapshot.time;
+    m_commandTime = snapshot.time;
+    m_viewOverruled = true;
+}
+
+void Bot::FollowView(const bb_vec3 &view) {
+    m_windowStart.view_angles.x += view.x - m_run.view_angles.x;
+    m_windowStart.view_angles.y += YawBetween(m_run.view_angles.y, view.y);
+    m_run.view_angles = view;
 }
 
 void Bot::FinishRecord(bool end) {
@@ -223,6 +305,14 @@ void Bot::Forget() {
     m_observer.Reset();
     m_action = Action();
     m_glide = TurnGlide();
+    m_clock.Reset();
+    m_pastTurns.Clear();
+    m_habits = NoHabits;
+    m_hasRun = false;
+    m_viewOverruled = false;
+    m_moveOverruled = false;
+    m_pushes = false;
+    m_wasHeldUp = false;
     m_hasDecision = false;
     m_decisionTime = 0.0f;
     m_turns.fill(0.0f);
@@ -242,7 +332,8 @@ void Bot::Forget() {
     m_handAhead = false;
 }
 
-TurnRates Bot::TurnByHand(const HandModel &hand, const LookDirection &view, float seconds) {
+TurnRates Bot::TurnByHand(const HandModel &hand, const LookDirection &view, float seconds,
+    const WallsAround *walls) {
     const auto draw = [this, &hand](const LookDirection &from, float way) {
         const auto feature = [this](int index) {
             return m_features[static_cast<std::size_t>(SelfOffset + index)];
@@ -268,11 +359,11 @@ TurnRates Bot::TurnByHand(const HandModel &hand, const LookDirection &view, floa
     const TurnRates now = m_handAhead ? m_handNext : draw(view, m_handWay);
     m_hand.Moved(now);
     // Where the view will be when what is drawn now begins.
-    constexpr float SteepestPitch = 89.0f;
     const LookDirection next { view.yaw + now.yaw * seconds,
         std::clamp(view.pitch + now.pitch * seconds, -SteepestPitch, SteepestPitch) };
     const bool left =
-        m_looks.model->Advance(m_features, view, next, seconds, m_lookSettings, m_lookRandom, m_look, m_sightsNow)
+        m_looks.model
+            ->Advance(m_features, view, next, seconds, m_lookSettings, m_lookRandom, m_look, m_sightsNow, walls)
             .left;
     // The way stays that round which the look began. Were it always the shorter one, a view half
     // a turn past the look's end, or that set out the other way, would be told to go on all the
@@ -298,7 +389,15 @@ const Sights *Bot::FindSights(const bb_player_state &self) {
     return &m_sights;
 }
 
-bool Bot::HoldLook(const bb_player_state &self, float time, bool onClock, TurnRates &lookRates) {
+bool Bot::LooksPastWalls(const bb_player_state &self, float roundSeconds) const {
+    // Slower than this people count as standing, and from so late in a round, in the turns that WallShare is set by.
+    constexpr float StandingSpeed = 20.0f;
+    constexpr float FirstSeconds = 10.0f;
+    return m_wallLooks && roundSeconds >= FirstSeconds && !KnowsEnemy(m_features) && Speed(m_features) < StandingSpeed
+        && (self.flags & BB_PLAYER_ON_LADDER) == 0 && !IsGrenade(self.weapon_id);
+}
+
+bool Bot::HoldLook(const bb_player_state &self, float time, float roundStart, bool onClock, TurnRates &lookRates) {
     // The policy fights and looks for an enemy it just lost; the looks learned
     // from the time between.
     constexpr float PauseSeconds = 1.5f;
@@ -343,15 +442,18 @@ bool Bot::HoldLook(const bb_player_state &self, float time, bool onClock, TurnRa
     // comes to rest, a place would seem to jump with every change of the view's speed.
     const LookDirection view { self.view_angles.y, self.view_angles.x };
     m_sightsNow = FindSights(self);
+    const WallsAround around { &m_world.Map(), EyePosition(self) };
+    const WallsAround *walls =
+        roundStart >= 0.0f && LooksPastWalls(self, time - roundStart) ? &around : nullptr;
     const HandModel *hand = m_looks.model->Hand();
     if (hand != nullptr && m_looks.mode == BB_LOOKS_STEER) {
-        lookRates = TurnByHand(*hand, view, seconds);
+        lookRates = TurnByHand(*hand, view, seconds, walls);
         return true;
     }
 
     const LookDirection from = m_looks.mode == BB_LOOKS_STEER ? rest : view;
-    const LookStep step =
-        m_looks.model->Advance(m_features, view, from, seconds, m_lookSettings, m_lookRandom, m_look, m_sightsNow);
+    const LookStep step = m_looks.model->Advance(
+        m_features, view, from, seconds, m_lookSettings, m_lookRandom, m_look, m_sightsNow, walls);
     const LookDirection now = step.left ? from : m_lookView;
     m_lookView = step.view;
     // Commands come at other times than decisions, so the view strays from the
@@ -397,7 +499,186 @@ bool Bot::EnemyCorner(const bb_player_state &self, const Vec3 &enemyFeet, float 
     return m_cornerFound;
 }
 
+bool Bot::DoneSince(Action &done, TurnBins &turn, float &seconds) {
+    seconds = m_runTime - m_windowTime;
+    if (!m_hasDecision) {
+        return false;
+    }
+
+    bb_command end = m_run;
+    const std::uint8_t buttons = m_keys.EndWindow(m_windowTime, m_runTime, end);
+    done = ActionBetween(m_windowStart, end, seconds, buttons);
+    if (m_viewOverruled) {
+        turn = { RateBin(done.yawRate), RateBin(done.pitchRate) };
+    } else {
+        done.yawRate = m_action.yawRate;
+        turn = m_drawnTurn;
+        if (std::fabs(end.view_angles.x) < SteepestPitch) {
+            done.pitchRate = m_action.pitchRate;
+        } else {
+            turn.pitch = RateBin(done.pitchRate);
+        }
+    }
+
+    // Recordings leave out windows of more than two steps too, as they may hide a decision. Here it held all
+    // that time, however late the server was, and nothing is hidden.
+    return IsPlayersTurn(done);
+}
+
+void Bot::OpenWindow(const bb_snapshot &snapshot) {
+    if (!m_hasRun || snapshot.time < m_runTime || snapshot.time - m_runTime > MaxCommandSeconds) {
+        // The bot's first command of a life or after a gap. Of the one before it only the view is known.
+        m_run = bb_command {};
+        m_run.view_angles = snapshot.players[snapshot.self].view_angles;
+        m_runTime = snapshot.time - static_cast<float>(snapshot.fallback.msec) / MillisecondsPerSecond;
+        m_keys.Start(m_run, m_runTime);
+    }
+
+    m_windowStart = m_run;
+    m_windowTime = m_runTime;
+    m_viewOverruled = false;
+}
+
+bb_command Bot::ThinkByTurns(const TurnNetwork &network, const bb_snapshot &snapshot) {
+    if ((snapshot.players[snapshot.self].flags & BB_PLAYER_ALIVE) == 0) {
+        Forget();
+        return snapshot.fallback;
+    }
+
+    const bb_vec3 &view = snapshot.players[snapshot.self].view_angles;
+    if (m_hasRun) {
+        m_keys.Add(m_run, m_runTime);
+    }
+
+    if (m_clock.Due(snapshot.time, network.Seconds())) {
+        Action done;
+        TurnBins turn;
+        float seconds = 0.0f;
+        const bool known = DoneSince(done, turn, seconds);
+        // Recordings hold no callouts, so the trainers hardly showed the network an enemy with an
+        // unknown weapon, as one known by hearsay has. In the nearest enemy's slot that input counts
+        // ten times over, the most the trainers scaled any by; in the others it counts nothing. With
+        // callouts a slot held such an enemy in a third of the decisions.
+        if (!m_observer.Observe(m_world, snapshot, done, known, m_features, nullptr)) {
+            Forget();
+            return snapshot.fallback;
+        }
+
+        // A person keeps to its ways: one of the file's, drawn at the start of a life and held through it.
+        if (const std::uint32_t rows = network.HabitRows(); rows != 0) {
+            if (m_habits == NoHabits) {
+                const float drawn = m_random.Uniform() * static_cast<float>(rows);
+                m_habits = static_cast<int>(std::min(static_cast<std::uint32_t>(drawn), rows - 1));
+            }
+
+            network.PutHabits(static_cast<std::uint32_t>(m_habits), m_features);
+        }
+
+        // The trainers knew of past turns only where the features have a previous decision: not at the
+        // start of a life, nor after a gap.
+        m_pastTurns.Follow(m_features, turn, seconds);
+        float &steps = m_features[static_cast<std::size_t>(PreviousAgeFeature)];
+        steps = std::min(steps, LongestToldSteps);
+        const bool goesOn = m_pastTurns.Count() > 0;
+        TurnNetwork::Thought thought;
+        const PlaceTable &places = m_world.Places();
+        network.Evaluate(m_features, m_pastTurns, places.Loaded() ? &places : nullptr, thought);
+        m_action = DrawAction(network, thought, m_random, goesOn ? &done : nullptr, m_drawnTurn);
+        if (m_hasRun) {
+            FollowView(view);
+        }
+
+        OpenWindow(snapshot);
+        m_basis = SeesEnemy(m_features) ? BB_BASIS_ENEMY_IN_SIGHT : 0u;
+        m_glide.Start({ m_action.yawRate, m_action.pitchRate }, false);
+        m_hasDecision = true;
+        m_decisions++;
+    } else if (m_hasRun) {
+        FollowView(view);
+    }
+
+    m_run = CommandNow(snapshot);
+    m_runTime = snapshot.time;
+    m_hasRun = true;
+    return m_run;
+}
+
+void Bot::BiasStops(const bb_player_state &self, float time, float roundStart, bool ownMoves, Bias &bias) {
+    // People stand where few enemies would see them, and there for longer. The factors were found for
+    // players with no enemy about. A bot knows of one for 5 s after it saw or heard it, but no longer
+    // once it is dead: the simulated games that the factors were judged by were played like that. Waiting
+    // 3 s after the last sight of a dead one too left the stands in the open as they were in 54 such games.
+    if (!m_stops || !ownMoves || roundStart < 0.0f || KnowsEnemy(m_features)
+        || (self.flags & BB_PLAYER_ON_LADDER) != 0 || IsGrenade(self.weapon_id)) {
+        return;
+    }
+
+    const StopFactors factors = m_world.StopsAt(self.team, FeetPosition(self), time - roundStart);
+    if (factors.begin == ModelOnset && factors.leave == ModelOnset) {
+        return;
+    }
+
+    m_basis |= BB_BASIS_STOPS;
+    bias.stopBegin = factors.begin;
+    bias.stopLeave = factors.leave;
+}
+
+void Bot::WatchHeldUp(float time, bool ownMoves) {
+    // Slower than this, a bot that presses keys counts as blocked. One that sets off is faster within a few
+    // decisions, and the server helps one that pushes at something after 0.3 s.
+    constexpr float SlowSpeed = 40.0f;
+    constexpr float HeldUpSeconds = 0.25f;
+    const bool pressed = m_action.forward != MoveNone || m_action.side != MoveNone;
+    if (!ownMoves || !pressed || Speed(m_features) >= SlowSpeed) {
+        m_pushes = false;
+        return;
+    }
+
+    if (!m_pushes || time < m_pushesSince) {
+        m_pushes = true;
+        m_pushesSince = time;
+    }
+
+    if (time - m_pushesSince >= HeldUpSeconds) {
+        m_wasHeldUp = true;
+        m_heldUpTime = time;
+    }
+}
+
+void Bot::BiasWay(const bb_snapshot &snapshot, bool ownMoves, Bias &bias) {
+    // The policy is told where to go and runs there about half the time: against its way it did 28 % of its own
+    // walking, and half of its turns back to where it had just been came after that. People who set off with
+    // their way behind them go along it after 2, 3 and 5 s in 36, 40 and 45 % of cases, bots did in 29, 34 and 39,
+    // and with this factor in 35, 40 and 44.
+    constexpr float AlongWay = 2.5f;
+    // Slower than this the bot stands, sets off or picks its way past something, which the policy does by itself.
+    constexpr float RunningSpeed = 100.0f;
+    // What held the bot up may still be in the way.
+    constexpr float HeldUpPause = 3.0f;
+    if (!m_keepsWay) {
+        return;
+    }
+
+    WatchHeldUp(snapshot.time, ownMoves);
+    const bb_player_state &self = snapshot.players[snapshot.self];
+    const bool pauses =
+        m_wasHeldUp && snapshot.time >= m_heldUpTime && snapshot.time - m_heldUpTime < HeldUpPause;
+    if ((snapshot.intent.flags & BB_INTENT_WAY) == 0 || !ownMoves || pauses || KnowsEnemy(m_features)
+        || (self.flags & BB_PLAYER_ON_LADDER) != 0 || IsGrenade(self.weapon_id)
+        || Speed(m_features) < RunningSpeed || TeammateAhead(snapshot, snapshot.intent.way_yaw)) {
+        return;
+    }
+
+    m_basis |= BB_BASIS_WAY;
+    bias.wayYaw = YawBetween(self.view_angles.y, snapshot.intent.way_yaw);
+    bias.way = AlongWay;
+}
+
 bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Callout> *callouts, float roundStart) {
+    if (const TurnNetwork *network = m_model->GetTurnNetwork()) {
+        return ThinkByTurns(*network, snapshot);
+    }
+
     const bb_player_state &self = snapshot.players[snapshot.self];
     const bool due = !m_hasDecision || snapshot.time < m_decisionTime
         || snapshot.time - m_decisionTime >= DecisionSeconds;
@@ -426,7 +707,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         // and round, would pull against a look the bot holds.
         constexpr std::uint32_t LookRules = BB_ODDS_THREAT | BB_ODDS_CORNER | BB_ODDS_SPIN;
         TurnRates lookRates;
-        const bool looks = HoldLook(self, snapshot.time, onClock, lookRates);
+        const bool looks = HoldLook(self, snapshot.time, roundStart, onClock, lookRates);
         const std::uint32_t oddsOff = m_oddsOff | (looks ? LookRules : 0u);
         // In a fight the bot reacts as the model learned: players turn to an
         // enemy they see at once.
@@ -679,6 +960,9 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
             bias.spinYaw = turned;
         }
 
+        BiasStops(self, snapshot.time, roundStart, !m_moveOverruled, bias);
+        BiasWay(snapshot, !m_moveOverruled, bias);
+        m_moveOverruled = false;
         if (looks) {
             m_basis |= BB_BASIS_LOOK;
             if (m_looks.mode == BB_LOOKS_REIN) {
@@ -828,11 +1112,13 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
         return snapshot.fallback;
     }
 
+    return CommandNow(snapshot);
+}
+
+bb_command Bot::CommandNow(const bb_snapshot &snapshot) {
     // The decision's rates turn the view over the time since the last
     // command, as labels measure them; a command's msec is whole
     // milliseconds and would turn the view a little short.
-    constexpr float MillisecondsPerSecond = 1000.0f;
-    constexpr float MaxCommandSeconds = 0.1f;
     float seconds = static_cast<float>(snapshot.fallback.msec) / MillisecondsPerSecond;
     const float elapsed = snapshot.time - m_commandTime;
     if (m_hasCommandTime && elapsed > 0.0f && elapsed <= MaxCommandSeconds) {
@@ -845,7 +1131,7 @@ bb_command Bot::ThinkLearned(const bb_snapshot &snapshot, const std::vector<Call
     const TurnRates rates = m_glide.Advance(seconds);
     held.yawRate = rates.yaw;
     held.pitchRate = rates.pitch;
-    bb_command command = CommandFor(held, self.view_angles, seconds);
+    bb_command command = CommandFor(held, snapshot.players[snapshot.self].view_angles, seconds);
     command.msec = snapshot.fallback.msec;
     return command;
 }

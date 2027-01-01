@@ -810,7 +810,7 @@ void TestJson() {
     CHECK(refused > 0 && crouchOnly > 0);
 
     // The document's numbers are enough to find the routes and their costs. The
-    // vent's ledge takes a ducked player about two seconds to creep over.
+    // vent's ledge takes a ducked player a hop, about 0.6 seconds.
     const std::vector<Json> &routes = document["routes"].items;
     CHECK(routes.size() == data.routes.size());
     for (const Json &route : routes) {
@@ -824,9 +824,9 @@ void TestJson() {
     }
 
     if (routes.size() == data.routes.size()) {
-        constexpr double CreepSeconds = 2.0;
+        constexpr double HopCost = 0.6;
         const double straight = Length(west - vent) / movement.maxSpeed;
-        CHECK(routes[0]["found"].boolean && routes[0]["cost"].number > straight + CreepSeconds);
+        CHECK(routes[0]["found"].boolean && routes[0]["cost"].number > straight + HopCost);
         CHECK(routes[0]["length"].number >= Length2D(west - vent));
         CHECK(!routes[1]["found"].boolean && !routes[2]["found"].boolean);
         CHECK(routes[2]["toArea"].number >= 0.0);
@@ -1551,6 +1551,23 @@ void TestSpeed() {
     };
     CHECK(speedOf(RoundLine(100, 3190, "policy 100.0 s 1")) == NavSpeed::Full);
     CHECK(speedOf(RoundLine(100, 2980, "policy 100.0 s 1")) == NavSpeed::Slowed);
+    // A model with a pace of its own says so.
+    const std::string slower = "bot_brain: settings de_test log 2 model-version 2 decision-rate 25\n";
+    CHECK(speedOf(slower + RoundLine(100, 2490, "policy 100.0 s 1")) == NavSpeed::Full);
+    CHECK(speedOf(slower + RoundLine(100, 2300, "policy 100.0 s 1")) == NavSpeed::Slowed);
+    // Each side by its own model's, where the log tells what each did.
+    const auto sides = [](int decisions, int decisionsT) {
+        return "bot_brain: round de_test 1 bots 10 lived 100.0 s game 20.0 s frames 2000 longest 0.012 s decisions "
+            + std::to_string(decisions) + " lived-t 40.0 s decisions-t " + std::to_string(decisionsT)
+            + " throws 3 blinded 1 noway 2.0 s stays 1 movers policy 100.0 s 1\n";
+    };
+    const std::string two = "bot_brain: settings de_test log 2 model-version 2 model-t-version 1 decision-rate 25 "
+                            "decision-rate-t 32\n";
+    CHECK(speedOf(two + sides(1494 + 1276, 1276)) == NavSpeed::Full);
+    CHECK(speedOf(two + sides(1494 + 1100, 1100)) == NavSpeed::Slowed);
+    CHECK(speedOf(two + sides(1350 + 1276, 1276)) == NavSpeed::Slowed);
+    CHECK(speedOf(slower + sides(2490, 996)) == NavSpeed::Full);
+    CHECK(SlowDecisionsOf(GamesOf({ GameText(1, two + sides(1494 + 1100, 1100)) }).at(0)) == 27.5);
     // The rate counts, whatever the stays say.
     CHECK(speedOf(RoundLine(100, 3190, "policy 100.0 s 1") + OldStays(30, "5.2")) == NavSpeed::Full);
     CHECK(speedOf(OldStays(19)) == NavSpeed::Unknown);

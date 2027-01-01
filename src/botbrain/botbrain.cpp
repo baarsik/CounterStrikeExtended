@@ -20,6 +20,7 @@
 #include "play_record.h"
 #include "rollout.h"
 #include "team.h"
+#include "turn_network.h"
 #include "world.h"
 
 using cse::botbrain::Bot;
@@ -78,6 +79,9 @@ struct bb_bot {
               { looks != nullptr ? &looks->model : nullptr, static_cast<bb_looks_mode>(desc.looks_mode),
                   desc.looks_rein }) {
         bot.SetSkill(desc.skill);
+        bot.SetStops(desc.stops != 0);
+        bot.SetWallLooks(desc.wall_looks != 0);
+        bot.SetKeepsWay(desc.keeps_way != 0);
     }
 
     bb_world &world;
@@ -310,6 +314,47 @@ bb_result bb_world_load_presence(bb_world *world, const uint8_t *data, uint32_t 
     });
 }
 
+bb_result bb_world_load_places(bb_world *world, const uint8_t *data, uint32_t size) {
+    if (world == nullptr || data == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([world, data, size]() {
+        std::string error;
+        return world->world.LoadPlaces(data, size, error) ? BB_OK : BB_INVALID_MAP_DATA;
+    });
+}
+
+bb_result bb_world_load_open_places(bb_world *world, const uint8_t *data, uint32_t size) {
+    if (world == nullptr || data == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([world, data, size]() {
+        std::string error;
+        return world->world.LoadOpenPlaces(data, size, error) ? BB_OK : BB_INVALID_MAP_DATA;
+    });
+}
+
+bb_result bb_world_load_stops(bb_world *world, const uint8_t *data, uint32_t size) {
+    if (world == nullptr || data == nullptr) {
+        return BB_INVALID_ARGUMENT;
+    }
+
+    return Guarded([world, data, size]() {
+        std::string error;
+        return world->world.LoadStops(data, size, error) ? BB_OK : BB_INVALID_MAP_DATA;
+    });
+}
+
+int bb_world_has_stops(const bb_world *world) {
+    return world != nullptr && world->world.KnowsStops() ? 1 : 0;
+}
+
+int bb_world_has_places(const bb_world *world) {
+    return world != nullptr && world->world.Places().Loaded() ? 1 : 0;
+}
+
 int bb_world_enemy_share(const bb_world *world, int team, bb_vec3 point, float round_seconds, float *out_share) {
     if (world == nullptr || !world->world.Presence().Loaded() || !Finite(point) || out_share == nullptr) {
         return 0;
@@ -490,6 +535,29 @@ void bb_model_destroy(bb_model *model) {
     delete model;
 }
 
+uint32_t bb_model_version(const bb_model *model) {
+    if (model == nullptr) {
+        return 0;
+    }
+
+    return model->model.GetTurnNetwork() != nullptr ? cse::botbrain::TurnModelFileVersion
+                                                    : cse::botbrain::ModelFileVersion;
+}
+
+float bb_model_decision_seconds(const bb_model *model) {
+    if (model == nullptr) {
+        return 0.0f;
+    }
+
+    const cse::botbrain::TurnNetwork *network = model->model.GetTurnNetwork();
+    return network != nullptr ? network->Seconds() : cse::botbrain::DecisionSeconds;
+}
+
+int bb_model_knows_places(const bb_model *model) {
+    const cse::botbrain::TurnNetwork *network = model != nullptr ? model->model.GetTurnNetwork() : nullptr;
+    return network != nullptr && network->KnowsPlaces() ? 1 : 0;
+}
+
 bb_result bb_looks_create(const uint8_t *data, uint32_t size, bb_looks **out_looks) {
     if (data == nullptr || out_looks == nullptr) {
         return BB_INVALID_ARGUMENT;
@@ -532,6 +600,7 @@ bb_result bb_bot_create(bb_world *world, const bb_bot_desc *desc, bb_bot **out_b
         || desc->temperature < 0.0f || !std::isfinite(desc->onset) || desc->onset < 0.0f
         || desc->onset > cse::botbrain::ModelOnset || !cse::botbrain::IsValidSkill(desc->skill)
         || (desc->odds_off & ~static_cast<std::uint32_t>(BB_ODDS_ALL)) != 0 || desc->looks_mode > BB_LOOKS_STEER
+        || desc->stops > 1 || desc->wall_looks > 1 || desc->keeps_way > 1
         || !std::isfinite(desc->looks_rein) || desc->looks_rein < 0.0f
         || desc->looks_rein > cse::botbrain::ModelOnset) {
         return BB_INVALID_ARGUMENT;
@@ -669,6 +738,12 @@ void bb_bot_reward_view(bb_bot *bot, float reward) {
 void bb_bot_overrule(bb_bot *bot, uint32_t parts) {
     if (bot != nullptr) {
         bot->bot.Overrule(parts);
+    }
+}
+
+void bb_bot_ran(bb_bot *bot, const bb_command *command) {
+    if (bot != nullptr && command != nullptr) {
+        bot->bot.Ran(*command);
     }
 }
 
@@ -826,6 +901,23 @@ void bb_coordinator_update(bb_coordinator *coordinator, const bb_player_state *p
     });
 }
 
+int bb_coordinator_plan_by_course(bb_coordinator *coordinator, const bb_model *model) {
+    if (coordinator == nullptr) {
+        return 0;
+    }
+
+    const cse::botbrain::TurnNetwork *network = model != nullptr ? model->model.GetTurnNetwork() : nullptr;
+    const cse::botbrain::CoursePlan *plan = network != nullptr ? network->Plan() : nullptr;
+    coordinator->coordinator.PlanByCourse(plan);
+    return plan != nullptr ? 1 : 0;
+}
+
+void bb_coordinator_plan_by_people(bb_coordinator *coordinator) {
+    if (coordinator != nullptr) {
+        coordinator->coordinator.PlanByCourse(&cse::botbrain::PeoplesCoursePlan, true);
+    }
+}
+
 void bb_coordinator_set_noticed(bb_coordinator *coordinator, int spotter, uint32_t enemies) {
     if (coordinator != nullptr) {
         coordinator->coordinator.SetNoticed(spotter, enemies);
@@ -906,12 +998,13 @@ int bb_coordinator_execute(const bb_coordinator *coordinator, bb_vec3 *out_feet)
 
 int bb_coordinator_support(const bb_coordinator *coordinator, int entity_index, bb_vec3 *out_feet) {
     cse::botbrain::Vec3 feet;
-    if (coordinator == nullptr || out_feet == nullptr || !coordinator->coordinator.Support(entity_index, feet)) {
-        return 0;
+    const int helped =
+        coordinator != nullptr && out_feet != nullptr ? coordinator->coordinator.Support(entity_index, feet) : 0;
+    if (helped != 0) {
+        *out_feet = cse::botbrain::ToBbVec3(feet);
     }
 
-    *out_feet = cse::botbrain::ToBbVec3(feet);
-    return 1;
+    return helped;
 }
 
 bb_result bb_coordinator_set_hostages(bb_coordinator *coordinator, const bb_hostage *hostages, uint32_t count,

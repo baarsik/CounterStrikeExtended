@@ -51,7 +51,8 @@ void PrintUsage() {
         "       demo2snap --replay [--seed <number>] [--rollout <output.bbroll>] <policy.bbmodel> <file.bbsnap>\n"
         "         <maps directory> <output.txt>\n"
         "         (what a learned bot does in the recorder's place, bit for bit, to compare two builds;\n"
-        "         coordinator.bbteam beside the policy and <map>.bbthreat are used when they are there)\n"
+        "         coordinator.bbteam, looks.bbintent and stops.bbstops beside the policy, <map>.bbthreat and\n"
+        "         <map>.bbopen are used when they are there, and <map>.bbplaces for a policy that is told of places)\n"
         "       demo2snap --evaluate <model.bbmodel> <file.bbtrain>...\n"
         "       demo2snap --team <file.bbsnap> <maps directory> <output.bbteams>\n"
         "         (coordinator samples from a recording that shows every player)\n"
@@ -176,16 +177,22 @@ int Replay(const ReplayInput &input, const char *outputPath) {
         return ExitFailure;
     }
 
-    std::printf("%s: threats %s, coordinator model %s, looks %s, onset %g, %llu frames, %llu decisions: "
+    const char *places = "not used";
+    if (stats.knowsPlaces) {
+        places = stats.hasPlaces ? "by table" : "by shape";
+    }
+
+    std::printf("%s: threats %s, coordinator model %s, looks %s, places %s, onset %g, %llu frames, %llu decisions: "
                 "%llu with a threat place, %llu enemy in sight, %llu enemy lost, %llu enemy known, "
-                "%llu lookout point, %llu led, %llu support, %llu rotate\n",
+                "%llu lookout point, %llu led, %llu support, %llu rotate, %llu where people stop more or less\n",
         input.snapshotPath.c_str(), stats.hasThreats ? "yes" : "no", stats.hasCoordinatorModel ? "yes" : "no",
-        stats.hasLooks ? "yes" : "no", static_cast<double>(ServerOnset), static_cast<unsigned long long>(stats.frames),
-        static_cast<unsigned long long>(stats.decisions),
+        stats.hasLooks ? "yes" : "no", places, static_cast<double>(ServerOnset),
+        static_cast<unsigned long long>(stats.frames), static_cast<unsigned long long>(stats.decisions),
         static_cast<unsigned long long>(stats.threatPlaces), static_cast<unsigned long long>(stats.enemiesInSight),
         static_cast<unsigned long long>(stats.enemiesLost), static_cast<unsigned long long>(stats.enemiesKnown),
         static_cast<unsigned long long>(stats.lookouts), static_cast<unsigned long long>(stats.led),
-        static_cast<unsigned long long>(stats.supports), static_cast<unsigned long long>(stats.rotations));
+        static_cast<unsigned long long>(stats.supports), static_cast<unsigned long long>(stats.rotations),
+        static_cast<unsigned long long>(stats.stops));
     return ExitSuccess;
 }
 
@@ -590,7 +597,7 @@ int Evaluate(const char *modelPath, char **trainingPaths, int trainingCount) {
     std::string error;
     std::vector<std::uint8_t> bytes;
     Model model;
-    if (!ReadWholeFile(modelPath, bytes, error) || !model.Load(bytes.data(), bytes.size(), error)) {
+    if (!ReadWholeFile(modelPath, bytes, error) || !model.LoadForEvaluate(bytes.data(), bytes.size(), error)) {
         std::fprintf(stderr, "demo2snap: %s: %s\n", modelPath, error.c_str());
         return ExitFailure;
     }

@@ -57,8 +57,8 @@ bool LoadModel(const std::string &path, ModelHandle &model, std::string &error) 
 }
 
 // As LoadWorld, over the C interface.
-bool CreateWorld(const std::string &mapsDirectory, const SnapshotFileHeader &header, WorldHandle &world,
-    std::string &error) {
+bool CreateWorld(const std::string &mapsDirectory, const SnapshotFileHeader &header, bool knowsPlaces,
+    WorldHandle &world, std::string &error) {
     constexpr bool NeedsNav = true;
     MapFiles files;
     if (!ReadMapFiles(mapsDirectory, header.mapName, NeedsNav, files, error)) {
@@ -96,7 +96,19 @@ bool CreateWorld(const std::string &mapsDirectory, const SnapshotFileHeader &hea
         return false;
     }
 
-    return true;
+    // As a server does.
+    const auto load = [created, &files, &error](const char *extension, auto loadTable) {
+        std::vector<std::uint8_t> table;
+        std::string noTable;
+        if (ReadWholeFile(files.base + extension, table, noTable)
+            && loadTable(created, table.data(), static_cast<std::uint32_t>(table.size())) != BB_OK) {
+            error = files.base + extension + ": damaged, or made for another version of the map";
+            return false;
+        }
+
+        return true;
+    };
+    return load(".bbopen", bb_world_load_open_places) && (!knowsPlaces || load(".bbplaces", bb_world_load_places));
 }
 
 // The path of a file in the policy's folder.
@@ -129,6 +141,10 @@ std::string LooksPath(const ReplayInput &input) {
 
 std::string TeamPath(const ReplayInput &input) {
     return Beside(input.modelPath, "coordinator.bbteam");
+}
+
+std::string StopsPath(const ReplayInput &input) {
+    return Beside(input.modelPath, "stops.bbstops");
 }
 
 // Everything a server keeps for a learned bot, but for the rules of the game.
@@ -173,13 +189,26 @@ private:
 
 bool Replayer::Create(const ReplayInput &input, const SnapshotFileHeader &header, ReplayStats &stats,
     std::string &error) {
-    if (!LoadModel(input.modelPath, m_model, error) || !CreateWorld(input.mapsDirectory, header, m_world, error)
+    if (!LoadModel(input.modelPath, m_model, error)) {
+        return false;
+    }
+
+    stats.knowsPlaces = bb_model_knows_places(m_model.get()) != 0;
+    if (!CreateWorld(input.mapsDirectory, header, stats.knowsPlaces, m_world, error)
         || !LoadLooks(LooksPath(input), m_looks, error)) {
         return false;
     }
 
-    stats.hasLooks = m_looks != nullptr;
+    std::vector<std::uint8_t> stops;
+    std::string noStops;
+    if (ReadWholeFile(StopsPath(input), stops, noStops)
+        && bb_world_load_stops(m_world.get(), stops.data(), static_cast<std::uint32_t>(stops.size())) != BB_OK) {
+        error = StopsPath(input) + ": damaged, or of another version";
+        return false;
+    }
 
+    stats.hasLooks = m_looks != nullptr;
+    stats.hasPlaces = bb_world_has_places(m_world.get()) != 0;
     stats.hasThreats = bb_world_has_threats(m_world.get()) != 0;
     const std::string teamPath = TeamPath(input);
     std::vector<std::uint8_t> teamModel;
@@ -199,6 +228,11 @@ bool Replayer::Create(const ReplayInput &input, const SnapshotFileHeader &header
     }
 
     if (!input.rolloutPath.empty()) {
+        if (bb_model_version(m_model.get()) > 1) {
+            error = input.modelPath + ": a bot with a model of version 2 writes no rollout";
+            return false;
+        }
+
         bb_recorder *recorder = nullptr;
         if (bb_recorder_create(input.rolloutPath.c_str(), &recorder) != BB_OK) {
             error = "cannot create " + input.rolloutPath;
@@ -219,6 +253,8 @@ bool Replayer::Create(const ReplayInput &input, const SnapshotFileHeader &header
     desc.odds_off = ServerOddsOff;
     desc.looks = m_looks.get();
     desc.looks_mode = m_looks != nullptr ? ServerLooks : BB_LOOKS_OFF;
+    desc.stops = ServerStops;
+    desc.wall_looks = ServerWallLooks;
     desc.recorder = m_recorder.get();
     bb_bot *bot = nullptr;
     bb_route *route = nullptr;
@@ -427,6 +463,7 @@ bool Replayer::Run(SnapshotReader &reader, std::FILE *output, ReplayStats &stats
             stats.enemiesInSight += (basis & BB_BASIS_ENEMY_IN_SIGHT) != 0 ? 1 : 0;
             stats.enemiesLost += (basis & BB_BASIS_ENEMY_LOST) != 0 ? 1 : 0;
             stats.enemiesKnown += (basis & BB_BASIS_ENEMY_KNOWN) != 0 ? 1 : 0;
+            stats.stops += (basis & BB_BASIS_STOPS) != 0 ? 1 : 0;
             stats.lookouts += looks ? 1 : 0;
             stats.led += led ? 1 : 0;
             stats.supports += supports ? 1 : 0;
@@ -499,7 +536,8 @@ bool IsNamedAsMapFile(const std::string &path) {
     std::string extension = dot == std::string::npos ? std::string() : path.substr(dot);
     std::transform(extension.begin(), extension.end(), extension.begin(),
         [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
-    return extension == ".bsp" || extension == ".nav" || extension == ".bbthreat";
+    return extension == ".bsp" || extension == ".nav" || extension == ".bbthreat" || extension == ".bbplaces"
+        || extension == ".bbopen";
 }
 
 // As RemoveOutputs, when no recording tells which map's files are read: any map's
@@ -519,7 +557,8 @@ bool ReplayRecording(const ReplayInput &input, const std::string &outputPath, Re
     error.clear();
     // Before any output is touched: removing one that is an input would destroy it.
     const std::vector<std::string> outputs = { outputPath, input.rolloutPath };
-    if (!CheckOutputs(outputs, { input.modelPath, input.snapshotPath, TeamPath(input), LooksPath(input) }, error)) {
+    if (!CheckOutputs(outputs, { input.modelPath, input.snapshotPath, TeamPath(input), LooksPath(input),
+            StopsPath(input) }, error)) {
         return false;
     }
 
