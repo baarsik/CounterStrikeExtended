@@ -5,6 +5,7 @@ target_sources(csextended PRIVATE
   "${CSE_ROOT}/src/amxx/csextended/features/features.cpp"
   "${CSE_ROOT}/src/amxx/csextended/features/map_fog.cpp"
   "${CSE_ROOT}/src/amxx/csextended/features/owner_file.cpp"
+  "${CSE_ROOT}/src/amxx/csextended/messages/messages.cpp"
   "${CSE_ROOT}/src/amxx/csextended/stats/stats.cpp"
   "${CSE_ROOT}/src/amxx/csextended/stats/stats_state.cpp"
   "${CSE_ROOT}/src/amxx/csextended/stats/natives.cpp"

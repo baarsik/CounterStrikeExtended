@@ -61,6 +61,7 @@ struct enginefuncs_t {
     void (*pfnAddServerCommand)(const char* name, void (*function)());
     void (*pfnCVarRegister)(cvar_t* variable);
     float (*pfnCVarGetFloat)(const char* name);
+    cvar_t* (*pfnCVarGetPointer)(const char* name);
     const char* (*pfnCmd_Argv)(int index);
     int (*pfnCmd_Argc)();
     int (*pfnRegUserMsg)(const char* name, int size);
@@ -137,5 +138,6 @@ void CseStartFrame();
 BOOL CseClientConnect(edict_t* entity, const char* name, const char* address, char* rejectReason);
 void CseClientEnter(edict_t* entity);
 void CseClientLeave(edict_t* entity);
+void CseClientCommand(edict_t* entity);
 void CseMessageBegin(int destination, int type, const float* origin, edict_t* entity);
 void CseMessageEnd();

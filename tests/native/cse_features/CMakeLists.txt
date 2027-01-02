@@ -65,10 +65,16 @@ target_link_libraries(bloom_feature PRIVATE ${CMAKE_DL_LIBS})
 # The AMXX module's side, with a stand-in for the AMXX SDK.
 include("${CSE_ROOT}/cmake/ExpatDependency.cmake")
 set(module_source "${CSE_SRC}/amxx/csextended")
-engine_features_test(module test_feature_table.cpp "${module_source}/module.cpp"
-    "${module_source}/features/features.cpp"
-    "${module_source}/features/map_fog.cpp" "${module_source}/features/owner_file.cpp"
-    "${module_source}/forms/forms.cpp" "${module_source}/forms/session.cpp"
-    "${CSE_SRC}/public/cse_server_forms.cpp" "${CSE_SRC}/public/cse_server_forms_xaml.cpp")
-cse_link_form_xml(module)
-target_include_directories(module PRIVATE amxx "${CSE_SRC}/amxx/csextended")
+function(module_test name)
+    engine_features_test(${name} test_feature_table.cpp module_stand_in.cpp "${module_source}/module.cpp"
+        "${module_source}/features/features.cpp"
+        "${module_source}/features/map_fog.cpp" "${module_source}/features/owner_file.cpp"
+        "${module_source}/messages/messages.cpp"
+        "${module_source}/forms/forms.cpp" "${module_source}/forms/session.cpp"
+        "${CSE_SRC}/public/cse_server_forms.cpp" "${CSE_SRC}/public/cse_server_forms_xaml.cpp")
+    cse_link_form_xml(${name})
+    target_include_directories(${name} PRIVATE amxx "${module_source}")
+    target_compile_definitions(${name} PRIVATE "CSE_TEST_NAME=\"${name}\"")
+endfunction()
+module_test(module)
+module_test(module_messages)

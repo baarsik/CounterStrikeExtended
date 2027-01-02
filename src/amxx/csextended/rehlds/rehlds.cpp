@@ -36,6 +36,7 @@ bool EqualIgnoringCase(std::string_view left, std::string_view right) {
 IRehldsApi* api = nullptr;
 JoinCommand joinCommand = nullptr;
 ServerinfoSent serverinfoSent = nullptr;
+PlayerDropped playerDropped = nullptr;
 int runningCommands = 0; // Console commands that OnServerCommand is waiting for.
 
 using CreateInterfaceFunction = void* (*)(const char* name, int* result);
@@ -81,6 +82,14 @@ void OnServerCommand(IRehldsHook_ExecuteServerStringCmd* chain, const char* name
     }
 }
 
+void OnDropClient(IRehldsHook_SV_DropClient* chain, IGameClient* client, bool crash, const char* reason) {
+    const int player = client->GetId() + 1;
+    chain->callNext(client, crash, reason);
+    if (playerDropped) {
+        playerDropped(player);
+    }
+}
+
 // The console command "meta unload" can unload this module while OnServerCommand waits for that command. Windows would
 // remove the code it returns to, so the module then stays in memory. Linux keeps it by itself.
 void StayLoadedForRunningCommand() {
@@ -109,14 +118,16 @@ RehldsResult RehldsConnect() {
     return RehldsResult::Ok;
 }
 
-void RehldsHook(JoinCommand command, ServerinfoSent sent) {
+void RehldsHook(JoinCommand command, ServerinfoSent sent, PlayerDropped dropped) {
     if (!api || joinCommand) {
         return;
     }
     joinCommand = command;
     serverinfoSent = sent;
+    playerDropped = dropped;
     api->GetHookchains()->SV_SendServerinfo()->registerHook(OnSendServerinfo);
     api->GetHookchains()->ExecuteServerStringCmd()->registerHook(OnServerCommand);
+    api->GetHookchains()->SV_DropClient()->registerHook(OnDropClient);
 }
 
 void RehldsUnhook() {
@@ -125,7 +136,22 @@ void RehldsUnhook() {
     }
     api->GetHookchains()->SV_SendServerinfo()->unregisterHook(OnSendServerinfo);
     api->GetHookchains()->ExecuteServerStringCmd()->unregisterHook(OnServerCommand);
+    api->GetHookchains()->SV_DropClient()->unregisterHook(OnDropClient);
     joinCommand = nullptr;
     serverinfoSent = nullptr;
+    playerDropped = nullptr;
     StayLoadedForRunningCommand();
+}
+
+std::optional<int> RehldsReliableBytes(int player) {
+    IRehldsServerStatic* const server = api ? api->GetServerStatic() : nullptr;
+    // ReHLDS ends the server for a number out of range.
+    if (!server || player < 1 || player > server->GetMaxClients()) {
+        return std::nullopt;
+    }
+    IGameClient* const client = server->GetClient(player - 1);
+    if (!client || !(client->IsActive() || client->IsSpawned())) {
+        return std::nullopt;
+    }
+    return client->GetNetChan()->GetMessageBuf()->cursize;
 }

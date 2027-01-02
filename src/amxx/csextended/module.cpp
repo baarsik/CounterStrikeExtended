@@ -31,6 +31,7 @@ bool QueueConfig() {
 
 void CseAttach() {
     FeaturesAttach();
+    MessagesAttach();
     StatsAttach();
     FormsAttach();
     HudAttach();
@@ -64,6 +65,7 @@ void CseKeyValue(edict_t* entity, KeyValueData* data) {
 
 void CseServerActivate(edict_t*, int, int) {
     FeaturesServerActivate();
+    MessagesServerActivate();
     StatsServerActivate();
     FormsServerActivate();
     HudServerActivate();
@@ -81,12 +83,14 @@ void CseServerActivated(edict_t*, int, int) {
 void CseServerDeactivate() {
     ConfigPending = false;
     FeaturesServerDeactivate();
+    MessagesServerDeactivate();
     StatsServerDeactivate();
     FormsServerDeactivate();
     HudServerDeactivate();
     RETURN_META(MRES_IGNORED);
 }
 
+// The messages come last, because they fill only what the others leave of a player's reliable buffer.
 void CseStartFrame() {
     if (ConfigPending) {
         ConfigPending = false;
@@ -96,11 +100,13 @@ void CseStartFrame() {
     StatsStartFrame();
     FormsStartFrame();
     HudStartFrame();
+    MessagesStartFrame();
     RETURN_META(MRES_IGNORED);
 }
 
-// The features come first: their text tells the player what to do.
+// The features refuse first: their text tells the player what to do.
 BOOL CseClientConnect(edict_t* entity, const char* name, const char* address, char* rejectReason) {
+    MessagesClientConnect(entity);
     if (const char* refusal = FeaturesClientRefusal(entity, address)) {
         std::snprintf(rejectReason, kRejectReasonBytes, "%s", refusal);
         RETURN_META_VALUE(MRES_SUPERCEDE, FALSE);
@@ -110,6 +116,7 @@ BOOL CseClientConnect(edict_t* entity, const char* name, const char* address, ch
 
 void CseClientEnter(edict_t* entity) {
     FeaturesClientEnter(entity);
+    MessagesClientEnter(entity);
     StatsClientEnter(entity);
     FormsClientEnter(entity);
     HudClientEnter(entity);
@@ -118,6 +125,7 @@ void CseClientEnter(edict_t* entity) {
 
 void CseClientLeave(edict_t* entity) {
     FeaturesClientLeave(entity);
+    MessagesClientLeave(entity);
     StatsClientLeave(entity);
     FormsClientLeave(entity);
     HudClientLeave(entity);
@@ -125,7 +133,7 @@ void CseClientLeave(edict_t* entity) {
 }
 
 void CseClientCommand(edict_t* entity) {
-    if (HudClientCommand(entity)) {
+    if (MessagesClientCommand(entity) || HudClientCommand(entity)) {
         RETURN_META(MRES_SUPERCEDE);
     }
     FormsClientCommand(entity);
