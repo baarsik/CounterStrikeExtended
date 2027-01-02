@@ -508,7 +508,7 @@ public client_putinserver(id) {
   keeps the rest. At a `rate` of 20000 the largest message takes more than 3 seconds.
 
 The data travels in the user message `CseExt`, which the module registers at every map start, after the messages of the
-game and the plugins. If the server has no free message number, the AMXX log says so. `cse_client_feature` is then 0,
+game and the plugins. If no message number is left for it, the AMXX log says so. `cse_client_feature` is then 0,
 and the other two return false once the map has started. Allowing and requiring features still works. Do not register a
 message with this name in a plugin: clients ignore it if its size is fixed.
 
