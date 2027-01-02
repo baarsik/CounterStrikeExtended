@@ -4,6 +4,7 @@
 #include "../common/sdl3_input.h"
 #include "engine_apiproxy.h"
 #include "client.h"
+#include "cse_client_messages.h"
 #include "effect_safety.h"
 #include "common.h"
 #include "cvar.h"
@@ -1098,6 +1099,7 @@ void ClientDLL_Init()
 
 	HookServerMsg( "ScreenShake", V_ScreenShake );
 	HookServerMsg( "ScreenFade", V_ScreenFade );
+    HookServerMsg( cse::messages::kUserMessage, CL_ReceiveCseMessage );
 
     if (!initializeOwnedClient
         || !initializeOwnedClient(&cse::abi::EngineClientDescriptor, &cl_enginefuncs, CLDLL_INTERFACE_VERSION)) {

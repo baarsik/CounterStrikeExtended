@@ -519,7 +519,8 @@ the default. During a game the line below shows what the current server does wit
 applies from the next map or connection.
 
 `cse_status` in the console shows every feature of this client, the version in use or the reason why it is off, and the
-server's fog.
+server's fog. On a server that can send data to features, it also shows how much has arrived on this map and what your
+client has reported.
 
 If a server requires something your client cannot do, the client leaves before the map loads and tells you why.
 
@@ -527,3 +528,7 @@ In single-player every feature follows your own setting, and maps keep their own
 
 Your client tells every server that it is CounterStrikeExtended. If your own `setinfo` values leave no room for that,
 the largest are left out for this connection, and the console names them.
+
+A server with a current `csextended` module also learns which of these features your client uses, and in which version.
+The client reports that once, when it has loaded the map. Bloom counts as used even while a low effect quality leaves it
+out, and volumetric fog even on a map without fog.

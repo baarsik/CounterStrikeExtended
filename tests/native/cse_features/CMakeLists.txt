@@ -45,7 +45,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/server_functions.cmake")
 engine_features_test(server test_feature_table.cpp server_stand_in.cpp "${CSE_SRC}/engine/cse_server_policy.cpp")
 target_include_directories(server SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/engine")
 engine_features_test(client client_feature_table.cpp "${CSE_SRC}/engine/cse_client_features.cpp"
-    "${CSE_SRC}/public/interface.cpp")
+    "${CSE_SRC}/engine/cse_client_messages.cpp" "${CSE_SRC}/public/interface.cpp")
 target_link_libraries(client PRIVATE ${CMAKE_DL_LIBS})
 # The real features, with a stand-in for the renderer that draws them.
 engine_features_test(drawing "${CSE_SRC}/public/cse_feature_table.cpp" "${CSE_SRC}/engine/cse_client_features.cpp"

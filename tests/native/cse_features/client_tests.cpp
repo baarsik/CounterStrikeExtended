@@ -1,7 +1,9 @@
 // Checks which features our client uses with a server, when it leaves, and what the client library and the options page
-// learn about it. Links the production info string functions and invented features: example_smoke (1, versions 1-2),
-// example_fog (2, decides how fog looks), example_radar (3, not through HLTV) and example_sky (8, versions 2-3).
+// learn about it. Also checks what the client reports to the server and which extension messages it accepts. Links the
+// production info string functions and invented features: example_smoke (1, versions 1-2), example_fog (2, decides how
+// fog looks), example_radar (3, not through HLTV) and example_sky (8, versions 2-3).
 #include "cse_client_features.h"
+#include "cse_client_messages.h"
 
 #include "client.h"
 #include "cmd.h"
@@ -11,6 +13,7 @@
 #include "cse_features.h"
 #include "cvar.h"
 #include "host.h"
+#include "protocol.h"
 
 #include <cassert>
 #include <cstdarg>
@@ -19,6 +22,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <vector>
 
 client_static_t cls;
 
@@ -82,7 +86,9 @@ void Set(const char* feature, float value) {
 // A new connection of a player whose settings and renderer allow everything.
 void StartMap() {
     CL_ResetCseFeatures();
+    CL_ResetCseMessages();
     cls.demoplayback = false;
+    cls.passive = false;
     serverActive = false;
     for (const char* feature : {kSmoke, kFog, kRadar, kSky}) {
         Set(feature, 1.0f);
@@ -165,6 +171,7 @@ void TestBeforeInit() {
 
 void TestRegistration() {
     CL_InitCseFeatures();
+    CL_InitCseMessages();
     CL_SetCseDrawingCheck(kFog, DrawFog);
     assert(variables.size() == 4 && commands.size() == 1);
     for (const char* name :
@@ -609,6 +616,360 @@ void TestStatus() {
                           "  example_radar: version 1\n"
                           "  example_sky: version 3\n");
 }
+
+// Extension messages.
+
+using cse::messages::KeptKey;
+using cse::messages::Message;
+
+constexpr int kVariableSize = -1;
+constexpr int kSmokeNumber = 1;
+constexpr int kFogNumber = 2;
+constexpr int kSkyNumber = 8;
+
+std::vector<Message> smokeMessages;
+std::vector<Message> skyMessages;
+unsigned nextMessageNumber = 0;
+
+Message MakeMessage(int feature, int version, std::size_t bytes) {
+    Message message;
+    message.feature = static_cast<std::uint8_t>(feature);
+    message.version = static_cast<std::uint8_t>(version);
+    for (std::size_t index = 0; index < bytes; ++index) {
+        message.data.push_back(static_cast<std::uint8_t>(index * 7));
+    }
+    return message;
+}
+
+Message MakeKept(int feature, int version, int slot, std::size_t bytes) {
+    Message message = MakeMessage(feature, version, bytes);
+    message.kept = true;
+    message.slot = static_cast<std::uint8_t>(slot);
+    return message;
+}
+
+bool Same(const Message& first, const Message& second) {
+    return first.feature == second.feature && first.version == second.version && first.slot == second.slot &&
+        first.kept == second.kept && first.data == second.data;
+}
+
+std::vector<cse::messages::Part> PartsOf(const Message& message) {
+    std::vector<cse::messages::Part> parts;
+    cse::messages::PartWriter writer(cse::messages::Share(message), static_cast<std::uint8_t>(nextMessageNumber));
+    nextMessageNumber = (nextMessageNumber + 1) % cse::messages::kServerNumbers;
+    while (!writer.Done()) {
+        parts.push_back(writer.Next());
+    }
+    return parts;
+}
+
+void ReceivePart(cse::messages::Part part) {
+    assert(CL_ReceiveCseMessage(cse::messages::kUserMessage, static_cast<int>(part.size), part.bytes.data()) == 1);
+}
+
+void ReceiveMessage(const Message& message) {
+    for (const cse::messages::Part& part : PartsOf(message)) {
+        ReceivePart(part);
+    }
+}
+
+// The text commands that the client writes when the map is loaded.
+std::vector<std::string> LoadMap(std::size_t space = 256) {
+    std::vector<byte> data(space + 1);
+    sizebuf_t buffer{};
+    buffer.data = data.data();
+    buffer.maxsize = static_cast<int>(space);
+    CL_StartCseMessages(&buffer);
+    std::vector<std::string> texts;
+    for (int position = 0; position < buffer.cursize;) {
+        assert(data[static_cast<std::size_t>(position)] == clc_stringcmd);
+        texts.emplace_back(reinterpret_cast<const char*>(&data[static_cast<std::size_t>(position) + 1]));
+        position += static_cast<int>(texts.back().size()) + 2;
+    }
+    smokeMessages.clear();
+    skyMessages.clear();
+    return texts;
+}
+
+void Register(int size = kVariableSize) {
+    CL_NoteCseRegistration(cse::messages::kUserMessage, size);
+}
+
+std::vector<std::string> Reported(const char* versions) {
+    return {std::string("csecaps \"") + versions + "\""};
+}
+
+// On a server with these features, in the game.
+void Enter(const char* policy) {
+    Join(policy);
+    Register();
+    assert(LoadMap().size() == 1);
+}
+
+void TestReport() {
+    Join("1,21", kLockedFog);
+    Register();
+    assert(LoadMap() == Reported("1,21"));
+    // The server offers more than this client has, and another client may use the newest version.
+    Join("2,90110002", kLockedFog);
+    Register();
+    assert(LoadMap() == Reported("1,20100002"));
+    // Required features are reported like the others, even if the player has turned them off.
+    StartMap();
+    Set(kSmoke, 0.0f);
+    Set(kRadar, 0.0f);
+    Receive("1,!201");
+    Register();
+    assert(LoadMap() == Reported("1,2"));
+    // Nothing in use is an answer too.
+    StartMap();
+    Set(kSmoke, 0.0f);
+    Receive("1,2");
+    Register();
+    assert(LoadMap() == Reported("1"));
+    // The name counts as in the client's list of user messages.
+    Join("1,2");
+    CL_NoteCseRegistration("cseext", kVariableSize);
+    assert(LoadMap() == Reported("1,2"));
+
+    // It never writes a part of the command.
+    const std::size_t whole = Reported("1,2")[0].size() + 2;
+    Join("1,2");
+    Register();
+    assert(LoadMap(whole - 1).empty());
+    Join("1,2");
+    Register();
+    assert(LoadMap(whole).size() == 1);
+}
+
+void TestReportNeedsServer() {
+    Join("1,2");
+    assert(LoadMap().empty());
+    // Others may use the name for a message of a fixed size.
+    Join("1,2");
+    Register(4);
+    assert(LoadMap().empty());
+    Join("1,2");
+    Register();
+    Register(4);
+    assert(LoadMap().empty());
+    Join("1,2");
+    for (const char* name : {"CseForm", "CseExtra", "CseEx", ""}) {
+        CL_NoteCseRegistration(name, kVariableSize);
+    }
+    assert(LoadMap().empty());
+    // No policy, or a broken one.
+    for (const char* policy : {"1,", "1,20"}) {
+        Join(policy);
+        Register();
+        assert(LoadMap().empty());
+    }
+    StartMap();
+    CL_SetCseServerinfo(kServerinfo);
+    Register();
+    assert(LoadMap().empty());
+    // Nobody to tell.
+    PlayDemo("1,2");
+    Register();
+    assert(LoadMap().empty());
+    JoinHltv("\\cse\\1,2");
+    Register();
+    assert(LoadMap().empty());
+    Join("1,2");
+    Register();
+    cls.passive = true;
+    assert(LoadMap().empty());
+    StartMap();
+    CL_AllowAllCseFeatures();
+    Register();
+    assert(LoadMap().empty());
+    // The next server has not registered anything.
+    Enter("1,2");
+    Join("1,2");
+    assert(LoadMap().empty());
+}
+
+// The report and what the client accepts stay the same for the whole map.
+void TestFeaturesInUseAreFixed() {
+    const auto accepts = [](int version) {
+        smokeMessages.clear();
+        ReceiveMessage(MakeMessage(kSmokeNumber, version, 3));
+        return smokeMessages.size() == 1;
+    };
+    StartMap();
+    smokeDrawing = Drawing::OnlyHighQuality;
+    Receive("1,21");
+    Register();
+    // The player can choose High at any time, and the game can still send fog.
+    RequireVersions(0, 0, 0);
+    assert(LoadMap() == Reported("1,21") && accepts(2) && !accepts(1));
+    smokeDrawing = Drawing::None;
+    Set(kSmoke, 0.0f);
+    assert(accepts(2) && LoadMap() == Reported("1,21"));
+
+    for (const Drawing drawing : {Drawing::None, Drawing::Flat, Drawing::OnlyWithoutAntialiasing}) {
+        StartMap();
+        smokeDrawing = drawing;
+        Receive("1,2");
+        Register();
+        assert(LoadMap() == Reported("1") && !accepts(2));
+        smokeDrawing = Drawing::Full;
+        assert(!accepts(2));
+    }
+    // What counts is the setting with which the map started.
+    StartMap();
+    Set(kSmoke, 0.0f);
+    Receive("1,2");
+    Register();
+    Set(kSmoke, 1.0f);
+    smokeChecks = 0;
+    assert(LoadMap() == Reported("1") && !accepts(2) && smokeChecks == 0);
+}
+
+void TestReceiving() {
+    Enter("1,20000003");
+    const Message small = MakeMessage(kSmokeNumber, 2, 5);
+    const Message large = MakeMessage(kSkyNumber, 3, 5000);
+    ReceiveMessage(small);
+    assert(smokeMessages.size() == 1 && Same(smokeMessages[0], small));
+    ReceiveMessage(large);
+    assert(skyMessages.size() == 1 && Same(skyMessages[0], large) && smokeMessages.size() == 1);
+
+    // A feature that is off, one that is unknown, and another version.
+    for (const Message& message : {MakeMessage(kFogNumber, 1, 3), MakeMessage(200, 1, 3),
+             MakeMessage(kSmokeNumber, 1, 3), MakeMessage(kSkyNumber, 2, 3)}) {
+        ReceiveMessage(message);
+    }
+    ReceivePart({});
+    assert(smokeMessages.size() == 1 && skyMessages.size() == 1);
+
+    // Parts of two messages in turns, one of them with a gap.
+    std::vector<cse::messages::Part> first = PartsOf(MakeMessage(kSmokeNumber, 2, 700));
+    std::vector<cse::messages::Part> second = PartsOf(MakeMessage(kSkyNumber, 3, 700));
+    assert(first.size() == 4 && second.size() == 4);
+    for (std::size_t index = 0; index < first.size(); ++index) {
+        ReceivePart(first[index]);
+        if (index != 2) {
+            ReceivePart(second[index]);
+        }
+    }
+    assert(smokeMessages.size() == 2 && skyMessages.size() == 1);
+
+    // No handler: the message is skipped, but what is kept counts.
+    Enter("1,21");
+    ReceiveMessage(MakeMessage(kFogNumber, 1, 3));
+    ReceiveMessage(MakeKept(kFogNumber, 1, 0, 3));
+    assert(CL_CseKeptMessages().Messages().size() == 1);
+}
+
+void TestReceivingNeedsMap() {
+    const Message message = MakeMessage(kSmokeNumber, 2, 300);
+    Join("1,2");
+    Register();
+    std::vector<cse::messages::Part> parts = PartsOf(message);
+    ReceivePart(parts[0]);
+    LoadMap();
+    ReceivePart(parts[1]);
+    ReceiveMessage(message);
+    assert(smokeMessages.size() == 1);
+    // A new map ends what is half received.
+    ReceivePart(parts[0]);
+    Enter("1,2");
+    ReceivePart(parts[1]);
+    assert(smokeMessages.empty());
+    // The user message of somebody else.
+    Enter("1,2");
+    Register(4);
+    ReceiveMessage(message);
+    assert(smokeMessages.empty());
+
+    // Demos, HLTV and single-player.
+    PlayDemo("1,2");
+    Register();
+    LoadMap();
+    ReceiveMessage(message);
+    assert(smokeMessages.size() == 1);
+    JoinHltv("\\cse\\1,2");
+    Register();
+    LoadMap();
+    ReceiveMessage(message);
+    assert(smokeMessages.size() == 1);
+    StartMap();
+    CL_AllowAllCseFeatures();
+    Register();
+    LoadMap();
+    ReceiveMessage(message);
+    assert(smokeMessages.size() == 1);
+}
+
+void TestKeptMessages() {
+    Enter("1,20000003");
+    const auto kept = [](int feature, int version, int slot) {
+        return CL_CseKeptMessages().Find(KeptKey{static_cast<std::uint8_t>(feature),
+            static_cast<std::uint8_t>(version), static_cast<std::uint8_t>(slot)});
+    };
+    const Message first = MakeKept(kSmokeNumber, 2, 1, 10);
+    const Message newer = MakeKept(kSmokeNumber, 2, 1, 400);
+    const Message other = MakeKept(kSmokeNumber, 2, 2, 20);
+    const Message sky = MakeKept(kSkyNumber, 3, 1, 30);
+    for (const Message& message : {first, newer, other, sky}) {
+        ReceiveMessage(message);
+    }
+    ReceiveMessage(MakeMessage(kSmokeNumber, 2, 5));
+    assert(smokeMessages.size() == 4 && skyMessages.size() == 1 && Same(smokeMessages[1], newer));
+    assert(CL_CseKeptMessages().Messages().size() == 3 && Same(*kept(kSmokeNumber, 2, 1), newer));
+
+    ReceiveMessage(MakeKept(kSmokeNumber, 2, 1, 0));
+    assert(smokeMessages.size() == 5 && Same(smokeMessages[4], MakeKept(kSmokeNumber, 2, 1, 0)));
+    assert(kept(kSmokeNumber, 2, 1) == nullptr && CL_CseKeptMessages().Messages().size() == 2);
+
+    // Each handler learns what is gone.
+    ReceivePart(cse::messages::ForgetKeptPart());
+    assert(CL_CseKeptMessages().Messages().empty() && CL_CseKeptMessages().Bytes() == 0);
+    assert(smokeMessages.size() == 6 && Same(smokeMessages[5], MakeKept(kSmokeNumber, 2, 2, 0)));
+    assert(skyMessages.size() == 2 && Same(skyMessages[1], MakeKept(kSkyNumber, 3, 1, 0)));
+
+    // More than a server may keep. The old state of the slot is out of date.
+    constexpr std::size_t kLargeBytes = 30000;
+    ReceiveMessage(MakeKept(kSmokeNumber, 2, 1, kLargeBytes));
+    ReceiveMessage(MakeKept(kSmokeNumber, 2, 2, kLargeBytes));
+    smokeMessages.clear();
+    ReceiveMessage(MakeKept(kSmokeNumber, 2, 1, 2 * kLargeBytes));
+    assert(smokeMessages.size() == 1 && Same(smokeMessages[0], MakeKept(kSmokeNumber, 2, 1, 0)));
+    assert(kept(kSmokeNumber, 2, 1) == nullptr && kept(kSmokeNumber, 2, 2) != nullptr);
+
+    smokeMessages.clear();
+    CL_ResetCseFeatures();
+    CL_ResetCseMessages();
+    assert(CL_CseKeptMessages().Messages().empty() && smokeMessages.empty());
+}
+
+void TestMessageStatus() {
+    const auto end = [] {
+        const std::string text = CseStatus();
+        const std::size_t start = text.find("Extension messages");
+        return start == std::string::npos ? std::string() : text.substr(start);
+    };
+    StartMap();
+    Register();
+    assert(CseStatus() == "No server has told this client its features yet.\n");
+    Join("1,2");
+    LoadMap();
+    assert(end().empty());
+
+    Enter("1,2");
+    assert(end() == "Extension messages: 0 received, 0 kept with 0 bytes\nReported to the server: 1,2\n");
+    ReceiveMessage(MakeMessage(kSmokeNumber, 2, 300));
+    ReceiveMessage(MakeMessage(kFogNumber, 1, 300));
+    ReceiveMessage(MakeKept(kSmokeNumber, 2, 1, 200));
+    ReceiveMessage(MakeKept(kSmokeNumber, 2, 2, 50));
+    assert(end() == "Extension messages: 3 received, 2 kept with 250 bytes\nReported to the server: 1,2\n");
+    PlayDemo("1,2");
+    Register();
+    LoadMap();
+    ReceiveMessage(MakeMessage(kSmokeNumber, 2, 300));
+    assert(end() == "Extension messages: 1 received, 0 kept with 0 bytes\n");
+}
 }
 
 qboolean Host_IsServerActive() {
@@ -620,6 +981,21 @@ void Cvar_RegisterVariable(cvar_t* variable) {
     variable->value = static_cast<float>(std::atof(variable->string));
     const bool added = variables.emplace(variable->name, variable).second;
     assert(added);
+}
+
+qboolean SZ_HasSpace(sizebuf_t* buffer, int length) {
+    return buffer->cursize + length <= buffer->maxsize;
+}
+
+void MSG_WriteByte(sizebuf_t* buffer, int value) {
+    assert(buffer->cursize < buffer->maxsize);
+    buffer->data[buffer->cursize++] = static_cast<byte>(value);
+}
+
+void MSG_WriteString(sizebuf_t* buffer, const char* text) {
+    do {
+        MSG_WriteByte(buffer, *text);
+    } while (*text++ != '\0');
 }
 
 void Cmd_AddCommand(char* name, xcommand_t function) {
@@ -653,5 +1029,17 @@ int main() {
     TestFogLines();
     TestSinglePlayer();
     TestStatus();
+
+    // The last handler counts.
+    CL_SetCseMessageHandler(kSmoke, [](const Message&) { assert(false); });
+    CL_SetCseMessageHandler(kSmoke, [](const Message& message) { smokeMessages.push_back(message); });
+    CL_SetCseMessageHandler(kSky, [](const Message& message) { skyMessages.push_back(message); });
+    TestReport();
+    TestReportNeedsServer();
+    TestFeaturesInUseAreFixed();
+    TestReceiving();
+    TestReceivingNeedsMap();
+    TestKeptMessages();
+    TestMessageStatus();
     return 0;
 }

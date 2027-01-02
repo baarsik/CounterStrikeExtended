@@ -110,6 +110,9 @@ extern CRC32_t mapChecksum;
 // Files that an HTTP download holds in reserve. An empty one is damaged.
 extern std::map<std::string, std::vector<byte>> reservedFiles;
 extern std::vector<std::string> unmarkedMaps;
+// Whether the server has files for HTTP, and those that wait for it. A download always works.
+extern bool httpDownloads;
+extern std::vector<std::string> httpQueue;
 extern int packets;
 extern int movePlayer;
 extern int moveHull;

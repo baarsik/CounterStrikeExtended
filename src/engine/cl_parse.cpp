@@ -9,6 +9,7 @@
 #include "conprint.h"
 #include "crc.h"
 #include "cse_client_features.h"
+#include "cse_client_messages.h"
 #include "decals.h"
 #include "delta.h"
 #include "download_name_folding.h"
@@ -824,6 +825,7 @@ void AddNewUserMsg()
 		Q_strncpy( received.szName + offset, reinterpret_cast<const char*>( &word ), sizeof( word ) );
 	}
 	received.szName[USER_MESSAGE_NAME_BYTES - 1] = '\0';
+    CL_NoteCseRegistration( received.szName, received.iSize );
 	qboolean found = 0;
 	for ( UserMsg* message = gClientUserMsgs; message; message = message->next )
 	{

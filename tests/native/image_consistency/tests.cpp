@@ -91,6 +91,10 @@ void CL_ResetInterpolationSmoothing() {}
 void CL_ResetClock() {}
 static int featureResets;
 void CL_ResetCseFeatures() { ++featureResets; }
+static int messageResets;
+void CL_ResetCseMessages() {
+    ++messageResets;
+}
 static int fogMapsCleared;
 void VolumetricFog_ClearMap() {
     ++fogMapsCleared;
@@ -110,6 +114,7 @@ void R_NewMap() {}
 void Hunk_Check() {}
 void COM_ExplainDisconnection(int, const char*) {}
 void COM_Munge2(byte*, int, byte) {}
+void CL_StartCseMessages(sizebuf_t*) {}
 void MSG_WriteByte(sizebuf_t*, int) {}
 void MSG_WriteString(sizebuf_t*, const char*) {}
 const char* va(const char*, ...) { return ""; }
@@ -346,6 +351,7 @@ int main() {
     files["scope.webp"] = webp;
     CL_ClearClientState();
     Check(featureResets == 1, "a new connection or map forgets the features the last server allowed");
+    Check(messageResets == 1, "a new connection or map forgets what the last server sent for them");
     Check(fogMapsCleared == 1, "a new connection or map ends the work on the light of the last map's fog");
     Check(shadedMapsCleared == 1, "a new connection or map gives ambient occlusion another try");
     Check(glowingMapsCleared == 1, "a new connection or map forgets the lamps of the last one");

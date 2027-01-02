@@ -92,6 +92,22 @@ for path, names in GROUPS:
     parts += [function(source, name, path) for name in names]
 (OUTPUT / 'client.inc').write_text('\n\n'.join(part for part in parts if part) + '\n')
 
+# The functions that join_tests.cpp adds, and the user messages that the engine itself handles.
+JOIN_GROUPS = [
+    ('common.cpp', ['SZ_HasSpace']),
+    ('cl_parse.cpp', ['DispatchUserMsg', 'AddNewUserMsg', 'HookServerMsg', 'CL_ClearResourceList',
+                      'CL_ClearResourceLists']),
+    ('cl_main.cpp', ['CL_ClearClientState', 'CL_RegisterResources']),
+]
+parts = ['static UserMsg* gClientUserMsgs;']
+for path, names in JOIN_GROUPS:
+    source = (ENGINE / path).read_text(encoding='cp1252')
+    parts += [function(source, name, path) for name in names]
+source = (ENGINE / 'cdll_int.cpp').read_text(encoding='cp1252')
+hooks = re.findall(r'^\s*HookServerMsg\( [^;]*;', source, re.M)
+parts.append('void HookEngineMessages()\n{\n' + '\n'.join(hooks) + '\n}')
+(OUTPUT / 'join.inc').write_text('\n\n'.join(parts) + '\n')
+
 # The command registrations with their flags, as data.
 source = (ENGINE / 'cl_main.cpp').read_text(encoding='cp1252')
 pattern = r'^\s*Cmd_AddCommand(?:WithFlags)?\( "([^"]+)", \w+(?:, ([\w |]+))? \);'

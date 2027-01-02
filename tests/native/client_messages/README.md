@@ -12,8 +12,15 @@ HTTP copy that replaces a file the server refuses to send, and that a map with
 another checksum is dropped before it gets its final name. `delta.cpp` and the
 message readers and writers are complete.
 
+The `join` cases in `join_tests.cpp` run a join from the server's first answer to
+`spawn`, with the real code of the extended features. They check when the client
+reports its features with `csecaps`, that it stays silent in demos, through HLTV
+and on servers that do not ask, and that extension messages arrive only on the map
+they belong to.
+
 The renderer, sound, network, file and client library services are small
-stand-ins in `engine.cpp`. No socket, game or Steam session is opened. Message
+stand-ins in `engine.cpp`; `client_stand_ins.cpp` replaces the join and the extended
+features in the other cases. No socket, game or Steam session is opened. Message
 buffers are allocated close to their size, so sanitizers see reads past the end.
 
 ```sh

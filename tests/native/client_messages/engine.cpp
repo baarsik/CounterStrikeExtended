@@ -61,6 +61,8 @@ int registrations;
 CRC32_t mapChecksum;
 std::map<std::string, std::vector<byte>> reservedFiles;
 std::vector<std::string> unmarkedMaps;
+bool httpDownloads;
+std::vector<std::string> httpQueue;
 int packets;
 int movePlayer;
 int moveHull;
@@ -192,10 +194,6 @@ char* va( const char* format, ... ) {
     vsnprintf( text, sizeof( text ), format, arguments );
     va_end( arguments );
     return text;
-}
-
-const char* Info_ValueForKey( const char*, const char* ) {
-    return "";
 }
 
 char* COM_BinPrintf( byte*, int ) {
@@ -357,14 +355,6 @@ void CL_ProcessPacket( frame_t* ) {
     ++fixture::packets;
 }
 
-void CL_RegisterResources( sizebuf_t* ) {
-    ++fixture::registrations;
-}
-
-qboolean CL_PrecacheResources() {
-    return true;
-}
-
 qboolean CL_CheckGameDirectory( char* ) {
     return true;
 }
@@ -427,15 +417,23 @@ int CRC_MapFile( CRC32_t* checksum, char* name ) {
 }
 
 int CL_CanUseHTTPDownload() {
-    return false;
+    return fixture::httpDownloads;
 }
 
 int CL_GetDownloadQueueSize() {
-    return 0;
+    return static_cast<int>( fixture::httpQueue.size() );
 }
 
-void CL_QueueHTTPDownload( const char*, int ) {}
-void CL_BeginHTTPDownloads() {}
+void CL_QueueHTTPDownload( const char* name, int ) {
+    fixture::httpQueue.emplace_back( name );
+}
+
+void CL_BeginHTTPDownloads() {
+    for ( const std::string& name : fixture::httpQueue ) {
+        fixture::files[name] = { 1 };
+    }
+    fixture::httpQueue.clear();
+}
 void COM_ExplainDisconnection( qboolean, const char* format, ... ) {
     fixture::disconnectTitle = format;
 }
@@ -443,15 +441,6 @@ void COM_HexConvert( const char*, int, byte* ) {}
 void HPAK_AddLump( qboolean, const char*, resource_t*, void*, FileHandle_t ) {}
 qboolean Host_IsServerActive() {
     return fixture::serverActive;
-}
-
-void CL_SetCsePolicy( const char* text, const char* fogLine ) {
-    fixture::policies.emplace_back( text );
-    fixture::fogLines.emplace_back( fogLine );
-}
-
-const char* CL_CseLeaveReason() {
-    return fixture::leaveReason.empty() ? nullptr : fixture::leaveReason.c_str();
 }
 
 void SCR_EndLoadingPlaque() {}
@@ -464,14 +453,6 @@ void COM_ExtendedExplainDisconnection( qboolean, const char* format, ... ) {
     std::vsnprintf( text, sizeof( text ), format, values );
     va_end( values );
     fixture::disconnectTexts.emplace_back( text );
-}
-
-void CL_SetCseServerinfo( const char* info ) {
-    fixture::serverinfos.emplace_back( info );
-}
-
-void CL_AllowAllCseFeatures() {
-    ++fixture::allowAllCalls;
 }
 
 int g_bIsCStrike;
@@ -505,11 +486,6 @@ void CL_ResetFrameStats( frame_t* ) {}
 void CL_HudMessage( const char* ) {}
 void CL_SignonReply() {}
 void CL_BeginDemoStartup() {}
-void CL_ClearState( qboolean ) {
-    // The production function also resets what is allowed.
-    fixture::allowAllCalls = 0;
-}
-void CL_Disconnect() {}
 void Steam_UpdateRichPresence() {}
 
 qboolean NET_LeaveGroup( netsrc_t, netadr_t ) {

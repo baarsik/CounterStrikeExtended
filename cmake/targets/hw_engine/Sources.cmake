@@ -131,6 +131,7 @@ target_sources(hw_engine PRIVATE
   "${CSE_SDK_DIR}/engine/snd_win.cpp"
   "${CSE_SDK_DIR}/engine/steamid.cpp"
   "${CSE_SDK_DIR}/engine/cse_client_features.cpp"
+  "${CSE_SDK_DIR}/engine/cse_client_messages.cpp"
   "${CSE_SDK_DIR}/engine/cse_feature_drawing.cpp"
   "${CSE_SDK_DIR}/engine/cse_server_policy.cpp"
   "${CSE_SDK_DIR}/engine/sv_enttools.cpp"

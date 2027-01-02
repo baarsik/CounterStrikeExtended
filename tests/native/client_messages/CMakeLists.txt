@@ -28,35 +28,43 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${CMA
     "${GIT_EXECUTABLE}" apply --include=dist/delta.lst --ignore-space-change --whitespace=nowarn "${patch}"
     WORKING_DIRECTORY "${staged}" COMMAND_ERROR_IS_FATAL ANY)
 
-add_executable(client_messages_tests message_tests.cpp engine.cpp "${CSE_CLIENT_ENGINE}/delta.cpp"
+set(shared_sources engine.cpp "${CSE_CLIENT_ENGINE}/delta.cpp"
     "${CSE_CLIENT_ENGINE}/http_download_policy.cpp" "${CSE_CLIENT_ENGINE}/unicode_strtools.cpp"
     "${CSE_ROOT}/src/public/cse_features.cpp" "${CSE_ROOT}/src/public/cse_fog.cpp")
-target_compile_features(client_messages_tests PRIVATE cxx_std_17)
+add_executable(client_messages_tests message_tests.cpp client_stand_ins.cpp ${shared_sources})
+set(features "${CSE_ROOT}/tests/native/cse_features")
+add_executable(join_tests join_tests.cpp ${shared_sources} "${CSE_CLIENT_ENGINE}/cse_client_features.cpp"
+    "${CSE_CLIENT_ENGINE}/cse_client_messages.cpp" "${CSE_ROOT}/src/public/cse_messages.cpp"
+    "${features}/test_feature_table.cpp" "${CSE_ROOT}/src/public/interface.cpp")
+target_link_libraries(join_tests PRIVATE ${CMAKE_DL_LIBS})
 target_compile_definitions(client_messages_tests PRIVATE "CSE_DELTA_TABLE=\"${staged}/dist/delta.lst\"")
-target_include_directories(client_messages_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
-target_include_directories(client_messages_tests SYSTEM PRIVATE "${CSE_CLIENT_ENGINE}" "${CSE_ROOT}/src/common"
-    "${CSE_ROOT}/src/public" "${CSE_ROOT}/src/pm_shared" "${CSE_ROOT}/src/cl_dll"
-    "${CSE_ROOT}/src/utils/vgui/include" "${CSE_ROOT}/src/external/SDL3/include")
-if(MSVC)
-    target_compile_definitions(client_messages_tests PRIVATE WIN32 NOMINMAX _CRT_SECURE_NO_WARNINGS)
-    target_compile_options(client_messages_tests PRIVATE /W3 /EHsc /fp:precise)
-else()
-    target_compile_definitions(client_messages_tests PRIVATE POSIX)
-    if(APPLE)
-        target_compile_definitions(client_messages_tests PRIVATE OSX)
+foreach(target client_messages_tests join_tests)
+    target_compile_features(${target} PRIVATE cxx_std_17)
+    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_LIST_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
+    target_include_directories(${target} SYSTEM PRIVATE "${CSE_CLIENT_ENGINE}" "${CSE_ROOT}/src/common"
+        "${CSE_ROOT}/src/public" "${CSE_ROOT}/src/pm_shared" "${CSE_ROOT}/src/cl_dll"
+        "${CSE_ROOT}/src/utils/vgui/include" "${CSE_ROOT}/src/external/SDL3/include")
+    if(MSVC)
+        target_compile_definitions(${target} PRIVATE WIN32 NOMINMAX _CRT_SECURE_NO_WARNINGS)
+        target_compile_options(${target} PRIVATE /W3 /EHsc /fp:precise)
+    else()
+        target_compile_definitions(${target} PRIVATE POSIX)
+        if(APPLE)
+            target_compile_definitions(${target} PRIVATE OSX)
+        endif()
+        target_compile_options(${target} PRIVATE -Wall -Wno-write-strings -Wno-invalid-offsetof
+            -include "${CSE_ROOT}/src/public/cse_posix_crt.h")
+        # Makes a read of an uninitialized local fail every time.
+        check_cxx_compiler_flag(-ftrivial-auto-var-init=pattern CSE_HAS_PATTERN_LOCALS)
+        if(CSE_HAS_PATTERN_LOCALS)
+            target_compile_options(${target} PRIVATE -ftrivial-auto-var-init=pattern)
+        endif()
+        if(CSE_CLIENT_SANITIZERS)
+            target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+            target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+        endif()
     endif()
-    target_compile_options(client_messages_tests PRIVATE -Wall -Wno-write-strings -Wno-invalid-offsetof
-        -include "${CSE_ROOT}/src/public/cse_posix_crt.h")
-    # Makes a read of an uninitialized local fail every time.
-    check_cxx_compiler_flag(-ftrivial-auto-var-init=pattern CSE_HAS_PATTERN_LOCALS)
-    if(CSE_HAS_PATTERN_LOCALS)
-        target_compile_options(client_messages_tests PRIVATE -ftrivial-auto-var-init=pattern)
-    endif()
-    if(CSE_CLIENT_SANITIZERS)
-        target_compile_options(client_messages_tests PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
-        target_link_options(client_messages_tests PRIVATE -fsanitize=address,undefined)
-    endif()
-endif()
+endforeach()
 
 enable_testing()
 foreach(case entity-count entity-numbers entity-offset entity-truncated missing-descriptions usercmd-description
@@ -66,4 +74,8 @@ foreach(case entity-count entity-numbers entity-offset entity-truncated missing-
         parse-file parse-line startup-timings command-flags)
     add_test(NAME ${case} COMMAND client_messages_tests ${case})
     set_tests_properties(${case} PROPERTIES TIMEOUT 20)
+endforeach()
+foreach(case report no-report viewers reconnect map-change http-download)
+    add_test(NAME join-${case} COMMAND join_tests ${case})
+    set_tests_properties(join-${case} PROPERTIES TIMEOUT 20)
 endforeach()

@@ -9,6 +9,7 @@
 #include "bloom.h"
 #include "client.h"
 #include "cse_client_features.h"
+#include "cse_client_messages.h"
 #include "cse_features.h"
 #include "image_consistency.h"
 #include "regamedll_movement.h"
@@ -418,6 +419,7 @@ void CL_ClearClientState()
     AmbientOcclusion_ClearMap();
     Bloom_ClearMap();
     CL_ResetCseFeatures();
+    CL_ResetCseMessages();
 
 	Q_memset( &cl, 0, sizeof( cl ) );
 
@@ -757,6 +759,8 @@ void CL_RegisterResources( sizebuf_t* msg )
 	Hunk_Check(); // make sure nothing is hurt
 
 	noclip_anglehack = FALSE; // noclip is turned off at start
+
+    CL_StartCseMessages( msg );
 
 	if ( !cls.passive )
 	{
@@ -2336,6 +2340,7 @@ void CL_Init()
 
 	CL_InitPrediction();
     CL_InitCseFeatures();
+    CL_InitCseMessages();
 
 	Cmd_AddCommand( "httpstop", CL_HTTPCancel_f );
 	Cmd_AddCommand( "spec_pos", CL_SpecPos_f );

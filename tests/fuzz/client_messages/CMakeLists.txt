@@ -10,14 +10,14 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${extract}" "${s
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${extract}" "${engine}" "${CMAKE_CURRENT_BINARY_DIR}"
     COMMAND_ERROR_IS_FATAL ANY)
 
-set(production cl_parse cl_parsefn cl_clock cl_ents cl_tent r_part r_efx delta common com_custom cse_client_features info
-    cl_extrap tmessage unicode_strtools mathlib)
+set(production cl_parse cl_parsefn cl_clock cl_ents cl_tent r_part r_efx delta common com_custom cse_client_features
+    cse_client_messages info cl_extrap tmessage unicode_strtools mathlib)
 list(TRANSFORM production PREPEND "${engine}/")
 list(TRANSFORM production APPEND ".cpp")
 cse_add_fuzzer(client_messages_fuzzer 25000 client_messages_fuzzer.cpp engine.cpp logo.cpp
     tracked_memory.cpp ${production} "${CSE_ROOT}/tests/native/cse_features/test_feature_table.cpp"
     "${CSE_ROOT}/src/public/cse_features.cpp" "${CSE_ROOT}/src/public/cse_fog.cpp"
-    "${CSE_ROOT}/src/public/interface.cpp")
+    "${CSE_ROOT}/src/public/cse_messages.cpp" "${CSE_ROOT}/src/public/interface.cpp")
 # tracked_memory.cpp has a faster one.
 set_source_files_properties("${engine}/common.cpp" PROPERTIES COMPILE_DEFINITIONS Q_memset=EngineMemset)
 target_include_directories(client_messages_fuzzer PRIVATE "${CMAKE_CURRENT_LIST_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")

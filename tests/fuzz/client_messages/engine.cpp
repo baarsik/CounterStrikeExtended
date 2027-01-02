@@ -2,6 +2,7 @@
 #include "ambient_occlusion.h"
 #include "bloom.h"
 #include "cse_client_features.h"
+#include "cse_client_messages.h"
 #include "engine_state.h"
 #include "logo.h"
 #include "volumetric_fog.h"
