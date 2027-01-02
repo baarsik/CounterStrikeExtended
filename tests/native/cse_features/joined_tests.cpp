@@ -1,6 +1,6 @@
-// Runs the csextended module and the production client against each other: the client's report goes into the module, and
-// what the module sends goes into the client. Checks a player who joins while much is kept, an older client, and a map
-// change in the middle of a message.
+// Runs the csextended module and the production client against each other: the client's report goes into the module,
+// and what the module sends goes into the client. Checks a player who joins while much is kept, an older client, and a
+// map change in the middle of a message.
 #include "joined_client.h"
 #include "module_stand_in.h"
 
