@@ -41,6 +41,11 @@ std::uint32_t ReadNumber(const std::uint8_t* source, std::size_t bytes) {
 std::size_t CostOf(const Message& message) {
     return message.data.size() + kEntryCost;
 }
+
+// What a slot costs its receiver after this message.
+std::size_t SlotCostAfter(const Message& message) {
+    return message.Removes() ? 0 : CostOf(message);
+}
 } // namespace
 
 SharedMessage Share(Message message) {
@@ -276,7 +281,7 @@ void SendQueue::AddKeptMessage(SharedMessage message) {
     });
     if (message->Removes()) {
         const bool halfSent = !writer_.Done() && hasKey(*writer_.Current());
-        if (halfSent || delivered_.count(key) == 0) {
+        if (halfSent || held_.count(key) == 0) {
             if (waiting != waiting_.end()) {
                 waiting_.erase(waiting);
             }
@@ -302,28 +307,55 @@ void SendQueue::AddKept(const KeptStore& store, const features::Policy& used) {
     }
 }
 
+// The server's store stays below its limit. If a message would take the receiver above it, the receiver still holds
+// something that the store no longer does, and the message that makes it smaller waits here.
+std::deque<SharedMessage>::iterator SendQueue::NextWaiting() {
+    const auto first = waiting_.begin();
+    if (first == waiting_.end() || !(*first)->kept ||
+        allHeldBytes_ - HeldBytes(KeyOf(**first)) + SlotCostAfter(**first) <= kMaxKeptSentBytes) {
+        return first;
+    }
+    const auto smaller = std::find_if(first, waiting_.end(), [this](const SharedMessage& message) {
+        return message->kept && SlotCostAfter(*message) < HeldBytes(KeyOf(*message));
+    });
+    return smaller == waiting_.end() ? first : smaller;
+}
+
+std::size_t SendQueue::HeldBytes(const KeptKey& key) const {
+    const auto found = held_.find(key);
+    return found == held_.end() ? 0 : found->second;
+}
+
+void SendQueue::SetHeldBytes(const KeptKey& key, std::size_t bytes) {
+    allHeldBytes_ = allHeldBytes_ - HeldBytes(key) + bytes;
+    if (bytes == 0) {
+        held_.erase(key);
+    } else {
+        held_[key] = bytes;
+    }
+}
+
 bool SendQueue::Next(std::size_t room, Part& part) {
     const bool starts = writer_.Done();
-    if (starts && waiting_.empty()) {
+    const auto waiting = starts ? NextWaiting() : waiting_.end();
+    if (starts && waiting == waiting_.end()) {
         return false;
     }
     // A message counts as waiting, and can still be replaced, until there is room for its first part.
-    PartWriter next = starts ? PartWriter(waiting_.front(), static_cast<std::uint8_t>(nextNumber_)) : writer_;
+    PartWriter next = starts ? PartWriter(*waiting, static_cast<std::uint8_t>(nextNumber_)) : writer_;
     if (next.NextPartBytes() + kEngineHeaderBytes > room) {
         return false;
     }
     if (starts) {
-        waiting_.pop_front();
+        waiting_.erase(waiting);
         nextNumber_ = (nextNumber_ + 1) % kServerNumbers;
     }
 
     const SharedMessage message = next.Current();
     part = next.Next();
     writer_ = std::move(next);
-    if (message->Removes()) {
-        delivered_.erase(KeyOf(*message));
-    } else if (message->kept) {
-        delivered_.insert(KeyOf(*message));
+    if (message->kept) {
+        SetHeldBytes(KeyOf(*message), SlotCostAfter(*message));
     } else if (writer_.Done()) {
         bytes_ -= CostOf(*message);
     }
@@ -333,7 +365,8 @@ bool SendQueue::Next(std::size_t room, Part& part) {
 void SendQueue::Clear() {
     writer_ = {};
     waiting_.clear();
-    delivered_.clear();
+    held_.clear();
+    allHeldBytes_ = 0;
     bytes_ = 0;
 }
 

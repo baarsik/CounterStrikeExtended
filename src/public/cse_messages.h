@@ -10,7 +10,6 @@
 #include <deque>
 #include <map>
 #include <memory>
-#include <set>
 #include <tuple>
 #include <vector>
 
@@ -65,7 +64,7 @@ inline constexpr std::size_t kMaxKeptEntries = 1024;
 // The ordinary messages that wait for one receiver, with the cost of each entry.
 inline constexpr std::size_t kMaxQueuedBytes = 2 * kMaxSentBytes;
 
-// A client can keep everything that a server keeps.
+// A client can keep everything that a server keeps. SendQueue makes sure that old data does not add to it.
 static_assert(kMaxKeptSentBytes <= kMaxKeptBytes && kMaxKeptSentBytes / kEntryCost <= kMaxKeptEntries);
 
 struct Message {
@@ -224,7 +223,8 @@ void KeptStore::RemoveIf(Predicate remove) {
 }
 
 // What one receiver still has to get. Sends one message after another, in the order in which they were added. A kept
-// message takes the place of an older one for its slot that still waits.
+// message takes the place of an older one for its slot that still waits. If the receiver would otherwise hold more than
+// a server keeps, messages that empty a slot or make it smaller go first.
 class SendQueue {
 public:
     explicit SendQueue(std::size_t maxBytes = kMaxQueuedBytes) : maxBytes_(maxBytes) {}
@@ -246,14 +246,19 @@ public:
 
 private:
     void AddKeptMessage(SharedMessage message);
+    std::deque<SharedMessage>::iterator NextWaiting();
+    // What the receiver holds in this slot.
+    std::size_t HeldBytes(const KeptKey& key) const;
+    void SetHeldBytes(const KeptKey& key, std::size_t bytes);
 
     std::size_t maxBytes_;
     std::size_t bytes_ = 0;
     unsigned nextNumber_ = 0;
     PartWriter writer_;
     std::deque<SharedMessage> waiting_;
-    // The slots that the receiver holds, or holds in part.
-    std::set<KeptKey> delivered_;
+    // The slots that the receiver holds, or holds in part, with the cost of each.
+    std::map<KeptKey, std::size_t> held_;
+    std::size_t allHeldBytes_ = 0;
 };
 
 // Limits how fast one receiver gets extension messages, so that game updates keep most of its rate.

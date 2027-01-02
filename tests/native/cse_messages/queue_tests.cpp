@@ -219,6 +219,44 @@ void TestKeptForNewReceiver() {
     assert(first.Empty());
 }
 
+// Plugins move nearly everything that a server keeps from slot to slot, faster than the receiver gets it. The data
+// that a slot had before must not pile up in the receiver, whether the slot is emptied or gets less.
+void TestMovedFromSlotToSlot() {
+    constexpr std::uint8_t kSlots = 6;
+    constexpr std::size_t kLargeBytes = 16000;
+    for (const Bytes& rest : {Bytes{}, Bytes{1}}) {
+        KeptStore store(kMaxKeptSentBytes);
+        SendQueue queue;
+        Receiver receiver;
+        const auto keep = [&store, &queue](std::uint8_t slot, Bytes data) {
+            const SharedMessage message = Share(Kept(slot, std::move(data)));
+            assert(store.Put(message) && queue.Add(message));
+        };
+        for (std::uint8_t slot = 0; slot < kSlots; ++slot) {
+            keep(slot, {1});
+        }
+        for (std::uint8_t slot = 0; slot < kSlots; ++slot) {
+            if (slot > 0) {
+                keep(static_cast<std::uint8_t>(slot - 1), rest);
+            }
+            keep(slot, Pattern(kLargeBytes, slot));
+            // Time for one message.
+            const std::size_t before = receiver.messages.size();
+            while (receiver.messages.size() == before) {
+                assert(receiver.Get(queue));
+            }
+            assert(receiver.store.Bytes() <= kMaxKeptSentBytes);
+        }
+        while (receiver.Get(queue)) {
+            assert(receiver.store.Bytes() <= kMaxKeptSentBytes);
+        }
+        assert(receiver.store.Messages().size() == store.Messages().size());
+        for (const auto& [key, message] : store.Messages()) {
+            assert(Same(*receiver.store.Find(key), *message));
+        }
+    }
+}
+
 void TestClear() {
     SendQueue queue;
     Receiver old;
@@ -287,6 +325,7 @@ int main() {
     TestRemovedWhileWaiting();
     TestRemovedWhileHalfSent();
     TestKeptForNewReceiver();
+    TestMovedFromSlotToSlot();
     TestClear();
     TestSameState();
 }
