@@ -181,9 +181,9 @@ struct Block {
 };
 
 // Blocks of the client are stored with the frame that follows them.
-Bytes SessionDemo(const std::vector<Block>& blocks, const Bytes& extra = {}) {
+Bytes SessionDemo(const std::vector<Block>& blocks, const Bytes& extra = {}, const SessionOptions& options = {}) {
     DemoFileBuilder demo;
-    demo.Packet(1.0f, Signon());
+    demo.Packet(1.0f, Signon(options));
     demo.Packet(1.1f, FullFrame(1.0f));
     for (const Block& block : blocks) {
         demo.Block(block.command, 1.1f, block.data);
@@ -366,6 +366,57 @@ void TestFileNames() {
     Require(std::strlen(com_token) == 1023 && *rest == 0, "An open string was read past its end");
 }
 
+// Where each copy of a text starts.
+std::vector<std::size_t> Find(const Bytes& data, const std::string& text) {
+    std::vector<std::size_t> found;
+    auto at = data.begin();
+    while ((at = std::search(at, data.end(), text.begin(), text.end())) != data.end()) {
+        found.push_back(static_cast<std::size_t>(at - data.begin()));
+        ++at;
+    }
+    return found;
+}
+
+// The client decides which features it uses at the first of the two commands.
+void RequirePolicyFirst(const Bytes& data, const std::string& policy, const std::string& what) {
+    const std::vector<std::size_t> policies = Find(data, policy);
+    const std::vector<std::size_t> serverinfos = Find(data, "fullserverinfo ");
+    Require(serverinfos.size() == 1, what + ": serverinfo was sent " + std::to_string(serverinfos.size()) + " times");
+    Require(policies.size() == 1, what + ": the policy was sent " + std::to_string(policies.size()) + " times");
+    Require(policies[0] < serverinfos[0], what + ": the policy came after serverinfo");
+}
+
+void TestFeaturePolicy() {
+    const std::string policy = "cse_features \"1,1!211\" \"1 1 200 190 170 500 15 90 15 100\"\n";
+    SessionOptions options;
+    options.commands = {policy, "fullserverinfo \"\\hostname\\Test\"\n"};
+    const Bytes demo = SessionDemo({}, {}, options);
+    Player player;
+    player.PlayBytes(demo);
+    RequirePolicyFirst(player.written, policy, "Playing");
+
+    player.written.clear();
+    player.player.SetWorldTime(player.player.GetStartTime(), false);
+    std::vector<unsigned char> buffer(StreamBytes);
+    Require(player.player.ReadDemoMessage(buffer.data(), StreamBytes) > 0, "Nothing was shown after a jump back");
+    Require(Find(buffer, "cse_features").empty(), "A jump back sent the policy again");
+
+    Require(player.player.SaveGame(const_cast<char*>("saved.dem")), "The demo was not saved");
+    RequirePolicyFirst(player.system.fileSystem.files["saved.dem"], policy, "Saving");
+    player.Play("saved.dem", 200);
+    RequirePolicyFirst(player.written, policy, "Playing what was saved");
+
+    player.written.clear();
+    player.PlayBytes(demo);
+    RequirePolicyFirst(player.written, policy, "Playing again");
+
+    player.written.clear();
+    options.commands.erase(options.commands.begin());
+    player.PlayBytes(SessionDemo({}, {}, options));
+    Require(Find(player.written, "fullserverinfo ").size() == 1, "Serverinfo was lost");
+    Require(Find(player.written, "cse_features").empty(), "A demo got the policy of the one before");
+}
+
 const Scenario playerScenarios[] = {
     {"command-text", TestCommandText},
     {"command-type", TestCommandType},
@@ -374,6 +425,7 @@ const Scenario playerScenarios[] = {
     {"player-session", TestSession},
     {"player-commands", TestCommands},
     {"player-director", TestDirector},
+    {"player-feature-policy", TestFeaturePolicy},
     {nullptr, nullptr},
 };
 } // namespace

@@ -295,6 +295,15 @@ void World::SetServerInfoString( char* infostring )
 	serverinfo.SetString( infostring );
 }
 
+bool World::SetFeaturePolicy(const char* command) {
+    // The client obeys the first of these commands, so a later policy has to stay behind them.
+    if (!featurePolicy.empty() || serverinfo.GetCurrentSize() > 0) {
+        return false;
+    }
+    featurePolicy = command;
+    return true;
+}
+
 void World::WriteLightStyles( BitBuffer* stream )
 {
 	int index;
@@ -1128,6 +1137,10 @@ void World::WriteNewData( BitBuffer* stream )
 
 	WriteServerinfo( stream );
 	WriteRegisteredUserMessages( stream );
+    if (!featurePolicy.empty()) {
+        stream->WriteByte(svc_stufftext);
+        stream->WriteString(featurePolicy.c_str());
+    }
 	stream->WriteByte( svc_stufftext );
 	info = serverinfo.GetString();
 	command = COM_VarArgs( "fullserverinfo \"%s\"\n", info );
@@ -1439,6 +1452,7 @@ void World::WritePacketEntities( BitBuffer* stream, frame_t* frame, frame_t* del
 void World::ClearServerInfo()
 {
 	serverinfo.Clear();
+    featurePolicy.clear();
 	memset( &detailedServerInfo, 0, sizeof( detailedServerInfo ) );
 	detailedServerInfo.type = '?';
 	detailedServerInfo.os = '?';
