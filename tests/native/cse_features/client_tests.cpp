@@ -877,6 +877,13 @@ void TestReceivingNeedsMap() {
     Enter("1,2");
     ReceivePart(parts[1]);
     assert(smokeMessages.empty());
+    // A server that has not said what it allows gets nothing from what the last one allowed.
+    Enter("1,2");
+    StartMap();
+    Register();
+    assert(!cse::features::AllowsAnything(CL_CseFeaturesInUse()) && LoadMap().empty());
+    ReceiveMessage(message);
+    assert(smokeMessages.empty());
     // The user message of somebody else.
     Enter("1,2");
     Register(4);

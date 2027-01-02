@@ -178,6 +178,10 @@ int VersionInUse(const ClientFeature& feature) {
 
 // Whether the feature counts as in use for the whole map, whatever the effect quality and the fog are now.
 bool IsInUse(const ClientFeature& feature) {
+    if (decision.source == PolicySource::Undecided) {
+        // The versions are still those of the last server.
+        return false;
+    }
     if (feature.version == 0 || (!feature.required && feature.turnedOff)) {
         return false;
     }
