@@ -681,8 +681,9 @@ native cse_client_level(index);
  *
  * @return          The version. 0 if the client has not reported the feature or
  *                  the map does not allow it, for other clients, bots, HLTV
- *                  proxies and empty slots, and for a feature that this module
- *                  does not know.
+ *                  proxies and empty slots, for a feature that this module does
+ *                  not know, and if the message CseExt could not be registered
+ *                  on this map, which the AMXX log says.
  * @error           If index is out of range.
  */
 native cse_client_feature(index, const name[]);
@@ -707,9 +708,10 @@ native cse_client_feature(index, const name[]);
  *
  * @return          True when the message waits for everybody who should get it.
  *                  False if the map does not allow this version, the player does
- *                  not use it, with 0 nobody uses it, the data is too large, or
- *                  the 32 KB that can wait for a player are full. With 0 the
- *                  players who have room still get the message.
+ *                  not use it, with 0 nobody uses it, the data is too large, the
+ *                  32 KB that can wait for a player are full, or the message
+ *                  CseExt could not be registered on this map, which the AMXX log
+ *                  says. With 0 the players who have room still get the message.
  * @error           If the player index or the version is out of range, or the
  *                  size is negative.
  */
@@ -738,7 +740,9 @@ native bool:cse_send(player, const name[], version, const data[], size);
  *
  * @return          True when the data was kept or the slot emptied. False if the
  *                  map does not allow this version, this module does not know the
- *                  feature, or the data does not fit. The slot then stays as it was.
+ *                  feature, the data does not fit, or the message CseExt could not
+ *                  be registered on this map, which the AMXX log says. The slot
+ *                  then stays as it was.
  * @error           If the version or the slot is out of range, or the size is
  *                  negative.
  */
