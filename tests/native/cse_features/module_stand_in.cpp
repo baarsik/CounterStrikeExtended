@@ -249,6 +249,8 @@ void LoadMap(const char* name, const std::vector<MapEntity>& map) {
 
 void ActivateMap() {
     CseServerActivate(entities, entityCount, kMaxPlayers);
+    g_engfuncs.pfnRegUserMsg(kGameMessage, kVariableSize);
+    g_engfuncs.pfnRegUserMsg(kPluginMessage, kVariableSize); // In plugin_init.
     CseServerActivated(entities, entityCount, kMaxPlayers);
 }
 

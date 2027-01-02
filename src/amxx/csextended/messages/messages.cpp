@@ -322,8 +322,8 @@ void MessagesAttach() {
     LowestRate = g_engfuncs.pfnCVarGetPointer("sv_minrate");
 }
 
-// Kept messages stay: plugin_precache has already run.
-void MessagesServerActivate() {
+// Kept messages stay: plugin_precache, plugin_init and plugin_cfg have already run.
+void MessagesServerActivated() {
     Players.fill(Player());
     const char* const problem = RegisterMessage();
     Disabled = problem != nullptr;

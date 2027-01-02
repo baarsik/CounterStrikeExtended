@@ -63,20 +63,21 @@ void CseKeyValue(edict_t* entity, KeyValueData* data) {
     RETURN_META(MRES_IGNORED);
 }
 
-// The extension messages come last: if few message numbers are left, the older functions get them.
 void CseServerActivate(edict_t*, int, int) {
     FeaturesServerActivate();
     StatsServerActivate();
     FormsServerActivate();
     HudServerActivate();
-    MessagesServerActivate();
     RETURN_META(MRES_IGNORED);
 }
 
+// The extension messages register here, after the game and the plugins. All other messages keep their numbers, and if
+// few are left, the extension messages go without.
 void CseServerActivated(edict_t*, int, int) {
     FeaturesServerActivated();
     StatsServerActivated();
     HudServerActivated();
+    MessagesServerActivated();
     ConfigPending = QueueConfig();
     RETURN_META(MRES_IGNORED);
 }

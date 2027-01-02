@@ -534,9 +534,9 @@ void TestNoFreeNumber() {
     registration.numberFree = false;
     StartTest(R"({"features": {"example_smoke": "allow", "example_fog": "off", "example_radar": "off"}})");
     assert(Logged("message numbers are in use") && registration.calls == 1);
-    // When few numbers are left, the older messages get them.
-    assert((registration.names ==
-            std::vector<std::string>{kStatsMessage, cse::forms::kUserMessage, kHudMessage, kUserMessage}));
+    // All other messages keep their numbers, and get them when few are left.
+    assert((registration.names == std::vector<std::string>{kStatsMessage, cse::forms::kUserMessage, kHudMessage,
+                                                           kGameMessage, kPluginMessage, kUserMessage}));
     ExpectNoMessages();
     registration = {};
 }

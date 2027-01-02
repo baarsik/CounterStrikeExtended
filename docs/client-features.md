@@ -507,9 +507,10 @@ public client_putinserver(id) {
 - **Speed.** A player gets at most 8 KB a second, or a quarter of the player's `rate` if that is less, so that the game
   keeps the rest. At a `rate` of 20000 the largest message takes more than 3 seconds.
 
-The data travels in the user message `CseExt`, which the module registers at every map start. If the server has no free
-message number, or another plugin has registered that name with a fixed size, the AMXX log says so. `cse_client_feature`
-is then 0 and the other two return false. Allowing and requiring features still works.
+The data travels in the user message `CseExt`, which the module registers at every map start, after the messages of the
+game and the plugins. If the server has no free message number, the AMXX log says so. `cse_client_feature` is then 0,
+and the other two return false once the map has started. Allowing and requiring features still works. Do not register a
+message with this name in a plugin: clients ignore it if its size is fixed.
 
 ## For players
 

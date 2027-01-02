@@ -29,7 +29,7 @@ void FeaturesMessageBegin(int destination, int type, edict_t* entity);
 void FeaturesMessageEnd();
 
 void MessagesAttach();
-void MessagesServerActivate();
+void MessagesServerActivated();
 void MessagesServerDeactivate();
 void MessagesStartFrame();
 void MessagesClientConnect(edict_t* entity);

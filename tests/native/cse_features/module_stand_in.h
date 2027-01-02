@@ -22,9 +22,11 @@ constexpr int kInfoBytes = 256; // As on the stock server.
 constexpr int kInitHudId = 100;
 constexpr int kFogId = 101;
 constexpr int kMessagesId = 102;
-// What the stand-ins of the extended stats and the server HUD register.
+// What the stand-ins of the extended stats and the server HUD register, and then the game and a plugin.
 constexpr char kStatsMessage[] = "Stats";
 constexpr char kHudMessage[] = "Hud";
+constexpr char kGameMessage[] = "HealthInfo";
+constexpr char kPluginMessage[] = "PluginMessage";
 constexpr char kRemoteAddress[] = "192.0.2.1:27005";
 constexpr char kServerinfo[] = "\\*gamedir\\cstrike";
 constexpr char kOurClient[] = "\\name\\ours\\*cse\\1\\rate\\30000";

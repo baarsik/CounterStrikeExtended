@@ -722,9 +722,10 @@ native bool:cse_send(player, const name[], version, const data[], size);
  * keeps it for players who join later on this map. Each slot holds the last data
  * it was given. The module forgets everything when the map ends.
  *
- * @note Can be called from plugin_precache on. Before the choice for the map is
- *       made, true means only that the data was stored: it is dropped if the map
- *       then does not allow the version.
+ * @note Can be called from plugin_precache on. Before the map has started, true
+ *       means only that the data was stored. It is lost if the map then does not
+ *       allow the version, or if the message CseExt cannot be registered, which
+ *       the AMXX log says.
  * @note If the data of a slot changes again before a player has got it, that
  *       player gets only the newest. The order of different slots, and of cse_keep
  *       and cse_send, can therefore differ from the order of the calls.
