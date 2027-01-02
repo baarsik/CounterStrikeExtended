@@ -110,8 +110,11 @@ void TestSkippedParts() {
 
     // A complete message with a field that is not allowed.
     const Bytes good = {1, 3, 1, 1, 1, 0, 1, 0, 0, 0, 9};
-    const std::pair<std::size_t, std::uint8_t> changes[] = {{1, 11}, {3, 0}, {4, 0}, {4, 10}, {5, 1}, {6, 0}, {6, 2},
-        {7, 1}, {8, 1}, {9, 128}};
+    struct Change {
+        std::size_t position;
+        std::uint8_t value;
+    };
+    const Change changes[] = {{1, 11}, {3, 0}, {4, 0}, {4, 10}, {5, 1}, {6, 0}, {6, 2}, {7, 1}, {8, 1}, {9, 128}};
     for (const auto& [position, value] : changes) {
         Bytes bad = good;
         bad[position] = value;
