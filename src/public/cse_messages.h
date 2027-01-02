@@ -61,11 +61,14 @@ inline constexpr std::size_t kEntryCost = 32;
 inline constexpr std::size_t kMaxKeptSentBytes = 16384;
 inline constexpr std::size_t kMaxKeptBytes = 65536;
 inline constexpr std::size_t kMaxKeptEntries = 1024;
+// What a receiver may hold while slots change faster than their messages arrive. With room beyond what a server keeps,
+// most messages can go in their order.
+inline constexpr std::size_t kMaxHeldBytes = 2 * kMaxKeptSentBytes;
 // The ordinary messages that wait for one receiver, with the cost of each entry.
 inline constexpr std::size_t kMaxQueuedBytes = 2 * kMaxSentBytes;
 
-// A client can keep everything that a server keeps. SendQueue makes sure that old data does not add to it.
-static_assert(kMaxKeptSentBytes <= kMaxKeptBytes && kMaxKeptSentBytes / kEntryCost <= kMaxKeptEntries);
+// A client can keep everything that SendQueue lets it hold.
+static_assert(kMaxHeldBytes <= kMaxKeptBytes && kMaxHeldBytes / kEntryCost <= kMaxKeptEntries);
 
 struct Message {
     std::uint8_t feature = 0;
@@ -224,7 +227,7 @@ void KeptStore::RemoveIf(Predicate remove) {
 
 // What one receiver still has to get. Sends one message after another, in the order in which they were added. A kept
 // message takes the place of an older one for its slot that still waits. If the receiver would otherwise hold more than
-// a server keeps, messages that empty a slot or make it smaller go first.
+// kMaxHeldBytes, messages that empty a slot or make it smaller go first.
 class SendQueue {
 public:
     explicit SendQueue(std::size_t maxBytes = kMaxQueuedBytes) : maxBytes_(maxBytes) {}

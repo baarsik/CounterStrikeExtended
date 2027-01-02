@@ -1,6 +1,7 @@
 // Checks what one receiver gets, in which order and how much at once.
 #include "test_messages.h"
 
+#include <algorithm>
 #include <set>
 #include <utility>
 
@@ -245,16 +246,51 @@ void TestMovedFromSlotToSlot() {
             while (receiver.messages.size() == before) {
                 assert(receiver.Get(queue));
             }
-            assert(receiver.store.Bytes() <= kMaxKeptSentBytes);
+            assert(receiver.store.Bytes() <= kMaxHeldBytes);
         }
         while (receiver.Get(queue)) {
-            assert(receiver.store.Bytes() <= kMaxKeptSentBytes);
+            assert(receiver.store.Bytes() <= kMaxHeldBytes);
         }
         assert(receiver.store.Messages().size() == store.Messages().size());
         for (const auto& [key, message] : store.Messages()) {
             assert(Same(*receiver.store.Find(key), *message));
         }
     }
+}
+
+// One slot shrinks while another grows, again and again, and together they fill the store. Messages that make a slot
+// smaller may go first, but the others must not wait until the changes end.
+void TestOthersWhileSlotsChange() {
+    constexpr std::size_t kMovedBytes = 50;
+    constexpr std::size_t kLargeBytes = 15000;
+    constexpr std::size_t kBothBytes = kMaxKeptSentBytes - 2 * kEntryCost;
+    // About what a player with a rate of 20000 gets in a second.
+    constexpr int kPartsPerChange = 25;
+    constexpr std::size_t kChangesBefore = 20;
+    constexpr std::size_t kMostChangesToWait = 20;
+    constexpr std::size_t kChanges = kChangesBefore + kMostChangesToWait;
+    KeptStore store(kMaxKeptSentBytes);
+    SendQueue queue;
+    Receiver receiver;
+    const auto keep = [&store, &queue](std::uint8_t slot, std::size_t bytes) {
+        const SharedMessage message = Share(Kept(slot, Pattern(bytes, slot)));
+        assert(store.Put(message) && queue.Add(message));
+    };
+    const Message ordinary = Ordinary({1});
+    for (std::size_t change = 0; change < kChanges; ++change) {
+        const std::size_t large = kLargeBytes - change * kMovedBytes;
+        keep(0, large);
+        keep(1, kBothBytes - large);
+        if (change == kChangesBefore) {
+            assert(queue.Add(Share(ordinary)));
+        }
+        for (int part = 0; part < kPartsPerChange; ++part) {
+            receiver.Get(queue);
+        }
+    }
+    assert(std::any_of(receiver.messages.begin(), receiver.messages.end(), [&ordinary](const Message& message) {
+        return Same(message, ordinary);
+    }));
 }
 
 void TestClear() {
@@ -326,6 +362,7 @@ int main() {
     TestRemovedWhileHalfSent();
     TestKeptForNewReceiver();
     TestMovedFromSlotToSlot();
+    TestOthersWhileSlotsChange();
     TestClear();
     TestSameState();
 }

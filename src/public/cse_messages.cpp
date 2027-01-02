@@ -187,7 +187,10 @@ Received Assembler::ReceiveLater(const std::uint8_t* data, std::size_t size, Mes
         return Received::Nothing;
     }
 
-    collected.insert(collected.end(), data + kLaterHeaderBytes, data + size);
+    // Not insert: MSVC's has an exception handler, which the engine targets do not allow.
+    const std::size_t begin = collected.size();
+    collected.resize(begin + dataBytes);
+    std::copy_n(data + kLaterHeaderBytes, dataBytes, collected.begin() + static_cast<std::ptrdiff_t>(begin));
     if (last) {
         message = std::move(found->message);
         unfinished_.erase(found);
@@ -307,12 +310,12 @@ void SendQueue::AddKept(const KeptStore& store, const features::Policy& used) {
     }
 }
 
-// The server's store stays below its limit. If a message would take the receiver above it, the receiver still holds
-// something that the store no longer does, and the message that makes it smaller waits here.
+// The server's store stays below its limit. If a message would take the receiver above its own, which is higher, the
+// receiver still holds something that the store no longer does, and the message that makes it smaller waits here.
 std::deque<SharedMessage>::iterator SendQueue::NextWaiting() {
     const auto first = waiting_.begin();
     if (first == waiting_.end() || !(*first)->kept ||
-        allHeldBytes_ - HeldBytes(KeyOf(**first)) + SlotCostAfter(**first) <= kMaxKeptSentBytes) {
+        allHeldBytes_ - HeldBytes(KeyOf(**first)) + SlotCostAfter(**first) <= kMaxHeldBytes) {
         return first;
     }
     const auto smaller = std::find_if(first, waiting_.end(), [this](const SharedMessage& message) {

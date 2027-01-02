@@ -33,8 +33,8 @@ struct Server {
     std::deque<SharedMessage> ordinary;
     // The player.
     Assembler assembler;
-    // With the server's limit: at no time may old data make the player hold more than the server keeps.
-    KeptStore received{kMaxKeptSentBytes};
+    // At no time may old data make the player hold more than this.
+    KeptStore received{kMaxHeldBytes};
 
     bool Send(std::size_t room) {
         Part part;
