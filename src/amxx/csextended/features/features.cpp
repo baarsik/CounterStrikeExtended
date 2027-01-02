@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "features.h"
 #include "feature_hooks.h"
 #include "info_value.h"
 #include "map_fog.h"
@@ -150,7 +151,7 @@ edict_t* PlayerEntity(int player) {
 std::string JoinPolicyCommand(int player) {
     // The entity's flags can still be those of the last player in the slot. Bots and proxies do not report a level.
     edict_t* entity = PlayerEntity(player);
-    if (!entity || ReportedLevel(entity) == 0 || IsHltvProxy(g_engfuncs.pfnGetInfoKeyBuffer(entity))) {
+    if (!entity || !IsOurClient(entity)) {
         return {};
     }
     DecideMap();
@@ -193,26 +194,6 @@ void UpdateProxies() {
 }
 
 // Natives.
-
-bool HasArguments(AMX* amx, const cell* params, int count) {
-    if (params[0] < static_cast<cell>(count * sizeof(cell))) {
-        MF_LogError(amx, AMX_ERR_NATIVE, "Expected %d arguments", count);
-        return false;
-    }
-    return true;
-}
-
-// Null for a name that this build does not know.
-const Feature* FeatureArgument(AMX* amx, cell address) {
-    int length = 0;
-    const char* text = MF_GetAmxString(amx, address, 0, &length);
-    const std::string_view name = text ? text : "";
-    const FeatureTable table = Features();
-    const Feature* const end = table.data + table.size;
-    const Feature* const found =
-        std::find_if(table.data, end, [name](const Feature& feature) { return feature.name == name; });
-    return found == end ? nullptr : found;
-}
 
 cell AMX_NATIVE_CALL SetFeature(AMX* amx, cell* params) {
     if (!HasArguments(amx, params, 3)) {
@@ -350,10 +331,37 @@ void PrintFeatures() {
 
 } // namespace
 
+const Policy* FeaturesPolicy() {
+    return Decided ? &Current.policy : nullptr;
+}
+
+bool IsOurClient(edict_t* player) {
+    return ReportedLevel(player) != 0 && !IsHltvProxy(g_engfuncs.pfnGetInfoKeyBuffer(player));
+}
+
+bool HasArguments(AMX* amx, const cell* params, int count) {
+    if (params[0] < static_cast<cell>(count * sizeof(cell))) {
+        MF_LogError(amx, AMX_ERR_NATIVE, "Expected %d arguments", count);
+        return false;
+    }
+    return true;
+}
+
+const Feature* FeatureArgument(AMX* amx, cell address) {
+    int length = 0;
+    const char* text = MF_GetAmxString(amx, address, 0, &length);
+    const std::string_view name = text ? text : "";
+    const FeatureTable table = Features();
+    const Feature* const end = table.data + table.size;
+    const Feature* const found =
+        std::find_if(table.data, end, [name](const Feature& feature) { return feature.name == name; });
+    return found == end ? nullptr : found;
+}
+
 void FeaturesAttach() {
     MF_AddNatives(Natives);
     g_engfuncs.pfnAddServerCommand(const_cast<char*>(kListCommand), PrintFeatures);
-    RehldsHook(JoinPolicyCommand, OnServerinfoSent);
+    RehldsHook(JoinPolicyCommand, OnServerinfoSent, MessagesPlayerDropped);
 }
 
 void FeaturesDetach() {

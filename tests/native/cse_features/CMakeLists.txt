@@ -29,7 +29,7 @@ include("${CSE_ROOT}/cmake/YyjsonDependency.cmake")
 function(engine_features_test name table)
     features_test(${name} info_strings.cpp ${table} "${CSE_SRC}/engine/info.cpp"
         "${CSE_SRC}/public/cse_features.cpp" "${CSE_SRC}/public/cse_fog.cpp" "${CSE_SRC}/public/cse_feature_file.cpp"
-        ${ARGN})
+        "${CSE_SRC}/public/cse_messages.cpp" ${ARGN})
     cse_link_feature_file(${name})
     target_include_directories(${name} SYSTEM PRIVATE "${CSE_SRC}/engine" "${CSE_SRC}/common" "${CSE_SRC}/pm_shared"
         "${CSE_SRC}/cl_dll" "${CSE_SRC}/utils/vgui/include" "${CSE_SRC}/external/SDL3/include")
@@ -45,7 +45,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/server_functions.cmake")
 engine_features_test(server test_feature_table.cpp server_stand_in.cpp "${CSE_SRC}/engine/cse_server_policy.cpp")
 target_include_directories(server SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/engine")
 engine_features_test(client client_feature_table.cpp "${CSE_SRC}/engine/cse_client_features.cpp"
-    "${CSE_SRC}/public/interface.cpp")
+    "${CSE_SRC}/engine/cse_client_messages.cpp" "${CSE_SRC}/public/interface.cpp")
 target_link_libraries(client PRIVATE ${CMAKE_DL_LIBS})
 # The real features, with a stand-in for the renderer that draws them.
 engine_features_test(drawing "${CSE_SRC}/public/cse_feature_table.cpp" "${CSE_SRC}/engine/cse_client_features.cpp"
@@ -65,10 +65,25 @@ target_link_libraries(bloom_feature PRIVATE ${CMAKE_DL_LIBS})
 # The AMXX module's side, with a stand-in for the AMXX SDK.
 include("${CSE_ROOT}/cmake/ExpatDependency.cmake")
 set(module_source "${CSE_SRC}/amxx/csextended")
-engine_features_test(module test_feature_table.cpp "${module_source}/module.cpp"
-    "${module_source}/features/features.cpp"
-    "${module_source}/features/map_fog.cpp" "${module_source}/features/owner_file.cpp"
-    "${module_source}/forms/forms.cpp" "${module_source}/forms/session.cpp"
-    "${CSE_SRC}/public/cse_server_forms.cpp" "${CSE_SRC}/public/cse_server_forms_xaml.cpp")
-cse_link_form_xml(module)
-target_include_directories(module PRIVATE amxx "${CSE_SRC}/amxx/csextended")
+function(module_test name table)
+    engine_features_test(${name} ${table} module_stand_in.cpp "${module_source}/module.cpp"
+        "${module_source}/features/features.cpp"
+        "${module_source}/features/map_fog.cpp" "${module_source}/features/owner_file.cpp"
+        "${module_source}/messages/messages.cpp"
+        "${module_source}/forms/forms.cpp" "${module_source}/forms/session.cpp"
+        "${CSE_SRC}/public/cse_server_forms.cpp" "${CSE_SRC}/public/cse_server_forms_xaml.cpp" ${ARGN})
+    cse_link_form_xml(${name})
+    target_include_directories(${name} PRIVATE amxx "${module_source}")
+    target_compile_definitions(${name} PRIVATE "CSE_TEST_NAME=\"${name}\"")
+endfunction()
+module_test(module test_feature_table.cpp)
+module_test(module_messages test_feature_table.cpp)
+
+# The module and the client together. joined_client.cpp has the table of features.
+extract_functions("${CMAKE_CURRENT_BINARY_DIR}/commands/command_functions.inc"
+    "common.cpp|const char* COM_Parse( const char* data )"
+    "cmd.cpp|void Cmd_TokenizeString( const char* text )")
+module_test(joined joined_client.cpp "${CSE_SRC}/engine/cse_client_features.cpp"
+    "${CSE_SRC}/engine/cse_client_messages.cpp" "${CSE_SRC}/public/interface.cpp")
+target_include_directories(joined SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/commands")
+target_link_libraries(joined PRIVATE ${CMAKE_DL_LIBS})

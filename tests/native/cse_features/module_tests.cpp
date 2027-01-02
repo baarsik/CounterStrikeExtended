@@ -1,270 +1,32 @@
 // Checks the csextended module from outside, through the functions that Metamod, AMXX and ReHLDS call: who decides on
 // a map, what players and HLTV are sent, who may join, the map's fog, and the plugin functions. Runs the production
-// module.cpp, features and forms with files on disk, and a stand-in for the engine.
-#include "cse_feature_file.h"
-#include "cse_server_forms.h"
-#include "feature_hooks.h"
+// module.cpp, features, messages and forms with files on disk, and a stand-in for the engine.
+#include "module_stand_in.h"
 
-#include "conprint.h"
-#include "info.h"
-#include "rehlds/rehlds.h"
+#include "cse_feature_file.h"
 
 #include <array>
 #include <cassert>
-#include <cstdarg>
-#include <cstddef>
-#include <cstdio>
+#include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <iterator>
-#include <map>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace files = std::filesystem;
+using namespace stand_in;
 
 namespace {
-constexpr int kMaxPlayers = 3;
-constexpr int kMaxEntities = 16;
-constexpr int kInfoBytes = 256; // As on the stock server.
-constexpr int kInitHudId = 100;
-constexpr int kFogId = 101;
-constexpr char kRemoteAddress[] = "192.0.2.1:27005";
-
-const files::path root = "module_test_files";
-const files::path featureFile = root / "configs" / "cse_features.json";
-
-edict_t entities[kMaxEntities];
-int entityCount = kMaxPlayers + 1;
-char infos[kMaxPlayers + 1][kInfoBytes];
-bool fake[kMaxPlayers + 1];
-std::deque<std::string> texts; // Keeps the strings of the map.
-Globals globals{kMaxPlayers, 0.0f, "de_test"};
-std::map<std::string, AMX_NATIVE> natives;
-std::map<std::string, void (*)()> serverCommands;
-std::map<std::string, std::string> variables;
-std::vector<std::string> pluginTexts; // The text arguments of the current call.
-std::vector<cell> pluginArray;
-std::string logged;
-std::string console;
-int pluginErrors;
-bool hasFogMessage = true;
-bool worldLoaded = true;
-JoinCommand joinCommand;
-ServerinfoSent serverinfoSent;
-std::string sent[kMaxPlayers + 1]; // Commands that the module has queued for each player.
-std::function<void()> onConfig;
-
-struct UserMessage {
-    int type;
-    edict_t* player;
-    std::vector<int> bytes;
-};
-std::vector<UserMessage> userMessages;
-
-char* const serverInfo = infos[0];
-constexpr char kServerinfo[] = "\\*gamedir\\cstrike";
-constexpr char kOurClient[] = "\\name\\ours\\*cse\\1";
-constexpr char kOldClient[] = "\\name\\old\\*cseforms\\2";
-constexpr char kStockClient[] = "\\name\\stock";
-constexpr char kProxy[] = "\\name\\tv\\*hltv\\1";
 constexpr char kStockRefusal[] =
     "This server requires CounterStrikeExtended. Get it at github.com/baarsik/CounterStrikeExtended";
 constexpr char kOldRefusal[] = "This server requires a newer CounterStrikeExtended. Please update your game.";
 
-// The engine.
-
-// As the engine does for the last player, whose entity has no game data before the player has entered.
-edict_t* EntityOfIndex(int index) {
-    return worldLoaded && index != kMaxPlayers ? &entities[index] : nullptr;
-}
-
-int IndexOfEntity(const edict_t* entity) {
-    return static_cast<int>(entity - entities);
-}
-
-edict_t* FindEntity(edict_t* previous, const char* field, const char* value) {
-    assert(std::string(field) == "classname");
-    for (int index = previous ? IndexOfEntity(previous) + 1 : 1; index < entityCount; ++index) {
-        const edict_t& entity = entities[index];
-        if (!entity.free && entity.v.classname && std::strcmp(entity.v.classname, value) == 0) {
-            return &entities[index];
-        }
-    }
-    return &entities[0];
-}
-
-void RemoveEntity(edict_t* entity) {
-    assert(!entity->free);
-    *entity = {};
-    entity->free = 1;
-}
-
-char* InfoBuffer(edict_t* entity) {
-    assert(entity != nullptr); // This would be localinfo.
-    return infos[entity - entities];
-}
-
-char* KeyValue(char* info, const char* key) {
-    return const_cast<char*>(Info_ValueForKey(info, key));
-}
-
-const char* AuthId(edict_t* entity) {
-    return fake[entity - entities] ? "BOT" : "STEAM_0:0:1";
-}
-
-void ClientCommand(edict_t* entity, char* format, const char* command) {
-    assert(std::string(format) == "%s");
-    sent[entity - entities] += command;
-}
-
-void ServerCommand(char* command) {
-    assert(std::string(command) == "exec \"configs/csextended.cfg\"\n");
-}
-
-void ServerExecute() {
-    if (onConfig) {
-        onConfig();
-    }
-}
-
-void AddServerCommand(const char* name, void (*function)()) {
-    serverCommands[name] = function;
-}
-
-void RegisterVariable(cvar_t* variable) {
-    variables[variable->name] = variable->string;
-}
-
-float VariableValue(const char* name) {
-    return std::stof(variables.at(name));
-}
-
-const char* CommandArgument(int) {
-    return "";
-}
-
-int CommandArguments() {
-    return 0;
-}
-
-int RegisterUserMessage(const char*, int) {
-    return 0;
-}
-
-void BeginMessage(int destination, int type, const float*, edict_t* player) {
-    assert(destination == MSG_ONE && type != 0);
-    userMessages.push_back({type, player, {}});
-}
-
-void EndMessage() {
-}
-
-void WriteByte(int value) {
-    userMessages.back().bytes.push_back(value);
-}
-
-struct MapEntity {
-    const char* name;
-    std::vector<std::pair<const char*, const char*>> keys;
-};
-
-const char* Keep(const char* value) {
-    return texts.emplace_back(value).c_str();
-}
-
-void ReadVector(const char* value, float (&target)[3]) {
-    assert(std::sscanf(value, "%f %f %f", &target[0], &target[1], &target[2]) == 3);
-}
-
-// As the engine and the game do while they read the map's text.
-void LoadEntity(edict_t* entity, const MapEntity& source) {
-    *entity = {};
-    KeyValueData name = {nullptr, "classname", source.name, 0};
-    CseKeyValue(entity, &name);
-    entity->v.classname = Keep(source.name);
-    for (const auto& [key, value] : source.keys) {
-        KeyValueData data = {source.name, key, value, 0};
-        CseKeyValue(entity, &data);
-        if (std::strcmp(key, "origin") == 0) {
-            ReadVector(value, entity->v.origin);
-        } else if (std::strcmp(key, "rendercolor") == 0) {
-            ReadVector(value, entity->v.rendercolor);
-        }
-    }
-}
-
-edict_t* AddEntity(const MapEntity& source) {
-    assert(entityCount < kMaxEntities);
-    edict_t* const entity = &entities[entityCount++];
-    LoadEntity(entity, source);
-    return entity;
-}
-
-// Ends the last map. Plugins can then choose for the next one, as in plugin_precache.
-void LoadMap(const char* name, const std::vector<MapEntity>& map = {}) {
-    CseServerDeactivate();
-    texts.clear();
-    entityCount = kMaxPlayers + 1;
-    globals.mapname = name;
-    for (const MapEntity& entity : map) {
-        AddEntity(entity);
-    }
-    logged.clear();
-    console.clear();
-    pluginErrors = 0;
-    userMessages.clear();
-}
-
-void ActivateMap() {
-    CseServerActivate(entities, entityCount, kMaxPlayers);
-    CseServerActivated(entities, entityCount, kMaxPlayers);
-}
-
-void StartMap() {
-    ActivateMap();
-    CseStartFrame();
-}
-
-void WriteFeatureFile(const std::string& text) {
-    std::ofstream(featureFile, std::ios::binary) << text;
-}
-
 std::string ReadBack() {
     std::ifstream stream(featureFile, std::ios::binary);
     return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
-}
-
-// Plays one map with this file.
-void PlayMap(const std::string& text, const std::vector<MapEntity>& map = {}, const char* name = "de_test") {
-    LoadMap(name, map);
-    WriteFeatureFile(text);
-    StartMap();
-}
-
-// Players.
-
-struct Answer {
-    bool accepted;
-    std::string reason;
-};
-
-Answer Connect(int player, const char* info, const char* address = kRemoteAddress) {
-    std::strcpy(infos[player], info);
-    std::array<char, 128> reason{};
-    const bool accepted = CseClientConnect(&entities[player], "name", address, reason.data()) != FALSE;
-    assert(accepted == (metaResult != MRES_SUPERCEDE));
-    return {accepted, reason.data()};
-}
-
-bool Accepts(int player, const char* info, const char* address = kRemoteAddress) {
-    const Answer answer = Connect(player, info, address);
-    assert(answer.accepted == answer.reason.empty());
-    return answer.accepted;
 }
 
 // What a client of ours is sent when it joins.
@@ -275,13 +37,6 @@ std::string Policy() {
 
 std::string PolicyCommandFor(const std::string& policy, const std::string& fog = "") {
     return "cse_features \"" + policy + (fog.empty() ? "" : "\" \"" + fog) + "\"\n";
-}
-
-// Returns what the module has queued for a player since the last call.
-std::string TakeSent(int player) {
-    std::string commands;
-    commands.swap(sent[player]);
-    return commands;
 }
 
 // The game starts a player's HUD.
@@ -299,11 +54,6 @@ std::vector<int> FogBytes(int red, int green, int blue, float density) {
 }
 
 // Plugins.
-
-cell Call(const char* name, std::vector<cell> arguments) {
-    arguments.insert(arguments.begin(), static_cast<cell>(arguments.size() * sizeof(cell)));
-    return natives.at(name)(nullptr, arguments.data());
-}
 
 bool SetFeature(const char* name, cell mode, cell version = 0) {
     pluginTexts = {name};
@@ -329,10 +79,6 @@ bool Required(const char* name) {
 
 int Level(int player) {
     return Call("cse_client_level", {player});
-}
-
-bool Logged(const char* text) {
-    return logged.find(text) != std::string::npos;
 }
 
 const std::vector<MapEntity> kFoggyMap = {
@@ -816,175 +562,13 @@ void TestUnload() {
     assert(joinCommand(1).empty() && Level(1) == 0);
     worldLoaded = true;
     CseDetach();
-    assert(joinCommand == nullptr);
-}
-
-std::string Format(const char* format, va_list arguments) {
-    std::array<char, 1024> text;
-    const int length = std::vsnprintf(text.data(), text.size(), format, arguments);
-    assert(length >= 0 && static_cast<std::size_t>(length) < text.size());
-    return text.data();
+    assert(joinCommand == nullptr && playerDropped == nullptr);
 }
 }
-
-enginefuncs_t g_engfuncs = {EntityOfIndex, IndexOfEntity, FindEntity, RemoveEntity, InfoBuffer, KeyValue, AuthId,
-                            ClientCommand, ServerCommand, ServerExecute, AddServerCommand, RegisterVariable,
-                            VariableValue, CommandArgument, CommandArguments, RegisterUserMessage, BeginMessage,
-                            EndMessage, WriteByte};
-Globals* gpGlobals = &globals;
-META_RES metaResult = MRES_UNSET;
-
-int GET_USER_MSG_ID(int, const char* name, int* size) {
-    if (size) {
-        *size = -1;
-    }
-    const std::string message = name;
-    return message == "InitHUD" ? kInitHudId : message == "Fog" && hasFogMessage ? kFogId : 0;
-}
-
-void GET_HOOK_TABLES(int, enginefuncs_t** engine, void*, void*) {
-    *engine = &g_engfuncs;
-}
-
-int MF_AddNatives(const AMX_NATIVE_INFO* list) {
-    for (; list->name; ++list) {
-        natives[list->name] = list->func;
-    }
-    return 1;
-}
-
-char* MF_BuildPathname(const char* format, ...) {
-    static std::string path;
-    va_list arguments;
-    va_start(arguments, format);
-    path = (root / Format(format, arguments)).string();
-    va_end(arguments);
-    return path.data();
-}
-
-cell* MF_GetAmxAddr(AMX*, cell) {
-    return pluginArray.data();
-}
-
-char* MF_GetAmxString(AMX*, cell address, int, int* length) {
-    std::string& text = pluginTexts.at(static_cast<std::size_t>(address));
-    *length = static_cast<int>(text.size());
-    return text.data();
-}
-
-const char* MF_GetLocalInfo(const char* name, const char* fallback) {
-    return std::string(name) == "amxx_configsdir" ? "configs" : fallback;
-}
-
-void MF_Log(const char* format, ...) {
-    va_list arguments;
-    va_start(arguments, format);
-    // The forms and the HUD have no user message here.
-    const std::string line = Format(format, arguments);
-    va_end(arguments);
-    if (line.find("Server forms") == std::string::npos) {
-        logged += line + "\n";
-    }
-}
-
-void MF_LogError(AMX*, int, const char*, ...) {
-    ++pluginErrors;
-}
-
-void MF_PrintSrvConsole(const char* format, ...) {
-    va_list arguments;
-    va_start(arguments, format);
-    console += Format(format, arguments);
-    va_end(arguments);
-}
-
-int MF_IsPlayerIngame(int) {
-    return 0;
-}
-
-int MF_IsPlayerBot(int) {
-    return 0;
-}
-
-int MF_IsPlayerHLTV(int) {
-    return 0;
-}
-
-edict_t* MF_GetPlayerEdict(int player) {
-    return &entities[player];
-}
-
-int MF_RegisterForward(const char*, ...) {
-    return 0;
-}
-
-int MF_ExecuteForward(int, ...) {
-    return 0;
-}
-
-float amx_ctof(cell value) {
-    float number;
-    std::memcpy(&number, &value, sizeof(number));
-    return number;
-}
-
-void RehldsHook(JoinCommand command, ServerinfoSent callback) {
-    joinCommand = command;
-    serverinfoSent = callback;
-}
-
-void RehldsUnhook() {
-    joinCommand = nullptr;
-    serverinfoSent = nullptr;
-}
-
-void Con_Printf(const char*, ...) {
-    assert(false); // The info strings report a pair that they refuse.
-}
-
-// The rest of the module. These tests use no images.
-bool cse::forms::ParseImage(AssetKind, std::string_view, Image&) {
-    return false;
-}
-
-void StatsAttach() {}
-void StatsServerActivate() {}
-void StatsServerActivated() {}
-void StatsServerDeactivate() {}
-void StatsStartFrame() {}
-void StatsClientEnter(edict_t*) {}
-void StatsClientLeave(edict_t*) {}
-void StatsCvarReply(const edict_t*, int, const char*, const char*) {}
-void StatsMessageBegin(int, int, const float*, edict_t*) {}
-void StatsMessageEnd() {}
-void StatsWriteByte(int) {}
-void StatsWriteShort(int) {}
-void HudAttach() {}
-void HudPluginsLoaded() {}
-void HudPluginsUnloading() {}
-void HudServerActivate() {}
-void HudServerActivated() {}
-void HudServerDeactivate() {}
-void HudStartFrame() {}
-void HudClientEnter(edict_t*) {}
-void HudClientLeave(edict_t*) {}
-bool HudClientCommand(edict_t*) { return false; }
-void HudCvarReply(const edict_t*, int, const char*, const char*) {}
-void HudMessageBegin(int, int, edict_t*) {}
-void HudMessageEnd() {}
-void HudWriteByte(int) {}
-void HudWriteShort(int) {}
-void HudWriteCoord(float) {}
-void HudWriteString(const char*) {}
 
 int main() {
-    files::remove_all(root);
-    files::create_directories(featureFile.parent_path());
-
-    std::strcpy(serverInfo, kServerinfo);
     assert(CseCheckGame("cstrike") == AMXX_GAME_OK && CseCheckGame("valve") == AMXX_GAME_BAD);
-    CseAttach();
-    assert(joinCommand != nullptr);
+    Open();
 
     TestMistakeWithoutEarlierFile();
     TestMissingFile();
@@ -1010,6 +594,6 @@ int main() {
     TestClientLevel();
     TestUnload();
 
-    files::remove_all(root);
+    Close();
     return 0;
 }

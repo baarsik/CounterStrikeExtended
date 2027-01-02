@@ -4,6 +4,7 @@
 // messages, without the header of the network channel.
 #include "cse_client_features.h"
 #include "cse_client_features_api.h"
+#include "cse_client_messages.h"
 #include "delta_table.h"
 #include "engine_state.h"
 
@@ -35,6 +36,7 @@ constexpr unsigned DemoPlayback = 4;
 constexpr unsigned MissingDescriptions = 8;
 constexpr unsigned SinglePlayer = 16;
 constexpr unsigned ClassicClock = 32;
+constexpr unsigned ExtendedFeatures = 64; // The game that runs is on a server that allows them.
 
 constexpr int MaximumPackets = 32;
 constexpr int Clients = 32;
@@ -61,7 +63,12 @@ struct UserMessage {
     const char* name;
     byte size;
 };
-constexpr UserMessage UserMessages[] = {{"Fixed", 4}, {"Variable", 255}};
+constexpr byte VariableSize = 255;
+constexpr UserMessage UserMessages[] = {{"Fixed", 4}, {"Variable", VariableSize},
+    {cse::messages::kUserMessage, VariableSize}};
+// The features of test_feature_table.cpp. The last one has no handler.
+constexpr char Policy[] = "1,211";
+constexpr const char* HandledFeatures[] = {"example_smoke", "example_fog"};
 
 delta_t savedDescriptions[StructureCount];
 delta_description_t savedFields[StructureCount][MaximumFields];
@@ -74,6 +81,27 @@ int ReadUserMessage(const char* name, int size, void* data) {
     stand_in::ReadText(name);
     stand_in::Read(data, static_cast<std::size_t>(size));
     return 1;
+}
+
+// A handler sees only the version in use, and what it learns about a slot is what the client keeps.
+void ReadExtensionMessage(const cse::messages::Message& message) {
+    stand_in::Read(message.data.data(), message.data.size());
+    const cse::messages::SharedMessage kept = CL_CseKeptMessages().Find(cse::messages::KeyOf(message));
+    const bool keptIsRight = !message.kept || (message.Removes() ? kept == nullptr
+        : kept != nullptr && kept->data == message.data);
+    if (!cse::messages::IsValid(message) || !keptIsRight) {
+        std::abort();
+    }
+}
+
+void ReadKeptMessages() {
+    const cse::messages::KeptStore& store = CL_CseKeptMessages();
+    if (store.Bytes() > cse::messages::kMaxKeptBytes || store.Messages().size() > cse::messages::kMaxKeptEntries) {
+        std::abort();
+    }
+    for (const auto& entry : store.Messages()) {
+        stand_in::Read(entry.second->data.data(), entry.second->data.size());
+    }
 }
 
 void ReadEvent(event_args_t* arguments) {
@@ -95,6 +123,9 @@ void Finish() {
     cls.spectator = TRUE;
     CL_ParseClientdata();
     CL_Disconnect_f();
+    if (!CL_CseKeptMessages().Messages().empty()) {
+        std::abort();
+    }
     CL_ShutDownUsrMessages();
     CL_FlushEventSystem();
     DELTA_ClearRegistrations();
@@ -118,6 +149,10 @@ void PrepareOnce() {
     R_InitParticles();
     CL_InitTEnts();
     CL_InitCseFeatures();
+    CL_InitCseMessages();
+    for (const char* feature : HandledFeatures) {
+        CL_SetCseMessageHandler(feature, ReadExtensionMessage);
+    }
     Finish();
     // The parser of the text table has returned some of its memory without Mem_Free.
     stand_in::ForgetMemory();
@@ -160,7 +195,8 @@ void ReceivePacket(const byte* data, std::size_t size) {
 
 void HookUserMessages() {
     for (const UserMessage& message : UserMessages) {
-        HookServerMsg(message.name, ReadUserMessage);
+        const bool extension = std::strcmp(message.name, cse::messages::kUserMessage) == 0;
+        HookServerMsg(message.name, extension ? CL_ReceiveCseMessage : ReadUserMessage);
     }
 }
 
@@ -176,6 +212,17 @@ void AnnounceUserMessages() {
         next += USER_MESSAGE_NAME_BYTES + 3;
     }
     ReceivePacket(packet, sizeof(packet));
+}
+
+void StartExtendedFeatures() {
+    constexpr int ReportBytes = 64;
+    byte report[ReportBytes] = {};
+    sizebuf_t buffer{};
+    buffer.buffername = "report";
+    buffer.data = report;
+    buffer.maxsize = sizeof(report);
+    CL_SetCsePolicy(Policy, "");
+    CL_StartCseMessages(&buffer);
 }
 
 void StartGame(unsigned options) {
@@ -199,6 +246,9 @@ void StartGame(unsigned options) {
     cl.event_precache[1].filename = Mem_Strdup(EventName);
     cl.event_precache[1].pszScript = Mem_Strdup("");
     AnnounceUserMessages();
+    if (options & ExtendedFeatures) {
+        StartExtendedFeatures();
+    }
 }
 
 void Connect(unsigned options) {
@@ -280,6 +330,7 @@ void ReadFeatures() {
 
 void RunFrame() {
     ReadFeatures();
+    ReadKeptMessages();
     CL_FinishClockFrame();
     if (cls.state == ca_active && cl.worldmodel) {
         CL_SetUpPlayerPrediction(FALSE, FALSE);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cse_features.h"
 #include "cse_fog.h"
 
 #include <string_view>
@@ -29,6 +30,14 @@ const char* CL_CseLeaveReason();
 
 // The version in use, or 0 when the feature is off for any reason or nothing is decided yet.
 int CL_CseFeatureVersion(std::string_view name);
+
+// The features that this client uses on this map, in the policy format and without required ones. Unlike
+// CL_CseFeatureVersion it includes those that are left out only for now, by cl_effect_quality or because there is no
+// fog.
+cse::features::Policy CL_CseFeaturesInUse();
+
+// Whether the player is on a server that has sent a valid policy. Not in demos, through HLTV or in single-player.
+bool CL_IsOnCseServer();
 
 // The fog line of this map, or null. Valid until the next reset.
 const cse::fog::Fog* CL_CseFog();
@@ -64,3 +73,6 @@ void CL_SetCseDrawingCheck(std::string_view feature, DrawingCheck check, EffectQ
 
 // Sets what tells whether the views have volumetric fog now. Without it they have flat fog.
 void CL_SetCseFogCheck(bool (*isVolumetric)());
+
+// Sets what prints the end of cse_status. Not called while nothing is decided.
+void CL_SetCseStatusEnd(void (*print)());

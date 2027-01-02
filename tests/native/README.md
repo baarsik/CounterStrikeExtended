@@ -43,12 +43,21 @@ AMXX module's per-player HUD state, batching and bomb handling.
 
 `cse_feature_file` checks `cse_features.json`: reading it, every mistake with its place, and what a server decides for a
 map, including the fog. `cse_features` checks the commands that carry the decision to players and to HLTV, the version
-choice, the client marker and who is refused. It also runs the parts of the engine and of the AMXX module that send and
-read it; `amxx/amxxmodule.h` stands in for the AMXX SDK and the test itself for ReHLDS. Its cases `drawing`
+choice, the client marker and who is refused. Its case `client` also checks what the client reports to the server, and
+which extension messages reach a feature. The suite runs the parts of the engine and of the AMXX module that send and
+read it; `amxx/amxxmodule.h` stands in for the AMXX SDK and `module_stand_in.cpp` for the engine and ReHLDS. Its case
+`module_messages` checks what the AMXX module sends to which player, when and how fast, and `joined` runs the module and
+the production client against each other. Its cases `drawing`
 (soft smoke, volumetric fog and ambient occlusion), `fog_feature` (volumetric fog) and `occlusion_feature` (ambient
 occlusion) take the real features and let a stand-in for the renderer say what it can draw. `client_fog` runs the fog
 code of the client library and the engine with and without a server's fog. `tests/fuzz/cse_feature_file` and
 `tests/fuzz/cse_policy` search the parsers.
+
+`cse_messages` checks the code that the server module and the client share for extension messages: the bytes of each
+part, putting parts together and refusing damaged ones (`format`), the store of kept messages and its limits (`store`),
+what one receiver gets when messages are replaced or removed while they wait or are half sent (`queue`), and how fast
+(`pace`). `tests/fuzz/cse_messages` reads any bytes as received parts, and as the steps of a server whose player must
+hold the same kept messages in the end.
 
 `volumetric_fog` checks what volumetric fog reads from a map (the sun, and the grids of sun and sky) against plain
 traces and values worked out by hand, how fast it stops, broken and costly map data, the limits of matched fog and

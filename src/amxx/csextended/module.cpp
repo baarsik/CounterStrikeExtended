@@ -31,6 +31,7 @@ bool QueueConfig() {
 
 void CseAttach() {
     FeaturesAttach();
+    MessagesAttach();
     StatsAttach();
     FormsAttach();
     HudAttach();
@@ -70,10 +71,13 @@ void CseServerActivate(edict_t*, int, int) {
     RETURN_META(MRES_IGNORED);
 }
 
+// The extension messages register here, after the game and the plugins, so that all other messages keep their numbers.
+// This can take the last free number: see CseUserMessageRegistered.
 void CseServerActivated(edict_t*, int, int) {
     FeaturesServerActivated();
     StatsServerActivated();
     HudServerActivated();
+    MessagesServerActivated();
     ConfigPending = QueueConfig();
     RETURN_META(MRES_IGNORED);
 }
@@ -81,12 +85,14 @@ void CseServerActivated(edict_t*, int, int) {
 void CseServerDeactivate() {
     ConfigPending = false;
     FeaturesServerDeactivate();
+    MessagesServerDeactivate();
     StatsServerDeactivate();
     FormsServerDeactivate();
     HudServerDeactivate();
     RETURN_META(MRES_IGNORED);
 }
 
+// The messages come last, because they fill only what the others leave of a player's reliable buffer.
 void CseStartFrame() {
     if (ConfigPending) {
         ConfigPending = false;
@@ -96,11 +102,13 @@ void CseStartFrame() {
     StatsStartFrame();
     FormsStartFrame();
     HudStartFrame();
+    MessagesStartFrame();
     RETURN_META(MRES_IGNORED);
 }
 
-// The features come first: their text tells the player what to do.
+// The features refuse first: their text tells the player what to do.
 BOOL CseClientConnect(edict_t* entity, const char* name, const char* address, char* rejectReason) {
+    MessagesClientConnect(entity);
     if (const char* refusal = FeaturesClientRefusal(entity, address)) {
         std::snprintf(rejectReason, kRejectReasonBytes, "%s", refusal);
         RETURN_META_VALUE(MRES_SUPERCEDE, FALSE);
@@ -110,6 +118,7 @@ BOOL CseClientConnect(edict_t* entity, const char* name, const char* address, ch
 
 void CseClientEnter(edict_t* entity) {
     FeaturesClientEnter(entity);
+    MessagesClientEnter(entity);
     StatsClientEnter(entity);
     FormsClientEnter(entity);
     HudClientEnter(entity);
@@ -118,6 +127,7 @@ void CseClientEnter(edict_t* entity) {
 
 void CseClientLeave(edict_t* entity) {
     FeaturesClientLeave(entity);
+    MessagesClientLeave(entity);
     StatsClientLeave(entity);
     FormsClientLeave(entity);
     HudClientLeave(entity);
@@ -125,7 +135,7 @@ void CseClientLeave(edict_t* entity) {
 }
 
 void CseClientCommand(edict_t* entity) {
-    if (HudClientCommand(entity)) {
+    if (MessagesClientCommand(entity) || HudClientCommand(entity)) {
         RETURN_META(MRES_SUPERCEDE);
     }
     FormsClientCommand(entity);
@@ -134,6 +144,17 @@ void CseClientCommand(edict_t* entity) {
 void CseCvarReply(const edict_t* entity, int request, const char* name, const char* value) {
     HudCvarReply(entity, request, name, value);
     StatsCvarReply(entity, request, name, value);
+}
+
+// Once all message numbers are in use, ReHLDS also refuses names that it knows. The game registers VoiceMask and ReqState
+// again on every map, and the server would end when it sends them with the number 0. Known messages keep their number.
+int CseUserMessageRegistered(const char* name, int) {
+    if (name && META_RESULT_STATUS < MRES_OVERRIDE && META_RESULT_ORIG_RET(int) == 0) {
+        if (const int known = GET_USER_MSG_ID(PLID, name, nullptr)) {
+            RETURN_META_VALUE(MRES_OVERRIDE, known);
+        }
+    }
+    RETURN_META_VALUE(MRES_IGNORED, 0);
 }
 
 // The server HUD only observes game messages; extended stats runs last and sets the Metamod result. The HUD sees

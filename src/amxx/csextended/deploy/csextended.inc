@@ -666,3 +666,85 @@ native bool:cse_feature_required(const name[]);
  * @error           If index is out of range.
  */
 native cse_client_level(index);
+
+/**
+ * Returns the version of an extended feature that a player's client uses. It is
+ * final from client_putinserver on, until the player leaves or the map ends.
+ *
+ * @note 0 means that nothing is known, not that the player does without the
+ *       feature: CounterStrikeExtended clients from before this function can use
+ *       a feature and do not report it.
+ * @note The client reports this itself, so do not use it as a security check.
+ *
+ * @param index     Client index as an integer in the range 1 to MaxClients.
+ * @param name      Feature name, as in cse_features.json.
+ *
+ * @return          The version. 0 if the client has not reported the feature or
+ *                  the map does not allow it, for other clients, bots, HLTV
+ *                  proxies and empty slots, for a feature that this module does
+ *                  not know, and if the message CseExt could not be registered
+ *                  on this map, which the AMXX log says.
+ * @error           If index is out of range.
+ */
+native cse_client_feature(index, const name[]);
+
+/**
+ * Sends data of an extended feature to one player, or to everybody who uses this
+ * version of it. The messages of cse_send reach a player in the order in which
+ * they were sent. Other clients get nothing.
+ *
+ * @note What the data means is up to the feature. Each version has its own
+ *       format, so a feature with two versions needs two calls.
+ * @note Messages wait for their turn. A player gets at most 8 KB a second, or a
+ *       quarter of the player's rate if that is less. Keep them small.
+ * @note Players can get messages from client_putinserver on. Use cse_keep for
+ *       what players who join later need too.
+ *
+ * @param player    Client index, or 0 for everybody who uses this version.
+ * @param name      Feature name, as in cse_features.json.
+ * @param version   Version of the feature, 1 to 9.
+ * @param data      One byte in each cell. Only the lowest 8 bits count.
+ * @param size      Number of bytes, 0 to 16384.
+ *
+ * @return          True when the message waits for everybody who should get it.
+ *                  False if the map does not allow this version, the player does
+ *                  not use it, with 0 nobody uses it, the data is too large, the
+ *                  32 KB that can wait for a player are full, or the message
+ *                  CseExt could not be registered on this map, which the AMXX log
+ *                  says. With 0 the players who have room still get the message.
+ * @error           If the player index or the version is out of range, or the
+ *                  size is negative.
+ */
+native bool:cse_send(player, const name[], version, const data[], size);
+
+/**
+ * Sends data of an extended feature to everybody who uses this version of it, and
+ * keeps it for players who join later on this map. Each slot holds the last data
+ * it was given. The module forgets everything when the map ends.
+ *
+ * @note Can be called from plugin_precache on. Before the map has started, true
+ *       means only that the data was stored. It is lost if the map then does not
+ *       allow the version, or if the message CseExt cannot be registered, which
+ *       the AMXX log says.
+ * @note If the data of a slot changes again before a player has got it, that
+ *       player gets only the newest. The order of different slots, and of cse_keep
+ *       and cse_send, can therefore differ from the order of the calls.
+ * @note All slots of all features share 16384 bytes, and each used slot costs 32
+ *       bytes more. One slot can therefore hold at most 16352 bytes.
+ *
+ * @param name      Feature name, as in cse_features.json.
+ * @param version   Version of the feature, 1 to 9. Each version has its own slots.
+ * @param slot      0 to 255.
+ * @param data      One byte in each cell. Only the lowest 8 bits count.
+ * @param size      Number of bytes. 0 empties the slot, also for players who
+ *                  have its data.
+ *
+ * @return          True when the data was kept or the slot emptied. False if the
+ *                  map does not allow this version, this module does not know the
+ *                  feature, the data does not fit, or the message CseExt could not
+ *                  be registered on this map, which the AMXX log says. The slot
+ *                  then stays as it was.
+ * @error           If the version or the slot is out of range, or the size is
+ *                  negative.
+ */
+native bool:cse_keep(const name[], version, slot, const data[], size);

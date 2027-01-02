@@ -28,6 +28,18 @@ void FeaturesClientLeave(edict_t* entity);
 void FeaturesMessageBegin(int destination, int type, edict_t* entity);
 void FeaturesMessageEnd();
 
+void MessagesAttach();
+void MessagesServerActivated();
+void MessagesServerDeactivate();
+void MessagesStartFrame();
+void MessagesClientConnect(edict_t* entity);
+void MessagesClientEnter(edict_t* entity);
+void MessagesClientLeave(edict_t* entity);
+// Also for a player who had not entered the game.
+void MessagesPlayerDropped(int player);
+// Returns true for the command with which our clients report what they use, which the caller supersedes.
+bool MessagesClientCommand(edict_t* entity);
+
 void StatsAttach();
 void StatsServerActivate();
 void StatsServerActivated();

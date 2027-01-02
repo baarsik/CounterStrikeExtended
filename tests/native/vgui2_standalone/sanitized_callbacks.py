@@ -2,6 +2,7 @@
 """Instrument actual owning callback paths without replacing the retained libraries or controls."""
 import argparse
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -39,10 +40,13 @@ def compile_owner(row, destination, log):
 
 def link_command(build, target):
     lines = subprocess.check_output(['ninja', '-C', str(build), '-t', 'commands', target]).decode().splitlines()
-    command = shlex.split(lines[-1])
-    if command[:2] != [':', '&&'] or command[-2:] != ['&&', ':']:
+    # A build with a signing certificate signs the library in a further step after the link.
+    steps = [list(step) for joined, step in itertools.groupby(shlex.split(lines[-1]), lambda arg: arg == '&&')
+             if not joined]
+    links = [step for step in steps if '-o' in step and step[step.index('-o') + 1] == target]
+    if len(links) != 1:
         raise RuntimeError('Unrecognized owning Ninja link command')
-    return command[2:-2]
+    return links[0]
 
 
 def main():

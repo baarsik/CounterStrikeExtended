@@ -8,7 +8,11 @@ using namespace cse::extstats;
 using Registration = std::pair<int, int>;
 static std::map<std::string, Registration> wire;
 static std::map<std::string, Registration> metadata;
+static bool numbersUsedUp = false;
 static int RawRegister(const char* name, int size) {
+    if (numbersUsedUp) {
+        return 0; // ReHLDS then refuses names that it knows, too.
+    }
     auto found = wire.find(name);
     if (found != wire.end()) {
         return found->second.first;
@@ -65,6 +69,15 @@ int main(int, char** argv) {
         ResolveLegacyMessages();
         if (!HealthId || !ArmorId || !ResetHudId) {
             std::fputs("FAIL: game activation did not resolve late registered legacy IDs\n", stderr);
+            return 1;
+        }
+    }
+    if (std::strcmp(argv[1], "next_map") == 0) {
+        const int health = HealthExId;
+        const int armor = ArmorExId;
+        numbersUsedUp = true;
+        if (!RegisterMessages() || HealthExId != health || ArmorExId != armor) {
+            std::fputs("FAIL: the messages lost their numbers on the next map\n", stderr);
             return 1;
         }
     }

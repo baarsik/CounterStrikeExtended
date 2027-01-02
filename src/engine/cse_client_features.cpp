@@ -76,6 +76,7 @@ ClientFeature* clientFeatures = nullptr;
 std::size_t clientFeatureCount = 0;
 std::vector<NamedCheck> drawingChecks;
 bool (*isFogVolumetric)() = nullptr;
+void (*printStatusEnd)() = nullptr;
 Decision decision;
 
 ClientFeature* FindFeature(std::string_view name) {
@@ -173,6 +174,19 @@ int VersionInUse(const ClientFeature& feature) {
         default:
             return 0;
     }
+}
+
+// Whether the feature counts as in use for the whole map, whatever the effect quality and the fog are now.
+bool IsInUse(const ClientFeature& feature) {
+    if (decision.source == PolicySource::Undecided) {
+        // The versions are still those of the last server.
+        return false;
+    }
+    if (feature.version == 0 || (!feature.required && feature.turnedOff)) {
+        return false;
+    }
+    const Drawing drawing = DrawingOf(feature);
+    return drawing == Drawing::Full || drawing == Drawing::OnlyHighQuality;
 }
 
 void ChooseVersions() {
@@ -382,6 +396,9 @@ void PrintStatus() {
     }
     PrintFeatures();
     PrintFog();
+    if (printStatusEnd != nullptr) {
+        printStatusEnd();
+    }
 }
 
 // The service for the client library and the options page.
@@ -509,6 +526,27 @@ int CL_CseFeatureVersion(std::string_view name) {
     return feature == nullptr ? 0 : VersionInUse(*feature);
 }
 
+Policy CL_CseFeaturesInUse() {
+    Policy used;
+    used.level = cse::features::kLevel;
+    for (std::size_t index = 0; index < clientFeatureCount; ++index) {
+        const ClientFeature& feature = clientFeatures[index];
+        if (!IsInUse(feature)) {
+            continue;
+        }
+        const std::size_t number = static_cast<std::size_t>(feature.known->number);
+        if (used.choices.size() < number) {
+            used.choices.resize(number);
+        }
+        used.choices[number - 1].version = feature.version;
+    }
+    return used;
+}
+
+bool CL_IsOnCseServer() {
+    return decision.source == PolicySource::Server && decision.enforced;
+}
+
 const Fog* CL_CseFog() {
     return decision.fog ? &*decision.fog : nullptr;
 }
@@ -530,4 +568,8 @@ void CL_SetCseDrawingCheck(std::string_view feature, DrawingCheck check, EffectQ
 
 void CL_SetCseFogCheck(bool (*isVolumetric)()) {
     isFogVolumetric = isVolumetric;
+}
+
+void CL_SetCseStatusEnd(void (*print)()) {
+    printStatusEnd = print;
 }

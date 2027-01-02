@@ -446,6 +446,9 @@ some maps, change `cse_features.json`:
 | `cse_feature_allowed` | Tells whether this map allows a feature, whoever decided it. |
 | `cse_feature_required` | Tells whether this map requires a feature. |
 | `cse_client_level` | Returns the extension level of a player's client, or 0 for other clients, bots and HLTV. |
+| `cse_client_feature` | Returns the version of a feature that a player's client uses, or 0. |
+| `cse_send` | Sends data of a feature to one player, or to everybody who uses it. |
+| `cse_keep` | Does the same and keeps the data for players who join later on this map. |
 
 A plugin's choice comes before the file.
 
@@ -475,8 +478,43 @@ the map. It is the server's choice only: the player may have turned an allowed f
 With `"show": "on"` or `CseFogShow_On` the module removes every `env_fog` entity and sends the game's fog message
 itself. Plugins that look for that entity find none. To force fog on everybody, also require `volumetric_fog`.
 
-The client reports its level itself, so do not use `cse_client_level` as a security check. `csextended.inc` documents
-the natives in full.
+The client reports its level and its features itself, so do not use `cse_client_level` or `cse_client_feature` as a
+security check. `csextended.inc` documents the natives in full.
+
+### Sending data of a feature
+
+A feature can take data from the server while the map runs. None of the features above does so yet.
+
+```pawn
+public client_putinserver(id) {
+    if (cse_client_feature(id, "some_feature") == 1) {
+        new data[2] = {1, 200};
+        cse_send(id, "some_feature", 1, data, sizeof(data));
+    }
+}
+```
+
+- **Who gets it.** Only players whose client uses exactly the version in the call. Each version has its own format, so a
+  feature with two versions needs two calls. Bots, HLTV and other clients get nothing.
+- **When it is known.** `cse_client_feature` is final from `client_putinserver` on. It is 0 for CounterStrikeExtended
+  clients that are older than this function, even if they use the feature.
+- **State.** Use `cse_keep` for what a late player needs too. It has 256 slots for each version, and each slot holds the
+  last data it was given. Size 0 empties a slot. Everything is forgotten when the map ends. `cse_keep` works from
+  `plugin_precache` on. What the map then does not allow is dropped.
+- **Limits.** A message can have 16384 bytes, and 32 KB can wait for one player. Everything kept on a map shares 16384
+  bytes, and each used slot costs 32 of them, so one slot holds at most 16352. Both functions return false when
+  something does not fit.
+- **Speed.** A player gets at most 8 KB a second, or a quarter of the player's `rate` if that is less, so that the game
+  keeps the rest. At a `rate` of 20000 the largest message takes more than 3 seconds.
+
+The data travels in the user message `CseExt`, which the module registers at every map start, after the messages of the
+game and the plugins. If no message number is left for it, the AMXX log says so. `cse_client_feature` is then 0,
+and the other two return false once the map has started. Allowing and requiring features still works. Do not register a
+message with this name in a plugin: clients ignore it if its size is fixed.
+
+When all message numbers are in use, ReHLDS refuses to register even a message that it knows. The module then gives the
+game the number from before, so that the next map works. It cannot do that for a message that a plugin registers with
+`engfunc(EngFunc_RegUserMsg, ...)`. Such a message is missing from the next map on.
 
 ## For players
 
@@ -486,7 +524,8 @@ the default. During a game the line below shows what the current server does wit
 applies from the next map or connection.
 
 `cse_status` in the console shows every feature of this client, the version in use or the reason why it is off, and the
-server's fog.
+server's fog. On a server that can send data to features, it also shows how much has arrived on this map and what your
+client has reported.
 
 If a server requires something your client cannot do, the client leaves before the map loads and tells you why.
 
@@ -494,3 +533,7 @@ In single-player every feature follows your own setting, and maps keep their own
 
 Your client tells every server that it is CounterStrikeExtended. If your own `setinfo` values leave no room for that,
 the largest are left out for this connection, and the console names them.
+
+A server with a current `csextended` module also learns which of these features your client uses, and in which version.
+The client reports that once, when it has loaded the map. Bloom counts as used even while a low effect quality leaves it
+out, and volumetric fog even on a map without fog.
