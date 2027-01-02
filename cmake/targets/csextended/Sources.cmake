@@ -17,6 +17,7 @@ target_sources(csextended PRIVATE
   "${CSE_ROOT}/src/public/cse_feature_table.cpp"
   "${CSE_ROOT}/src/public/cse_feature_file.cpp"
   "${CSE_ROOT}/src/public/cse_fog.cpp"
+  "${CSE_ROOT}/src/public/cse_messages.cpp"
   "${CSE_ROOT}/src/public/cse_server_forms.cpp"
   "${CSE_ROOT}/src/public/cse_server_forms_xaml.cpp"
   "${CSE_ROOT}/src/public/cse_server_forms_image.cpp"

@@ -29,7 +29,7 @@ include("${CSE_ROOT}/cmake/YyjsonDependency.cmake")
 function(engine_features_test name table)
     features_test(${name} info_strings.cpp ${table} "${CSE_SRC}/engine/info.cpp"
         "${CSE_SRC}/public/cse_features.cpp" "${CSE_SRC}/public/cse_fog.cpp" "${CSE_SRC}/public/cse_feature_file.cpp"
-        ${ARGN})
+        "${CSE_SRC}/public/cse_messages.cpp" ${ARGN})
     cse_link_feature_file(${name})
     target_include_directories(${name} SYSTEM PRIVATE "${CSE_SRC}/engine" "${CSE_SRC}/common" "${CSE_SRC}/pm_shared"
         "${CSE_SRC}/cl_dll" "${CSE_SRC}/utils/vgui/include" "${CSE_SRC}/external/SDL3/include")

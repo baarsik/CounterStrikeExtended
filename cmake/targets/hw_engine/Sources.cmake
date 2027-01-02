@@ -11,6 +11,7 @@ target_sources(hw_engine PRIVATE
   "${CSE_SDK_DIR}/public/cse_feature_table.cpp"
   "${CSE_SDK_DIR}/public/cse_features.cpp"
   "${CSE_SDK_DIR}/public/cse_fog.cpp"
+  "${CSE_SDK_DIR}/public/cse_messages.cpp"
   "${CSE_SDK_DIR}/engine/automation/Automation.cpp"
   "${CSE_SDK_DIR}/engine/automation/step_queue.cpp"
   "${CSE_SDK_DIR}/engine/BaseSystemModule.cpp"

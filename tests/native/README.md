@@ -50,6 +50,12 @@ occlusion) take the real features and let a stand-in for the renderer say what i
 code of the client library and the engine with and without a server's fog. `tests/fuzz/cse_feature_file` and
 `tests/fuzz/cse_policy` search the parsers.
 
+`cse_messages` checks the code that the server module and the client share for extension messages: the bytes of each
+part, putting parts together and refusing damaged ones (`format`), the store of kept messages and its limits (`store`),
+what one receiver gets when messages are replaced or removed while they wait or are half sent (`queue`), and how fast
+(`pace`). `tests/fuzz/cse_messages` reads any bytes as received parts, and as the steps of a server whose player must
+hold the same kept messages in the end.
+
 `volumetric_fog` checks what volumetric fog reads from a map (the sun, and the grids of sun and sky) against plain
 traces and values worked out by hand, how fast it stops, broken and costly map data, the limits of matched fog and
 how much of a point is visible through fog. Its `fog_reference.*` holds the formulas in double precision for the tests
