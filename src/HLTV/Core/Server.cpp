@@ -15,6 +15,7 @@
 #include "common/IBaseSystem.h"
 #include "HLTV/Core/DownloadURL.h"
 #include "filesystem.h"
+#include "public/cse_features.h"
 
 #include <cmath>
 #include <stdio.h>
@@ -2167,6 +2168,14 @@ void Server::ParseStuffText()
 	{
 		return;
 	}
+
+    // The client decides about its features when serverinfo arrives, and the signon data comes only after that, so the
+    // policy has to go first. Not for a proxy, which alone plays demos continuously: its viewers would obey the policy
+    // as players do.
+    if (state == SERVER_CONNECTED && IsDemoFile() && !demoFile.IsContinuous() &&
+        strcasecmp(command, cse::features::kPolicyCommand) == 0 && m_World->SetFeaturePolicy(cmdLine.m_fullLine)) {
+        return;
+    }
 
 	if ( state == SERVER_CONNECTED )
 	{

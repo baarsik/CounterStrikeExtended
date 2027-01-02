@@ -56,9 +56,9 @@ public:
         world.ShutDown();
     }
 
-    void Play(const char* name, bool forceHltv = false) {
+    void Play(const char* name, bool forceHltv = false, bool continuous = false) {
         constexpr int MaximumFrames = 2000000;
-        if (!server.LoadDemo(&world, const_cast<char*>(name), forceHltv, false)) {
+        if (!server.LoadDemo(&world, const_cast<char*>(name), forceHltv, continuous)) {
             return;
         }
         for (int i = 0; i < MaximumFrames; ++i) {
@@ -154,6 +154,134 @@ void WriteEverything(Session& session) {
         session.world.WriteFrame(frame, frame->seqnr - 1, &stream, &stream, delta, delta, true);
         delta = frame->seqnr;
     }
+}
+
+constexpr char Policy[] = "cse_features \"1,1!2\"\n";
+constexpr char Serverinfo[] = "fullserverinfo \"\\hostname\\Test\"\n";
+
+// The commands at the start of the two replies that a client gets while it joins.
+struct JoinCommands {
+    std::vector<std::string> beforeResources;
+    std::vector<std::string> signon;
+};
+
+std::vector<std::string> FindCommands(BitBuffer& stream) {
+    const std::string data(reinterpret_cast<const char*>(stream.data),
+        static_cast<std::size_t>(stream.CurrentSize()));
+    std::vector<std::string> commands;
+    for (std::size_t at = 0; at < data.size(); ++at) {
+        for (const char* name : {"\x09" "cse_features", "\x09" "fullserverinfo"}) {
+            if (data.compare(at, std::strlen(name), name) == 0) {
+                commands.emplace_back(data.c_str() + at + 1);
+            }
+        }
+    }
+    return commands;
+}
+
+JoinCommands CommandsOf(Session& session) {
+    session.RequireAlive("A demo");
+    BitBuffer first(65536);
+    BitBuffer second(65536);
+    session.world.WriteNewData(&first);
+    session.world.WriteSigonData(&second);
+    Require(!first.sizeError && !second.sizeError, "Signon data was not written");
+    return {FindCommands(first), FindCommands(second)};
+}
+
+JoinCommands PlayCommands(const std::vector<std::string>& commands) {
+    SessionOptions options;
+    options.commands = commands;
+    Session session;
+    session.PlayMessages({Signon(options), FullFrame(1.0f)});
+    return CommandsOf(session);
+}
+
+void TestFeaturePolicy() {
+    using Commands = std::vector<std::string>;
+    JoinCommands found = PlayCommands({Policy, Serverinfo});
+    Require(found.beforeResources == Commands{Policy, Serverinfo} && found.signon.empty(),
+        "The policy did not come before serverinfo");
+
+    found = PlayCommands({Serverinfo});
+    Require(found.beforeResources == Commands{Serverinfo} && found.signon.empty(), "A demo without a policy changed");
+
+    // The client obeys the first one, so the order of the others is the recorded one.
+    const std::string other = "cse_features \"1\"\n";
+    found = PlayCommands({Policy, other, Serverinfo, other});
+    Require(found.beforeResources == Commands{Policy, Serverinfo} && found.signon == Commands{other, other},
+        "A repeated policy replaced the first one");
+
+    // Viewers of a proxy get their policy in serverinfo. Nothing else may come before that.
+    const std::string relayed = "fullserverinfo \"\\cse\\1,1\\proxy\\10.0.0.1:27015\"\n";
+    found = PlayCommands({relayed, Policy});
+    Require(found.beforeResources == Commands{relayed} && found.signon == Commands{Policy},
+        "A policy came before the serverinfo of a proxy");
+
+    // Too long for the command reader, then the longest one that it takes.
+    constexpr std::size_t LongestCommand = 2046;
+    const std::string longest = "cse_features " + std::string(LongestCommand - 13, '1');
+    found = PlayCommands({longest + "1", Serverinfo});
+    Require(found.beforeResources == Commands{Serverinfo} && found.signon.empty(), "An overlong policy was kept");
+    found = PlayCommands({longest, Serverinfo});
+    Require(found.beforeResources == Commands{longest, Serverinfo}, "The longest policy was lost");
+}
+
+void TestFeaturePolicyReset() {
+    SessionOptions options;
+    options.commands = {Policy, Serverinfo};
+    Bytes demo;
+    {
+        DemoFileBuilder builder;
+        builder.Packet(1.0f, Signon(options));
+        builder.Packet(1.1f, FullFrame(1.0f));
+        demo = builder.Finish();
+    }
+    Session session;
+    session.PlayBytes(demo);
+    Require(CommandsOf(session).beforeResources.size() == 2, "The policy was lost");
+    session.PlayMessages(GoodSession());
+    Require(CommandsOf(session).beforeResources.size() == 1, "A demo got the policy of the one before");
+
+    // A policy from before serverinfo belongs to the map before.
+    session.PlayMessages({Concat(StuffText(Policy), Signon()), FullFrame(1.0f)});
+    const JoinCommands found = CommandsOf(session);
+    Require(found.beforeResources.size() == 1 && found.signon.empty(), "A map got the policy of the one before");
+}
+
+// A proxy that broadcasts the demo of a player. Its viewers would take the policy for that of their own server, which
+// can lock settings or make them leave.
+void TestFeaturePolicyBroadcast() {
+    SessionOptions options;
+    options.commands = {Policy, Serverinfo};
+    DemoFileBuilder builder;
+    builder.Packet(0.1f, Signon(options));
+    builder.Packet(0.2f, FullFrame(1.0f));
+    Session session;
+    session.system.fileSystem.files["test.dem"] = builder.Finish();
+    session.Play("test.dem", true, true);
+    const JoinCommands found = CommandsOf(session);
+    Require(found.beforeResources == std::vector<std::string>{Serverinfo} &&
+            found.signon == std::vector<std::string>{Policy}, "A proxy gave its viewers the policy of a demo");
+}
+
+// The policy must neither need room in the signon buffer nor take it from the others.
+void TestFeaturePolicyFullSignon() {
+    constexpr std::size_t SignonBytes = 32768;
+    const std::string filler = "echo " + std::string(1900, 'x');
+    SessionOptions options;
+    for (std::size_t used = 0; used < SignonBytes + filler.size(); used += filler.size()) {
+        options.commands.push_back(filler);
+    }
+    options.commands.push_back(Policy);
+    options.commands.push_back(Serverinfo);
+    Session session;
+    session.PlayMessages({Signon(options), FullFrame(1.0f)});
+    session.RequireAlive("A full signon buffer");
+    BitBuffer stream(65536);
+    session.world.WriteNewData(&stream);
+    Require(!stream.sizeError && FindCommands(stream) == std::vector<std::string>{Policy, Serverinfo},
+        "A full signon buffer lost the policy");
 }
 
 void TestSessionTruncated() {
@@ -596,6 +724,10 @@ const Scenario streamScenarios[] = {
     {"session-truncated", TestSessionTruncated},
     {"session-corrupt", TestSessionCorrupt},
     {"session-text", TestSessionText},
+    {"feature-policy", TestFeaturePolicy},
+    {"feature-policy-reset", TestFeaturePolicyReset},
+    {"feature-policy-broadcast", TestFeaturePolicyBroadcast},
+    {"feature-policy-full-signon", TestFeaturePolicyFullSignon},
     {"delta-field-count", TestDeltaFieldCount},
     {"delta-field-width", TestDeltaFieldWidth},
     {"delta-field-offset", TestDeltaFieldOffset},

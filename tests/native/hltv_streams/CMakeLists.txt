@@ -83,6 +83,7 @@ enable_testing()
 foreach(scenario
     bits-reference bits-hostile dictionary dictionary-growth
     session session-truncated session-corrupt session-text
+    feature-policy feature-policy-reset feature-policy-broadcast feature-policy-full-signon
     delta-field-count delta-field-width delta-field-offset delta-missing
     entity-count entity-number baseline-truncated ping-truncated relay-truncated temp-entity
     server-client-count server-game-directory server-level-name server-event-time server-director
@@ -93,7 +94,7 @@ foreach(scenario
 endforeach()
 foreach(scenario bits-reference bits-hostile dictionary dictionary-growth
     command-text command-type command-truncated file-names
-    player-session player-commands player-director)
+    player-session player-commands player-director player-feature-policy)
   add_test(NAME "hltv-player-${scenario}" COMMAND demoplayer "${scenario}" $<TARGET_FILE:hltv_core_image>)
 endforeach()
 get_property(tests DIRECTORY PROPERTY TESTS)

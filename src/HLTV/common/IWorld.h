@@ -231,6 +231,10 @@ public:
 	virtual int DuplicateFrames( unsigned int startSeqNr, unsigned int endSeqNr ) = 0;
 	virtual int MoveFrames( unsigned int startSeqNr, unsigned int endSeqNr, double destSeqnr ) = 0;
 	virtual int RevertFrames( unsigned int startSeqNr, unsigned int endSeqNr ) = 0;
+
+    // Keeps the server's "cse_features" command, which WriteNewData sends before serverinfo. Returns false when a
+    // policy or serverinfo is there already.
+    virtual bool SetFeaturePolicy(const char* command) = 0;
 };
 
 #endif
