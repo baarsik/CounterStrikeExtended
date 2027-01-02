@@ -71,8 +71,8 @@ void CseServerActivate(edict_t*, int, int) {
     RETURN_META(MRES_IGNORED);
 }
 
-// The extension messages register here, after the game and the plugins. All other messages keep their numbers, and if
-// few are left, the extension messages go without.
+// The extension messages register here, after the game and the plugins, so that all other messages keep their numbers.
+// This can take the last free number: see CseUserMessageRegistered.
 void CseServerActivated(edict_t*, int, int) {
     FeaturesServerActivated();
     StatsServerActivated();
@@ -144,6 +144,17 @@ void CseClientCommand(edict_t* entity) {
 void CseCvarReply(const edict_t* entity, int request, const char* name, const char* value) {
     HudCvarReply(entity, request, name, value);
     StatsCvarReply(entity, request, name, value);
+}
+
+// Once all message numbers are in use, ReHLDS also refuses names that it knows. The game registers VoiceMask and ReqState
+// again on every map, and the server would end when it sends them with the number 0. Known messages keep their number.
+int CseUserMessageRegistered(const char* name, int) {
+    if (name && META_RESULT_STATUS < MRES_OVERRIDE && META_RESULT_ORIG_RET(int) == 0) {
+        if (const int known = GET_USER_MSG_ID(PLID, name, nullptr)) {
+            RETURN_META_VALUE(MRES_OVERRIDE, known);
+        }
+    }
+    RETURN_META_VALUE(MRES_IGNORED, 0);
 }
 
 // The server HUD only observes game messages; extended stats runs last and sets the Metamod result. The HUD sees

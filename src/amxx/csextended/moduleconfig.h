@@ -29,6 +29,7 @@
 #define FN_ClientConnect CseClientConnect
 #define FN_ClientCommand CseClientCommand
 #define FN_CvarValue2 CseCvarReply
+#define FN_RegUserMsg_Post CseUserMessageRegistered
 #define FN_MessageBegin CseMessageBegin
 #define FN_MessageEnd_Post CseMessageEnd
 #define FN_WriteByte CseWriteByte

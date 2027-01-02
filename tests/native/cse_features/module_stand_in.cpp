@@ -350,6 +350,8 @@ enginefuncs_t g_engfuncs = {EntityOfIndex, IndexOfEntity, FindEntity, RemoveEnti
                             BeginMessage, EndMessage, WriteByte};
 Globals* gpGlobals = &globals;
 META_RES metaResult = MRES_UNSET;
+META_RES metaStatus = MRES_UNSET;
+int metaEngineResult = 0;
 
 int GET_USER_MSG_ID(int, const char* name, int* size) {
     if (std::string(name) == cse::messages::kUserMessage) {

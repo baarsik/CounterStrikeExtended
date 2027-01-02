@@ -512,6 +512,10 @@ game and the plugins. If the server has no free message number, the AMXX log say
 and the other two return false once the map has started. Allowing and requiring features still works. Do not register a
 message with this name in a plugin: clients ignore it if its size is fixed.
 
+When all message numbers are in use, ReHLDS refuses to register even a message that it knows. The module then gives the
+game the number from before, so that the next map works. It cannot do that for a message that a plugin registers with
+`engfunc(EngFunc_RegUserMsg, ...)`. Such a message is missing from the next map on.
+
 ## For players
 
 Options > Video lists these features under **Depends on the server**. Each is **Off** or **If server allows**, which is

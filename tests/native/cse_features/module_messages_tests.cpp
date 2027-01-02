@@ -541,6 +541,29 @@ void TestNoFreeNumber() {
     registration = {};
 }
 
+// What the game gets when it registers a message and the engine answers with this number.
+int RegisterInGame(const char* name, int engineResult, META_RES status = MRES_IGNORED) {
+    metaStatus = status;
+    metaEngineResult = engineResult;
+    metaResult = MRES_UNSET;
+    const int number = CseUserMessageRegistered(name, 1);
+    assert(metaResult == MRES_IGNORED || metaResult == MRES_OVERRIDE);
+    return metaResult == MRES_OVERRIDE ? number : engineResult;
+}
+
+// The game registers two messages again on every map. ReHLDS refuses that once all numbers are in use.
+void TestKnownMessagesKeepTheirNumbers() {
+    constexpr int kOtherNumber = 90;
+    assert(RegisterInGame("InitHUD", 0) == kInitHudId);
+    assert(RegisterInGame("Unknown", 0) == 0);
+    assert(RegisterInGame("InitHUD", kOtherNumber) == kOtherNumber);
+    // Another plugin has decided, and the engine's result may not exist.
+    RegisterInGame("InitHUD", 0, MRES_SUPERCEDE);
+    assert(metaResult == MRES_IGNORED);
+    RegisterInGame("InitHUD", 0, MRES_OVERRIDE);
+    assert(metaResult == MRES_IGNORED);
+}
+
 void TestReliableBuffer() {
     StartTest();
     Join(1);
@@ -688,6 +711,7 @@ int main() {
     TestRefusedPlayer();
     TestFullQueue();
     TestRegistration();
+    TestKnownMessagesKeepTheirNumbers();
     TestReliableBuffer();
     TestPace();
     TestFullServer();

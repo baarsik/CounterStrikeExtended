@@ -92,6 +92,11 @@ inline int ENTINDEX(const edict_t* entity) {
 // Metamod.
 enum META_RES { MRES_UNSET, MRES_IGNORED, MRES_HANDLED, MRES_OVERRIDE, MRES_SUPERCEDE };
 extern META_RES metaResult;
+// What a post hook sees: the highest result of the hooks before it, and what the engine has returned.
+extern META_RES metaStatus;
+extern int metaEngineResult;
+#define META_RESULT_STATUS metaStatus
+#define META_RESULT_ORIG_RET(type) static_cast<type>(metaEngineResult)
 
 #define RETURN_META(result) \
     do { \
@@ -141,3 +146,4 @@ void CseClientLeave(edict_t* entity);
 void CseClientCommand(edict_t* entity);
 void CseMessageBegin(int destination, int type, const float* origin, edict_t* entity);
 void CseMessageEnd();
+int CseUserMessageRegistered(const char* name, int size);
