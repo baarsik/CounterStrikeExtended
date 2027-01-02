@@ -63,12 +63,13 @@ void CseKeyValue(edict_t* entity, KeyValueData* data) {
     RETURN_META(MRES_IGNORED);
 }
 
+// The extension messages come last: if few message numbers are left, the older functions get them.
 void CseServerActivate(edict_t*, int, int) {
     FeaturesServerActivate();
-    MessagesServerActivate();
     StatsServerActivate();
     FormsServerActivate();
     HudServerActivate();
+    MessagesServerActivate();
     RETURN_META(MRES_IGNORED);
 }
 

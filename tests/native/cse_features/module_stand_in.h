@@ -22,6 +22,9 @@ constexpr int kInfoBytes = 256; // As on the stock server.
 constexpr int kInitHudId = 100;
 constexpr int kFogId = 101;
 constexpr int kMessagesId = 102;
+// What the stand-ins of the extended stats and the server HUD register.
+constexpr char kStatsMessage[] = "Stats";
+constexpr char kHudMessage[] = "Hud";
 constexpr char kRemoteAddress[] = "192.0.2.1:27005";
 constexpr char kServerinfo[] = "\\*gamedir\\cstrike";
 constexpr char kOurClient[] = "\\name\\ours\\*cse\\1\\rate\\30000";
@@ -63,6 +66,8 @@ struct Registration {
     std::optional<int> existingSize;
     bool numberFree = true;
     int calls = 0;
+    // Every message that the module has tried to register, in order.
+    std::vector<std::string> names;
 };
 extern Registration registration;
 

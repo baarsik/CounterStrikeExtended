@@ -2,6 +2,8 @@
 // what a plugin sends or keeps, and how much goes out in each frame. Reads what was sent with the client's own code.
 #include "module_stand_in.h"
 
+#include "cse_server_forms.h"
+
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -503,12 +505,12 @@ void TestRegistration() {
     assert(registration.calls <= 1 && logged.empty());
 
     // Another plugin has registered it with a variable size.
-    registration = {-1, false, 0};
+    registration = {-1, false, 0, {}};
     StartTest();
     Join(1);
     assert(Used(1, kSmoke) == 2 && logged.empty() && registration.calls == 0);
 
-    registration = {4, true, 0};
+    registration = {4, true, 0, {}};
     LoadMap("de_test");
     assert(Keep(kSmoke, 2, 0, {1}));
     StartMap();
@@ -532,6 +534,9 @@ void TestNoFreeNumber() {
     registration.numberFree = false;
     StartTest(R"({"features": {"example_smoke": "allow", "example_fog": "off", "example_radar": "off"}})");
     assert(Logged("message numbers are in use") && registration.calls == 1);
+    // When few numbers are left, the older messages get them.
+    assert((registration.names ==
+            std::vector<std::string>{kStatsMessage, cse::forms::kUserMessage, kHudMessage, kUserMessage}));
     ExpectNoMessages();
     registration = {};
 }

@@ -139,6 +139,7 @@ int CommandArguments() {
 
 // The forms get no number, so that only the messages under test appear.
 int RegisterUserMessage(const char* name, int size) {
+    registration.names.push_back(name);
     if (std::string(name) != cse::messages::kUserMessage) {
         return 0;
     }
@@ -474,7 +475,9 @@ bool cse::forms::ParseImage(AssetKind, std::string_view, Image&) {
 }
 
 void StatsAttach() {}
-void StatsServerActivate() {}
+void StatsServerActivate() {
+    g_engfuncs.pfnRegUserMsg(kStatsMessage, kVariableSize);
+}
 void StatsServerActivated() {}
 void StatsServerDeactivate() {}
 void StatsStartFrame() {}
@@ -488,7 +491,9 @@ void StatsWriteShort(int) {}
 void HudAttach() {}
 void HudPluginsLoaded() {}
 void HudPluginsUnloading() {}
-void HudServerActivate() {}
+void HudServerActivate() {
+    g_engfuncs.pfnRegUserMsg(kHudMessage, kVariableSize);
+}
 void HudServerActivated() {}
 void HudServerDeactivate() {}
 void HudStartFrame() {}
@@ -502,4 +507,3 @@ void HudWriteByte(int) {}
 void HudWriteShort(int) {}
 void HudWriteCoord(float) {}
 void HudWriteString(const char*) {}
-
