@@ -163,16 +163,18 @@ static bool RegisterMessages() {
         MF_Log("Extended stats disabled: Metamod hook tables are unavailable");
         return false;
     }
-    const char* names[] = {HealthMessage, ArmorMessage};
-    for (const char* name : names) {
-        int size = 0;
-        if (GET_USER_MSG_ID(PLID, name, &size) != 0 && size != MessageBytes) {
-            MF_Log("Extended stats disabled: existing %s has incompatible size %d", name, size);
-            return false;
-        }
+    int healthSize = MessageBytes;
+    int armorSize = MessageBytes;
+    const int health = GET_USER_MSG_ID(PLID, HealthMessage, &healthSize);
+    const int armor = GET_USER_MSG_ID(PLID, ArmorMessage, &armorSize);
+    if ((health != 0 && healthSize != MessageBytes) || (armor != 0 && armorSize != MessageBytes)) {
+        MF_Log("Extended stats disabled: existing %s or %s has an incompatible size (%d, %d)", HealthMessage,
+               ArmorMessage, healthSize, armorSize);
+        return false;
     }
-    HealthExId = HookedEngine->pfnRegUserMsg(HealthMessage, MessageBytes);
-    ArmorExId = HookedEngine->pfnRegUserMsg(ArmorMessage, MessageBytes);
+    // A known message keeps its number. When all numbers are in use, ReHLDS refuses to register it again.
+    HealthExId = health != 0 ? health : HookedEngine->pfnRegUserMsg(HealthMessage, MessageBytes);
+    ArmorExId = armor != 0 ? armor : HookedEngine->pfnRegUserMsg(ArmorMessage, MessageBytes);
     if (!HealthExId || !ArmorExId) {
         MF_Log("Extended stats disabled: user-message registration failed");
         return false;
