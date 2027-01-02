@@ -186,7 +186,10 @@ struct SessionOptions {
     std::string gameDirectory = "cstrike";
     std::string level = "maps/de_test.bsp";
     std::string userMessage = "SayText";
+    // Commands of the server, in the order of its reply to a client that joins.
+    std::vector<std::string> commands;
 };
+Bytes StuffText(const std::string& command);
 Bytes ServerInfo(const SessionOptions& options = {});
 Bytes Descriptions();
 Bytes Baselines();

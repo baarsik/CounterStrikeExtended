@@ -305,6 +305,11 @@ Bytes DemoFileBuilder::Finish() const {
     return file.bytes;
 }
 
+Bytes StuffText(const std::string& command) {
+    constexpr int StuffTextMessage = 9;
+    return Writer().Byte(StuffTextMessage).String(command).bytes;
+}
+
 Bytes ServerInfo(const SessionOptions& options) {
     Writer out;
     out.Byte(11).Long(48).Long(1234).Long(0x11223344);
@@ -354,6 +359,9 @@ Bytes Signon(const SessionOptions& options) {
     std::string name = options.userMessage;
     name.resize(UserMessageNameBytes, '\0');
     out.Byte(39).Byte(SessionSayText).Byte(VariableSize).Raw(Bytes(name.begin(), name.end()));
+    for (const std::string& command : options.commands) {
+        out.Raw(StuffText(command));
+    }
     out.Byte(13).Byte(0).Long(7).String("\\name\\Player\\model\\gign").Fill(16, 0x11);
     out.Raw(Baselines()).Byte(25).Byte(1);
     return out.bytes;

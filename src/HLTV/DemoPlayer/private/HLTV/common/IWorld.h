@@ -161,6 +161,8 @@ public:
 	virtual int DuplicateFrames( unsigned int start, unsigned int end ) = 0;
 	virtual int MoveFrames( unsigned int start, unsigned int end, double time ) = 0;
 	virtual int RevertFrames( unsigned int start, unsigned int end ) = 0;
+
+    virtual bool SetFeaturePolicy(const char* command) = 0;
 };
 
 #endif

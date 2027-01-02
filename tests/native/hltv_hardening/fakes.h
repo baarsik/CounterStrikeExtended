@@ -536,6 +536,9 @@ public:
     int RevertFrames(unsigned int, unsigned int) override {
         return 0;
     }
+    bool SetFeaturePolicy(const char*) override {
+        return false;
+    }
 
     void WritePayload(BitBuffer* stream) {
         constexpr int PayloadBytes = 20000;

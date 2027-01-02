@@ -14,6 +14,8 @@
 #include "HLTV/common/common.h"
 #include "HLTV/Core/BSPModel.h"
 
+#include <string>
+
 #define MAX_WORLD_CLIENTS			32
 #define MAX_WORLD_ENTITIES			1380
 #define MAX_WORLD_LIGHTSTYLES		64
@@ -212,6 +214,8 @@ public:
 	virtual int MoveFrames( unsigned int startSeqNr, unsigned int endSeqNr, double destSeqnr ) override;
 	virtual int RevertFrames( unsigned int startSeqNr, unsigned int endSeqNr ) override;
 
+    bool SetFeaturePolicy(const char* command) override;
+
 	bool SetMaxClients( int max );
 	void ClearUserMessages();
 	void ClearResources();
@@ -276,6 +280,7 @@ public:
 	movevars_t			movevars;
 	BSPModel			worldModel;
 	InfoString			serverinfo;
+    std::string featurePolicy;
 	UserMsg*			ClientUserMsgs;
 	resource_t*			resourcesList;
 	int					num_resources;
